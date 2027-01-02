@@ -29,9 +29,11 @@ internal sealed class PackReleaseProcessCatalog(
     ILicenseEntitlementService? licenseService = null) : IProcessCatalog
 {
     private static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan FailureRetryDelay = TimeSpan.FromSeconds(15);
 
     private readonly object _refreshGate = new();
     private volatile CachedSnapshot _snapshot = new([], DateTimeOffset.MinValue);
+    private long _nextRetryAfterUtcTicks;
     private int _refreshInFlight;
 
     internal TimeProvider Clock { get; init; } = TimeProvider.System;
@@ -63,6 +65,7 @@ internal sealed class PackReleaseProcessCatalog(
         if (bindings.Count == 0)
         {
             _snapshot = new CachedSnapshot([], Clock.GetUtcNow());
+            Interlocked.Exchange(ref _nextRetryAfterUtcTicks, 0);
             return;
         }
 
@@ -86,6 +89,7 @@ internal sealed class PackReleaseProcessCatalog(
         }
 
         _snapshot = new CachedSnapshot(results, Clock.GetUtcNow());
+        Interlocked.Exchange(ref _nextRetryAfterUtcTicks, 0);
     }
 
     public IReadOnlyList<ProcessDefinition> ListProcesses()
@@ -148,7 +152,8 @@ internal sealed class PackReleaseProcessCatalog(
         }
 
         var cached = _snapshot;
-        if (Clock.GetUtcNow() - cached.LoadedAt >= CacheTtl)
+        var now = Clock.GetUtcNow();
+        if (now - cached.LoadedAt >= CacheTtl && now.UtcTicks >= Interlocked.Read(ref _nextRetryAfterUtcTicks))
         {
             TriggerBackgroundRefresh();
         }
@@ -219,6 +224,7 @@ internal sealed class PackReleaseProcessCatalog(
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
+                Interlocked.Exchange(ref _nextRetryAfterUtcTicks, (Clock.GetUtcNow() + FailureRetryDelay).UtcTicks);
                 PackReleaseProcessCatalogLog.RefreshFailed(Logger ?? NullLogger<PackReleaseProcessCatalog>.Instance, ex);
             }
             finally

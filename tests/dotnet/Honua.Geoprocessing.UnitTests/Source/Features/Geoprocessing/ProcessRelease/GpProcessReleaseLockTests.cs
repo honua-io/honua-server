@@ -369,4 +369,75 @@ public sealed class GpProcessReleaseLockTests
         canonical.Should().Contain("\"fixedStartupOverheadSeconds\":0.0");
         canonical.Should().Contain("\"estimatedSecondsPerTile\":1e-05");
     }
+
+    [Theory]
+    [InlineData("maxAoiAreaKm2", "500")]
+    [InlineData("fixedStartupOverheadSeconds", "180")]
+    [InlineData("pixelResolutionM", "10")]
+    [InlineData("estimatedSecondsPerTile", "0")]
+    public void ParseV2_RejectsIntegerSpellingOfFloatAdmissionLimits(string field, string integerJson)
+    {
+        var root = JsonNode.Parse(CommittedV2Lock)!.AsObject();
+        root["managedPack"]!["admissionLimits"]!.AsObject()[field] = JsonNode.Parse(integerJson);
+
+        var parse = () => GpProcessReleaseLock.Parse(root.ToJsonString());
+
+        parse.Should().Throw<GpProcessReleaseLockException>()
+            .Which.Errors.Should().Contain($"managedPack.admissionLimits.{field} must be written as a JSON float");
+    }
+
+    [Theory]
+    [InlineData("maxAoiAreaKm2")]
+    [InlineData("pixelResolutionM")]
+    [InlineData("estimatedSecondsPerTile")]
+    [InlineData("fixedStartupOverheadSeconds")]
+    public void ParseV2_RejectsAdmissionLimitFloatAtOrAbovePythonExponentBoundary(string field)
+    {
+        var root = JsonNode.Parse(CommittedV2Lock)!.AsObject();
+        root["managedPack"]!["admissionLimits"]!.AsObject()[field] = 1e15;
+
+        var parse = () => GpProcessReleaseLock.Parse(root.ToJsonString());
+
+        parse.Should().Throw<GpProcessReleaseLockException>()
+            .Which.Errors.Should().Contain(e => e.Contains($"managedPack.admissionLimits.{field}", StringComparison.Ordinal) && e.Contains("1e15", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("required", "managedPack.protocolMetadata.parameters[].required is required")]
+    [InlineData("valueType", "managedPack.protocolMetadata.parameters[].valueType is required")]
+    public void ParseV2_RejectsImplicitDefaultsInParameterSpecs(string omittedField, string expectedError)
+    {
+        var root = JsonNode.Parse(CommittedV2Lock)!.AsObject();
+        var parameter = new JsonObject
+        {
+            ["name"] = "aoi_geojson",
+            ["required"] = true,
+            ["valueType"] = "Text",
+        };
+        parameter.Remove(omittedField);
+        root["managedPack"]!["protocolMetadata"]!.AsObject()["parameters"] = new JsonArray(parameter);
+
+        var parse = () => GpProcessReleaseLock.Parse(root.ToJsonString());
+
+        parse.Should().Throw<GpProcessReleaseLockException>().Which.Errors.Should().Contain(expectedError);
+    }
+
+    [Theory]
+    [InlineData("weights", "null", "managedPack.weights must be an object")]
+    [InlineData("parameters", "null", "managedPack.protocolMetadata.parameters must be an array")]
+    [InlineData("outputArtifactKinds", "null", "managedPack.protocolMetadata.outputArtifactKinds must be an array")]
+    [InlineData("parameters", "[]", "managedPack.protocolMetadata.parameters must not be empty")]
+    [InlineData("outputArtifactKinds", "[]", "managedPack.protocolMetadata.outputArtifactKinds must not be empty")]
+    public void ParseV2_RejectsNullOrEmptyDroppedManagedPackMembers(string field, string rawValue, string expectedError)
+    {
+        var root = JsonNode.Parse(CommittedV2Lock)!.AsObject();
+        var target = field == "weights"
+            ? root["managedPack"]!.AsObject()
+            : root["managedPack"]!["protocolMetadata"]!.AsObject();
+        target[field] = JsonNode.Parse(rawValue);
+
+        var parse = () => GpProcessReleaseLock.Parse(root.ToJsonString());
+
+        parse.Should().Throw<GpProcessReleaseLockException>().Which.Errors.Should().Contain(expectedError);
+    }
 }

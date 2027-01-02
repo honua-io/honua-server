@@ -281,7 +281,7 @@ internal static class GeoprocessingOutputArtifactEndpoints
                     logger, target.Artifact.Job.OperationId, target.Artifact.Index, exception);
             }
 
-            var statusCode = IsStreamUnavailable(exception)
+            var statusCode = exception is FeatureStreamUnavailableException or FeatureStreamAuthorizationException
                 ? StatusCodes.Status404NotFound
                 : StatusCodes.Status500InternalServerError;
             return new FeatureStreamSpoolResult(null, null, statusCode);
@@ -295,10 +295,6 @@ internal static class GeoprocessingOutputArtifactEndpoints
         spool.Position = 0;
         return new FeatureStreamSpoolResult(spool, null);
     }
-
-    private static bool IsStreamUnavailable(Exception exception)
-        => exception is InvalidOperationException
-            && string.Equals(exception.Message, "The shared feature stream is unavailable.", StringComparison.Ordinal);
 
     private static Task WriteFeatureStreamToSpoolAsync(
         HttpContext context,

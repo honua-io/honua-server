@@ -10,6 +10,9 @@ using Honua.Geoprocessing;
 using Honua.Geoprocessing.ProcessRelease;
 using Honua.Geoprocessing.Release;
 using Honua.TestKit.Attributes;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -25,11 +28,12 @@ public sealed class PackReleaseProcessCatalogTests
     private const string JobDefArn = "arn:aws:batch:us-west-2:123456789012:job-definition/honua-gpu:1";
 
     [UnitTest]
-    public async Task BackgroundRefreshFailure_LogsWarningAndPreservesSnapshot()
+    public async Task BackgroundRefreshFailure_LogsWarningPreservesSnapshotAndBacksOff()
     {
         var fixture = CreateDurableFixture();
         await fixture.Catalog.RefreshAsync();
         fixture.Catalog.GetProcess("honua.gpu.raster_ops").Should().NotBeNull();
+        fixture.Store.ClearReceivedCalls();
 
         fixture.NextFailure = new InvalidOperationException("release store outage");
         fixture.Clock.Advance(TimeSpan.FromSeconds(20));
@@ -40,6 +44,35 @@ public sealed class PackReleaseProcessCatalogTests
         logged.Level.Should().Be(LogLevel.Warning);
         logged.Exception.Should().BeSameAs(fixture.NextFailure);
         fixture.Catalog.GetProcess("honua.gpu.raster_ops").Should().NotBeNull();
+        fixture.Catalog.GetProcess("honua.gpu.raster_ops").Should().NotBeNull();
+        await fixture.Store.Received(1).ListBindingsAsync(Arg.Any<CancellationToken>());
+
+        fixture.Clock.Advance(TimeSpan.FromSeconds(16));
+        fixture.NextFailure = null;
+        fixture.Catalog.GetProcess("honua.gpu.raster_ops").Should().NotBeNull();
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (fixture.Store.ReceivedCalls().Count(static c => c.GetMethodInfo().Name == nameof(IGpProcessReleaseStore.ListBindingsAsync)) < 2
+            && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10);
+        }
+
+        await fixture.Store.Received(2).ListBindingsAsync(Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    public void AddGeoprocessing_RegistersWarmupHostedServiceAndCatalogLogger()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddGeoprocessing(new ConfigurationBuilder().Build());
+
+        services.Should().Contain(descriptor =>
+            descriptor.ServiceType == typeof(IHostedService)
+            && descriptor.ImplementationType == typeof(PackReleaseProcessCatalogWarmupService));
+
+        using var provider = services.BuildServiceProvider();
+        provider.GetRequiredService<PackReleaseProcessCatalog>().Logger.Should().NotBeNull();
     }
 
     [UnitTest]

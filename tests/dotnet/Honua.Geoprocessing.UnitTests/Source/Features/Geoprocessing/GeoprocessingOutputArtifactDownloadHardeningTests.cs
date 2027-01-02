@@ -111,6 +111,7 @@ public sealed class GeoprocessingOutputArtifactDownloadHardeningTests
     [InlineData("invalid-data", StatusCodes.Status500InternalServerError)]
     [InlineData("invalid-operation", StatusCodes.Status500InternalServerError)]
     [InlineData("unavailable", StatusCodes.Status404NotFound)]
+    [InlineData("unauthorized", StatusCodes.Status404NotFound)]
     public async Task DownloadEndpoint_FeatureStreamSpoolFailure_LogsWarningAndReturnsExpectedStatus(
         string failureKind,
         int expectedStatusCode)
@@ -120,7 +121,8 @@ public sealed class GeoprocessingOutputArtifactDownloadHardeningTests
         {
             "invalid-data" => new InvalidDataException("digest mismatch sentinel"),
             "invalid-operation" => new InvalidOperationException("corrupt row sentinel"),
-            _ => new InvalidOperationException("The shared feature stream is unavailable."),
+            "unavailable" => new FeatureStreamUnavailableException("reworded missing object sentinel"),
+            _ => new FeatureStreamAuthorizationException("workspace expired sentinel"),
         };
 
         var entries = new List<(LogLevel Level, string Message, Exception? Exception)>();
@@ -129,6 +131,7 @@ public sealed class GeoprocessingOutputArtifactDownloadHardeningTests
         context.Response.StatusCode.Should().Be(expectedStatusCode);
         var body = Encoding.UTF8.GetString(((MemoryStream)context.Response.Body).ToArray());
         body.Should().NotContain("sentinel");
+        body.Should().NotContain(expectedStatusCode == StatusCodes.Status404NotFound ? "integrity" : "not available");
         entries.Should().ContainSingle(entry =>
             entry.Level == LogLevel.Warning
             && ReferenceEquals(entry.Exception, failure)

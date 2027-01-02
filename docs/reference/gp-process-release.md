@@ -152,15 +152,24 @@ For `honua.gp-process-release-lock/v2` locks:
 
 - `managedPack` is required (and forbidden in `v1`).
 - `managedPack.executionMode`, `managedPack.runtimeProfile`, `managedPack.protocolMetadata`
-  (an object, which may be `{}`), all six integer fields in `managedPack.gpuResources`, and all
-  seven fields in `managedPack.admissionLimits` must be explicitly present; no implicit defaults
-  are filled during parsing.
+  (an object, which may be `{}`), all six integer fields in `managedPack.gpuResources`, all
+  seven fields in `managedPack.admissionLimits`, and `required` and `valueType` on every entry in
+  `managedPack.protocolMetadata.parameters` must be explicitly present; no implicit defaults are
+  filled during parsing.
+- `managedPack.weights`, `managedPack.protocolMetadata.parameters`, and
+  `managedPack.protocolMetadata.outputArtifactKinds` must be omitted rather than `null`, and the
+  two arrays must not be empty when present, so no input member is silently dropped before hashing.
 - In canonical JSON, the four floating-point fields in `managedPack.admissionLimits`
   (`estimatedSecondsPerTile`, `fixedStartupOverheadSeconds`, `maxAoiAreaKm2`, `pixelResolutionM`)
-  use Python's `json.dumps(float(x))` format: whole-valued numbers keep `.0` (for example `180.0`,
-  `500.0`, `10.0`), scientific notation uses lowercase `e` (for example `1e-05`), and `-0.0` is
-  normalized to `0.0`. Both .NET and Python implementations must serialize those four fields as
-  JSON floats so their digests match byte-for-byte.
+  must be written as JSON floats (containing `.` or an exponent) below `1e15` and use Python's
+  `json.dumps(float(x))` format: whole-valued numbers keep `.0` (for example `180.0`, `500.0`,
+  `10.0`), scientific notation uses lowercase `e` (for example `1e-05`), and `-0.0` is normalized
+  to `0.0`. Both .NET and Python implementations must serialize those four fields as JSON floats
+  so their digests match byte-for-byte.
+- Previously published `v2` releases keep their stored `lock_digest` and continue to load because
+  stored canonical JSON already contains every required field; republishing the same `v2` lock
+  under these canonicalization rules produces a new release digest, and `GpReproduceCommand` will
+  report a mismatch against evidence recorded before the change.
 
 ## Command
 

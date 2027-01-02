@@ -17,6 +17,8 @@ public sealed record GpProcessReleaseLock
 
     public const string SchemaIdV2 = "honua.gp-process-release-lock/v2";
 
+    private const double MaxCanonicalFloat = 1e15;
+
     public required GpReleaseProcess Process { get; init; }
 
     public required GpReleaseSource Source { get; init; }
@@ -161,12 +163,12 @@ public sealed record GpProcessReleaseLock
             Check(mp.GpuResources.ShmMib is >= 64 and <= 16384, "managedPack.gpuResources.shmMib must be between 64 and 16384");
             Check(mp.GpuResources.MaxTimeoutSeconds is >= 60 and <= 7200, "managedPack.gpuResources.maxTimeoutSeconds must be between 60 and 7200");
             Check(mp.GpuResources.MaxRetryAttempts is >= 1 and <= 3, "managedPack.gpuResources.maxRetryAttempts must be between 1 and 3");
-            Check(mp.AdmissionLimits.MaxAoiAreaKm2 > 0, "managedPack.admissionLimits.maxAoiAreaKm2 must be positive");
+            Check(IsPositiveCanonicalFloat(mp.AdmissionLimits.MaxAoiAreaKm2), "managedPack.admissionLimits.maxAoiAreaKm2 must be positive and below 1e15");
             Check(mp.AdmissionLimits.MaxEstimatedTiles > 0, "managedPack.admissionLimits.maxEstimatedTiles must be positive");
             Check(mp.AdmissionLimits.TileSizePx > 0, "managedPack.admissionLimits.tileSizePx must be positive");
-            Check(mp.AdmissionLimits.PixelResolutionM > 0, "managedPack.admissionLimits.pixelResolutionM must be positive");
-            Check(mp.AdmissionLimits.EstimatedSecondsPerTile >= 0, "managedPack.admissionLimits.estimatedSecondsPerTile must be non-negative");
-            Check(mp.AdmissionLimits.FixedStartupOverheadSeconds >= 0, "managedPack.admissionLimits.fixedStartupOverheadSeconds must be non-negative");
+            Check(IsPositiveCanonicalFloat(mp.AdmissionLimits.PixelResolutionM), "managedPack.admissionLimits.pixelResolutionM must be positive and below 1e15");
+            Check(IsNonNegativeCanonicalFloat(mp.AdmissionLimits.EstimatedSecondsPerTile), "managedPack.admissionLimits.estimatedSecondsPerTile must be non-negative and below 1e15");
+            Check(IsNonNegativeCanonicalFloat(mp.AdmissionLimits.FixedStartupOverheadSeconds), "managedPack.admissionLimits.fixedStartupOverheadSeconds must be non-negative and below 1e15");
             Check(mp.AdmissionLimits.RequiredStacItemCount is >= 0 and <= 10, "managedPack.admissionLimits.requiredStacItemCount must be between 0 and 10");
             if (mp.Weights is { } w)
             {
@@ -378,6 +380,12 @@ public sealed record GpProcessReleaseLock
 
         return stream.ToArray();
     }
+
+    private static bool IsPositiveCanonicalFloat(double value)
+        => double.IsFinite(value) && value > 0 && value < MaxCanonicalFloat;
+
+    private static bool IsNonNegativeCanonicalFloat(double value)
+        => double.IsFinite(value) && value >= 0 && value < MaxCanonicalFloat;
 
     private static void WriteCanonicalFloat(Utf8JsonWriter writer, string name, double value)
     {
@@ -695,7 +703,7 @@ public sealed record GpProcessReleaseLock
             }
 
             GpReleaseWeights? weights = null;
-            if (element.TryGetProperty("weights", out var wElem) && wElem.ValueKind != JsonValueKind.Null)
+            if (element.TryGetProperty("weights", out var wElem))
             {
                 if (wElem.ValueKind != JsonValueKind.Object)
                 {
@@ -778,12 +786,19 @@ public sealed record GpProcessReleaseLock
                 return 0.0;
             }
 
+            var raw = value.GetRawText();
+            if (!raw.Contains('.', StringComparison.Ordinal) && !raw.Contains('e', StringComparison.OrdinalIgnoreCase))
+            {
+                errors.Add($"{Join(path, name)} must be written as a JSON float");
+                return 0.0;
+            }
+
             return parsed;
         }
 
         private List<GpReleaseParameterSpec>? ReadOptionalParameterSpecs(JsonElement element)
         {
-            if (!element.TryGetProperty("parameters", out var value) || value.ValueKind == JsonValueKind.Null)
+            if (!element.TryGetProperty("parameters", out var value))
             {
                 return null;
             }
@@ -794,47 +809,36 @@ public sealed record GpProcessReleaseLock
                 return null;
             }
 
-            var list = new List<GpReleaseParameterSpec>();
-            foreach (var item in value.EnumerateArray())
+            if (value.GetArrayLength() == 0)
             {
-                if (item.ValueKind != JsonValueKind.Object)
-                {
-                    errors.Add("managedPack.protocolMetadata.parameters[] must be an object");
-                    continue;
-                }
-
-                RejectUnknown(item, "managedPack.protocolMetadata.parameters[]",
-                    ["name", "displayName", "description", "valueType", "required", "defaultValue"]);
-                var required = false;
-                if (item.TryGetProperty("required", out var reqProp))
-                {
-                    if (reqProp.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
-                    {
-                        errors.Add("managedPack.protocolMetadata.parameters[].required must be a boolean");
-                    }
-                    else
-                    {
-                        required = reqProp.GetBoolean();
-                    }
-                }
-
-                list.Add(new GpReleaseParameterSpec
-                {
-                    Name = String(item, "managedPack.protocolMetadata.parameters[]", "name") ?? string.Empty,
-                    DisplayName = OptionalString(item, "managedPack.protocolMetadata.parameters[]", "displayName"),
-                    Description = OptionalString(item, "managedPack.protocolMetadata.parameters[]", "description"),
-                    ValueType = OptionalString(item, "managedPack.protocolMetadata.parameters[]", "valueType") ?? "Text",
-                    Required = required,
-                    DefaultValue = OptionalString(item, "managedPack.protocolMetadata.parameters[]", "defaultValue"),
-                });
+                errors.Add("managedPack.protocolMetadata.parameters must not be empty");
+                return null;
             }
+
+            var list = new List<GpReleaseParameterSpec>();
+            ReadObjects(value, "managedPack.protocolMetadata.parameters[]", item => list.Add(ReadParameterSpec(item)));
 
             return list;
         }
 
+        private GpReleaseParameterSpec ReadParameterSpec(JsonElement item)
+        {
+            const string paramPath = "managedPack.protocolMetadata.parameters[]";
+            RejectUnknown(item, paramPath, ["name", "displayName", "description", "valueType", "required", "defaultValue"]);
+            return new GpReleaseParameterSpec
+            {
+                Name = String(item, paramPath, "name") ?? string.Empty,
+                DisplayName = OptionalString(item, paramPath, "displayName"),
+                Description = OptionalString(item, paramPath, "description"),
+                ValueType = String(item, paramPath, "valueType") ?? string.Empty,
+                Required = Boolean(item, paramPath, "required"),
+                DefaultValue = OptionalString(item, paramPath, "defaultValue"),
+            };
+        }
+
         private List<string>? ReadOptionalStringArray(JsonElement element, string path, string name)
         {
-            if (!element.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null)
+            if (!element.TryGetProperty(name, out var value))
             {
                 return null;
             }
@@ -842,6 +846,12 @@ public sealed record GpProcessReleaseLock
             if (value.ValueKind != JsonValueKind.Array)
             {
                 errors.Add($"{Join(path, name)} must be an array");
+                return null;
+            }
+
+            if (value.GetArrayLength() == 0)
+            {
+                errors.Add($"{Join(path, name)} must not be empty");
                 return null;
             }
 
@@ -858,6 +868,23 @@ public sealed record GpProcessReleaseLock
             }
 
             return list;
+        }
+
+        private bool Boolean(JsonElement element, string path, string name)
+        {
+            if (!element.TryGetProperty(name, out var value))
+            {
+                errors.Add($"{Join(path, name)} is required");
+                return false;
+            }
+
+            if (value.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            {
+                errors.Add($"{Join(path, name)} must be a boolean");
+                return false;
+            }
+
+            return value.GetBoolean();
         }
 
         private string? String(JsonElement element, string path, string name)
