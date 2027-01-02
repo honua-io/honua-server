@@ -18,11 +18,13 @@ class FakeGit:
     def __init__(self, head_sha: str, *, fail_on=None):
         self.head_sha = head_sha
         self.calls: list[list[str]] = []
+        self.timeouts: list[float | None] = []
         self._fail_on = fail_on or set()
 
-    def __call__(self, cmd, cwd=None, capture_output=True, text=True, check=False):
+    def __call__(self, cmd, cwd=None, capture_output=True, text=True, check=False, timeout=None):
         args = cmd[1:]  # drop leading "git"
         self.calls.append(args)
+        self.timeouts.append(timeout)
         verb = args[0]
         if verb in self._fail_on:
             return subprocess.CompletedProcess(cmd, 1, stdout="", stderr=f"{verb} boom")
@@ -77,3 +79,25 @@ def test_clone_pinned_falls_back_when_fetch_by_sha_unsupported(tmp_path) -> None
     # Should have retried fetch after the sha-fetch failure.
     fetch_calls = [c for c in git.calls if c[0] == "fetch"]
     assert len(fetch_calls) >= 2
+
+
+def test_clone_pinned_passes_timeout_to_git(tmp_path) -> None:
+    git = FakeGit(head_sha=GOOD_SHA)
+    clone_pinned("https://x/repo.git", GOOD_SHA, tmp_path / "src", runner=git, timeout=42.0)
+    assert git.timeouts
+    assert all(timeout == 42.0 for timeout in git.timeouts)
+
+
+def test_clone_pinned_translates_timeout_expired_without_fallback(tmp_path) -> None:
+    fetch_calls: list[list[str]] = []
+
+    def timeout_runner(cmd, **kwargs):
+        args = cmd[1:]
+        if args[0] == "fetch":
+            fetch_calls.append(args)
+            raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout"))
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    with pytest.raises(SourceFetchError, match="timed out"):
+        clone_pinned("https://x/repo.git", GOOD_SHA, tmp_path / "src", runner=timeout_runner, timeout=1.5)
+    assert len(fetch_calls) == 1
