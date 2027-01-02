@@ -6,8 +6,10 @@ using System.Security.Claims;
 using FluentAssertions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.Exports;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Progress;
 using Honua.Server.Features.Admin.Exports;
 using Honua.Server.Features.Admin.Services;
 using Honua.Server.Features.Admin.TileOperations;
@@ -25,7 +27,8 @@ public sealed partial class ExportEndpointTests
     private const string ReadableStatus = "active";
     private const int ReadableFeatures = 5;
     private const int AllFeatures = 10;
-    private static readonly string[] EditorPermissions = ["admin:read", "admin:write", "read:*"];
+    private const string CrewRole = "export-field-crew";
+    private const string CrewStatusClaim = "crew_status";
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/exports")]
@@ -33,9 +36,9 @@ public sealed partial class ExportEndpointTests
     [Endpoint("GET /api/v1/exports/{exportId}/{version}/{fileName}")]
     public async Task Export_RequesterWithARowRule_HoldsOnlyTheirRowsAndOnlyTheyAndWholeLayerReadersGetIt()
     {
-        using var requester = await CreateKeyClientAsync(ReadableStatus, EditorPermissions);
-        using var otherEditor = await CreateKeyClientAsync("inactive", EditorPermissions);
-        await using var rule = await RestrictEditorsAsync(new ReadRestriction { ByRowRule = true });
+        using var requester = SignInCrew(ReadableStatus);
+        using var otherCrew = SignInCrew("inactive");
+        await using var rule = await RestrictCrewAsync(new ReadRestriction { ByRowRule = true });
 
         var version = await ExportAsAsync(requester);
 
@@ -46,18 +49,18 @@ public sealed partial class ExportEndpointTests
         var file = $"/api/v1/exports/{_exportId}/{version.Version}/{_exportId}.parquet";
         (await StatusOfAsync(requester, file)).Should().Be(HttpStatusCode.OK);
         (await StatusOfAsync(_client, file)).Should().Be(HttpStatusCode.OK, "an administrator may read the whole Layer");
-        (await StatusOfAsync(otherEditor, file)).Should().Be(HttpStatusCode.Forbidden, "their row rule gives them other rows");
+        (await StatusOfAsync(otherCrew, file)).Should().Be(HttpStatusCode.Forbidden, "their row rule gives them other rows");
 
         await rule.RemoveAsync();
-        (await StatusOfAsync(otherEditor, file)).Should().Be(HttpStatusCode.OK, "they may read the whole Layer now");
+        (await StatusOfAsync(otherCrew, file)).Should().Be(HttpStatusCode.OK, "they may read the whole Layer now");
     }
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/exports")]
     public async Task Export_RequesterWithAHiddenField_LeavesTheFieldOut()
     {
-        using var requester = await CreateKeyClientAsync("field-rule", EditorPermissions);
-        await using var rule = await RestrictEditorsAsync(new ReadRestriction { ByRowRule = false });
+        using var requester = SignInCrew("field-rule");
+        await using var rule = await RestrictCrewAsync(new ReadRestriction { ByRowRule = false });
 
         var version = await ExportAsAsync(requester);
 
@@ -73,8 +76,8 @@ public sealed partial class ExportEndpointTests
     public async Task Export_RequesterWithARowRule_DoesNotReplaceAVersionOfTheWholeLayer()
     {
         var whole = await PublishAsync(IdentityField);
-        using var requester = await CreateKeyClientAsync(ReadableStatus, EditorPermissions);
-        await using var rule = await RestrictEditorsAsync(new ReadRestriction { ByRowRule = true });
+        using var requester = SignInCrew(ReadableStatus);
+        await using var rule = await RestrictCrewAsync(new ReadRestriction { ByRowRule = true });
 
         var (status, json) = await RunAsync(PublishBody(IdentityField), requester);
         using (json)
@@ -90,13 +93,13 @@ public sealed partial class ExportEndpointTests
     [Endpoint("POST /api/v1/admin/exports")]
     public async Task Export_RowRuleAddedWhileTheLayerIsRead_FailsAndKeepsThePreviousVersion()
     {
-        using var requester = await CreateKeyClientAsync(ReadableStatus, EditorPermissions);
+        using var requester = SignInCrew(ReadableStatus);
         var previous = await ExportAsAsync(requester);
         var rule = new ReadRestriction { ByRowRule = true };
         host.AfterUpload = async () =>
         {
             host.AfterUpload = null;
-            rule = await RestrictEditorsAsync(rule);
+            rule = await RestrictCrewAsync(rule);
         };
 
         var (status, json) = await RunAsync(PublishBody(IdentityField), requester);
@@ -115,7 +118,7 @@ public sealed partial class ExportEndpointTests
     public async Task Export_WithoutARequester_IsMadeOnlyOfALayerWithoutReadRules()
     {
         (await RunWithoutRequesterAsync($"{_exportId}-a")).Status.Should().Be(OperationStatus.Completed);
-        await using var rule = await RestrictEditorsAsync(new ReadRestriction { ByRowRule = true });
+        await using var rule = await RestrictCrewAsync(new ReadRestriction { ByRowRule = true });
 
         var refused = await RunWithoutRequesterAsync($"{_exportId}-b");
 
@@ -130,7 +133,7 @@ public sealed partial class ExportEndpointTests
         var services = _fixture.Services;
         await using var scope = services.CreateAsyncScope();
         var keys = scope.ServiceProvider.GetRequiredService<IAdminApiKeyStore>();
-        var issued = await keys.CreateAsync(ReadableStatus, EditorPermissions, DateTimeOffset.UtcNow.AddHours(1), "test", CancellationToken.None);
+        var issued = await keys.CreateAsync(ReadableStatus, ["admin"], DateTimeOffset.UtcNow.AddHours(1), "test", CancellationToken.None);
         var principal = ApiKeyAuthenticationHandler.CreatePrincipal(issued.Record)!;
         await keys.RevokeAsync(issued.Record.Id, CancellationToken.None);
 
@@ -175,15 +178,16 @@ public sealed partial class ExportEndpointTests
         throw new TimeoutException($"Job {jobId} did not end.");
     }
 
-    private async Task<HttpClient> CreateKeyClientAsync(string name, string[] permissions)
-    {
-        await using var scope = _fixture.Services.CreateAsyncScope();
-        var issued = await scope.ServiceProvider.GetRequiredService<IAdminApiKeyStore>().CreateAsync(
-            name, permissions, DateTimeOffset.UtcNow.AddHours(1), "test", CancellationToken.None);
-        var client = _fixture.CreateClient();
-        client.DefaultRequestHeaders.Add("X-API-Key", issued.Key);
-        return client;
-    }
+    private HttpClient SignInCrew(string status)
+        => _fixture.CreateClient(client => client.DefaultRequestHeaders.Authorization = new("Bearer", ExportHost.IssueToken(
+        [
+            new Claim("sub", $"crew-{status}"),
+            new Claim("jti", Guid.NewGuid().ToString("D")),
+            new Claim("roles", "admin"),
+            new Claim("roles", CrewRole),
+            new Claim("scope", OperatorScopeCatalog.Full),
+            new Claim(CrewStatusClaim, status),
+        ])));
 
     private async Task<PublishedExportVersion> ExportAsAsync(HttpClient requester)
     {
@@ -195,21 +199,20 @@ public sealed partial class ExportEndpointTests
         }
     }
 
-    private async Task<ReadRestriction> RestrictEditorsAsync(ReadRestriction restriction)
+    private async Task<ReadRestriction> RestrictCrewAsync(ReadRestriction restriction)
     {
         await using var scope = _fixture.Services.CreateAsyncScope();
         var layer = _fixture.GetCurrentV2GraphSnapshot().Index.ResourcesByStorageLayerId[WebAppFixture.TestLayerId].Metadata.Name;
-        var role = ApiKeyRole.For(EditorPermissions);
         if (restriction.ByRowRule)
         {
             await scope.ServiceProvider.GetRequiredService<IRlsPolicyStore>().CreatePolicyAsync(new RlsPolicy
             {
                 PolicyId = restriction.PolicyId,
-                Role = role,
+                Role = CrewRole,
                 Service = "*",
                 Layer = layer,
                 Attribute = RowRuleField,
-                ClaimType = ClaimTypes.Name,
+                ClaimType = CrewStatusClaim,
             });
         }
         else
@@ -217,7 +220,7 @@ public sealed partial class ExportEndpointTests
             await scope.ServiceProvider.GetRequiredService<IFieldMaskPolicyStore>().CreatePolicyAsync(new FieldMaskPolicy
             {
                 PolicyId = restriction.PolicyId,
-                Role = role,
+                Role = CrewRole,
                 Service = "*",
                 Layer = layer,
                 Attribute = RowRuleField,

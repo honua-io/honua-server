@@ -18,8 +18,7 @@ internal static class LayerStyleProposalAuthorization
     internal const string SetOperationId = "admin.layer.style.set";
     internal const string ImportSldOperationId = "admin.layer.style.import-sld";
     internal const string SignedInRequesterRequired = "A change to a Layer's style can only be proposed by a signed-in requester.";
-    internal const string RequesterRefused =
-        "The Layer is not published, or the requester may not change its style. An API key needs the full 'admin' permission for this.";
+    internal const string RequesterRefused = "The Layer is not published, or the requester may not change its style.";
 
     internal static async Task<string?> RefusalAsync(
         OperationGatewayRequest request, HttpContext? context, CancellationToken cancellationToken)

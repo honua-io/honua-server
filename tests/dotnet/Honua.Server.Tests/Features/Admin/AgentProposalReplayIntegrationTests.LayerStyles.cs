@@ -2,11 +2,11 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
-using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Server.Features.Admin;
 using Honua.Server.Features.Operations;
+using Honua.Server.Features.Styling;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -43,8 +43,8 @@ public sealed partial class AgentProposalReplayIntegrationTests
     }
 
     [IntegrationTheory]
-    [InlineData(StyleSetTool, "the key has limited permissions")]
-    [InlineData(SldImportTool, "the key has limited permissions")]
+    [InlineData(StyleSetTool, "the Layer is closed to the requester")]
+    [InlineData(SldImportTool, "the Layer is closed to the requester")]
     [InlineData(StyleSetTool, "the Layer does not exist")]
     [Protocol(TestProtocols.Admin, TestProtocols.Mcp)]
     [Operation(Operations.Update)]
@@ -53,12 +53,13 @@ public sealed partial class AgentProposalReplayIntegrationTests
     {
         var color = NewColor();
         var layerIsMissing = reason == "the Layer does not exist";
-        using var agent = ApiKeyClient(await CreateKeyAsync(layerIsMissing ? FullAdminAgent : ReaderAgent));
+        using var agent = ApiKeyClient(await CreateKeyAsync(FullAdminAgent));
+        _layerAccess.IsRefused = _ => !layerIsMissing;
         var layerId = layerIsMissing ? WebAppFixture.TestLayerId + 1000 : WebAppFixture.TestLayerId;
 
         var answer = await CallMcpAsync(agent, tool, StyleArguments(tool, color, layerId));
 
-        JsonSerializer.Deserialize<JsonElement>(answer).ToString().Should().Contain("may not change its style", reason);
+        answer.Should().Contain("may not change its style", reason);
         (await _proposals.ListActiveAsync()).Should().NotContain(
             proposal => proposal.Plan!.ExecutionPayload!.Contains(color, StringComparison.Ordinal), "nobody is asked to approve it");
     }
@@ -103,6 +104,22 @@ public sealed partial class AgentProposalReplayIntegrationTests
 
     private static string NewColor() => $"#{Guid.NewGuid():N}"[..7];
 
+    [IntegrationTheory]
+    [InlineData(StyleSetTool)]
+    [InlineData(SldImportTool)]
+    [Protocol(TestProtocols.Admin, TestProtocols.Mcp)]
+    [Operation(Operations.Update)]
+    [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/style")]
+    public async Task LayerStyle_KeyThatMayNotChangeAdministrationSettings_IsRefusedBeforeAPersonIsAsked(string tool)
+    {
+        var color = NewColor();
+        using var agent = ApiKeyClient(await CreateKeyAsync(["agent", "ops:propose", "read:*"]));
+
+        (await CallMcpAsync(agent, tool, StyleArguments(tool, color))).Should().Contain("Caller is not authorized to invoke admin operations.");
+        (await _proposals.ListActiveAsync()).Should().NotContain(
+            proposal => proposal.Plan!.ExecutionPayload!.Contains(color, StringComparison.Ordinal), "nobody is asked to approve it");
+    }
+
     private static object StyleArguments(string tool, string color, int layerId = WebAppFixture.TestLayerId)
         => tool == StyleSetTool
             ? new
@@ -111,15 +128,14 @@ public sealed partial class AgentProposalReplayIntegrationTests
                 mapLibreStyle = new
                 {
                     version = 8,
-                    sources = new { test = new { type = "vector", url = "https://example.com/test.json" } },
                     layers = new object[]
                     {
                         new Dictionary<string, object>
                         {
                             ["id"] = "points",
                             ["type"] = "circle",
-                            ["source"] = "test",
-                            ["source-layer"] = "test",
+                            ["source"] = $"layer-{layerId}",
+                            ["source-layer"] = StyleDefaults.SourceLayerName,
                             ["paint"] = new Dictionary<string, object> { ["circle-color"] = color },
                         },
                     },

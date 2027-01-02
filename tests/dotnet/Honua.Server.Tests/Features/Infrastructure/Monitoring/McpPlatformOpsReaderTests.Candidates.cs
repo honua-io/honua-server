@@ -5,6 +5,7 @@ using FluentAssertions;
 using Honua.Ai.Protocols.Mcp.Models;
 using Honua.ControlPlane.Executors;
 using Honua.Core.Features.Guardrails.Domain;
+using Honua.Core.Features.Observability.Domain;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Monitoring;
 using Honua.TestKit.Attributes;

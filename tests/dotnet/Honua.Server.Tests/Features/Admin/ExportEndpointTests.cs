@@ -1,8 +1,11 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Claims;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FluentAssertions;
@@ -27,6 +30,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.IdentityModel.Tokens;
 using Newtonsoft.Json.Linq;
 using Newtonsoft.Json.Schema;
 
@@ -66,6 +70,9 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
     // field or rebind the layer change the shared graph, so every case starts from the seeded graph.
     public sealed class ExportHost : IAsyncLifetime
     {
+        private const string Issuer = "https://issuer.example.test/exports";
+        private const string Audience = "honua-export-tests";
+        private const string SigningKey = "export-tests-symmetric-signing-key-0123456789";
         private MetadataV2Graph _seeded = null!;
         private long _revision;
 
@@ -80,6 +87,14 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
             {
                 builder.UseSetting("HONUA_DEV_AUTH", "false");
                 builder.UseSetting("HONUA_ADMIN_PASSWORD", WebAppFixture.SharedAdminPassword);
+                builder.UseSetting("Oidc:Enabled", "true");
+                builder.UseSetting("Oidc:RequireHttps", "true");
+                builder.UseSetting("Oidc:TokenValidation:SymmetricSigningKey", SigningKey);
+                builder.UseSetting("Oidc:TokenValidation:EnableTokenReplayProtection", "false");
+                builder.UseSetting("Oidc:Generic:Enabled", "true");
+                builder.UseSetting("Oidc:Generic:Authority", Issuer);
+                builder.UseSetting("Oidc:Generic:ClientId", Audience);
+                builder.UseSetting("Oidc:Generic:DisplayName", "Test IdP");
                 builder.ConfigureTestServices(CloseUploadedStreams);
             });
             await Fixture.InitializeAsync();
@@ -89,6 +104,11 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
         }
 
         public Task DisposeAsync() => Fixture.DisposeAsync();
+
+        internal static string IssueToken(IEnumerable<Claim> claims) => new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(
+            Issuer, Audience, claims, expires: DateTime.UtcNow.AddMinutes(30),
+            signingCredentials: new SigningCredentials(
+                new SymmetricSecurityKey(Encoding.UTF8.GetBytes(SigningKey)), SecurityAlgorithms.HmacSha256)));
 
         // Storage closes each uploaded stream, as S3 does, so a read after upload fails here too.
         private void CloseUploadedStreams(IServiceCollection services)
