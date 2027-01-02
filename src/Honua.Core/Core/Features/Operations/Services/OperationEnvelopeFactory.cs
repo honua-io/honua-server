@@ -24,6 +24,8 @@ public sealed class OperationEnvelopeFactory(
 
     private readonly OperationFaultLog _faultLog = new(logger ?? NullLogger.Instance);
 
+    internal static string RequestBinding(string requestHash) => RequestHashEvidencePrefix + requestHash;
+
     internal static IReadOnlyList<string> PreserveRequestBinding(OperationHandle envelope, IReadOnlyList<string> evidenceRefs)
     {
         var binding = envelope.EvidenceRefs.FirstOrDefault(reference => reference.StartsWith(RequestHashEvidencePrefix, StringComparison.Ordinal));
@@ -64,7 +66,7 @@ public sealed class OperationEnvelopeFactory(
             AuthorizationOutcome = context.AuthorizationOutcome,
             RootProvisioningOperationId = rootProvisioningOperationId,
             EvidenceRefs = context.IdempotencyRequestHash is { } requestHash
-                ? [RequestHashEvidencePrefix + requestHash, acceptanceAttempt]
+                ? [RequestBinding(requestHash), acceptanceAttempt]
                 : [acceptanceAttempt],
         };
 
@@ -354,7 +356,7 @@ public sealed class OperationEnvelopeFactory(
         CancellationToken cancellationToken)
     {
         if (!string.Equals(existing.TenantId, context.TenantId, StringComparison.Ordinal) ||
-            !existing.EvidenceRefs.Contains(RequestHashEvidencePrefix + context.IdempotencyRequestHash, StringComparer.Ordinal))
+            !existing.EvidenceRefs.Contains(RequestBinding(context.IdempotencyRequestHash!), StringComparer.Ordinal))
         {
             return Conflict(existing, "The idempotency key is already bound to a different request.");
         }

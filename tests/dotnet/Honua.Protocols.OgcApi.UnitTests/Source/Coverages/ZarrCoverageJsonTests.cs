@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Domain;
@@ -206,6 +207,46 @@ public sealed class ZarrCoverageJsonTests
         domain.TryGetProperty("domainType", out _).Should().BeFalse("a CoverageJSON Grid domain requires referencing");
         domain.TryGetProperty("referencing", out _).Should().BeFalse();
     }
+
+    [UnitTest]
+    public async Task GetCoverageAsync_UnpackedVariableWithFiniteFillValueAndMissingChunk_EmitsNullForFillCells()
+    {
+        var objects = ZarrFixtureBuilder.BuildGroupedZlib(
+            Root, 2, 4, 2, 2, (row, col) => row == 0 && col == 1 ? -9999f : (row * 4) + col + 1, 4326, 0, 0, 4, 2);
+        var zarrayKey = Root + "/temperature/.zarray";
+        objects[zarrayKey] = Encoding.UTF8.GetBytes(
+            Encoding.UTF8.GetString(objects[zarrayKey]).Replace("\"fill_value\":\"NaN\"", "\"fill_value\":-9999", StringComparison.Ordinal));
+        objects.Remove(Root + "/temperature/0.1").Should().BeTrue();
+
+        var reader = new InMemoryZarrRangeReader(objects);
+        var metadata = await new ZarrMetadataExtractor().ReadMetadataAsync(reader, "bucket", Root);
+        var registration = CreateRegistrationFromMetadata(metadata);
+
+        using var coverage = await ReadJsonAsync(await ExecuteAsync(registration, string.Empty, reader));
+
+        var values = Range(coverage).GetProperty("values").EnumerateArray()
+            .Select(static element => element.ValueKind == JsonValueKind.Null ? (double?)null : element.GetDouble())
+            .ToArray();
+        values.Should().Equal(1d, null, null, null, 5d, 6d, null, null);
+    }
+
+    private static ZarrRegistration CreateRegistrationFromMetadata(ZarrStoreMetadata metadata)
+        => new()
+        {
+            Id = 1,
+            LayerId = 1,
+            Name = Root,
+            Provider = CloudStorageProvider.AwsS3,
+            Bucket = "bucket",
+            RootPath = Root,
+            CreatedAt = DateTimeOffset.UnixEpoch,
+            Metadata = metadata with
+            {
+                SpatialXDimension = "lon",
+                SpatialYDimension = "lat",
+                Arrays = [metadata.Arrays[0] with { DimensionNames = ["lat", "lon"] }],
+            },
+        };
 
     private static async Task<ZarrRegistration> CreateRegistrationAsync(int srid)
     {

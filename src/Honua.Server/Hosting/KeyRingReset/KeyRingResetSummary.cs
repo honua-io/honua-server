@@ -27,6 +27,7 @@ internal sealed class KeyRingResetSummary
     [
         "Re-configure OIDC / external sign-in providers (configuration_documents: oidc-provider).",
         "Re-save rate-limit and agent-authority policies (configuration_documents).",
+        "Add the lost revocations to client-certificate trust profiles, disable again the mappings that were disabled, and enable the profiles; they come back from configuration as disabled (configuration_documents: client-certificate-trust).",
         "Re-apply principal and API-key revocations since the last backup from independent audit records (security_tokens).",
         "Require users to sign in again; active sessions, pending sign-ins, OAuth grants, and temporary download handles were cleared (security_tokens).",
         "Re-issue any one-time operation credentials (operation_secrets).",

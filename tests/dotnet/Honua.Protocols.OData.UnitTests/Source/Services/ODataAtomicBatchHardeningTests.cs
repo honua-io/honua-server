@@ -216,6 +216,155 @@ public sealed class ODataAtomicBatchHardeningTests
         writer.Calls[0].Batch.Creates[0].Attributes["big"].Should().Be(9007199254740993L);
     }
 
+    [UnitTest]
+    public async Task AtomicBatch_DuplicateRequestIdsInGroup_ReturnsBadRequest()
+    {
+        var writer = new RecordingFeatureWriter(
+            FeatureEditResult.Success(2, 0, 0, [7, 8], [EditOperationResult.Success(7), EditOperationResult.Success(8)]));
+        const string batchJson = """
+        {"requests":[
+          {"id":"dup1","atomicityGroup":"g1","method":"POST","url":"Layers(1)/Features","headers":{"content-type":"application/json"},"body":{"Attributes":{"name":"first"}}},
+          {"id":"dup1","atomicityGroup":"g1","method":"POST","url":"Layers(1)/Features","headers":{"content-type":"application/json"},"body":{"Attributes":{"name":"second"}}}
+        ]}
+        """;
+
+        using var doc = await ExecuteBatchAsync(new AtomicBatchSetup
+        { Writer = writer, LayerIndex = 1, StorageLayerId = 1, ExistingId = 5, BatchJson = batchJson });
+
+        writer.Calls.Count.Should().Be(0, doc.RootElement.ToString());
+        var responses = doc.RootElement.GetProperty("responses");
+        responses.GetArrayLength().Should().Be(2);
+        responses[0].GetProperty("status").GetInt32().Should().Be(400);
+        responses[1].GetProperty("status").GetInt32().Should().Be(400);
+        doc.RootElement.ToString().Should().Contain("InvalidRequest");
+    }
+
+    [UnitTest]
+    public async Task AtomicBatch_PostToEntityUrl_ReturnsMethodNotAllowed()
+    {
+        var writer = new RecordingFeatureWriter(
+            FeatureEditResult.Success(1, 0, 0, [7], [EditOperationResult.Success(7)]));
+        const string batchJson = """
+        {"requests":[
+          {"id":"p1","atomicityGroup":"g1","method":"POST","url":"Layers(1)/Features(5)","headers":{"content-type":"application/json"},"body":{"Attributes":{"name":"bad"}}}
+        ]}
+        """;
+
+        using var doc = await ExecuteBatchAsync(new AtomicBatchSetup
+        { Writer = writer, LayerIndex = 1, StorageLayerId = 1, ExistingId = 5, BatchJson = batchJson });
+
+        writer.Calls.Count.Should().Be(0, doc.RootElement.ToString());
+        var response = doc.RootElement.GetProperty("responses")[0];
+        response.GetProperty("status").GetInt32().Should().Be(405);
+        response.GetProperty("body").GetProperty("error").GetProperty("code").GetString().Should().Be("MethodNotAllowed");
+    }
+
+    [UnitTest]
+    public async Task AtomicBatch_PrepareDatabaseFailure_ReturnsInternalServerErrorWithoutLeakingDetails()
+    {
+        var writer = new RecordingFeatureWriter(
+            FeatureEditResult.Success(0, 1, 0, updateResults: [EditOperationResult.Success(5)]));
+        const string batchJson = """
+        {"requests":[
+          {"id":"u1","atomicityGroup":"g1","method":"PATCH","url":"Layers(1)/Features(5)","headers":{"content-type":"application/json"},"body":{"Attributes":{"name":"updated"}}}
+        ]}
+        """;
+
+        using var doc = await ExecuteBatchAsync(new AtomicBatchSetup
+        {
+            Writer = writer,
+            LayerIndex = 1,
+            StorageLayerId = 1,
+            ExistingId = 5,
+            BatchJson = batchJson,
+            PrepareReadException = new InvalidOperationException("pg-socket-reset-secret"),
+        });
+
+        writer.Calls.Should().BeEmpty(doc.RootElement.ToString());
+        var response = doc.RootElement.GetProperty("responses")[0];
+        response.GetProperty("status").GetInt32().Should().Be(500);
+        doc.RootElement.ToString().Should().NotContain("pg-socket-reset-secret");
+    }
+
+    [UnitTest]
+    public async Task AtomicBatch_WriterServerFault_MapsTo500AndRedactsMessage()
+    {
+        var writer = new RecordingFeatureWriter(
+            FeatureEditResult.Success(
+                0,
+                0,
+                0,
+                createResults: [EditOperationResult.Failure("NpgsqlException: server closed the connection", errorCode: 1000)],
+                wasRolledBack: true));
+        const string batchJson = """
+        {"requests":[
+          {"id":"c1","atomicityGroup":"g1","method":"POST","url":"Layers(1)/Features","headers":{"content-type":"application/json"},"body":{"Attributes":{"name":"created"}}}
+        ]}
+        """;
+
+        using var doc = await ExecuteBatchAsync(new AtomicBatchSetup
+        { Writer = writer, LayerIndex = 1, StorageLayerId = 1, ExistingId = 5, BatchJson = batchJson });
+
+        var response = doc.RootElement.GetProperty("responses")[0];
+        response.GetProperty("status").GetInt32().Should().Be(500);
+        doc.RootElement.ToString().Should().NotContain("NpgsqlException");
+    }
+
+    [UnitTest]
+    public async Task AtomicBatch_WriterRowSecurityDenial_MapsTo403()
+    {
+        var writer = new RecordingFeatureWriter(
+            FeatureEditResult.Success(
+                0,
+                0,
+                0,
+                createResults: [EditOperationResult.Failure("Row is not owned by caller.", errorCode: EditOperationResult.NotPermittedErrorCode)],
+                wasRolledBack: true));
+        const string batchJson = """
+        {"requests":[
+          {"id":"c1","atomicityGroup":"g1","method":"POST","url":"Layers(1)/Features","headers":{"content-type":"application/json"},"body":{"Attributes":{"name":"created"}}}
+        ]}
+        """;
+
+        using var doc = await ExecuteBatchAsync(new AtomicBatchSetup
+        { Writer = writer, LayerIndex = 1, StorageLayerId = 1, ExistingId = 5, BatchJson = batchJson });
+
+        var response = doc.RootElement.GetProperty("responses")[0];
+        response.GetProperty("status").GetInt32().Should().Be(403);
+    }
+
+    [UnitTest]
+    public async Task AtomicBatch_PostCommitReadbackPolicyFailure_ReturnsCommittedAcknowledgementNot500()
+    {
+        var writer = new RecordingFeatureWriter(
+            FeatureEditResult.Success(1, 0, 0, [7], [EditOperationResult.Success(7)]));
+        var maskSource = Substitute.For<IFieldMaskSource>();
+        maskSource.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
+            .Returns(_ => writer.Calls.Count > 0
+                ? Task.FromException<ImmutableArray<string>>(new InvalidOperationException("policy store offline"))
+                : Task.FromResult(ImmutableArray<string>.Empty));
+        const string batchJson = """
+        {"requests":[
+          {"id":"c1","atomicityGroup":"g1","method":"POST","url":"Layers(1)/Features","headers":{"content-type":"application/json"},"body":{"Attributes":{"name":"created"}}}
+        ]}
+        """;
+
+        using var doc = await ExecuteBatchAsync(new AtomicBatchSetup
+        {
+            Writer = writer,
+            LayerIndex = 1,
+            StorageLayerId = 1,
+            ExistingId = 5,
+            BatchJson = batchJson,
+            FieldMaskSource = maskSource,
+        });
+
+        writer.Calls.Should().ContainSingle();
+        var response = doc.RootElement.GetProperty("responses")[0];
+        response.GetProperty("status").GetInt32().Should().Be(201, doc.RootElement.ToString());
+        response.GetProperty("body").GetProperty("ObjectId").GetInt64().Should().Be(7);
+    }
+
     private sealed class AtomicBatchSetup
     {
         public required RecordingFeatureWriter Writer { get; init; }
@@ -225,6 +374,8 @@ public sealed class ODataAtomicBatchHardeningTests
         public required string BatchJson { get; init; }
         public IReadOnlyList<MetadataV2Field>? Fields { get; init; }
         public IReadOnlyList<MetadataV2AttributeRule>? AttributeRules { get; init; }
+        public Exception? PrepareReadException { get; init; }
+        public IFieldMaskSource? FieldMaskSource { get; init; }
     }
 
     private static MetadataV2Graph BuildBatchGraph(AtomicBatchSetup setup)
@@ -249,9 +400,19 @@ public sealed class ODataAtomicBatchHardeningTests
         var existingFeature = Feature.Create(setup.ExistingId, null, ImmutableDictionary<string, object?>.Empty.Add("name", "existing"));
         var reader = Substitute.For<IFeatureReader, IManagedFeatureWriteSupport>();
         ((IManagedFeatureWriteSupport)reader).SupportsManagedWritesAsync(default, default).ReturnsForAnyArgs(true);
-        reader.GetAsync(setup.StorageLayerId, setup.ExistingId, Arg.Any<CancellationToken>()).Returns(existingFeature);
-        reader.QueryAsync(setup.StorageLayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
-            .Returns(QueryResult<Feature>.Create(1, [existingFeature]));
+        if (setup.PrepareReadException is { } ex)
+        {
+            reader.GetAsync(setup.StorageLayerId, setup.ExistingId, Arg.Any<CancellationToken>())
+                .Returns(_ => Task.FromException<Feature?>(ex));
+            reader.QueryAsync(setup.StorageLayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+                .Returns(_ => Task.FromException<QueryResult<Feature>>(ex));
+        }
+        else
+        {
+            reader.GetAsync(setup.StorageLayerId, setup.ExistingId, Arg.Any<CancellationToken>()).Returns(existingFeature);
+            reader.QueryAsync(setup.StorageLayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+                .Returns(QueryResult<Feature>.Create(1, [existingFeature]));
+        }
         reader.GetAsync(setup.StorageLayerId, 7, Arg.Any<CancellationToken>())
             .Returns(Feature.Create(7, null, ImmutableDictionary<string, object?>.Empty.Add("name", "created")));
         return reader;
@@ -260,7 +421,7 @@ public sealed class ODataAtomicBatchHardeningTests
     private static async Task<JsonDocument> ExecuteBatchAsync(AtomicBatchSetup setup)
     {
         var reader = CreateBatchReader(setup);
-        await using var sp = BuildServiceProvider(new TestMetadataV2GraphProvider(BuildBatchGraph(setup)), reader, setup.Writer);
+        await using var sp = BuildServiceProvider(new TestMetadataV2GraphProvider(BuildBatchGraph(setup)), reader, setup);
         var ctx = new DefaultHttpContext
         {
             RequestServices = sp,
@@ -282,8 +443,10 @@ public sealed class ODataAtomicBatchHardeningTests
     private static ServiceProvider BuildServiceProvider(
         IMetadataV2GraphProvider graphProvider,
         IFeatureReader reader,
-        IFeatureWriter writer)
+        AtomicBatchSetup setup)
     {
+        var writer = setup.Writer;
+        var fieldMaskSource = setup.FieldMaskSource;
         var postgisProvider = Substitute.For<IFeatureDataProvider>();
         postgisProvider.ProviderName.Returns(DataProviderNames.Postgis);
         postgisProvider.Capabilities.Returns(FeatureProviderCapabilities.ReadWritePostgis);
@@ -303,6 +466,10 @@ public sealed class ODataAtomicBatchHardeningTests
         services.AddSingleton(Options.Create(new ODataOptions()));
         services.AddSingleton(Options.Create(new RbacOptions()));
         services.AddSingleton(Options.Create(new LimitsOptions()));
+        if (fieldMaskSource is not null)
+        {
+            services.AddSingleton(fieldMaskSource);
+        }
         return services.BuildServiceProvider();
     }
 
