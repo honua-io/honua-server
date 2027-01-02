@@ -610,17 +610,39 @@ public sealed class DataEnrichmentEndpointTests : IAsyncLifetime
     }
 
     [IntegrationTheory]
-    [InlineData("outputFields")]
-    [InlineData("attributes")]
+    [InlineData("outputFields", "objectid")]
+    [InlineData("attributes", "objectid")]
+    [InlineData("outputFields", "matchCount")]
+    [InlineData("attributes", "geometry")]
     [Operation(Operations.Enrich)]
     [Endpoint("POST /api/enrich")]
-    public async Task Enrich_ObjectIdCarriedFromDataset_IsRefusedInsteadOfReplacingTheSourceObjectId(string surface)
+    public async Task Enrich_CarriedFieldNamedLikeAnOutputField_IsRefusedInsteadOfReplacingIt(string surface, string fieldName)
     {
-        var (statusCode, title, detail) = await PostEnrichErrorAsync(surface, "objectid");
+        var (statusCode, _, detail) = await PostEnrichErrorAsync(surface, fieldName);
 
         statusCode.Should().Be(HttpStatusCode.BadRequest);
-        title.Should().Contain(surface);
-        detail.Should().Contain("collides with the source feature's 'objectId'");
+        detail.Should().Contain($"Invalid {surface}").And.Contain("collides with a reserved enrichment output field");
+    }
+
+    [IntegrationTheory]
+    [InlineData("objectId")]
+    [InlineData("MATCHCOUNT")]
+    [InlineData(" geometry ")]
+    [Operation(Operations.Enrich)]
+    [Endpoint("POST /api/enrich")]
+    public async Task Enrich_AggregateNamedLikeAnOutputField_IsRefusedInsteadOfReplacingIt(string outName)
+    {
+        var payload = JsonSerializer.Serialize(new
+        {
+            datasetKey = DatasetKey,
+            sourceLayerId = WebAppFixture.TestLayerId,
+            aggregates = new[] { new { statisticType = "count", onField = "objectid", outName } },
+        });
+        using var requestContent = new StringContent(payload, Encoding.UTF8, "application/json");
+        using var response = await _fixture.Client.PostAsync("/api/enrich", requestContent);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("collides with a reserved enrichment output field");
     }
 
     private async Task<(HttpStatusCode StatusCode, string Title, string Detail)> PostEnrichErrorAsync(

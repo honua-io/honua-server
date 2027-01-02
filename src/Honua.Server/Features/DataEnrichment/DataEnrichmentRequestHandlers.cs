@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Frozen;
 using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Text.Json;
@@ -38,6 +39,9 @@ namespace Honua.Server.Features.DataEnrichment;
 internal static class DataEnrichmentRequestHandlers
 {
     private const string LoggerCategory = "Honua.Server.Features.DataEnrichment";
+
+    private static readonly FrozenSet<string> ReservedOutputNames =
+        FrozenSet.Create(StringComparer.OrdinalIgnoreCase, "objectId", "geometry", "matchCount");
     private const string ProtocolName = "DataEnrichment";
 
     // Enrichment compute is a curated facade over spatial join, so every enrichment route shares
@@ -571,6 +575,11 @@ internal static class DataEnrichmentRequestHandlers
             var outName = string.IsNullOrWhiteSpace(aggregate.OutName)
                 ? $"{statisticType.ToString().ToLowerInvariant()}_{onField}"
                 : aggregate.OutName.Trim();
+            if (ReservedOutputNames.Contains(outName))
+            {
+                error = $"outName '{outName}' collides with a reserved enrichment output field.";
+                return false;
+            }
 
             builder.Add(new StatisticDefinition
             {
@@ -696,7 +705,7 @@ internal static class DataEnrichmentRequestHandlers
             : selection.Request.Attributes is { Length: > 0 }
                 ? selection.Request.Attributes
                 : selection.Dataset.Attributes
-                    .Where(field => !IsSourceObjectIdOutput(field) && IsAllowedEnrichmentField(visibleDataset, field))
+                    .Where(field => !ReservedOutputNames.Contains(field) && IsAllowedEnrichmentField(visibleDataset, field))
                     .ToArray();
         return (selected.Length > 0 ? [.. selected] : null, null);
     }
@@ -704,15 +713,12 @@ internal static class DataEnrichmentRequestHandlers
     private static IResult? ValidateCarriedFieldNames(
         HttpContext context,
         (string ParameterName, IEnumerable<string>? Fields) check)
-        => check.Fields?.FirstOrDefault(IsSourceObjectIdOutput) is { } field
+        => check.Fields?.FirstOrDefault(static field => field is not null && ReservedOutputNames.Contains(field)) is { } field
             ? StandardErrorHelpers.CreateBadRequest(
                 context,
                 $"Invalid {check.ParameterName}",
-                [$"{check.ParameterName} entry '{field}' collides with the source feature's 'objectId'."])
+                [$"{check.ParameterName} entry '{field}' collides with a reserved enrichment output field."])
             : null;
-
-    private static bool IsSourceObjectIdOutput(string? fieldName)
-        => string.Equals(fieldName, FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase);
 
     private static IResult? ValidateVisibleFields(
         HttpContext context,
