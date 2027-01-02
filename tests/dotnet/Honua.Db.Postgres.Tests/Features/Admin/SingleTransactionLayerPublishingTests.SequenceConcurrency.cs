@@ -1,0 +1,84 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using FluentAssertions;
+using Honua.Core.Features.Admin.Domain;
+using Honua.TestKit.Attributes;
+
+namespace Honua.Db.Postgres.Tests.Features.Admin;
+
+public sealed partial class SingleTransactionLayerPublishingTests
+{
+    [IntegrationTest]
+    public async Task PublishLayerAsync_ConcurrentPublishesWithLaggingSequence_AssignDistinctMonotonicLayerIds()
+    {
+        const int tableCount = 6;
+        for (var i = 0; i < tableCount; i++)
+        {
+            await fixture.ExecuteAsync($"""
+                CREATE TABLE "{_schema}".seq_race_{i} (
+                    id integer PRIMARY KEY,
+                    name text NOT NULL,
+                    geom geometry(Point, 4326)
+                );
+                INSERT INTO "{_schema}".seq_race_{i} VALUES (1, 'Row {i}', ST_SetSRID(ST_MakePoint(-157.8, 21.3), 4326));
+                """);
+        }
+
+        var currentMax = await ReadScalarLongAsync("SELECT COALESCE(MAX(layer_id), 0) FROM honua.layers", _ => { });
+        var seededId = (int)currentMax + 500;
+        _seededLayerIds.Add(seededId);
+        await fixture.ApplyGlobalSeedSqlAsync("""
+            INSERT INTO honua.layers (
+                layer_id, layer_name, table_schema, table_name, primary_key_column,
+                geometry_column, geometry_type, srid, storage_srid, enabled)
+            VALUES (@layerId, 'Seeded Gap Row', @schema, 'seeded_gap_table', 'id', 'geom', 'Point', 4326, 4326, true);
+            SELECT setval('honua.layers_layer_id_seq', @rewindTo, true);
+            """, command =>
+        {
+            command.Parameters.AddWithValue("layerId", seededId);
+            command.Parameters.AddWithValue("schema", _schema);
+            command.Parameters.AddWithValue("rewindTo", Math.Max(1L, currentMax));
+        });
+
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tasks = Enumerable.Range(0, tableCount).Select(async index =>
+        {
+            var (publisher, _) = CreatePublisher();
+            await gate.Task;
+            return await publisher.PublishLayerAsync(ConnectionString(), new LayerPublishRequest
+            {
+                Schema = _schema,
+                Table = $"seq_race_{index}",
+                LayerName = $"SeqRace {index}",
+                ServiceName = $"{_serviceName}_{index}",
+                PrimaryKey = "id",
+                GeometryColumn = "geom",
+                GeometryType = "Point",
+                Srid = 4326,
+                Enabled = true
+            });
+        }).ToArray();
+
+        gate.SetResult();
+        var published = await Task.WhenAll(tasks);
+
+        try
+        {
+            var ids = published.Select(item => item.StorageLayerId).ToArray();
+            ids.Should().OnlyHaveUniqueItems();
+            ids.Should().OnlyContain(id => id > seededId);
+            var sequenceLast = await ReadScalarLongAsync("SELECT last_value FROM honua.layers_layer_id_seq", _ => { });
+            sequenceLast.Should().BeGreaterThanOrEqualTo(ids.Max());
+        }
+        finally
+        {
+            var services = Enumerable.Range(0, tableCount).Select(index => $"{_serviceName}_{index}").ToArray();
+            await fixture.ApplyGlobalSeedSqlAsync("""
+                DELETE FROM honua.layer_fields WHERE layer_id IN (SELECT layer_id FROM honua.service_layers WHERE service_name = ANY(@services));
+                DELETE FROM honua.service_layers WHERE service_name = ANY(@services);
+                DELETE FROM honua.services WHERE service_name = ANY(@services);
+                """, command => command.Parameters.AddWithValue("services", services));
+        }
+    }
+}

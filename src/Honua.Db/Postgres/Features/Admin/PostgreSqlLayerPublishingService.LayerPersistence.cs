@@ -146,6 +146,29 @@ internal sealed partial class PostgreSqlLayerPublishingService
         NpgsqlTransaction? transaction,
         CancellationToken cancellationToken)
     {
+        if (transaction is not null)
+        {
+            return await ReserveLayerIdInTransactionAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
+        }
+
+        await using var localTransaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        var layerId = await ReserveLayerIdInTransactionAsync(connection, localTransaction, cancellationToken).ConfigureAwait(false);
+        await localTransaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return layerId;
+    }
+
+    private async Task<int> ReserveLayerIdInTransactionAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        CancellationToken cancellationToken)
+    {
+        await using (var lockCommand = new NpgsqlCommand(
+            "SELECT pg_advisory_xact_lock(hashtextextended(@lockKey, 0));", connection, transaction))
+        {
+            lockCommand.Parameters.AddWithValue("@lockKey", $"honua.layer_sequence:{LayersSequence}");
+            await lockCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+
         await EnsureLayerSequenceAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand(
             "SELECT nextval(pg_get_serial_sequence(@layersTable, 'layer_id'))::int;", connection, transaction);
