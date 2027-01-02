@@ -62,8 +62,7 @@ internal static class MigrateOnlyCommand
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            await Console.Error.WriteLineAsync("Migrate-only run failed before it could report: " + ex.GetType().Name + ": " + ex.Message)
-                .ConfigureAwait(false);
+            ProcessErrorLog.Write(new("Migrate-only run failed before it could report.", ProcessErrorLog.UnhandledErrorEventKind, ex));
             var summary = new MigrateOnlySummary { MetadataSchema = ResolveMetadataSchema(configuration) };
             summary.Finish(MigrateOnlyOutcome.MigrationFailed, "Migrate-only run failed (" + ex.GetType().Name + ").");
             await summaryWriter.WriteLineAsync(summary.ToJson().AsMemory(), CancellationToken.None).ConfigureAwait(false);
