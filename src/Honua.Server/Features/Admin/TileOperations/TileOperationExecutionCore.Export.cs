@@ -405,18 +405,19 @@ internal sealed partial class TileOperationExecutionCore
         [
             await StoredCopyCheckAsync(context.Store, (pmtilesKey, artifacts.ArchiveSha256), "pmtiles-stored", cancellationToken).ConfigureAwait(false),
             await StoredCopyCheckAsync(context.Store, (parquetKey, artifacts.ParquetSha256), "geoparquet-stored", cancellationToken).ConfigureAwait(false),
-            UnchangedCheck("source-unchanged", unchanged, "The layer or its metadata changed during capture; retry the publish."),
+            UnchangedCheck("source-unchanged", unchanged ? null : "The layer or its metadata changed during capture; retry the publish."),
             UnchangedCheck(
                 "read-rules-unchanged",
-                scopeNow.Requester.Rules == context.Scope.Requester.Rules,
-                "A row rule or a hidden field of the layer changed during capture; start the Export again.")
+                scopeNow.Requester.Rules == context.Scope.Requester.Rules
+                    ? null
+                    : "A row rule or a hidden field of the layer changed during capture; start the Export again.")
         ];
     }
 
-    private static ExportValidationCheck UnchangedCheck(string name, bool isUnchanged, string changedDetail)
-        => isUnchanged
+    private static ExportValidationCheck UnchangedCheck(string name, string? change)
+        => change is null
             ? new ExportValidationCheck(name, ExportValidation.Passed)
-            : new ExportValidationCheck(name, ExportValidation.Failed) { Detail = changedDetail };
+            : new ExportValidationCheck(name, ExportValidation.Failed) { Detail = change };
 
     private static StoredPair Describe(ExportPublishContext context, ExportArtifactFiles artifacts, PMTilesBuildResult build)
     {
