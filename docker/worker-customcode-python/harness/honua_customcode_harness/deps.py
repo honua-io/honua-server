@@ -32,6 +32,7 @@ from .sandbox import strip_credential_env
 DEPS_DIRECTORY_NAME = "python-deps"
 SANITIZED_MANIFEST_NAME = "honua-validated-requirements.txt"
 DEFAULT_PIP_TIMEOUT_SECONDS = 300.0
+PIP_TIMEOUT_ENV = "HONUA_PIP_TIMEOUT_SECONDS"
 _DISALLOWED_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\x85\u2028\u2029]")
 _DISALLOWED_WHEEL_PATH_CHARS = re.compile(r"[\\@:;#'\"]|\$\{")
 _HASH_OPTION = re.compile(
@@ -71,12 +72,24 @@ class _PipInstallRequest:
     timeout: float = DEFAULT_PIP_TIMEOUT_SECONDS
 
 
+def _pip_timeout() -> float:
+    raw = os.environ.get(PIP_TIMEOUT_ENV)
+    if not raw:
+        return DEFAULT_PIP_TIMEOUT_SECONDS
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise DepsRestoreError(f"invalid {PIP_TIMEOUT_ENV}: {raw!r}") from exc
+    if value <= 0:
+        raise DepsRestoreError(f"{PIP_TIMEOUT_ENV} must be positive, got {value}.")
+    return value
+
+
 def restore_requirements(
     source_root: Path,
     deps_manifest: str | None,
     *,
     runner=subprocess.run,
-    timeout: float = DEFAULT_PIP_TIMEOUT_SECONDS,
 ) -> Path | None:
     """``pip install -r <sanitized>`` if a ``deps_manifest`` is declared.
 
@@ -95,7 +108,7 @@ def restore_requirements(
     deps_root = _create_environment(source_root.resolve().with_name(DEPS_DIRECTORY_NAME))
     sanitized_manifest = _write_sanitized_manifest(deps_root, validated_lines)
     _install_requirements(
-        _PipInstallRequest(sanitized_manifest, manifest.parent, manifest, deps_root, timeout),
+        _PipInstallRequest(sanitized_manifest, manifest.parent, manifest, deps_root, _pip_timeout()),
         runner,
     )
     return Path(sysconfig.get_path("purelib", "venv", vars={"base": str(deps_root)}))

@@ -85,6 +85,26 @@ def test_load_entrypoint_baked_parent_sys_exit_raises_entrypoint_error(
             sys.modules.pop(name, None)
 
 
+class _NoopUploader:
+    def __init__(self, _prefix: str) -> None:
+        pass
+
+    def upload(self, _artifacts) -> list:
+        return []
+
+
+def _harness_env(entrypoint: str) -> dict[str, str]:
+    return {
+        "HONUA_BASE_URL": "https://api.honua.test",
+        "HONUA_JOB_TOKEN": "scoped-token",
+        "CUSTOMCODE_REPO_URL": "https://github.com/acme/tool.git",
+        "CUSTOMCODE_GIT_REF": "d" * 40,
+        "CUSTOMCODE_ENTRYPOINT": entrypoint,
+        "CUSTOMCODE_OUTPUT_PREFIX": "s3://bucket/jobs/1",
+        "CUSTOMCODE_PARAMS_JSON": "{}",
+    }
+
+
 def test_harness_exits_harness_error_when_tool_module_calls_sys_exit_zero(
     tmp_path, monkeypatch
 ) -> None:
@@ -92,40 +112,21 @@ def test_harness_exits_harness_error_when_tool_module_calls_sys_exit_zero(
 
     from honua_customcode_harness.harness import EXIT_HARNESS_ERROR, run
 
-    monkeypatch.setattr(sys, "path", list(sys.path))
     module_name = "harness_sys_exit_top_level"
+    monkeypatch.setattr(sys, "path", list(sys.path))
     monkeypatch.delitem(sys.modules, module_name, raising=False)
 
     def clone_fn(_repo_url, _git_ref, dest) -> None:
         dest.mkdir(parents=True, exist_ok=True)
-        (dest / f"{module_name}.py").write_text(
-            "import sys\nsys.exit(0)\ndef execute(context):\n    return None\n",
-            encoding="utf-8",
-        )
+        _write_tool(dest, "import sys\nsys.exit(0)\ndef execute(context):\n    return None\n", f"{module_name}.py")
 
-    class _Uploader:
-        def __init__(self, _prefix: str) -> None:
-            pass
-
-        def upload(self, _artifacts) -> list:
-            return []
-
-    env = {
-        "HONUA_BASE_URL": "https://api.honua.test",
-        "HONUA_JOB_TOKEN": "scoped-token",
-        "CUSTOMCODE_REPO_URL": "https://github.com/acme/tool.git",
-        "CUSTOMCODE_GIT_REF": "d" * 40,
-        "CUSTOMCODE_ENTRYPOINT": f"{module_name}:execute",
-        "CUSTOMCODE_OUTPUT_PREFIX": "s3://bucket/jobs/1",
-        "CUSTOMCODE_PARAMS_JSON": "{}",
-    }
     try:
         rc = run(
-            env=env,
+            env=_harness_env(f"{module_name}:execute"),
             source_root=tmp_path / "src",
             workdir=tmp_path / "out",
             client_factory=lambda _b, _t: object(),
-            uploader_factory=_Uploader,
+            uploader_factory=_NoopUploader,
             clone_fn=clone_fn,
             restore_fn=lambda _r, _m: None,
             strip_env=False,
@@ -150,31 +151,15 @@ def test_harness_exits_harness_error_when_activate_dependencies_calls_sys_exit_z
 
     def clone_fn(_repo_url, _git_ref, dest) -> None:
         dest.mkdir(parents=True, exist_ok=True)
-        (dest / "tool_after_pth.py").write_text("def execute(context):\n    return None\n", encoding="utf-8")
+        _write_tool(dest, "def execute(context):\n    return None\n", "tool_after_pth.py")
 
-    class _Uploader:
-        def __init__(self, _prefix: str) -> None:
-            pass
-
-        def upload(self, _artifacts) -> list:
-            return []
-
-    env = {
-        "HONUA_BASE_URL": "https://api.honua.test",
-        "HONUA_JOB_TOKEN": "scoped-token",
-        "CUSTOMCODE_REPO_URL": "https://github.com/acme/tool.git",
-        "CUSTOMCODE_GIT_REF": "d" * 40,
-        "CUSTOMCODE_ENTRYPOINT": "tool_after_pth:execute",
-        "CUSTOMCODE_OUTPUT_PREFIX": "s3://bucket/jobs/1",
-        "CUSTOMCODE_PARAMS_JSON": "{}",
-    }
     try:
         rc = run(
-            env=env,
+            env=_harness_env("tool_after_pth:execute"),
             source_root=tmp_path / "src",
             workdir=tmp_path / "out",
             client_factory=lambda _b, _t: object(),
-            uploader_factory=_Uploader,
+            uploader_factory=_NoopUploader,
             clone_fn=clone_fn,
             restore_fn=lambda _r, _m: restored,
             strip_env=False,

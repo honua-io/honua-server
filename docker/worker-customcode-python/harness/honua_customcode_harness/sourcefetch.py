@@ -8,40 +8,57 @@ instead of silently running unexpected code.
 
 from __future__ import annotations
 
+import os
 import subprocess
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from .jobspec import is_valid_git_sha
 
-
 DEFAULT_GIT_TIMEOUT_SECONDS = 300.0
+GIT_TIMEOUT_ENV = "HONUA_GIT_TIMEOUT_SECONDS"
 
 
 class SourceFetchError(RuntimeError):
     """Raised when cloning/checkout/verification of user code fails."""
 
 
-def _run_git(
-    args: Sequence[str],
-    *,
-    cwd: Path | None = None,
-    runner=subprocess.run,
-    timeout: float = DEFAULT_GIT_TIMEOUT_SECONDS,
-) -> str:
+@dataclass(frozen=True)
+class _GitOptions:
+    cwd: Path | None = None
+    runner: object = subprocess.run
+    timeout: float = DEFAULT_GIT_TIMEOUT_SECONDS
+
+
+def _git_timeout() -> float:
+    raw = os.environ.get(GIT_TIMEOUT_ENV)
+    if not raw:
+        return DEFAULT_GIT_TIMEOUT_SECONDS
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise SourceFetchError(f"invalid {GIT_TIMEOUT_ENV}: {raw!r}") from exc
+    if value <= 0:
+        raise SourceFetchError(f"{GIT_TIMEOUT_ENV} must be positive, got {value}.")
+    return value
+
+
+def _run_git(args: Sequence[str], opts: _GitOptions | None = None) -> str:
     """Run a git command, returning stdout. Raises SourceFetchError on failure.
 
-    ``runner`` is injectable so tests can stub git without a real binary.
+    ``opts.runner`` is injectable so tests can stub git without a real binary.
     """
+    resolved = opts or _GitOptions()
     cmd = ["git", *args]
     try:
-        proc = runner(
+        proc = resolved.runner(
             cmd,
-            cwd=str(cwd) if cwd else None,
+            cwd=str(resolved.cwd) if resolved.cwd else None,
             capture_output=True,
             text=True,
             check=False,
-            timeout=timeout,
+            timeout=resolved.timeout,
         )
     except subprocess.TimeoutExpired as exc:
         raise SourceFetchError(
@@ -60,7 +77,6 @@ def clone_pinned(
     dest: Path,
     *,
     runner=subprocess.run,
-    timeout: float = DEFAULT_GIT_TIMEOUT_SECONDS,
 ) -> Path:
     """Clone ``repo_url`` and check out exactly ``git_ref`` (a 40-hex SHA).
 
@@ -76,27 +92,23 @@ def clone_pinned(
         )
 
     dest.mkdir(parents=True, exist_ok=True)
-    _run_git(["init", "--quiet"], cwd=dest, runner=runner, timeout=timeout)
-    _run_git(["remote", "add", "origin", repo_url], cwd=dest, runner=runner, timeout=timeout)
+    opts = _GitOptions(cwd=dest, runner=runner, timeout=_git_timeout())
+    _run_git(["init", "--quiet"], opts)
+    _run_git(["remote", "add", "origin", repo_url], opts)
 
     try:
-        _run_git(
-            ["fetch", "--depth", "1", "origin", git_ref],
-            cwd=dest,
-            runner=runner,
-            timeout=timeout,
-        )
+        _run_git(["fetch", "--depth", "1", "origin", git_ref], opts)
     except SourceFetchError as exc:
         if isinstance(exc.__cause__, subprocess.TimeoutExpired):
             raise
         # Some hosts disable uploadpack.allowReachableSHA1InWant; fall back to a
         # shallow clone of the default branch + an unshallow-by-SHA fetch.
-        _run_git(["fetch", "--depth", "1", "origin"], cwd=dest, runner=runner, timeout=timeout)
-        _run_git(["fetch", "--depth", "50", "origin"], cwd=dest, runner=runner, timeout=timeout)
+        _run_git(["fetch", "--depth", "1", "origin"], opts)
+        _run_git(["fetch", "--depth", "50", "origin"], opts)
 
-    _run_git(["checkout", "--quiet", "--detach", git_ref], cwd=dest, runner=runner, timeout=timeout)
+    _run_git(["checkout", "--quiet", "--detach", git_ref], opts)
 
-    head = _run_git(["rev-parse", "HEAD"], cwd=dest, runner=runner, timeout=timeout)
+    head = _run_git(["rev-parse", "HEAD"], opts)
     if head != git_ref:
         raise SourceFetchError(
             f"checkout verification failed: HEAD is {head!r} but expected {git_ref!r}."
