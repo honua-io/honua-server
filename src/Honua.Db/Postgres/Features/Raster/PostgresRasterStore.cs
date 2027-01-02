@@ -555,7 +555,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         else if (ShouldCapDisplayBands(query))
         {
             sourceExpr = BuildDisplayBandCapExpression(
-                sourceExpr, FourthBandAlphaSql(query.OutputFormat, "layer_id = @layerId AND id = @referenceRasterId"));
+                sourceExpr, AlphaSql(query.OutputFormat, "layer_id = @layerId AND id = @referenceRasterId"));
         }
 
         if (query.BandArithmetic is { } bandArithmetic)
@@ -815,7 +815,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         else if (!framedGray && ShouldCapDisplayBands(query))
         {
             rasterExpr = BuildDisplayBandCapExpression(
-                rasterExpr, FourthBandAlphaSql(query.OutputFormat, "layer_id = @layerId AND id = @rasterId"));
+                rasterExpr, AlphaSql(query.OutputFormat, "layer_id = @layerId AND id = @rasterId"));
         }
 
         // 1a-i. Apply band arithmetic (renderingRule BandArithmetic) BETWEEN the band
@@ -851,7 +851,8 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
 
         if (!framedGray)
         {
-            rasterExpr = BuildDefaultDisplayExpression(rasterExpr, displayStats, query.OutputFormat);
+            rasterExpr = BuildDefaultDisplayExpression(
+                rasterExpr, displayStats, new StretchedDisplayOptions { Format = query.OutputFormat, SelectedBands = query.Bands });
         }
 
         // 1c. Apply pseudocolour colormap (renderingRule Colormap) to band 1.
@@ -1094,7 +1095,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         if (format != RasterFormat.PNG)
         {
             var preparedSource = format == RasterFormat.JPEG
-                ? BuildDisplayBandCapExpression(sourceExpression, RecordedAlphaSql.None.FourthBand)
+                ? BuildDisplayBandCapExpression(sourceExpression, RecordedAlphaSql.None)
                 : sourceExpression;
             var nonPngStretched = displayStretchBounds is { Count: > 0 }
                 ? BuildStretchedDisplayExpression(preparedSource, displayStretchBounds, format)
@@ -1102,7 +1103,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
             return RasterGridFrameSql.FrameAlignedRaster(nonPngStretched, gridExpression);
         }
 
-        var colorInput = SelectDisplayBands("i.rast", "i.fourth_band_is_alpha");
+        var colorInput = SelectDisplayBands("i.rast", new RecordedAlphaSql("i.second_band_is_alpha", "i.fourth_band_is_alpha"));
         var stretched = displayStretchBounds is { Count: > 0 }
             ? BuildStretchedDisplayExpression(colorInput, displayStretchBounds, format)
             : BuildByteDisplayExpression(colorInput, DefaultDisplayStretch.ColorBands, format);
@@ -1955,7 +1956,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         else if (!framedGray && ShouldCapDisplayBands(query))
         {
             sourceRasterExpr = BuildDisplayBandCapExpression(
-                sourceRasterExpr, FourthBandAlphaSql(query.OutputFormat, "layer_id = @layerId AND id = ANY(@rasterIds)"));
+                sourceRasterExpr, AlphaSql(query.OutputFormat, "layer_id = @layerId AND id = ANY(@rasterIds)"));
         }
 
         if (query.ClipRegion is { } clip)
@@ -2007,14 +2008,19 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
             if (stretchBounds is { Count: > 0 })
             {
                 postMergeRasterExpr = BuildStretchedDisplayExpression(postMergeRasterExpr, stretchBounds,
-                    new StretchedDisplayOptions { Format = query.OutputFormat, SourceNoDataCondition = MergedSourceHasNoDataColumn });
+                    new StretchedDisplayOptions { Format = query.OutputFormat, SourceNoDataBands = MergedSourceNoDataBandsColumn });
             }
         }
 
         if (displayPlan.IsUnrenderedPicture && !framedGray)
         {
             postMergeRasterExpr = BuildDefaultDisplayExpression(postMergeRasterExpr, displayPlan.DisplayStats,
-                new StretchedDisplayOptions { Format = query.OutputFormat, SourceNoDataCondition = MergedSourceHasNoDataColumn });
+                new StretchedDisplayOptions
+                {
+                    Format = query.OutputFormat,
+                    SourceNoDataBands = MergedSourceNoDataBandsColumn,
+                    SelectedBands = query.Bands
+                });
         }
 
         // Apply pseudocolour colormap (renderingRule Colormap) to band 1.
@@ -2068,7 +2074,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                 {mosaicSource}
             ),
             merged AS (
-                SELECT {mosaicAggregateExpr} AS rast, {SourceHasNoDataSql} AS {MergedSourceHasNoDataColumn}
+                SELECT {mosaicAggregateExpr} AS rast, {SourceNoDataBandsSql} AS {MergedSourceNoDataBandsColumn}
                 FROM source
                 WHERE rast IS NOT NULL
             ),

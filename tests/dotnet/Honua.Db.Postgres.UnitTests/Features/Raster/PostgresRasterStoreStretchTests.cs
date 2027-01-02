@@ -294,7 +294,7 @@ public sealed class PostgresRasterStoreStretchTests
     }
 
     [UnitTest]
-    public void BuildStretchedDisplayExpression_PngThreeBandMosaic_UsesSourceNoDataCondition()
+    public void BuildStretchedDisplayExpression_PngThreeBandMosaic_MasksOnlyBandsTheSourcesDeclared()
     {
         var sql = PostgresRasterStore.BuildStretchedDisplayExpression(
             "raster",
@@ -302,10 +302,11 @@ public sealed class PostgresRasterStoreStretchTests
             new PostgresRasterStore.StretchedDisplayOptions
             {
                 Format = RasterFormat.PNG,
-                SourceNoDataCondition = "source_has_nodata"
+                SourceNoDataBands = "source_nodata_bands"
             });
 
-        sql.Should().Contain("WHEN source_has_nodata THEN ST_AddBand(");
+        sql.Should().Contain("WHEN TRUE = ANY(source_nodata_bands) THEN ST_AddBand(");
+        sql.Should().Contain("CASE WHEN source_nodata_bands[2] THEN ST_BandNoDataValue(rast, 2) END");
         sql.Should().NotContain("ST_BandNoDataValue(rast, 1) IS NOT NULL");
     }
 

@@ -140,7 +140,7 @@ public sealed class PostgresRasterSqlCorrectnessTests
         sql.CommandText.Should().Contain("ST_SetBandNoDataValue(ST_Band(c.rast, n), 1, ST_BandNoDataValue(i.rast, n))");
         sql.CommandText.Should().Contain("ST_XMin(ST_Envelope(rast)) AS xmin");
         sql.CommandText.Should().Contain(PostgresRasterStore.SelectDisplayBands(
-            "rast", "SELECT COALESCE(bool_and(fourth_band_is_alpha), FALSE) FROM filtered WHERE TRUE"));
+            "rast", RecordedAlphaSql.For("filtered", "TRUE")));
         sql.Parameters.Should().Contain(p => p.Name == "@layerIds" && ((int[])p.Value).SequenceEqual(new[] { 20, 10 }));
     }
 
@@ -155,9 +155,10 @@ public sealed class PostgresRasterSqlCorrectnessTests
         var jpegSql = PostgresRasterStore.BuildTileDisplayRasterExpression("src.rast", "tile_ref.rast", RasterFormat.JPEG, fiveBandStretch);
         var tiffSql = PostgresRasterStore.BuildTileDisplayRasterExpression("src.rast", "tile_ref.rast", RasterFormat.TIFF, fiveBandStretch);
 
-        pngSql.Should().Contain(PostgresRasterStore.SelectDisplayBands("i.rast", "i.fourth_band_is_alpha"));
+        pngSql.Should().Contain(PostgresRasterStore.SelectDisplayBands(
+            "i.rast", new RecordedAlphaSql("i.second_band_is_alpha", "i.fourth_band_is_alpha")));
         pngSql.Should().NotContain("ST_MapAlgebra(stretch_input.rast, 4,");
-        jpegSql.Should().Contain(PostgresRasterStore.SelectDisplayBands("rast", "FALSE"));
+        jpegSql.Should().Contain(PostgresRasterStore.SelectDisplayBands("rast", RecordedAlphaSql.None));
         jpegSql.Should().NotContain("ST_MapAlgebra(stretch_input.rast, 4,");
         tiffSql.Should().NotContain("ARRAY[1,2,3]");
         tiffSql.Should().Contain("ST_MapAlgebra(stretch_input.rast, 5,");

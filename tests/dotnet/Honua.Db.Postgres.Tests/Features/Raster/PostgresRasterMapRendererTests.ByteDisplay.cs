@@ -134,9 +134,10 @@ public sealed partial class PostgresRasterMapRendererTests
     }
 
     [IntegrationTheory]
-    [InlineData("16BSI")]
-    [InlineData("32BF")]
-    public async Task RenderCollectionMapAsync_TwoBandSignedOrFloatWithNegativeNoData_EncodesGrayAlphaNotRgb(string pixelType)
+    [InlineData("16BSI", 40d)]
+    [InlineData("32BF", 0d)]
+    public async Task RenderCollectionMapAsync_TwoBandSignedOrFloatWithNegativeNoData_EncodesGrayAlphaNotRgb(
+        string pixelType, double expectedGray)
     {
         var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterMapRendererTests));
         try
@@ -161,7 +162,7 @@ public sealed partial class PostgresRasterMapRendererTests
                 schemaName, map.Data, [(1, 1, 1), (2, 1, 1), (2, 2, 1)]);
             encodedType.Should().Be("8BUI");
             numBands.Should().Be(2, "two-band signed/float NoData PNG must emit gray+alpha rather than false-colour RGB");
-            values[0].Should().Be(40d);
+            values[0].Should().Be(expectedGray);
             values[1].Should().Be(255d);
             values[2].Should().Be(0d);
         }

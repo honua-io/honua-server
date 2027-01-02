@@ -13,7 +13,7 @@ using NetTopologySuite.IO;
 namespace Honua.Db.Postgres.Tests.Features.Raster;
 
 [Collection("Database")]
-public sealed class PostgresRasterStoreDisplayMaskTests(PostgresFixture fixture)
+public sealed partial class PostgresRasterStoreDisplayMaskTests(PostgresFixture fixture)
 {
     private const int LayerId = 9016;
 
@@ -122,9 +122,10 @@ public sealed class PostgresRasterStoreDisplayMaskTests(PostgresFixture fixture)
     }
 
     [IntegrationTheory]
-    [InlineData("16BSI")]
-    [InlineData("32BF")]
-    public async Task ExportImageAsync_TwoBandSignedOrFloatInsideByteRangeWithNoData_DrawsGrayWithAlpha(string pixelType)
+    [InlineData("16BSI", 40d)]
+    [InlineData("32BF", 0d)]
+    public async Task ExportImageAsync_TwoBandSignedOrFloatInsideByteRangeWithNoData_DrawsGrayWithAlpha(
+        string pixelType, double expectedGray)
     {
         var schemaName = await CreateIsolatedRasterSchemaAsync();
         try
@@ -140,7 +141,7 @@ public sealed class PostgresRasterStoreDisplayMaskTests(PostgresFixture fixture)
 
             var bands = await ReadPngBandsAsync(schemaName, exported.Data, [(1, 1, 1), (2, 1, 1), (2, 2, 1)]);
             bands.NumBands.Should().Be(2, "the second data band must not become a colour channel");
-            bands.Values.Should().Equal(40d, 255d, 0d);
+            bands.Values.Should().Equal(expectedGray, 255d, 0d);
         }
         finally
         {

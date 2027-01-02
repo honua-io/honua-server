@@ -816,8 +816,10 @@ internal sealed class PostgresRasterImportService : IRasterImportService
         {
             statisticsCommand.Transaction = transaction;
             statisticsCommand.CommandText = $"""
-                SELECT band_number, min_value, max_value FROM {_rasterStatisticsTable}
-                WHERE raster_data_id = @rasterId ORDER BY band_number
+                SELECT rs.band_number, rs.min_value, rs.max_value, rd.pixel_type
+                FROM {_rasterStatisticsTable} rs
+                INNER JOIN {_rasterDataTable} rd ON rd.id = rs.raster_data_id
+                WHERE rs.raster_data_id = @rasterId ORDER BY rs.band_number
                 """;
             statisticsCommand.AddParameter("@rasterId", rasterId);
             await using var reader = await statisticsCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -827,7 +829,8 @@ internal sealed class PostgresRasterImportService : IRasterImportService
                 {
                     Band = reader.GetInt32(0),
                     MinValue = reader.IsDBNull(1) ? null : reader.GetDouble(1),
-                    MaxValue = reader.IsDBNull(2) ? null : reader.GetDouble(2)
+                    MaxValue = reader.IsDBNull(2) ? null : reader.GetDouble(2),
+                    PixelType = reader.IsDBNull(3) ? null : reader.GetString(3)
                 });
             }
         }

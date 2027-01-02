@@ -90,6 +90,7 @@ internal static class PostgresRasterMapSqlBuilder
                        r.skew_y,
                        r.convex_hull,
                        r.created_at,
+                       r.second_band_is_alpha,
                        r.fourth_band_is_alpha,
                        COALESCE(r.acquisition_date, r.created_at) AS effective_acquisition,
                        rl.layer_order
@@ -116,11 +117,12 @@ internal static class PostgresRasterMapSqlBuilder
         }
 
         var format = formatName == "PNG" ? RasterFormat.PNG : RasterFormat.JPEG;
-        var alpha = format == RasterFormat.PNG ? RecordedAlphaSql.For("filtered", "TRUE").FourthBand : RecordedAlphaSql.None.FourthBand;
+        var alpha = format == RasterFormat.PNG ? RecordedAlphaSql.For("filtered", "TRUE") : RecordedAlphaSql.None;
         var selected = PostgresRasterStore.SelectDisplayBands("rast", alpha);
         return displayStretch.Mode switch
         {
-            MapDisplayStretchMode.Stretched => PostgresRasterStore.BuildStretchedDisplayExpression(selected, displayStretch.Bounds!, format),
+            MapDisplayStretchMode.Stretched => PostgresRasterStore.BuildStretchedDisplayExpression(
+                selected, PostgresRasterStore.CapDisplayStretchBounds(displayStretch.Bounds, format)!, format),
             MapDisplayStretchMode.ByteRange => FormatByBandCount(
                 selected, colorBands => PostgresRasterStore.BuildByteDisplayExpression("map_display.rast", colorBands, format)),
             _ when format == RasterFormat.PNG => FormatByBandCount(
@@ -216,7 +218,7 @@ internal static class PostgresRasterMapSqlBuilder
             {{selection.BboxCte}}
             filtered AS MATERIALIZED (
                 SELECT id, srid, scale_x, scale_y, skew_x, skew_y, effective_acquisition, created_at, layer_order,
-                       fourth_band_is_alpha{{selection.BboxColumn}}
+                       second_band_is_alpha, fourth_band_is_alpha{{selection.BboxColumn}}
                 FROM source
                 {{selection.BboxJoin}}
                 WHERE {{sourcePredicate}}
