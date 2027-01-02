@@ -183,6 +183,27 @@ public sealed class MetadataV2ExtrusionValidatorTests
 
     [UnitTest]
     [Operation(Operations.Metadata)]
+    public void Validate_DecimalHeightAndBaseHeightFields_AreAccepted()
+    {
+        MetadataV2Field[] fields =
+        [
+            new() { Name = "height_exact", Type = MetadataV2FieldType.Decimal },
+            new() { Name = "base_exact", Type = MetadataV2FieldType.Decimal }
+        ];
+        var extrusion = new MetadataV2ExtrusionInfo
+        {
+            HeightField = "height_exact",
+            BaseHeightField = "base_exact",
+            Unit = MetadataV2VerticalUnits.Meters
+        };
+
+        var errors = MetadataV2ExtrusionValidator.Validate(extrusion, fields);
+
+        errors.Should().BeEmpty();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Metadata)]
     public void Validate_NegativeDefaultHeight_ReportsNegativeDefaultHeight()
     {
         var extrusion = new MetadataV2ExtrusionInfo

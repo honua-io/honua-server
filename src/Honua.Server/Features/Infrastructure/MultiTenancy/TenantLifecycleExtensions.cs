@@ -18,10 +18,11 @@ public static class TenantLifecycleExtensions
 
         services.TryAddSingleton<ITenantCatalog, InMemoryTenantCatalog>();
         services.TryAddSingleton<IBillingUsageSink, LoggingBillingUsageSink>();
-        // Scoped: TenantLifecycleService consumes the scoped IAuditLog sink, so it must
-        // not be a singleton or it captures a scoped service and fails ValidateOnBuild/
-        // ValidateScopes at host startup. It is only resolved from scoped admin endpoint
+        // Scoped: TenantLifecycleAuditTrail consumes the scoped IAuditLog sink, so neither it nor the
+        // service may be a singleton: that captures a scoped service and fails ValidateOnBuild/
+        // ValidateScopes at host startup. They are only resolved from scoped admin endpoint
         // handlers (TenantAdminEndpoints), so request-scoped lifetime is correct.
+        services.TryAddScoped<TenantLifecycleAuditTrail>();
         services.TryAddScoped<TenantLifecycleService>();
         services.TryAddSingleton<TenantBillingExporter>();
 

@@ -310,7 +310,7 @@ internal static partial class FeatureStreamEndpoints
         {
             var layerId = layer.LayerId;
             context.RequestAborted.ThrowIfCancellationRequested();
-            if (StorageLayerFeatureReaders.IsSourceBacked(snapshot, layerId))
+            if (StorageLayerFeatureReaders.IsPublicationSourceBacked(snapshot, layerId, layer.Publication))
             {
                 return false;
             }

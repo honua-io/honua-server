@@ -968,7 +968,7 @@ public static class OgcApiFeaturesMigrationInventoryScanner
 
     private static string[] GetQueryParameterKeys(string href, Uri baseUri)
     {
-        var uri = ResolveUri(href, baseUri);
+        var uri = MigrationSourceUrls.ResolveUri(href, baseUri);
         if (uri == null || string.IsNullOrWhiteSpace(uri.Query))
         {
             return [];
@@ -997,24 +997,10 @@ public static class OgcApiFeaturesMigrationInventoryScanner
 
     private static string? NormalizeAddress(string href, Uri baseUri)
     {
-        var uri = ResolveUri(href, baseUri);
+        var uri = MigrationSourceUrls.ResolveUri(href, baseUri);
         return uri == null
             ? MigrationInventoryHelpers.NormalizeExternalAddress(href)
             : MigrationInventoryHelpers.NormalizeExternalAddress(uri.ToString());
-    }
-
-    private static Uri? ResolveUri(string href, Uri baseUri)
-    {
-        if (string.IsNullOrWhiteSpace(href))
-        {
-            return null;
-        }
-
-        return !MigrationSourceUrls.IsSourceRelativeHref(href) && Uri.TryCreate(href, UriKind.Absolute, out var absolute)
-            ? absolute
-            : Uri.TryCreate(baseUri, href, out var relative)
-                ? relative
-                : null;
     }
 
     private static Uri CreateBaseUri(string baseUrl)

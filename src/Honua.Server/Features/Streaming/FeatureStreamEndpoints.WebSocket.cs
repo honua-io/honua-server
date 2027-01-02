@@ -1289,7 +1289,8 @@ internal static partial class FeatureStreamEndpoints
             subscriberSecurity: subscriberSecurity)
         {
             PublicationIds = selection?.PublicationIds,
-            MetadataAtSubscribe = snapshot,
+            LayerOutsideChangeLog = StreamSubscriptionFilter.FindLayerOutsideChangeLog(
+                snapshot, layerIds, selection?.PublicationIds),
         };
         return DescribeMaskedFilterField(filter) is { } maskedFieldError
             ? (null, maskedFieldError)

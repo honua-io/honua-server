@@ -152,9 +152,10 @@ public sealed partial class OgcApiFeaturesMigrationScanner : IOgcApiFeaturesMigr
         OgcApiFeaturesLink[] landingLinks,
         Uri serviceUri)
     {
-        var collectionsUri = FindLinkUri(landingLinks, serviceUri, static link => IsRel(link, "data") || LinkLooksLikeCollections(link))
+        var collectionsUri = FindLinkUri(landingLinks.Where(static link => IsRel(link, "data")), serviceUri, "application/json")
+            ?? FindLinkUri(landingLinks.Where(LinkLooksLikeCollections), serviceUri, "application/json")
             ?? MigrationSourceUrls.AppendPath(serviceUri, "collections");
-        var conformanceUri = FindLinkUri(landingLinks, serviceUri, static link => IsRel(link, "conformance"))
+        var conformanceUri = FindLinkUri(landingLinks.Where(static link => IsRel(link, "conformance")), serviceUri, "application/json")
             ?? MigrationSourceUrls.AppendPath(serviceUri, "conformance");
         return (collectionsUri, conformanceUri);
     }
@@ -282,10 +283,7 @@ public sealed partial class OgcApiFeaturesMigrationScanner : IOgcApiFeaturesMigr
         OgcApiFeaturesLink[] links,
         CollectionReadRequest input)
     {
-        var itemsUri = FindLinkUri(links, input.ServiceUri, static link => IsRel(link, "items") || LinkLooksLikeItems(link))
-            ?? MigrationSourceUrls.AppendPath(input.ServiceUri, $"collections/{Uri.EscapeDataString(input.Id)}/items");
-        itemsUri = AddMissingQueryParameter(itemsUri, "limit", Math.Max(input.ScanRequest.ItemsProbeLimit, 1).ToString(CultureInfo.InvariantCulture));
-
+        var itemsUri = ResolveItemsProbeUri(links, input);
         try
         {
             using var document = await GetJsonDocumentAsync(itemsUri, input.Budget.ScanToken).ConfigureAwait(false);
@@ -317,6 +315,15 @@ public sealed partial class OgcApiFeaturesMigrationScanner : IOgcApiFeaturesMigr
 
             return new ItemsProbeResult(null, null, [], []);
         }
+    }
+
+    private static Uri ResolveItemsProbeUri(OgcApiFeaturesLink[] links, CollectionReadRequest input)
+    {
+        var itemsUri = FindLinkUri(links.Where(static link => IsRel(link, "items")), input.ServiceUri, "application/geo+json")
+            ?? FindLinkUri(links.Where(LinkLooksLikeItems), input.ServiceUri, "application/geo+json")
+            ?? MigrationSourceUrls.AppendPath(input.ServiceUri, $"collections/{Uri.EscapeDataString(input.Id)}/items");
+        return AddMissingQueryParameter(
+            itemsUri, "limit", Math.Max(input.ScanRequest.ItemsProbeLimit, 1).ToString(CultureInfo.InvariantCulture));
     }
 
     private Task<JsonDocument> GetJsonDocumentAsync(Uri uri, CancellationToken cancellationToken)
@@ -595,12 +602,17 @@ public sealed partial class OgcApiFeaturesMigrationScanner : IOgcApiFeaturesMigr
     }
 
     private static Uri? FindLinkUri(
-        IEnumerable<OgcApiFeaturesLink> links,
+        IEnumerable<OgcApiFeaturesLink> candidates,
         Uri baseUri,
-        Func<OgcApiFeaturesLink, bool> predicate)
-        => links.Where(predicate)
+        string preferredMediaType)
+        => OrderByMediaTypePreference(candidates, preferredMediaType)
             .Select(link => MigrationSourceUrls.ResolveUri(link.Href, baseUri))
             .FirstOrDefault(static uri => uri != null);
+
+    private static IEnumerable<OgcApiFeaturesLink> OrderByMediaTypePreference(
+        IEnumerable<OgcApiFeaturesLink> links,
+        string preferredMediaType)
+        => links.OrderBy(link => GetJsonLinkPreference(link.Type, preferredMediaType));
 
     private static bool IsRel(OgcApiFeaturesLink link, string rel)
         => string.Equals(link.Rel, rel, StringComparison.OrdinalIgnoreCase);

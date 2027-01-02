@@ -72,9 +72,14 @@ public sealed partial class TemporalHistoryService
             .Where(group => pageObjectIdSet.Contains(group.ObjectId))
             .ToList();
 
-        // Added features show their current attributes, read in one batch for the page.
-        var addedIds = pageGroups
-            .Where(group => group.NetOperation == TemporalChangeKind.Insert)
+        // Prefer committed window images for both updates and inserts; only fall back to live rows when no image was retained.
+        var windowImages = await LoadUpdateImagesAsync(
+                WindowImagesIn(storageLayerId, (from.Generation, to.Generation), pageGroups),
+                cancellationToken)
+            .ConfigureAwait(false);
+        var uncapturedAddedIds = pageGroups
+            .Where(group => group.NetOperation == TemporalChangeKind.Insert
+                && (!windowImages.TryGetValue(group.ObjectId, out var image) || image.AttributesAfter is null))
             .Select(group => group.ObjectId)
             .ToHashSet();
         using var layerScope = LayerDefinitionFilterScope.Push(resolved.Publication);
@@ -83,9 +88,8 @@ public sealed partial class TemporalHistoryService
             ServiceId = serviceId,
             LayerId = layerId,
             MaskedFields = maskedFields,
-            AttributesById = await FetchAttributesByIdAsync(storageLayerId, addedIds, cancellationToken).ConfigureAwait(false),
-            UpdateImages = await LoadUpdateImagesAsync(UpdatedIn(storageLayerId, (from.Generation, to.Generation), pageGroups), cancellationToken)
-                .ConfigureAwait(false)
+            AttributesById = await FetchAttributesByIdAsync(storageLayerId, uncapturedAddedIds, cancellationToken).ConfigureAwait(false),
+            UpdateImages = windowImages
         };
 
         var changes = ImmutableArray.CreateBuilder<TemporalFeatureDiff>(pageGroups.Count);
@@ -287,7 +291,7 @@ public sealed partial class TemporalHistoryService
         Message: "The rollback deletes features added after the checkpoint, re-creates features deleted after it and "
             + "overwrites later edits, so it requires operator approval. Attachment changes are not rolled back.");
 
-    private static TemporalUpdateImageQuery UpdatedIn(
+    private static TemporalUpdateImageQuery WindowImagesIn(
         int storageLayerId, (long From, long To) window, IEnumerable<ObjectChangeGroup> pageGroups)
         => new()
         {
@@ -295,7 +299,7 @@ public sealed partial class TemporalHistoryService
             FromGeneration = window.From,
             ToGeneration = window.To,
             ObjectIds = pageGroups
-                .Where(group => group.NetOperation == TemporalChangeKind.Update)
+                .Where(group => group.NetOperation is TemporalChangeKind.Update or TemporalChangeKind.Insert)
                 .Select(group => group.ObjectId)
                 .ToArray()
         };
@@ -327,13 +331,18 @@ public sealed partial class TemporalHistoryService
         switch (group.NetOperation)
         {
             case TemporalChangeKind.Insert:
-                page.AttributesById.TryGetValue(group.ObjectId, out var currentAttributes);
+                var fieldChanges = page.UpdateImages.TryGetValue(group.ObjectId, out var addedImage)
+                    && addedImage.AttributesAfter is { } committedAttributes
+                        ? BuildWindowSnapshotFieldChanges(page, committedAttributes)
+                        : BuildCurrentSnapshotFieldChanges(
+                            page,
+                            page.AttributesById.GetValueOrDefault(group.ObjectId));
                 return new TemporalFeatureDiff(
                     ObjectId: group.ObjectId,
                     PrimaryClass: TemporalDiffChangeClass.Added,
                     Classes: [TemporalDiffChangeClass.Added],
                     GeometryChanged: false,
-                    FieldChanges: BuildCurrentSnapshotFieldChanges(page, currentAttributes),
+                    FieldChanges: fieldChanges,
                     Attribution: group.Attribution);
             case TemporalChangeKind.Delete:
                 return new TemporalFeatureDiff(
@@ -444,7 +453,21 @@ public sealed partial class TemporalHistoryService
         return fields;
     }
 
-    // Surfaces an added feature's current attributes as the "new" side of the diff, masked per policy.
+    private ImmutableArray<TemporalFieldChange> BuildWindowSnapshotFieldChanges(
+        DiffPage page,
+        JsonElement attributes)
+    {
+        var fields = ReadFields(attributes);
+        var builder = ImmutableArray.CreateBuilder<TemporalFieldChange>(fields.Count);
+        foreach (var (field, value) in fields)
+        {
+            builder.Add(FieldChange(page, field, (null, value)));
+        }
+
+        return builder.ToImmutable();
+    }
+
+    // Surfaces an added feature's current attributes as the "new" side of the diff when no stored window image exists.
     private ImmutableArray<TemporalFieldChange> BuildCurrentSnapshotFieldChanges(
         DiffPage page,
         IReadOnlyDictionary<string, object?>? attributes)

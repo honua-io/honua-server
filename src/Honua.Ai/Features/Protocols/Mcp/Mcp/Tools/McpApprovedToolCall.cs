@@ -95,6 +95,8 @@ internal static class McpApprovedToolCall
             return "{}";
         }
 
+        EnsureNoDuplicatePropertyNames(value);
+
         var buffer = new ArrayBufferWriter<byte>();
         using (var writer = new Utf8JsonWriter(buffer, CanonicalWriterOptions))
         {
@@ -102,6 +104,38 @@ internal static class McpApprovedToolCall
         }
 
         return Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
+    private static void EnsureNoDuplicatePropertyNames(JsonElement element)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                EnsureObjectHasUniqueProperties(element);
+                break;
+            case JsonValueKind.Array:
+                foreach (var item in element.EnumerateArray())
+                {
+                    EnsureNoDuplicatePropertyNames(item);
+                }
+
+                break;
+        }
+    }
+
+    private static void EnsureObjectHasUniqueProperties(JsonElement element)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var property in element.EnumerateObject())
+        {
+            if (!seen.Add(property.Name))
+            {
+                throw new GeoprocessingValidationException(
+                    $"The call's arguments contain duplicate property name '{property.Name}'.");
+            }
+
+            EnsureNoDuplicatePropertyNames(property.Value);
+        }
     }
 
     public static void EnsureWithinProposalLimit(string canonicalArguments)

@@ -22,6 +22,11 @@ public static class ProposalInlineData
 
     private static readonly HashSet<string> InlineContentProperties = new(StringComparer.OrdinalIgnoreCase) { "data", "file" };
 
+    private static readonly JsonDocumentOptions StrictDocumentOptions = new()
+    {
+        AllowDuplicateProperties = false,
+    };
+
     // The digest names the exact arguments that replay.
     public static string ArgumentsLine(string arguments) => ArgumentsLinePrefix + Preview(arguments, arguments);
 
@@ -68,16 +73,33 @@ public static class ProposalInlineData
             {
                 json[name] = Describe(value);
             }
-            else if (name == ArgumentsProperty && ParseObject(StringProperty(json, name)) is { } arguments)
+            else if (name == ArgumentsProperty && value is not null)
             {
-                DescribeInlineContent(arguments);
-                json[name] = arguments.ToJsonString();
+                DescribeArgumentsProperty(json, name, value);
             }
             else
             {
                 DescribeInlineContent(value);
             }
         }
+    }
+
+    private static void DescribeArgumentsProperty(JsonObject json, string name, JsonNode value)
+    {
+        if (StringProperty(json, name) is not { } rawArguments)
+        {
+            DescribeInlineContent(value);
+            return;
+        }
+
+        if (ParseObject(rawArguments) is { } arguments)
+        {
+            DescribeInlineContent(arguments);
+            json[name] = arguments.ToJsonString();
+            return;
+        }
+
+        json[name] = Describe(value);
     }
 
     private static string Describe(JsonNode content)
@@ -116,7 +138,7 @@ public static class ProposalInlineData
 
         try
         {
-            return JsonNode.Parse(json) as JsonObject;
+            return JsonNode.Parse(json, documentOptions: StrictDocumentOptions) as JsonObject;
         }
         catch (JsonException)
         {

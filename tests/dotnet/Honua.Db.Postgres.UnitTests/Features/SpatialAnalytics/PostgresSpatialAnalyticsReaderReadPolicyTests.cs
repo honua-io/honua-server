@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.SpatialAnalytics.Domain;
 using Honua.Db.Postgres.Features.SpatialAnalytics;
 using Honua.TestKit.Attributes;
@@ -103,6 +104,58 @@ public sealed class PostgresSpatialAnalyticsReaderReadPolicyTests
         var harness = new Harness(sourceBackedLayerId: JoinLayerId);
 
         var act = () => harness.Reader.QuerySpatialJoinAsync(TargetLayerId, new FeatureQuery(), Join());
+
+        await act.Should().ThrowAsync<NotSupportedException>();
+        harness.AssertNoDatabaseAccess();
+    }
+
+    [UnitTest]
+    public async Task EveryAnalytic_WhenConnectedTableSharesStorageLayerIdWithEarlierManagedLayer_IsRefusedUnscoped()
+    {
+        var harness = Harness.ForSharedStorageLayerIdCollision();
+
+        await FluentActions.Awaiting(() => harness.Reader.QueryClustersAsync(TargetLayerId, new FeatureQuery(), KMeans()))
+            .Should().ThrowAsync<NotSupportedException>();
+        await FluentActions.Awaiting(() => harness.Reader.QueryBufferAggregateAsync(TargetLayerId, new FeatureQuery(), Buffer()))
+            .Should().ThrowAsync<NotSupportedException>();
+        await FluentActions.Awaiting(() => harness.Reader.QueryDensityAsync(TargetLayerId, new FeatureQuery(), Density()))
+            .Should().ThrowAsync<NotSupportedException>();
+        await FluentActions.Awaiting(() => harness.Reader.QuerySpatialJoinAsync(TargetLayerId, new FeatureQuery(), Join()))
+            .Should().ThrowAsync<NotSupportedException>();
+        harness.AssertNoDatabaseAccess();
+    }
+
+    [UnitTest]
+    public async Task QueryClustersAsync_WhenConnectedTablePublicationSharesIdWithEarlierManagedLayer_IsRefusedBeforeDatabaseAccess()
+    {
+        var harness = Harness.ForSharedStorageLayerIdCollision();
+
+        using var scope = LayerDefinitionFilterScope.Push(harness.SourceBackedTargetPublication);
+        var act = () => harness.Reader.QueryClustersAsync(TargetLayerId, new FeatureQuery(), KMeans());
+
+        await act.Should().ThrowAsync<NotSupportedException>();
+        harness.AssertNoDatabaseAccess();
+    }
+
+    [UnitTest]
+    public async Task QueryClustersAsync_WhenManagedPublicationSharesIdWithSourceBackedLayer_AllowsManagedQuery()
+    {
+        var harness = Harness.ForSharedStorageLayerIdCollision();
+
+        using var scope = LayerDefinitionFilterScope.Push(harness.ManagedTargetPublication);
+        await harness.Reader.QueryClustersAsync(TargetLayerId, new FeatureQuery(), KMeans());
+
+        harness.Sql.Should().Contain("ST_ClusterKMeans");
+    }
+
+    [UnitTest]
+    public async Task QuerySpatialJoinAsync_WhenSourceBackedJoinPublicationSharesIdWithEarlierManagedLayer_IsRefusedBeforeDatabaseAccess()
+    {
+        var harness = Harness.ForSharedStorageLayerIdCollision();
+        var join = Join() with { JoinPublication = harness.SourceBackedJoinPublication };
+
+        using var scope = LayerDefinitionFilterScope.Push(harness.ManagedTargetPublication);
+        var act = () => harness.Reader.QuerySpatialJoinAsync(TargetLayerId, new FeatureQuery(), join);
 
         await act.Should().ThrowAsync<NotSupportedException>();
         harness.AssertNoDatabaseAccess();

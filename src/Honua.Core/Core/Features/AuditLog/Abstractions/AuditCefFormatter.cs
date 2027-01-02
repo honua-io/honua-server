@@ -27,10 +27,9 @@ public static class AuditCefFormatter
             .Append(Severity(record.Outcome)).Append('|');
 
         // CEF extension: space-separated key=value pairs.
-        AppendExtension(builder, "rt", record.Timestamp.ToString("o", CultureInfo.InvariantCulture));
+        AppendExtension(builder, "rt", record.Timestamp.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture));
         AppendExtension(builder, "externalId", record.AuditId.ToString(CultureInfo.InvariantCulture));
         AppendExtension(builder, "suser", record.Actor);
-        AppendExtension(builder, "suid", record.ActorType.ToString());
         AppendExtension(builder, "act", record.Action);
         AppendExtension(builder, "outcome", record.Outcome.ToString());
         AppendExtension(builder, "cs1Label", "resourceType");
@@ -44,6 +43,8 @@ public static class AuditCefFormatter
             AppendExtension(builder, "cs4Label", "actorAgent");
             AppendExtension(builder, "cs4", record.ActorAgent);
         }
+        AppendExtension(builder, "cs5Label", "actorType");
+        AppendExtension(builder, "cs5", record.ActorType.ToString());
         AppendExtension(builder, "src", record.RemoteIp);
         AppendExtension(builder, "requestClientApplication", record.UserAgent);
         AppendExtension(builder, "msg", string.IsNullOrEmpty(record.Details) ? null : record.Details);

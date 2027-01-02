@@ -81,6 +81,37 @@ public sealed class ProposalInlineDataTests
         described.Diff.Should().Equal("arguments: not shown");
     }
 
+    [UnitTest]
+    public void WithoutInlineData_RepeatedJsonPropertyNames_DoesNotThrowAndRedactsArguments()
+    {
+        const string duplicateArgs = """{"data":"secret-row","data":"benign"}""";
+        var plan = new OperationProposalPlan
+        {
+            Diff = ["tool: honua_ingest_dataset", ProposalInlineData.ArgumentsLine(duplicateArgs)],
+            ExecutionPayload = JsonSerializer.Serialize(new { toolName = "honua_ingest_dataset", arguments = duplicateArgs }),
+        };
+
+        var described = plan.WithoutInlineData();
+
+        described.ExecutionPayload.Should().NotContain("secret-row");
+        described.Diff[1].Should().NotContain("secret-row");
+    }
+
+    [UnitTest]
+    public void WithoutInlineData_RepeatedOuterPayloadPropertyNames_DoesNotThrowAndShowsNoArguments()
+    {
+        var plan = new OperationProposalPlan
+        {
+            Diff = [$"arguments: {RowValue}"],
+            ExecutionPayload = """{"toolName":"honua_ingest_dataset","arguments":"{\"data\":\"secret-row\"}","arguments":"{}"}""",
+        };
+
+        var described = plan.WithoutInlineData();
+
+        described.ExecutionPayload.Should().BeNull();
+        described.Diff.Should().Equal("arguments: not shown");
+    }
+
     private static OperationProposalPlan PlanWithArguments(object arguments)
     {
         var json = JsonSerializer.Serialize(arguments);

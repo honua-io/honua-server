@@ -103,6 +103,19 @@ public sealed class McpApprovedToolCallLimitTests
             .WithMessage("*honua_admin_import_upload_url*");
     }
 
+    [UnitTheory]
+    [InlineData("""{"data":"a","data":"b"}""")]
+    [InlineData("""{"nested":{"x":1,"x":2}}""")]
+    public void CanonicalArguments_RepeatedPropertyNames_ThrowsValidationException(string rawJson)
+    {
+        using var document = JsonDocument.Parse(rawJson);
+
+        var act = () => McpApprovedToolCall.CanonicalArguments(document.RootElement);
+
+        act.Should().Throw<GeoprocessingValidationException>()
+            .WithMessage("*duplicate*");
+    }
+
     private static string ArgumentsOfSize(int byteCount)
     {
         const string prefix = "{\"data\":\"";
