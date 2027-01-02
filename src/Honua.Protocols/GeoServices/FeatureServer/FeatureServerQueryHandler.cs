@@ -720,6 +720,7 @@ internal sealed partial class FeatureServerQueryHandler(
                 {
                     OutStatistics = statisticsDefs,
                     GroupByFields = groupByFields,
+                    GroupByFieldTypes = ResolveGroupByFieldTypes(queryLayer.Resource, groupByFields),
                     Having = havingConditions,
                     // One probe row distinguishes a full final page from a page with more results.
                     Limit = checked(statisticsLimit + 1),
@@ -944,7 +945,17 @@ internal sealed partial class FeatureServerQueryHandler(
                 && !validatedParams.ReturnDistance
                 && !hasUnknownRequestedFields
                 && !validatedParams.ReturnDistinctValues);
-            var fileRequest = new UnpagedFileRequest { Layer = queryLayer, ServiceId = serviceId, Query = query, RequestedParams = queryParams, Format = format };
+            var outFields = ParseNormalizedOutFields(validatedParams.OutFields);
+            var shouldApplyDistinct = ShouldApplyDistinct(validatedParams, outFields);
+            var fileRequest = new UnpagedFileRequest
+            {
+                Layer = queryLayer,
+                ServiceId = serviceId,
+                Query = query,
+                RequestedParams = queryParams,
+                Format = format,
+                AppliesDistinct = shouldApplyDistinct
+            };
             if (await RefuseUnpagedFileAsync(context, fileRequest, cancellationToken).ConfigureAwait(false) is { } refusedFile)
             {
                 return refusedFile;
@@ -1049,23 +1060,6 @@ internal sealed partial class FeatureServerQueryHandler(
                 // formatter throwing on a non-materializing store; parquet/arrow do
                 // not hit that path, so no marker check is required here.
 
-                string[]? outFields;
-                if (string.IsNullOrEmpty(validatedParams.OutFields))
-                {
-                    outFields = null;
-                }
-                else
-                {
-                    var parsed = validatedParams.OutFields
-                        .Split(',', StringSplitOptions.RemoveEmptyEntries)
-                        .Select(f => f.Trim())
-                        .Where(f => f.Length > 0)
-                        .ToArray();
-                    // An input that collapses to an empty array after parsing (e.g. "outFields=,,")
-                    // must be treated as "all fields" per GSR semantics, NOT as "no fields".
-                    outFields = parsed.Length == 0 ? null : parsed;
-                }
-                var shouldApplyDistinct = validatedParams.ReturnDistinctValues && outFields is { Length: > 0 };
                 var distinctObjectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(queryLayer.Resource);
                 var suppressDistinctObjectId = shouldApplyDistinct &&
                     !outFields!.Any(field => field.Equals(distinctObjectIdFieldName, StringComparison.OrdinalIgnoreCase));
@@ -2053,6 +2047,7 @@ internal sealed partial class FeatureServerQueryHandler(
             {
                 OutStatistics = statisticsDefs,
                 GroupByFields = groupByFields,
+                GroupByFieldTypes = ResolveGroupByFieldTypes(queryLayer.Resource, groupByFields),
                 Having = havingConditions,
                 Limit = checked(statisticsLimit + 1),
                 Offset = query.Offset,
@@ -2143,22 +2138,11 @@ internal sealed partial class FeatureServerQueryHandler(
             };
         }
 
-        string[]? outFields;
-        if (string.IsNullOrEmpty(validatedParams.OutFields))
-        {
-            outFields = null;
-        }
-        else
-        {
-            var parsed = validatedParams.OutFields
-                .Split(',', StringSplitOptions.RemoveEmptyEntries)
-                .Select(f => f.Trim())
-                .Where(f => f.Length > 0)
-                .ToArray();
-            outFields = parsed.Length == 0 ? null : parsed;
-        }
-
-        var shouldApplyDistinct = validatedParams.ReturnDistinctValues && outFields is { Length: > 0 };
+        var quantizationTransform = ResolveRequiredQueryQuantization(
+            validatedParams.QuantizationParameters,
+            validatedParams.MaxAllowableOffset);
+        var outFields = ParseNormalizedOutFields(validatedParams.OutFields);
+        var shouldApplyDistinct = ShouldApplyDistinct(validatedParams, outFields);
         var distinctObjectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(queryLayer.Resource);
         var suppressDistinctObjectId = shouldApplyDistinct &&
             !outFields!.Any(field => field.Equals(distinctObjectIdFieldName, StringComparison.OrdinalIgnoreCase));
@@ -2221,9 +2205,15 @@ internal sealed partial class FeatureServerQueryHandler(
             outFields,
             suppressObjectId: suppressDistinctObjectId,
             returnCentroid: validatedParams.ReturnCentroid,
-            requestedOutputSrid: requestedOutputSrid).ConfigureAwait(false);
+            requestedOutputSrid: requestedOutputSrid,
+            quantizationTransform: quantizationTransform).ConfigureAwait(false);
 
         var response = (QueryResponse)formattedResponse!;
+        if (quantizationTransform is not null)
+        {
+            response = FeatureQuantizer.Apply(response, quantizationTransform);
+        }
+
         FeatureServerLog.QueryCompleted(_logger, serviceId, layerId, queryResult.Items.Length, queryResult.TotalCount);
         return response;
     }
