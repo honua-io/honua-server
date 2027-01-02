@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Queries.Filters;
 
 namespace Honua.Protocols.GeoServices.FeatureServer;
 
@@ -25,7 +26,9 @@ internal sealed partial class FeatureServerQueryHandler
         NormalizedClassBreakSpec spec,
         CancellationToken cancellationToken)
     {
-        var count = await CountClassificationValuesAsync(layer, spec, cancellationToken).ConfigureAwait(false);
+        var sqlFilter = WithNonNullSqlFilter(layer, spec.ClassificationField, spec.NormalizationField);
+        var filteredLayer = layer with { Filter = new RendererFilter(layer.Filter.Where, sqlFilter) };
+        var count = await CountClassificationValuesAsync(filteredLayer, spec, cancellationToken).ConfigureAwait(false);
         if (count <= 0)
         {
             return (0d, []);
@@ -37,7 +40,7 @@ internal sealed partial class FeatureServerQueryHandler
                 $"Normalized classification does not support layers with more than {MaxClassificationValueCount} features.");
         }
 
-        var query = BuildNormalizedClassificationQuery(layer.Filter, spec);
+        var query = BuildNormalizedClassificationQuery(filteredLayer.Filter, spec);
         var result = await _queryExecutor.QueryWithValidationAsync(
             layer.Context.Service,
             layer.Context.Resource,
@@ -46,9 +49,42 @@ internal sealed partial class FeatureServerQueryHandler
             query,
             cancellationToken).ConfigureAwait(false);
 
+        if (result.HasMoreResults)
+        {
+            throw new InvalidOperationException(
+                $"Normalized classification does not support layers with more than {MaxClassificationValueCount} features.");
+        }
+
         return result.Items.IsDefaultOrEmpty
             ? (0d, [])
             : ComputeClassBreaksFromNormalizedFeatures(result.Items, spec);
+    }
+
+    private SqlFragment? WithNonNullSqlFilter(
+        FilteredLayer layer,
+        string primaryField,
+        string? secondaryField = null)
+    {
+        FilterExpression predicate = new UnaryExpression(
+            UnaryOperator.IsNotNull,
+            new PropertyReference(primaryField));
+
+        if (!string.IsNullOrWhiteSpace(secondaryField)
+            && !string.Equals(primaryField, secondaryField, StringComparison.OrdinalIgnoreCase))
+        {
+            predicate = new BinaryExpression(
+                predicate,
+                BinaryOperator.And,
+                new UnaryExpression(UnaryOperator.IsNotNull, new PropertyReference(secondaryField)));
+        }
+
+        var translation = _filterExpressionService.Translate(
+            predicate,
+            layer.Context.Resource.WithoutHiddenSchemaFields());
+
+        return translation is { IsSuccess: true, SqlFilter: { } notNullSql }
+            ? SqlFragmentHelpers.CombineSqlFilters(layer.Filter.SqlFilter, notNullSql)
+            : layer.Filter.SqlFilter;
     }
 
     [RequiresPublishedLayerScope]

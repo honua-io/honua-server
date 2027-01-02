@@ -172,4 +172,21 @@ public sealed class CrsIdentifierTests
     {
         CrsIdentifier.ReadNormalizedCode(input).Should().Be(expected);
     }
+
+    [UnitTheory]
+    [InlineData(4326, "http://www.opengis.net/def/crs/OGC/1.3/CRS84")]
+    [InlineData(3857, "http://www.opengis.net/def/crs/EPSG/0/3857")]
+    [InlineData(27700, "http://www.opengis.net/def/crs/EPSG/0/27700")]
+    public void ToStorageCrsUri_MapsWgs84ToCrs84AndOtherSridsToEpsg(int srid, string expected)
+    {
+        CrsIdentifier.ToStorageCrsUri(srid).Should().Be(expected);
+    }
+
+    [UnitTheory]
+    [InlineData(4326, "http://www.opengis.net/def/crs/EPSG/0/4326")]
+    [InlineData(3857, "http://www.opengis.net/def/crs/EPSG/0/3857")]
+    public void ToEpsgCrsUri_AlwaysReturnsEpsgUri(int srid, string expected)
+    {
+        CrsIdentifier.ToEpsgCrsUri(srid).Should().Be(expected);
+    }
 }

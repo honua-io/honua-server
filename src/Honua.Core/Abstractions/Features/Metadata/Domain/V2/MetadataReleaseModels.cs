@@ -7,21 +7,6 @@ using Honua.Core.Features.Console.Domain;
 
 namespace Honua.Core.Features.Metadata.Domain.V2;
 
-public sealed record MetadataV2EnvironmentRevision
-{
-    [JsonPropertyName("environment")]
-    public required string Environment { get; init; }
-
-    [JsonPropertyName("revision")]
-    public required long Revision { get; init; }
-
-    [JsonPropertyName("etag")]
-    public required string ETag { get; init; }
-
-    [JsonPropertyName("activatedAt")]
-    public DateTimeOffset? ActivatedAt { get; init; }
-}
-
 public sealed record MetadataSemanticInventoryFilter
 {
     public MetadataSemanticArtifactKind? ArtifactKind { get; init; }

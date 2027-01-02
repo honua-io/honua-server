@@ -18,17 +18,6 @@ internal static class NlQueryTestResources
         ],
         description: "Fixture critical facilities layer");
 
-    internal static MetadataV2Object TestParks { get; } = CreateResource(
-        "test_parks",
-        MetadataV2GeometryType.Point,
-        [
-            Field("objectid", MetadataV2FieldType.Integer, nullable: false, roles: ["id.primary"]),
-            Field("name", MetadataV2FieldType.String, length: 100),
-            Field("population", MetadataV2FieldType.Integer),
-            Field("shape", MetadataV2FieldType.Geometry, roles: ["geometry.primary"]),
-        ],
-        description: "Parks layer");
-
     private static MetadataV2Object CreateResource(
         string name,
         MetadataV2GeometryType geometryType,

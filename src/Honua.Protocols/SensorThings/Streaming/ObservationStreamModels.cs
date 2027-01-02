@@ -38,8 +38,6 @@ public sealed record ObservationStreamFrame
             Result = Services.StaEntityMapper.ResultValue(observation)
         };
     }
-
-    public static ObservationStreamFrame Heartbeat() => new() { IsHeartbeat = true };
 }
 
 public sealed record ObservationStreamStatus

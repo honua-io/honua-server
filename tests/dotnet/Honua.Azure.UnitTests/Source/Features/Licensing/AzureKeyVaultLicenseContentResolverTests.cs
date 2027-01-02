@@ -21,7 +21,6 @@ namespace Honua.Server.Tests.Features.Licensing;
 [Operation(Operations.LicenseManagement)]
 public sealed class AzureKeyVaultLicenseContentResolverTests
 {
-    private const string VaultUri = "https://myvault.vault.azure.net";
     private const string SecretName = "license-pro";
     private const string ValidRef = "azure:keyvault:https://myvault.vault.azure.net/license-pro";
 

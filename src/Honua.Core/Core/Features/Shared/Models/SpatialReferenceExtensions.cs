@@ -9,12 +9,7 @@ namespace Honua.Core.Features.Shared.Models;
 public static class SpatialReferenceExtensions
 {
     public static string ToOgcCrsUri(this SpatialReference spatialRef)
-        => spatialRef.Wkid switch
-        {
-            4326 => "http://www.opengis.net/def/crs/OGC/1.3/CRS84", // OGC standard for WGS84
-            3857 => "http://www.opengis.net/def/crs/EPSG/0/3857",  // Web Mercator
-            _ => $"http://www.opengis.net/def/crs/EPSG/0/{spatialRef.Wkid}"
-        };
+        => CrsIdentifier.ToStorageCrsUri(spatialRef.Wkid);
 
     public static SpatialReference? FromOgcCrsUri(string crsUri)
     {

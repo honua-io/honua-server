@@ -145,6 +145,42 @@ public sealed class PostgresRc3ParityIntegrationTests(PostgresFixture fixture)
 
     [IntegrationTest]
     [Operation(Operations.Query)]
+    public async Task TimeAttributeWithoutSeconds_FilterAndOrderBy_ExecuteWithoutErrorInPostgis()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(TimeAttributeWithoutSeconds_FilterAndOrderBy_ExecuteWithoutErrorInPostgis));
+        try
+        {
+            await CreateFeatureTableAsync(schema);
+            await fixture.ExecuteAsync($"""
+                INSERT INTO {schema}.features (layer_id, objectid, geometry, attributes)
+                VALUES
+                    (1, 1, ST_SetSRID(ST_MakePoint(0, 0), 4326), jsonb_build_object('open_time', '12:30')),
+                    (1, 2, ST_SetSRID(ST_MakePoint(1, 1), 4326), jsonb_build_object('open_time', '09:15:30')),
+                    (1, 3, ST_SetSRID(ST_MakePoint(2, 2), 4326), jsonb_build_object('open_time', ''));
+                """);
+            var resource = CreateParityResource();
+            var normalized = FilterExpressionNormalizer.Normalize(
+                new GeoServicesSqlParser().Parse("open_time >= time '12:00:00'"),
+                resource);
+            var fragment = new PostgresSqlFilterTranslator(useJsonAttributes: true).Translate(normalized, resource);
+
+            (await QueryWhereIdsAsync(schema, fragment)).Should().Equal(1);
+
+            var builtOrder = CreateQueryBuilder(schema).BuildObjectIdsQuery(1, new FeatureQuery
+            {
+                SpatialReferenceSrid = 4326,
+                OrderBy = [new OrderByClause("open_time", ascending: true, fieldType: MetadataV2FieldType.Time)]
+            });
+            (await ExecuteLongColumnAsync(builtOrder.Sql, [1, .. builtOrder.WhereParameters])).Should().Equal(2, 1, 3);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
     public async Task StatisticsHaving_AggregateNotInOutStatistics_FiltersGroupsInPostgis()
     {
         var schema = await fixture.CreateIsolatedSchemaAsync(nameof(StatisticsHaving_AggregateNotInOutStatistics_FiltersGroupsInPostgis));

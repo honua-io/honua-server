@@ -7,6 +7,7 @@ using System.Text.Json;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Models;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 
@@ -38,6 +39,26 @@ internal static partial class FeatureServerEndpoints
         public string? Title { get; init; }
         public string? Unit { get; init; }
         public string? OrderBy { get; init; }
+    }
+
+    private readonly record struct CategorySummarySource
+    {
+        public required IFeatureReader Reader { get; init; }
+        public required MetadataV2Object Resource { get; init; }
+        public required int LayerId { get; init; }
+        public required FeatureQuery Query { get; init; }
+        public required HttpContext Context { get; init; }
+        public required List<SpatialAggregationDegradedReasonResponse> Degraded { get; init; }
+        public required string SourceId { get; init; }
+    }
+
+    private readonly record struct CategoryNullCountInput
+    {
+        public required CategorySummarySource Source { get; init; }
+        public required string SummaryId { get; init; }
+        public required ImmutableArray<IReadOnlyDictionary<string, object?>> Rows { get; init; }
+        public required string ValueField { get; init; }
+        public required string CountAlias { get; init; }
     }
 
     private readonly record struct CategoryOtherCountInput
@@ -250,6 +271,76 @@ internal static partial class FeatureServerEndpoints
                 Count = row.Count
             })
             .ToArray();
+    }
+
+    private static CategorySummarySource CreateCategorySummarySource(
+        (IFeatureReader Reader, MetadataV2Object Resource, int LayerId, FeatureQuery Query) source,
+        (HttpContext Context, List<SpatialAggregationDegradedReasonResponse> Degraded, string SourceId, SpatialAggregationSummaryDefinition Summary) request)
+        => new()
+        {
+            Reader = source.Reader,
+            Resource = source.Resource,
+            LayerId = source.LayerId,
+            Query = source.Query,
+            Context = request.Context,
+            Degraded = request.Degraded,
+            SourceId = request.SourceId
+        };
+
+    private static FeatureQuery BuildCategorySummaryQuery(
+        CategorySummarySource source,
+        SpatialAggregationSummaryDefinition summary,
+        string countAlias)
+    {
+        var isCountAsc = string.Equals(summary.CategoryOrderBy, "count-asc", StringComparison.OrdinalIgnoreCase);
+        var objectIdField = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(source.Resource);
+        return source.Query with
+        {
+            GroupByFields = ImmutableArray.Create(summary.Field!),
+            OutStatistics = ImmutableArray.Create(new StatisticDefinition
+            {
+                StatisticType = StatisticType.Count,
+                OnStatisticField = objectIdField,
+                OutStatisticFieldName = countAlias
+            }),
+            OrderBy = ImmutableArray.Create(
+                new OrderByClause(countAlias, ascending: isCountAsc),
+                new OrderByClause(summary.Field!, ascending: true)),
+            Limit = MaxGroupedSummaryRows
+        };
+    }
+
+    [RequiresPublishedLayerScope]
+    private static async Task<long> ResolveCategoryNullCountAsync(
+        CategoryNullCountInput input,
+        CancellationToken cancellationToken)
+    {
+        var groupedNullCount = input.Rows
+            .Where(row => !row.TryGetValue(input.ValueField, out var value) || value is null)
+            .Sum(row => ToLong(row.GetValueOrDefault(input.CountAlias)));
+
+        if (input.Rows.Length < MaxGroupedSummaryRows)
+        {
+            return groupedNullCount;
+        }
+
+        var filterService = input.Source.Context.RequestServices.GetService<IFilterExpressionService>();
+        var translation = filterService?.Translate(
+            new UnaryExpression(UnaryOperator.IsNull, new PropertyReference(input.ValueField)),
+            input.Source.Resource);
+        if (translation is not { IsSuccess: true, SqlFilter: not null })
+        {
+            input.Source.Degraded.Add(CreateDegraded(
+                input.Source.SourceId,
+                $"Category summary '{input.SummaryId}' could not count NULL rows beyond the grouped row cap."));
+            return groupedNullCount;
+        }
+
+        var combinedFilter = CombineSqlFragments(input.Source.Query.SqlFilter, translation.SqlFilter);
+        return await input.Source.Reader.CountAsync(
+            input.Source.LayerId,
+            input.Source.Query with { Where = null, SqlFilter = combinedFilter },
+            cancellationToken);
     }
 
     [RequiresPublishedLayerScope]

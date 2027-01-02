@@ -6,8 +6,10 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Routing.Features.Routing.Abstractions;
+using Honua.Routing.Features.Routing.Domain;
 using Honua.Routing.Features.Routing.Providers;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -15,6 +17,7 @@ using Honua.TestKit.Constants;
 using Honua.TestKit.Helpers;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using NSubstitute;
 using Xunit;
 
 namespace Honua.Server.Tests.Routing;
@@ -315,6 +318,38 @@ public sealed class TravelTimeAreaEndpointTests : IClassFixture<TravelTimeAreaEn
         capability.GetProperty("available").GetBoolean().Should().BeFalse();
         capability.GetProperty("reasonCode").GetString().Should().Be("dependency-unavailable");
         description.RootElement.GetProperty("travelTimeAreas").GetProperty("available").GetBoolean().Should().BeFalse();
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ErrorHandling)]
+    [Endpoint("POST /api/v1/routing/travel-time-areas")]
+    [Endpoint("GET /api/v1/capabilities/manifest")]
+    public async Task Solve_NetworkListCannotBeReadForAMoment_IsRetryableAndKeepsTheManifest()
+    {
+        var datasets = Substitute.For<INetworkDatasetResolver>();
+        datasets.ResolveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<NetworkDataset?>(new ServiceUnavailableException("Database connection failed.")));
+        await using var outage = new WebAppFixture()
+            .WithTestLicense(HonuaEdition.Pro)
+            .ConfigureServices(services =>
+            {
+                services.RemoveAll<INetworkDatasetResolver>();
+                services.AddScoped(_ => datasets);
+            });
+        await outage.InitializeAsync();
+
+        using var response = await outage.Client.PostAsJsonAsync(SolvePath, new
+        {
+            origin = new { longitude = -122.4, latitude = 37.7 },
+            minutes = new[] { 5.0 },
+        });
+        using var manifest = await GetJsonAsync(outage.Client, "/api/v1/capabilities/manifest");
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        response.Headers.RetryAfter.Should().NotBeNull();
+        manifest.RootElement.GetProperty("capabilities").EnumerateArray()
+            .Single(item => item.GetProperty("id").GetString() == "routing.travel-time-areas")
+            .GetProperty("available").GetBoolean().Should().BeFalse();
     }
 
     private static async Task<JsonDocument> GetJsonAsync(HttpClient client, string path)

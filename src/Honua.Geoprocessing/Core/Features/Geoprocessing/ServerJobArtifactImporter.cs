@@ -346,6 +346,7 @@ internal static partial class ServerJobArtifactImporter
                 new ImportRequest
                 {
                     FileStream = authorized.Content,
+                    TenantId = command.TenantId,
                     FileName = ImportFileName,
                     TableName = command.Table,
                     TargetSchema = command.Schema,

@@ -36,17 +36,6 @@ public static class FeatureServerExtensions
             SpatialReference = extent.GetSpatialReference().ToSpatialReferenceInfo()
         };
 
-    public static FeatureExtent ToFeatureExtent(this ExtentInfo extentInfo)
-        => FeatureExtent.Create(
-            extentInfo.Xmin,
-            extentInfo.Ymin,
-            extentInfo.Xmax,
-            extentInfo.Ymax,
-            extentInfo.SpatialReference.ToSpatialReference().ToSrid());
-
-    public static ServiceError ToServiceError(this EditError editError)
-        => ServiceError.Create(editError.Code, editError.Description);
-
     public static GeoJsonFeature ToGeoJsonFeature(this GeoJsonFeatureBase featureBase, GeoJsonGeometry? geometry = null)
         => new()
         {
@@ -64,16 +53,4 @@ public static class FeatureServerExtensions
         => featureBase.Properties is Dictionary<string, object?> properties
             ? new() { Type = "Feature", Id = featureBase.Id, Properties = properties, Geometry = geometry }
             : featureBase.ToGeoJsonFeature(geometry);
-
-    public static GeoJsonFeatureBase ToGeoJsonFeatureBase(this GeoJsonFeature geoJsonFeature)
-        => GeoJsonFeatureBase.Create(
-            geoJsonFeature.Id,
-            geoJsonFeature.Properties.AsReadOnly(),
-            geoJsonFeature.Geometry != null);
-
-    public static PagedResponseBase ToPagedResponseBase(this QueryResponse queryResponse)
-        => PagedResponseBase.Create(
-            queryResponse.Features?.Length ?? 0,
-            queryResponse.Count,
-            queryResponse.ExceededTransferLimit);
 }

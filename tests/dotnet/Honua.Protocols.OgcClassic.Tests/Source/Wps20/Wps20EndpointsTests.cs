@@ -933,15 +933,10 @@ public sealed partial class Wps20EndpointsTests : IClassFixture<Wps20EndpointsTe
     }
 
     private static WebAppFixture CreateConformanceFixture(
-        string? environment = null,
         string? publicBaseUrl = null,
         params string[] allowedHosts) =>
         new WebAppFixture().ConfigureWebHost(builder =>
         {
-            if (environment is not null)
-            {
-                builder.UseEnvironment(environment);
-            }
             builder.ConfigureAppConfiguration((_, configuration) =>
             configuration.AddInMemoryCollection(new Dictionary<string, string?>
             {
