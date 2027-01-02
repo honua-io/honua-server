@@ -16,6 +16,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.Configuration.Json;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Startup;
@@ -367,7 +368,8 @@ internal static class StartupConfigurationHelpers
         services.AddSingleton<IValidateOptions<LimitsOptions>>(new LimitsOptionsValidator());
         services.AddSingleton<IValidateOptions<Honua.Core.Features.Tiles.TileMatrixSetDefinitionOptions>>(
             new Honua.Core.Features.Tiles.TileMatrixSetOptionsValidator());
-        services.AddSingleton<IValidateOptions<CacheOptions>>(new CacheOptionsValidator());
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<IValidateOptions<CacheOptions>, Honua.Core.Features.Caching.CacheOptionsValidator>());
         services.AddSingleton<IValidateOptions<CloudStorageOptions>>(new CloudStorageOptionsValidator());
         services.AddSingleton<IValidateOptions<OidcAuthenticationOptions>, OidcAuthenticationOptionsValidator>();
         services.AddSingleton<IValidateOptions<FileUploadSecurityOptions>>(new FileUploadSecurityOptionsValidator());
