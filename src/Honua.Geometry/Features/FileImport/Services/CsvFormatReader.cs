@@ -19,7 +19,7 @@ using Honua.Core.Features.Migration.Services;
 using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.FileImport.Services;
-using Honua.Core.Features.Shared.Models;
+using Honua.Core.Features.Infrastructure.Crs;
 using Honua.Core.Features.Shared.Services;
 
 namespace Honua.Core.Features.FileImport.Services;
@@ -413,7 +413,7 @@ internal static partial class CsvFormatReader
     }
 
     private static bool ReadsGeographicColumns(CsvImportOptions? options)
-        => options is null || GeographicSridClassifier.IsGeographicSrid(options.CoordinateColumnSrid);
+        => options is null || EpsgAxisOrderCatalog.IsGeographic(options.CoordinateColumnSrid);
 
     // A complete lon/lat or x/y pair wins over a mixed one, so an unrelated "x" column is not coupled with "lat".
     private static (int? LongitudeIndex, int? LatitudeIndex) SelectCoordinatePair(

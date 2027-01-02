@@ -74,6 +74,7 @@ public sealed partial class CsvFormatReaderTests
     [Theory]
     [InlineData(2248, 1420000d, 590000d)]
     [InlineData(4269, -76.61, 39.29)]
+    [InlineData(6318, -76.61, 39.29)]
     [InlineData(null, -76.61, 39.29)]
     public async Task ReadStreamingAsync_TwoCompletePairs_ReadsThePairThatMatchesTheSourceCrs(int? sourceSrid, double x, double y)
     {
