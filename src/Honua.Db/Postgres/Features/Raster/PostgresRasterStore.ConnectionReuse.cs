@@ -137,7 +137,7 @@ internal sealed partial class PostgresRasterStore
                 WHERE t.rast IS NOT NULL
             ),
             band_list AS (
-                SELECT b AS band
+                SELECT DISTINCT b AS band
                 FROM meta m,
                      LATERAL unnest(
                          CASE
@@ -157,4 +157,39 @@ internal sealed partial class PostgresRasterStore
             ) AS p ON TRUE
             WHERE t.rast IS NOT NULL
             """;
+
+    private static Dictionary<int, List<int>> BuildBandColumnMap(int[] bands)
+    {
+        var map = new Dictionary<int, List<int>>(bands.Length);
+        for (var i = 0; i < bands.Length; i++)
+        {
+            if (!map.TryGetValue(bands[i], out var columns))
+            {
+                columns = new List<int>(1);
+                map[bands[i]] = columns;
+            }
+
+            columns.Add(i);
+        }
+
+        return map;
+    }
+
+    private sealed class CellAccumulator
+    {
+        public CellAccumulator(double[] values) => Values = values;
+
+        public double[] Values { get; }
+
+        public int Filled { get; private set; }
+
+        public void SetBandValue(List<int> columns, double value)
+        {
+            foreach (var column in columns)
+            {
+                Values[column] = value;
+                Filled++;
+            }
+        }
+    }
 }

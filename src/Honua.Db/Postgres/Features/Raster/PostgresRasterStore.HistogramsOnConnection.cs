@@ -1,9 +1,11 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Data;
 using System.Data.Common;
 using System.Globalization;
 using Honua.Core.Features.Raster.Domain;
+using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Raster;
 
@@ -182,11 +184,10 @@ internal sealed partial class PostgresRasterStore
         {
             return await ReadHistogramBinsAsync(cmd, query, cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        catch (PostgresException ex) when (!cancellationToken.IsCancellationRequested && IsUniformOrEmptyHistogramFailure(ex))
         {
-            // PostGIS ST_Histogram fails on uniform-value rasters; surface an empty
-            // histogram so the endpoint stays well-shaped instead of 500ing.
             PostgresRasterLog.HistogramFailed(_logger, ex, query.LogTarget.LayerId, query.LogTarget.RasterId, query.Band);
+            await EnsureConnectionOpenAsync(connection, cancellationToken).ConfigureAwait(false);
             return new RasterHistogram
             {
                 Band = query.Band,
@@ -196,6 +197,48 @@ internal sealed partial class PostgresRasterStore
                 Counts = Array.Empty<long>()
             };
         }
+    }
+
+    // Npgsql treats SQLSTATE class XX (InternalError, raised by PostGIS C functions such as
+    // RASTER_histogram) as connection-breaking; reopen before reusing the connection for fallback
+    // or subsequent band reads.
+    private static async Task EnsureConnectionOpenAsync(DbConnection connection, CancellationToken cancellationToken)
+    {
+        if (connection.State != ConnectionState.Open)
+        {
+            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    internal static bool IsUniformOrEmptyHistogramFailure(PostgresException exception)
+    {
+        var message = exception.MessageText;
+        if (string.IsNullOrEmpty(message))
+        {
+            return false;
+        }
+
+        var isHistogramRoutine =
+            string.Equals(exception.Routine, "RASTER_histogram", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(exception.Routine, "rt_band_get_histogram", StringComparison.OrdinalIgnoreCase) ||
+            message.Contains("RASTER_histogram", StringComparison.OrdinalIgnoreCase) ||
+            message.Contains("rt_band_get_histogram", StringComparison.OrdinalIgnoreCase) ||
+            message.Contains("st_histogram", StringComparison.OrdinalIgnoreCase);
+
+        if (exception.SqlState is PostgresErrorCodes.RaiseException or PostgresErrorCodes.InvalidParameterValue)
+        {
+            return isHistogramRoutine || message.Contains("histogram", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return exception.SqlState == PostgresErrorCodes.InternalError &&
+               isHistogramRoutine &&
+               (message.Contains("Could not find raster band", StringComparison.OrdinalIgnoreCase) ||
+                message.Contains("no data", StringComparison.OrdinalIgnoreCase) ||
+                message.Contains("nodata", StringComparison.OrdinalIgnoreCase) ||
+                message.Contains("empty", StringComparison.OrdinalIgnoreCase) ||
+                message.Contains("uniform", StringComparison.OrdinalIgnoreCase) ||
+                message.Contains("width", StringComparison.OrdinalIgnoreCase) ||
+                message.Contains("histogram", StringComparison.OrdinalIgnoreCase));
     }
 
     private static async Task<RasterHistogram> ReadHistogramBinsAsync(

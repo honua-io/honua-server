@@ -2569,8 +2569,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                 FROM source WHERE rast IS NOT NULL
             ),
             tile_metadata_raw AS (
-                SELECT {RasterMosaicSql.CreateMosaicAggregateExpression(mergeStrategy)} AS rast
-                FROM metadata_source
+                {BuildMosaicTileMetadataRawSql(mergeStrategy)}
             ),
             tile_metadata AS (
                 SELECT {RasterCorrectedNearestSql.RestoreUndeclaredNoData("rast", "source")} AS rast
@@ -2702,8 +2701,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                 FROM source WHERE rast IS NOT NULL
             ),
             tile_metadata_raw AS (
-                SELECT {RasterMosaicSql.CreateMosaicAggregateExpression(mergeStrategy)} AS rast
-                FROM metadata_source
+                {BuildMosaicTileMetadataRawSql(mergeStrategy)}
             ),
             tile_metadata AS (
                 SELECT {RasterCorrectedNearestSql.RestoreUndeclaredNoData("rast", "source")} AS rast
@@ -2896,31 +2894,25 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         CancellationToken cancellationToken)
     {
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        await AcquireBackfillLockAsync(connection, transaction, RasterStatisticsLockNamespace, HashLockKey(rasterId), cancellationToken).ConfigureAwait(false);
-
-        // Another request may have computed and committed while we waited on the lock.
-        var lookup = new RasterStatisticsLookup
-        {
-            Connection = connection,
-            Transaction = transaction,
-            LayerId = layerId,
-            RasterId = rasterId
-        };
-        var persisted = await ReadPersistedRasterStatisticsAsync(lookup, cancellationToken).ConfigureAwait(false);
-        if (persisted.Count > 0)
-        {
-            await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
-            return persisted;
-        }
-
         try
         {
-            // Grant this single-flight transaction the dedicated compute budget so a
-            // county-scale ST_SummaryStats can finish and persist instead of timing out.
             await ApplyStatisticsComputeBudgetAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
+            await AcquireBackfillLockAsync(connection, transaction, RasterStatisticsLockNamespace, HashLockKey(rasterId), cancellationToken).ConfigureAwait(false);
 
-            // Compute and persist in a single statement (mirrors the import-time
-            // ComputeAndStoreStatisticsAsync semantics, including nodata_pixel_count).
+            var lookup = new RasterStatisticsLookup
+            {
+                Connection = connection,
+                Transaction = transaction,
+                LayerId = layerId,
+                RasterId = rasterId
+            };
+            var persisted = await ReadPersistedRasterStatisticsAsync(lookup, cancellationToken).ConfigureAwait(false);
+            if (persisted.Count > 0)
+            {
+                await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
+                return persisted;
+            }
+
             await using (var command = connection.CreateCommand())
             {
                 command.Transaction = transaction;
@@ -2942,10 +2934,8 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
             PostgresRasterLog.RasterStatisticsBackfilled(_logger, layerId, rasterId, stats.Count);
             return stats;
         }
-        catch (PostgresException ex)
+        catch (PostgresException ex) when (!cancellationToken.IsCancellationRequested)
         {
-            // Persistence is best-effort: fall back to computing without persisting so
-            // read-only deployments keep working (at the old per-request cost).
             await transaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
             PostgresRasterLog.RasterStatisticsPersistFailed(_logger, ex, layerId, rasterId);
             return await ComputeRasterStatisticsAsync(connection, layerId, rasterId, cancellationToken).ConfigureAwait(false);
@@ -2962,11 +2952,8 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         CancellationToken cancellationToken)
     {
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        await AcquireBackfillLockAsync(connection, transaction, LayerStatisticsLockNamespace, layerId, cancellationToken).ConfigureAwait(false);
-
-        // Grant this single-flight transaction the dedicated compute budget so a large-mosaic
-        // ST_SummaryStats can finish and persist instead of timing out.
         await ApplyStatisticsComputeBudgetAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
+        await AcquireBackfillLockAsync(connection, transaction, LayerStatisticsLockNamespace, layerId, cancellationToken).ConfigureAwait(false);
 
         List<RasterStatistics> persisted;
         try
@@ -3283,6 +3270,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
     {
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
+        command.CommandTimeout = StatisticsComputeTimeoutSeconds;
         command.CommandText = "SELECT pg_advisory_xact_lock(@namespace, @lockKey);";
         AddParameter(command, "@namespace", lockNamespace);
         AddParameter(command, "@lockKey", lockKey);
@@ -3294,10 +3282,11 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         DbTransaction transaction,
         CancellationToken cancellationToken)
     {
+        var timeoutMs = StatisticsComputeTimeoutSeconds * 1000;
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = FormattableString.Invariant(
-            $"SET LOCAL statement_timeout = {StatisticsComputeTimeoutSeconds * 1000}");
+            $"SET LOCAL statement_timeout = {timeoutMs}; SET LOCAL lock_timeout = {timeoutMs}");
         command.CommandTimeout = StatisticsComputeTimeoutSeconds;
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
@@ -3728,11 +3717,8 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         // materializing pixel rows, and admitted AOIs execute ST_Clip/ST_Union only once.
         var hasExplicitBands = bands is { Length: > 0 };
         var requestedBands = hasExplicitBands ? bands! : Array.Empty<int>();
-        var bandColumn = new Dictionary<int, int>(requestedBands.Length);
-        for (var i = 0; i < requestedBands.Length; i++)
-        {
-            bandColumn[requestedBands[i]] = i;
-        }
+        var distinctRequestedBands = hasExplicitBands ? requestedBands.Distinct().ToArray() : Array.Empty<int>();
+        var bandColumns = BuildBandColumnMap(requestedBands);
 
         long boundingPixelCount = 0;
         int[]? effectiveBands = hasExplicitBands ? requestedBands : null;
@@ -3751,7 +3737,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
             }
 
             AddParameter(read, "@hasBands", hasExplicitBands);
-            AddParameter(read, "@bands", requestedBands);
+            AddParameter(read, "@bands", distinctRequestedBands);
             AddParameter(read, "@maxPixels", maxPixels);
 
             await using var reader = await read.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -3765,10 +3751,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                     if (effectiveBands is null)
                     {
                         effectiveBands = Enumerable.Range(1, bandCount).ToArray();
-                        for (var i = 0; i < effectiveBands.Length; i++)
-                        {
-                            bandColumn[effectiveBands[i]] = i;
-                        }
+                        bandColumns = BuildBandColumnMap(effectiveBands);
                     }
 
                     if (boundingPixelCount > maxPixels)
@@ -3794,7 +3777,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                 }
 
                 var band = reader.GetInt32(2);
-                if (!bandColumn.TryGetValue(band, out var column))
+                if (!bandColumns.TryGetValue(band, out var columns))
                 {
                     continue;
                 }
@@ -3806,8 +3789,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                     pixelByCell[key] = accumulator;
                 }
 
-                accumulator.Values[column] = reader.GetDouble(5);
-                accumulator.Filled++;
+                accumulator.SetBandValue(columns, reader.GetDouble(5));
             }
         }
 
@@ -3830,16 +3812,6 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
             ExceededPixelBudget = false,
             BoundingPixelCount = boundingPixelCount,
         };
-    }
-
-    // Mutable per-grid-cell accumulator zipping each band's pixel value into one aligned vector.
-    private sealed class CellAccumulator
-    {
-        public CellAccumulator(double[] values) => Values = values;
-
-        public double[] Values { get; }
-
-        public int Filled { get; set; }
     }
 
     private const string AoiSourcePixels = "aoi_source.pixels";
@@ -3922,7 +3894,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         return results.ToArray();
     }
 
-    private static async Task<RasterHistogram[]> ComputeClippedHistogramsAsync(
+    private async Task<RasterHistogram[]> ComputeClippedHistogramsAsync(
         DbConnection connection,
         string rastCteSql,
         int[]? bands,
@@ -3982,10 +3954,13 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                     counts.Add(reader.IsDBNull(2) ? 0L : Convert.ToInt64(reader.GetValue(2), CultureInfo.InvariantCulture));
                 }
             }
-            catch (DbException)
+            catch (PostgresException ex) when (!cancellationToken.IsCancellationRequested && IsUniformOrEmptyHistogramFailure(ex))
             {
-                // Uniform-value clip or empty intersection: emit an empty histogram for the band.
+                PostgresRasterLog.ClippedHistogramEmptyFallback(_logger, ex, band);
                 counts.Clear();
+                min = double.NaN;
+                max = double.NaN;
+                await EnsureConnectionOpenAsync(connection, cancellationToken).ConfigureAwait(false);
             }
 
             results.Add(new RasterHistogram
@@ -4123,9 +4098,10 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
 
             return results;
         }
-        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        catch (PostgresException ex) when (!cancellationToken.IsCancellationRequested && IsUniformOrEmptyHistogramFailure(ex))
         {
             PostgresRasterLog.HistogramBatchFallback(_logger, ex, layerId, rasterId);
+            await EnsureConnectionOpenAsync(connection, cancellationToken).ConfigureAwait(false);
             return null;
         }
     }
@@ -4435,96 +4411,12 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         return affected > 0;
     }
 
-    public async Task<RasterInfo?> UpdateRasterMetadataAsync(
+    public Task<RasterInfo?> UpdateRasterMetadataAsync(
         int layerId,
         long rasterId,
         RasterMetadataUpdate update,
         CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(update);
-        if (!update.HasAnyChange)
-        {
-            // Nothing to change; return the current row (or null when absent).
-            return await GetRasterInfoAsync(layerId, rasterId, cancellationToken).ConfigureAwait(false);
-        }
-
-        var setClauses = new List<string>();
-        var parameters = new List<(string Name, object? Value)>();
-
-        if (update.Name is { } name)
-        {
-            setClauses.Add("name = @name");
-            parameters.Add(("@name", name));
-        }
-
-        if (update.Description.IsSet)
-        {
-            setClauses.Add("description = @description");
-            parameters.Add(("@description", update.Description.Value));
-        }
-
-        if (update.AcquisitionDate.IsSet)
-        {
-            setClauses.Add("acquisition_date = @acquisitionDate");
-            parameters.Add(("@acquisitionDate", update.AcquisitionDate.Value?.UtcDateTime));
-        }
-
-        await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-
-        await using var command = connection.CreateCommand();
-        command.CommandText = $"""
-            UPDATE {_rasterDataTable}
-            SET {string.Join(", ", setClauses)}
-            WHERE layer_id = @layerId AND id = @rasterId
-            """;
-        AddParameter(command, "@layerId", layerId);
-        AddParameter(command, "@rasterId", rasterId);
-        foreach (var (parameterName, value) in parameters)
-        {
-            AddNullableParameter(command, parameterName, value);
-        }
-
-        var affected = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-        if (affected == 0)
-        {
-            PostgresRasterLog.RasterNotFound(_logger, layerId, rasterId);
-            return null;
-        }
-
-        // Newest/Oldest mosaic ordering depends on acquisition_date, while saved
-        // mosaic statistics are keyed only by layer, strategy, and raster IDs.
-        if (update.AcquisitionDate.IsSet)
-        {
-            await InvalidateLayerStatisticsAsync(connection, layerId, cancellationToken).ConfigureAwait(false);
-        }
-
-        PostgresRasterLog.RasterMetadataUpdated(_logger, layerId, rasterId);
-        return await GetRasterInfoAsync(layerId, rasterId, cancellationToken).ConfigureAwait(false);
-    }
-
-    private string InvalidateLayerStatisticsSql()
-        => $"""
-            DELETE FROM {_rasterLayerStatisticsTable}
-            WHERE layer_id = @layerId
-            """;
-
-    private async Task InvalidateLayerStatisticsAsync(
-        DbConnection connection,
-        int layerId,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            await using var deleteCommand = connection.CreateCommand();
-            deleteCommand.CommandText = InvalidateLayerStatisticsSql();
-            AddParameter(deleteCommand, "@layerId", layerId);
-            await deleteCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UndefinedTable)
-        {
-            // Schema-bypassed fixtures may omit the optional statistics cache table.
-        }
-    }
+        => UpdateRasterMetadataCoreAsync((layerId, rasterId, update), cancellationToken);
 
     private static readonly IReadOnlyDictionary<long, RasterSensorMetadata> EmptySensorMetadata =
         new Dictionary<long, RasterSensorMetadata>();
