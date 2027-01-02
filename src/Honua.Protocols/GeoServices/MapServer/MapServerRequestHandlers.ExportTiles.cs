@@ -372,7 +372,7 @@ internal static partial class MapServerEndpoints
 
         var package = ExportTilesRequestParser.ResolveExportTilesPackage(
             GetValue(values, "tilePackage"),
-            GetValue(values, "storageFormat"),
+            ResolveStorageFormat(context, values, request.FormatMode),
             request.FormatMode);
         if (package.Error is not null)
         {

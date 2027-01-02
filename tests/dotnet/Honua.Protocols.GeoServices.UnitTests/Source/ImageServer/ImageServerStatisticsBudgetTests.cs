@@ -3,14 +3,19 @@
 
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Infrastructure.Middleware;
+using Honua.Protocols.GeoServices.ImageServer.Handlers;
 using Honua.Protocols.GeoServices.ImageServer.Services;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer;
 
@@ -296,6 +301,32 @@ public sealed class ImageServerStatisticsBudgetTests
 
         context.Response.Headers.CacheControl.ToString().Should().Be("no-store");
         logger.Entries.Should().ContainSingle(entry => entry.Level == LogLevel.Warning && entry.EventId == 5854);
+    }
+
+    [UnitTest]
+    public async Task ReadHistogramsAsync_WhenBudgetExpires_ReportsTheEmptyHistogramsAsIncomplete()
+    {
+        var rasterStore = Substitute.For<IRasterStore>();
+        rasterStore.GetHistogramsAsync(default, default, default, default, default, default)
+            .ReturnsForAnyArgs(Task.FromException<RasterHistogram[]>(new TimeoutException()));
+        var handler = new ImageServerRasterMetadataHandler(
+            Substitute.For<IMetadataV2GraphProvider>(), rasterStore, NullLogger<ImageServerRasterMetadataHandler>.Instance);
+        var context = new DefaultHttpContext();
+        var logger = new RecordingLogger();
+
+        var histograms = await handler.ReadHistogramsAsync(
+            new HistogramReadRequest
+            {
+                LayerId = 7,
+                Rasters = [new RasterInfo { Id = 1, LayerId = 7, Name = "raster", Width = 1, Height = 1, BandCount = 1, PixelType = "8BUI", CreatedAt = DateTimeOffset.UnixEpoch }],
+                MergeStrategy = RasterMergeStrategy.Newest,
+                OnBudgetExceeded = ImageServerStatisticsBudget.MarkResponseIncomplete(context.Response, logger, layerId: 7),
+            },
+            CancellationToken.None);
+
+        histograms.Should().BeEmpty();
+        context.Response.Headers.CacheControl.ToString().Should().Be("no-store");
+        logger.Entries.Should().ContainSingle(entry => entry.EventId == 5854);
     }
 
     private sealed class RecordingLogger : ILogger

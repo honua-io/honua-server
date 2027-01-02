@@ -140,15 +140,12 @@ public sealed class ImageServerExportTilesJobEndpointTests
 
             var cancel = await fixture.Client.PostAsync(
                 $"/rest/services/{TestLayerId}/ImageServer/jobs/{jobId}/cancel", content: null);
-            var cancelBody = await cancel.Content.ReadAsStringAsync();
-            cancelBody.Should().Contain("esriJobCancelled");
+            cancel.StatusCode.Should().Be(HttpStatusCode.OK);
+            (await cancel.Content.ReadAsStringAsync()).Should().Contain("esriJobCancelled");
 
-            // A cancelled (non-succeeded) job has no result package; the route surfaces the sanitized
-            // precondition rather than a URL.
             var result = await fixture.Client.GetAsync(
                 $"/rest/services/{TestLayerId}/ImageServer/jobs/{jobId}/results/out_service_url");
-            var resultBody = await result.Content.ReadAsStringAsync();
-            resultBody.Should().NotContain("out_service_url\":{\"value");
+            await result.AssertGeoServicesErrorAsync(400);
 
             var server = $"/rest/services/{TestLayerId}/ImageServer";
             await fixture.ShouldDeliverTheStoredPackageAsync(
@@ -174,15 +171,21 @@ public sealed class ImageServerExportTilesJobEndpointTests
             var jobId = await SubmitCompactJobAsync(fixture, $"/rest/services/{serviceId}/ImageServer/exportTiles");
 
             var status = await fixture.Client.GetAsync($"/rest/services/{serviceId}/ImageServer/jobs/{jobId}");
-            (await status.Content.ReadAsStringAsync()).Should().Contain(jobId);
+            status.StatusCode.Should().Be(HttpStatusCode.OK);
+            var statusBody = JsonSerializer.Deserialize(
+                await status.Content.ReadAsStringAsync(),
+                ImageServerJsonContext.Default.ImageServerExportTilesJobStatusResponse);
+            statusBody!.JobId.Should().Be(jobId);
+            statusBody.JobStatus.Should().Be("esriJobSubmitted");
 
             var cancel = await fixture.Client.PostAsync(
                 $"/rest/services/{serviceId}/ImageServer/jobs/{jobId}/cancel", content: null);
+            cancel.StatusCode.Should().Be(HttpStatusCode.OK);
             (await cancel.Content.ReadAsStringAsync()).Should().Contain("esriJobCancelled");
 
             var result = await fixture.Client.GetAsync(
                 $"/rest/services/{serviceId}/ImageServer/jobs/{jobId}/results/out_service_url");
-            (await result.Content.ReadAsStringAsync()).Should().NotContain("out_service_url\":{\"value");
+            await result.AssertGeoServicesErrorAsync(400);
 
             var server = $"/rest/services/{serviceId}/ImageServer";
             await fixture.ShouldDeliverTheStoredPackageAsync(

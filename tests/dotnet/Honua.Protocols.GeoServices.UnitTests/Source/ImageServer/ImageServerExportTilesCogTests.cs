@@ -438,6 +438,34 @@ public sealed class ImageServerExportTilesCogTests
         };
     }
 
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public async Task EstimateAsync_WithCompactV2StorageFormatType_ReportsTpkxAndOctetStream()
+    {
+        var jobService = Substitute.For<ITileExportJobService>();
+        var handler = new ImageServerExportTilesHandler(
+            _graphProvider,
+            _rasterStore,
+            NullLogger<ImageServerExportTilesHandler>.Instance,
+            _storage,
+            jobService);
+        var context = CreateContext();
+        var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["storageFormatType"] = ImageServerExportTilesHandler.CompactV2StorageMode,
+            ["exportExtent"] = "-180,-85,180,85",
+            ["levels"] = "0,1",
+            ["format"] = "png",
+        };
+
+        var result = await handler.EstimateAsync(context, 1, values, CancellationToken.None);
+
+        var json = result.Should().BeOfType<JsonHttpResult<ImageServerExportTilesEstimateResponse>>().Which;
+        json.Value!.TilePackage.Should().BeTrue();
+        json.Value.StorageFormat.Should().Be("tpkx");
+        json.Value.ContentType.Should().Be("application/octet-stream");
+    }
+
     private static RasterInfo StoredRaster(long id) => new()
     {
         Id = id,

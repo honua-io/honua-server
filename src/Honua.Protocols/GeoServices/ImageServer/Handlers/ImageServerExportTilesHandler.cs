@@ -586,7 +586,7 @@ internal sealed class ImageServerExportTilesHandler
 
         var package = ExportTilesRequestParser.ResolveExportTilesPackage(
             ImageServerRequestValues.GetString(values, "tilePackage"),
-            ImageServerRequestValues.GetString(values, "storageFormat"),
+            ResolveStorageFormat(values, request.FormatMode),
             request.FormatMode);
         if (package.Error is not null)
         {
@@ -772,20 +772,21 @@ internal sealed class ImageServerExportTilesHandler
     // Asynchronous durable exportTiles (Compact Cache V2 / TPKX)
     // -----------------------------------------------------------------------
 
-    internal const string CompactV2StorageMode = "esriMapCacheStorageModeCompactV2";
+    internal const string CompactV2StorageMode = ExportTilesRequestParser.CompactV2StorageMode;
+
+    private string? ResolveStorageFormat(IReadOnlyDictionary<string, StringValues> values, ExportTilesFormatMode mode)
+    {
+        var storageFormat = ImageServerRequestValues.GetString(values, "storageFormat");
+        return mode == ExportTilesFormatMode.Estimate && _tileExportJobService is not null
+            ? ExportTilesRequestParser.ResolveDurableEstimateStorageFormat(
+                ImageServerRequestValues.GetString(values, "storageFormatType"), storageFormat)
+            : storageFormat;
+    }
 
     private static bool IsCompactV2Requested(IReadOnlyDictionary<string, StringValues> values)
-    {
-        var storageFormatType = ImageServerRequestValues.GetString(values, "storageFormatType");
-        if (!string.IsNullOrWhiteSpace(storageFormatType)
-            && string.Equals(storageFormatType.Trim(), CompactV2StorageMode, StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        var storageFormat = ImageServerRequestValues.GetString(values, "storageFormat");
-        return storageFormat?.Trim().ToLowerInvariant() is "tpkx" or "compact" or "compactv2";
-    }
+        => ExportTilesRequestParser.IsCompactV2Requested(
+            ImageServerRequestValues.GetString(values, "storageFormatType"),
+            ImageServerRequestValues.GetString(values, "storageFormat"));
 
     private async Task<IResult> SubmitDurableExportAsync(
         HttpContext context,
