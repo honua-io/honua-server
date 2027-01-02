@@ -279,6 +279,146 @@ public sealed partial class FeatureEditGateTests
             .Should().Contain(error => error.Contains("cannot target the global ID field", StringComparison.Ordinal));
     }
 
+    [UnitTheory]
+    [InlineData("4.35", 100, "435")]
+    [InlineData("1.1", 3, "3.3")]
+    [InlineData("9.95", 3, "29.85")]
+    [InlineData("12.5", 3, "37.5")]
+    public void AttributeRules_DecimalCalculation_CoercesNumericResultToCanonicalText(
+        string price, int qty, string expectedTotal)
+    {
+        var resource = DecimalCalculationResource("$feature.price * $feature.qty");
+        var feature = Feature.Create(0, null,
+            ImmutableDictionary<string, object?>.Empty.Add("price", price).Add("qty", qty));
+
+        var prepared = FeatureEditGate.ApplyAttributeRules(
+            new FeatureEditCheck(resource, Scope, FeatureEditBatch.Create(creates: [feature])));
+
+        prepared.Rejections.Should().BeEmpty();
+        prepared.Batch.Creates.Should().ContainSingle().Which.Attributes["total"].Should().Be(expectedTotal);
+    }
+
+    [UnitTest]
+    public void AttributeRules_DecimalCalculationWithoutPrecisionOrScale_StripsBinaryNoise()
+    {
+        var resource = DecimalCalculationResource("$feature.price * $feature.qty", precision: null, scale: null);
+        var feature = Feature.Create(0, null,
+            ImmutableDictionary<string, object?>.Empty.Add("price", "4.35").Add("qty", 100));
+
+        var prepared = FeatureEditGate.ApplyAttributeRules(
+            new FeatureEditCheck(resource, Scope, FeatureEditBatch.Create(creates: [feature])));
+
+        prepared.Rejections.Should().BeEmpty();
+        prepared.Batch.Creates.Should().ContainSingle().Which.Attributes["total"].Should().Be("435");
+    }
+
+    [UnitTheory]
+    [InlineData("return 1234567.89;")]
+    [InlineData("return 1.234;")]
+    [InlineData("return 10 / 3;")]
+    [InlineData("return 1.005;")]
+    public void AttributeRules_DecimalCalculationExceedingPrecisionOrScale_RejectsRow(string expression)
+    {
+        var batch = FeatureEditBatch.Create(creates: [Feature.Create(0, null, ImmutableDictionary<string, object?>.Empty)]);
+
+        var prepared = FeatureEditGate.ApplyAttributeRules(
+            new FeatureEditCheck(DecimalCalculationResource(expression), Scope, batch));
+
+        prepared.Rejections.Should().ContainSingle().Which.Message.Should().Contain("precision or scale");
+    }
+
+    [UnitTheory]
+    [InlineData("100.10", "99.95", "0.15")]
+    [InlineData("20.10", "19.99", "0.11")]
+    [InlineData("1000.10", "1000.05", "0.05")]
+    [InlineData("99.95", "99.95", "0")]
+    public void AttributeRules_DecimalSubtraction_StoresExactDifference(string price, string discount, string expected)
+    {
+        var attributes = ImmutableDictionary<string, object?>.Empty.Add("price", price).Add("discount", discount);
+
+        CalculatedTotal(DecimalCalculationResource("$feature.price - $feature.discount"), attributes).Should().Be(expected);
+        CalculatedTotal(DecimalCalculationResource("$feature.price - $feature.discount", precision: null, scale: null), attributes)
+            .Should().Be(expected);
+    }
+
+    [UnitTest]
+    public void AttributeRules_DecimalCalculationFromDoubleFields_StoresExactResult()
+    {
+        var attributes = ImmutableDictionary<string, object?>.Empty.Add("price", 100.10d).Add("discount", 99.95d);
+
+        CalculatedTotal(DecimalCalculationResource("$feature.price - $feature.discount"), attributes).Should().Be("0.15");
+        CalculatedTotal(DecimalCalculationResource("$feature.price * 3"), attributes.SetItem("price", 9.95f)).Should().Be("29.85");
+        CalculatedTotal(DecimalCalculationResource("$feature.price"), attributes.SetItem("price", (short)7)).Should().Be("7");
+    }
+
+    [UnitTheory]
+    [InlineData("return 1234567890123456;", 0, "1234567890123456")]
+    [InlineData("return 12345678901234.56;", 2, "12345678901234.56")]
+    [InlineData("Round(12345678901234.561, 2)", 2, "12345678901234.56")]
+    [InlineData("Round(10 / 3, 2) * 100", 2, "333")]
+    [InlineData("Abs(-12345678901234.56)", 2, "12345678901234.56")]
+    [InlineData("Floor(1234567890123456.7)", 0, "1234567890123456")]
+    [InlineData("Ceil(1234567890123455.1)", 0, "1234567890123456")]
+    public void AttributeRules_DecimalCalculationWithManyDigits_KeepsEveryDigit(
+        string expression, int scale, string expected)
+        => CalculatedTotal(
+                DecimalCalculationResource(expression, precision: 18, scale), ImmutableDictionary<string, object?>.Empty)
+            .Should().Be(expected);
+
+    [UnitTest]
+    public void AttributeRules_DecimalCalculationWithExtraDecimalInLongResult_RejectsRow()
+    {
+        var batch = FeatureEditBatch.Create(creates: [Feature.Create(0, null, ImmutableDictionary<string, object?>.Empty)]);
+
+        var prepared = FeatureEditGate.ApplyAttributeRules(new FeatureEditCheck(
+            DecimalCalculationResource("return 1234567890123.456;", precision: 18), Scope, batch));
+
+        prepared.Rejections.Should().ContainSingle().Which.Message.Should().Contain("precision or scale");
+    }
+
+    [UnitTest]
+    public void AttributeRules_TimestampOffsetCalculation_RejectsNumericLiteral()
+    {
+        var resource = Rules(CalculateSize() with
+        {
+            Name = "recorded_at",
+            FieldName = "recorded_at",
+            ScriptExpression = "return 100;",
+        }) with
+        {
+            SchemaFields = [new() { Name = "recorded_at", Type = MetadataV2FieldType.TimestampOffset }],
+            ContingentValueGroups = [],
+        };
+        var batch = FeatureEditBatch.Create(creates: [Feature.Create(0, null, ImmutableDictionary<string, object?>.Empty)]);
+
+        var prepared = FeatureEditGate.ApplyAttributeRules(new FeatureEditCheck(resource, Scope, batch));
+
+        prepared.Rejections.Should().ContainSingle().Which.Message.Should().Contain("exact value encoded as text");
+    }
+
+    private static object? CalculatedTotal(MetadataV2Object resource, ImmutableDictionary<string, object?> attributes)
+    {
+        var batch = FeatureEditBatch.Create(creates: [Feature.Create(0, null, attributes)]);
+
+        var prepared = FeatureEditGate.ApplyAttributeRules(new FeatureEditCheck(resource, Scope, batch));
+
+        prepared.Rejections.Should().BeEmpty();
+        return prepared.Batch.Creates.Should().ContainSingle().Which.Attributes["total"];
+    }
+
+    private static MetadataV2Object DecimalCalculationResource(string expression, int? precision = 8, int? scale = 2)
+        => Rules(CalculateSize() with { Name = "total", FieldName = "total", ScriptExpression = expression }) with
+        {
+            SchemaFields =
+            [
+                new() { Name = "price", Type = MetadataV2FieldType.Decimal, Precision = 8, Scale = 2, Nullable = true },
+                new() { Name = "discount", Type = MetadataV2FieldType.Decimal, Precision = 8, Scale = 2, Nullable = true },
+                new() { Name = "qty", Type = MetadataV2FieldType.Integer, Nullable = true },
+                new() { Name = "total", Type = MetadataV2FieldType.Decimal, Precision = precision, Scale = scale, Nullable = false },
+            ],
+            ContingentValueGroups = [],
+        };
+
     private static MetadataV2AttributeRule CalculateSize() => new()
     {
         Name = "size",
