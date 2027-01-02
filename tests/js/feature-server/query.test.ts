@@ -278,9 +278,14 @@ function assertProjectedFields(
 
 function assertFeaturesHaveGeometry(response: { status: number; data: unknown }, format: string): void {
   const data = format === 'json' ? assertFeatureSet(response) : assertGeoJsonFeatureCollection(response);
+  let nonNullGeometryCount = 0;
   for (const feature of data.features) {
     expect(feature).toHaveProperty('geometry');
+    if (feature.geometry != null) {
+      nonNullGeometryCount++;
+    }
   }
+  expect(nonNullGeometryCount).toBeGreaterThan(0);
 }
 
 describe('Output Control', () => {

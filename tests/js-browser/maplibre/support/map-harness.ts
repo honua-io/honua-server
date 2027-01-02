@@ -188,7 +188,7 @@ export async function createMap(page: Page, options: MapOptions): Promise<MapHan
           trackResize: false,
           // Preserve the WebGL drawing buffer so gl.readPixels() can read
           // rendered pixels after the frame is presented.
-          preserveDrawingBuffer: true,
+          canvasContextAttributes: { preserveDrawingBuffer: true },
           // Keep all Honua fetches on the local proxy origin so browser tests
           // do not depend on cross-origin headers from the API server.
           transformRequest: (url: string) => {

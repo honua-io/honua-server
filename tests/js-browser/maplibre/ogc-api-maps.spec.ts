@@ -77,13 +77,24 @@ async function countCanvasNonBackgroundPixels(
     if (!gl) {
       throw new Error('MapLibre WebGL context unavailable');
     }
+    if (!gl.getContextAttributes()?.preserveDrawingBuffer) {
+      throw new Error('WebGL drawing buffer is not preserved');
+    }
+    if (canvas.width === 0 || canvas.height === 0) {
+      throw new Error('MapLibre canvas has zero dimensions');
+    }
     const pixels = new Uint8Array(canvas.width * canvas.height * 4);
     gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
     let count = 0;
+    let opaqueCount = 0;
     for (let i = 0; i < pixels.length; i += 4) {
       if (pixels[i + 3] === 0) continue;
+      opaqueCount++;
       if (pixels[i] === bg.r && pixels[i + 1] === bg.g && pixels[i + 2] === bg.b) continue;
       count++;
+    }
+    if (opaqueCount === 0) {
+      throw new Error('MapLibre WebGL drawing buffer is fully transparent');
     }
     return count;
   }, bgColor);

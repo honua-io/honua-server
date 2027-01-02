@@ -389,12 +389,6 @@ export class EvidenceCollector {
     });
   }
 
-  /**
-   * Build the certification envelope.
-   * Reads any existing cert file for this protocol and merges previously
-   * recorded results so sibling suites (running in separate forks) accumulate
-   * rather than overwrite.
-   */
   private readPriorEvidence(runId: string): {
     priorResults: Map<string, CertResult>;
     priorExtensions: Map<string, CertResult>;
@@ -417,6 +411,12 @@ export class EvidenceCollector {
     return { priorResults, priorExtensions };
   }
 
+  /**
+   * Build the certification envelope.
+   * Reads any existing cert file for this protocol and merges previously
+   * recorded results so sibling suites (running in separate forks) accumulate
+   * rather than overwrite.
+   */
   build(): CertEnvelope {
     const runId = getStableRunId();
     const applicable = PROTOCOL_APPLICABILITY[this.protocol];

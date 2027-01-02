@@ -34,8 +34,9 @@ class HonuaServer:
     waits for it to be healthy, and provides the base URL for tests.
     """
 
-    # Default port for test server
+    # Default port and admin key for test server
     DEFAULT_PORT = 5555
+    DEFAULT_ADMIN_PASSWORD = "ClientCompatAdmin123!"
 
     def __init__(
         self,
@@ -67,6 +68,10 @@ class HonuaServer:
     def base_url(self) -> str:
         """Get the base URL for the running server."""
         return f"http://localhost:{self.port}"
+
+    @property
+    def admin_password(self) -> str:
+        return self.environment.get("HONUA_ADMIN_PASSWORD", self.DEFAULT_ADMIN_PASSWORD)
 
     def _find_project_root(self) -> Path:
         """Find the Honua project root directory."""
@@ -110,7 +115,7 @@ class HonuaServer:
             # explicit per-request credentials, never by switching the whole harness.
             "HONUA_DEV_AUTH": "true",
             "HONUA_DEV_AUTH_ALLOW_BYPASS": "true",
-            "HONUA_ADMIN_PASSWORD": "ClientCompatAdmin123!",
+            "HONUA_ADMIN_PASSWORD": self.DEFAULT_ADMIN_PASSWORD,
             "HONUA_REGISTER_TEST_INFRASTRUCTURE": "true",
             "HONUA_SKIP_MIGRATIONS": "true",
             # Disable HTTPS redirection for tests
