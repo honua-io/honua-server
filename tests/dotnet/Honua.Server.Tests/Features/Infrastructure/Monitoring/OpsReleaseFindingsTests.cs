@@ -233,7 +233,7 @@ public sealed class OpsReleaseFindingsTests
 
     private static EventReport ServingAlarm(double minute, string state)
         => Report("aws.cloudwatch", "CloudWatch Alarm State Change",
-            $$$"""{"alarmName":"stack-Target5xx","state":{"value":"{{{state}}}"},"configuration":{"metrics":[{"metricStat":{"metric":{"namespace":"AWS/ApplicationELB","name":"HTTPCode_Target_5XX_Count"}}}]}}""") with
+            $$$$"""{"alarmName":"stack-Target5xx","state":{"value":"{{{{state}}}}"},"configuration":{"metrics":[{"metricStat":{"metric":{"namespace":"AWS/ApplicationELB","name":"HTTPCode_Target_5XX_Count"}}}]}}""") with
         { Resource = "arn:aws:cloudwatch:eu-north-1:123456789012:alarm:stack-Target5xx", After = TimeSpan.FromMinutes(minute) };
 
     private static EventReport Stack(double minute, string status, string reason)
