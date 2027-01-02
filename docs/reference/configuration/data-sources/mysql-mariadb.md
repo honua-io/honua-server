@@ -191,6 +191,10 @@ and to filter expressions translated through `MySqlSqlFilterTranslator`.
 | `BeyondDistance` (MariaDB, or SRID 0) | `ST_Distance_Sphere(col, ST_GeomFromWKB(?, srid), 6371008.8) > ?` |
 | `NearestNeighbor`     | `NotSupportedException` — not implemented |
 
+On MySQL 8 with a geographic layer, a bounding-box filter is a plain longitude/latitude rectangle:
+exact relationships compare it with the feature on planar coordinates, at any width up to the whole
+world. Boxes that cross the antimeridian are sent as one polygon on each side of it.
+
 On MySQL 8 with an EPSG:4326 layer, `ST_Distance` is the host geodetic
 distance on the WGS 84 ellipsoid and the result is metres. A distance of a
 few kilometres, including one degree of longitude at 60°N, stays within

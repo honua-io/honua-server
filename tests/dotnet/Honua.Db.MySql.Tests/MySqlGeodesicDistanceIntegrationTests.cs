@@ -43,7 +43,11 @@ public sealed class MySqlGeodesicDistanceIntegrationTests
 
         AssertMetres(parallel, OneDegreeLongitudeAt60NMeters);
         AssertMetres(meridian, HundredthDegreeMeridianAt60NMeters);
+    }
 
+    [UnitTest]
+    public void BuildSelectQuery_Srid0PolygonDistanceFilter_ThrowsNotSupported()
+    {
         var srid0Builder = CreateSrid0PointBuilder();
         Assert.Throws<NotSupportedException>(() => srid0Builder.BuildSelectQuery(1, new FeatureQuery
         {

@@ -159,6 +159,7 @@ internal sealed partial class MySqlFeatureQueryBuilder
         var plainWkb = WkbSridNormalizer.RemoveEmbeddedSrid(filter.Geometry);
         if (MySqlGeographicEnvelope.IsGeographicOnMySql(mapping.Srid, engineFlavor)
             && filter.IsSimpleEnvelope
+            && !IsPlanarOnlyRelationship(filter.SpatialRelationship)
             && filter is { EnvelopeMinX: { } minX, EnvelopeMinY: { } minY, EnvelopeMaxX: { } maxX, EnvelopeMaxY: { } maxY })
         {
             return MySqlGeographicEnvelope.SplitIfNeeded(plainWkb, BoundingBox.Create(minX, minY, maxX, maxY));
@@ -166,6 +167,15 @@ internal sealed partial class MySqlFeatureQueryBuilder
 
         return plainWkb;
     }
+
+    private static bool IsPlanarOnlyRelationship(SpatialRelationship relationship)
+        => relationship is SpatialRelationship.Within
+            or SpatialRelationship.Contains
+            or SpatialRelationship.Crosses
+            or SpatialRelationship.Touches
+            or SpatialRelationship.Overlaps
+            or SpatialRelationship.Disjoint
+            or SpatialRelationship.Equals;
 
     private static string BuildDistanceClause(
         string geomCol,

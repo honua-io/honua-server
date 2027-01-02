@@ -13,11 +13,20 @@ internal enum MySqlSpatialComparisonMode
     Planar
 }
 
-internal readonly record struct PreparedMySqlGeometry(byte[] Wkb, MySqlSpatialComparisonMode ComparisonMode);
+internal readonly record struct PreparedMySqlGeometry(byte[] Wkb, BoundingBox? GeographicEnvelope)
+{
+    public MySqlSpatialComparisonMode ComparisonMode
+        => GeographicEnvelope is null ? MySqlSpatialComparisonMode.Native : MySqlSpatialComparisonMode.Planar;
+
+    public byte[] GeographicWkb
+        => GeographicEnvelope is { } envelope ? MySqlGeographicEnvelope.SplitIfNeeded(Wkb, envelope) : Wkb;
+}
 
 // MySQL joins geographic polygon vertices by the shorter geodesic, so an envelope ring spanning
 // more than 180 degrees of longitude selects the complementary longitudes instead (a world bbox
 // matches nothing). Splitting it at its centre meridian keeps every piece at most 180 degrees wide.
+// Planar relations take the undivided box: the edge the halves share would put features on the
+// centre meridian on a boundary instead of in the interior.
 internal static class MySqlGeographicEnvelope
 {
     private const double MaxUnambiguousLongitudeSpan = 180.0;
@@ -45,17 +54,8 @@ internal static class MySqlGeographicEnvelope
     public static PreparedMySqlGeometry PrepareWkb(byte[] wkb, int srid, MySqlEngineFlavor engineFlavor)
     {
         var plainWkb = WkbSridNormalizer.RemoveEmbeddedSrid(wkb);
-        if (!IsGeographicOnMySql(srid, engineFlavor))
-        {
-            return new PreparedMySqlGeometry(plainWkb, MySqlSpatialComparisonMode.Native);
-        }
-
-        if (TryExtractAxisAlignedEnvelope(plainWkb) is not { } envelope)
-        {
-            return new PreparedMySqlGeometry(plainWkb, MySqlSpatialComparisonMode.Native);
-        }
-
-        return new PreparedMySqlGeometry(SplitIfNeeded(plainWkb, envelope), MySqlSpatialComparisonMode.Planar);
+        var geographicEnvelope = IsGeographicOnMySql(srid, engineFlavor) ? TryExtractAxisAlignedEnvelope(plainWkb) : null;
+        return new PreparedMySqlGeometry(plainWkb, geographicEnvelope);
     }
 
     public static BoundingBox? TryExtractAxisAlignedEnvelope(ReadOnlySpan<byte> plainWkb)

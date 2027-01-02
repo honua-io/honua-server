@@ -471,6 +471,43 @@ public class MySqlSqlFilterTranslatorTests
         Assert.Equal(2u, BinaryPrimitives.ReadUInt32LittleEndian(wkb.AsSpan(5, 4)));
     }
 
+    [Theory]
+    [InlineData(SpatialOperator.Contains)]
+    [InlineData(SpatialOperator.Within)]
+    [InlineData(SpatialOperator.Crosses)]
+    [InlineData(SpatialOperator.Touches)]
+    [InlineData(SpatialOperator.Overlaps)]
+    [InlineData(SpatialOperator.Disjoint)]
+    [InlineData(SpatialOperator.Equals)]
+    public void Translate_WideGeographicEnvelopeExactRelations_BindTheUndividedBoxOnPlanarCoordinates(SpatialOperator spatialOperator)
+    {
+        var worldWkb = CreateEnvelopeWkb(BoundingBox.Create(-180.0, -90.0, 180.0, 90.0));
+        var filter = new SpatialPredicate(
+            spatialOperator,
+            new PropertyReference("geometry"),
+            new GeometryLiteral(worldWkb, 4326, "BBOX"));
+
+        var result = _translator.Translate(filter, _resource);
+
+        Assert.Equal(
+            $"ST_{spatialOperator}(ST_SRID(`geometry`, 0), ST_SRID(ST_GeomFromWKB(@p0, 4326, 'axis-order=long-lat'), 0))",
+            result.Sql);
+        Assert.Equal(worldWkb, Assert.IsType<byte[]>(Assert.Single(result.Parameters)));
+    }
+
+    [Theory]
+    [InlineData(SpatialOperator.Contains)]
+    [InlineData(SpatialOperator.Intersects)]
+    public void Translate_AntimeridianCrossingBox_BindsBothHalvesUnchanged(SpatialOperator spatialOperator)
+    {
+        var halves = EnvelopeWkb.MultiPolygon(BoundingBox.Create(170, -20, 180, 20), BoundingBox.Create(-180, -20, -170, 20));
+        var filter = new SpatialPredicate(spatialOperator, new GeometryLiteral(halves, 4326, "BBOX"), new PropertyReference("geometry"));
+
+        var result = _translator.Translate(filter, _resource);
+
+        Assert.Equal(halves, Assert.IsType<byte[]>(Assert.Single(result.Parameters)));
+    }
+
     [Fact]
     public void Translate_SubHemisphereGeographicEnvelope_UsesPlanarComparisonWithoutSplitting()
     {

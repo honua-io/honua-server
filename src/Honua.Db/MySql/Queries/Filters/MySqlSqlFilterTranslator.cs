@@ -102,8 +102,8 @@ internal sealed class MySqlSqlFilterTranslator : SqlFilterExpressionVisitorBase,
 
     protected override string TranslateSpatial(SpatialPredicate spatial, FilterTranslationContext context)
     {
-        var left = TranslateSpatialOperand(spatial.Left, context);
-        var right = TranslateSpatialOperand(spatial.Right, context);
+        var left = TranslateSpatialOperand(spatial.Left, spatial.Operator, context);
+        var right = TranslateSpatialOperand(spatial.Right, spatial.Operator, context);
         var usePlanar = left.ComparisonMode == MySqlSpatialComparisonMode.Planar
             || right.ComparisonMode == MySqlSpatialComparisonMode.Planar;
         var exactLeft = usePlanar ? MySqlSpatialSql.ToPlanar(left.Sql) : left.Sql;
@@ -173,13 +173,16 @@ internal sealed class MySqlSqlFilterTranslator : SqlFilterExpressionVisitorBase,
 
     private readonly record struct TranslatedSpatialOperand(string Sql, MySqlSpatialComparisonMode ComparisonMode);
 
-    private TranslatedSpatialOperand TranslateSpatialOperand(FilterExpression expression, FilterTranslationContext context)
+    private TranslatedSpatialOperand TranslateSpatialOperand(
+        FilterExpression expression,
+        SpatialOperator spatialOperator,
+        FilterTranslationContext context)
     {
         if (expression is GeometryLiteral geometry)
         {
             ValidateGeometryLiteral(geometry, context);
             var prepared = MySqlGeographicEnvelope.PrepareWkb(geometry.Wkb, context.Wkid, _engineFlavor);
-            var wkbParam = AddParameter(prepared.Wkb);
+            var wkbParam = AddParameter(spatialOperator == SpatialOperator.Intersects ? prepared.GeographicWkb : prepared.Wkb);
             return new TranslatedSpatialOperand(
                 MySqlSpatialSql.GeomFromWkb(wkbParam, context.Wkid, _engineFlavor),
                 prepared.ComparisonMode);

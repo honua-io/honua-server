@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using Honua.Core.Features.Catalog.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Models;
 using Honua.Core.Queries.Filters;
 using Honua.Db.MySql.Features.FeatureStore.Services;
 using Honua.Db.MySql.Features.Infrastructure;
@@ -26,18 +27,24 @@ public sealed class MySqlGeographicEnvelopeIntegrationTests
     private const long InsideNearNorthEdgeId = 3;
     private const long NullGeometryId = 4;
 
+    private const int SpreadLayerId = 9;
+    private const long OnCentreMeridianId = 11;
+    private const long CrossingCentreMeridianId = 12;
+    private const long AwayFromCentreMeridianId = 13;
+    private const long EastOfAntimeridianId = 14;
+    private const long WestOfAntimeridianId = 15;
+
+    private static readonly long[] TropicsIds = [OnCentreMeridianId, CrossingCentreMeridianId, AwayFromCentreMeridianId];
+    private static readonly long[] AllSpreadIds = [.. TropicsIds, EastOfAntimeridianId, WestOfAntimeridianId];
+    private static readonly BoundingBox WorldBox = BoundingBox.Create(-180, -90, 180, 90);
+    private static readonly BoundingBox WideTropicsBox = BoundingBox.Create(-100, -20, 100, 20);
+
     private static readonly (double MinX, double MinY, double MaxX, double MaxY) WideBox = (-125, 25, -65, 50);
 
     [RequiredEnvironmentFact(TestMySqlEnvVar, "1", skipReason: "Set HONUA_TEST_MYSQL=1 to run MySQL Testcontainers integration tests.")]
     public async Task BuildObjectIdsQuery_WideGeographicEnvelope_MatchesTheRectangle()
     {
-        await using var container = new MySqlBuilder()
-            .WithImage("mysql:8.0.36")
-            .WithDatabase("honua_test")
-            .WithUsername("test")
-            .WithPassword("test")
-            .Build();
-        await container.StartAsync();
+        await using var container = await StartMySqlAsync();
 
         await using var dataSource = new MySqlDataSourceBuilder(container.GetConnectionString()).Build();
         await using var connection = await dataSource.OpenConnectionAsync();
@@ -45,6 +52,102 @@ public sealed class MySqlGeographicEnvelopeIntegrationTests
 
         await AssertSpatialBuilderCasesAsync(connection);
         await AssertCql2EnvelopeCasesAsync(connection);
+    }
+
+    [RequiredEnvironmentFact(TestMySqlEnvVar, "1", skipReason: "Set HONUA_TEST_MYSQL=1 to run MySQL Testcontainers integration tests.")]
+    public async Task BuildObjectIdsQuery_EnvelopeWiderThanHalfTheWorld_KeepsFeaturesOnTheCentreMeridian()
+    {
+        await using var container = await StartMySqlAsync();
+        await using var dataSource = new MySqlDataSourceBuilder(container.GetConnectionString()).Build();
+        await using var connection = await dataSource.OpenConnectionAsync();
+        await CreateSpreadFeaturesAsync(connection);
+
+        await AssertSpreadFeaturesAsync(connection, EnvelopeWkb.Polygon(WorldBox), AllSpreadIds);
+        await AssertSpreadFeaturesAsync(connection, EnvelopeWkb.Polygon(WideTropicsBox), TropicsIds);
+    }
+
+    [RequiredEnvironmentFact(TestMySqlEnvVar, "1", skipReason: "Set HONUA_TEST_MYSQL=1 to run MySQL Testcontainers integration tests.")]
+    public async Task BuildObjectIdsQuery_AntimeridianCrossingBox_MatchesBothSides()
+    {
+        await using var container = await StartMySqlAsync();
+        await using var dataSource = new MySqlDataSourceBuilder(container.GetConnectionString()).Build();
+        await using var connection = await dataSource.OpenConnectionAsync();
+        await CreateSpreadFeaturesAsync(connection);
+
+        var halves = EnvelopeWkb.MultiPolygon(BoundingBox.Create(170, -20, 180, 20), BoundingBox.Create(-180, -20, -170, 20));
+
+        await AssertSpreadFeaturesAsync(connection, halves, [EastOfAntimeridianId, WestOfAntimeridianId]);
+    }
+
+    private static async Task<MySqlContainer> StartMySqlAsync()
+    {
+        var container = new MySqlBuilder()
+            .WithImage("mysql:8.0.36")
+            .WithDatabase("honua_test")
+            .WithUsername("test")
+            .WithPassword("test")
+            .Build();
+        await container.StartAsync();
+        return container;
+    }
+
+    private static async Task AssertSpreadFeaturesAsync(MySqlConnection connection, byte[] boxWkb, long[] insideIds)
+    {
+        var outsideIds = AllSpreadIds.Except(insideIds);
+        Assert.Equal(insideIds, await ReadSpreadIdsAsync(connection, BoxFilter(boxWkb, SpatialRelationship.Intersects)));
+        Assert.Equal(insideIds, await ReadSpreadIdsAsync(connection, BoxFilter(boxWkb, SpatialRelationship.EnvelopeIntersects)));
+        Assert.Equal(insideIds, await ReadSpreadIdsAsync(connection, BoxFilter(boxWkb, SpatialRelationship.Contains)));
+        Assert.Equal(outsideIds, await ReadSpreadIdsAsync(connection, BoxFilter(boxWkb, SpatialRelationship.Disjoint)));
+        Assert.Empty(await ReadSpreadIdsAsync(connection, BoxFilter(boxWkb, SpatialRelationship.Touches)));
+
+        var column = new PropertyReference("geom");
+        var box = new GeometryLiteral(boxWkb, 4326, "BBOX");
+        Assert.Equal(insideIds, await ReadSpreadIdsAsync(connection, new SpatialPredicate(SpatialOperator.Intersects, column, box)));
+        Assert.Equal(insideIds, await ReadSpreadIdsAsync(connection, new SpatialPredicate(SpatialOperator.Within, column, box)));
+        Assert.Equal(insideIds, await ReadSpreadIdsAsync(connection, new SpatialPredicate(SpatialOperator.Contains, box, column)));
+        Assert.Empty(await ReadSpreadIdsAsync(connection, new SpatialPredicate(SpatialOperator.Touches, column, box)));
+    }
+
+    private static Task<long[]> ReadSpreadIdsAsync(MySqlConnection connection, SpatialPredicate predicate)
+        => ReadSpreadIdsAsync(connection, new FeatureQuery { SqlFilter = new MySqlSqlFilterTranslator().Translate(predicate, CreatePlacesResource()) });
+
+    private static async Task<long[]> ReadSpreadIdsAsync(MySqlConnection connection, FeatureQuery query)
+    {
+        var ids = await ReadIdsAsync(connection, PlacesQueryBuilder().BuildObjectIdsQuery(SpreadLayerId, query));
+        return [.. ids.Order()];
+    }
+
+    private static FeatureQuery BoxFilter(byte[] boxWkb, SpatialRelationship relationship)
+    {
+        var envelope = MySqlGeographicEnvelope.TryExtractAxisAlignedEnvelope(boxWkb);
+        return new FeatureQuery
+        {
+            SpatialFilter = new SpatialFilter
+            {
+                Geometry = boxWkb,
+                SpatialRelationship = relationship,
+                Srid = 4326,
+                IsSimpleEnvelope = envelope is not null,
+                EnvelopeMinX = envelope?.MinX,
+                EnvelopeMinY = envelope?.MinY,
+                EnvelopeMaxX = envelope?.MaxX,
+                EnvelopeMaxY = envelope?.MaxY,
+                AntimeridianSplit = envelope is null
+            }
+        };
+    }
+
+    private static async Task CreateSpreadFeaturesAsync(MySqlConnection connection)
+    {
+        await ExecuteAsync(connection, "CREATE TABLE spread (id BIGINT PRIMARY KEY, geom GEOMETRY NOT NULL SRID 4326)");
+        await ExecuteAsync(connection, $"""
+            INSERT INTO spread VALUES
+                ({OnCentreMeridianId}, ST_GeomFromText('POINT(0 10)', 4326, 'axis-order=long-lat')),
+                ({CrossingCentreMeridianId}, ST_GeomFromText('POLYGON((-5 -5, 5 -5, 5 5, -5 5, -5 -5))', 4326, 'axis-order=long-lat')),
+                ({AwayFromCentreMeridianId}, ST_GeomFromText('POINT(30 10)', 4326, 'axis-order=long-lat')),
+                ({EastOfAntimeridianId}, ST_GeomFromText('POINT(-175 10)', 4326, 'axis-order=long-lat')),
+                ({WestOfAntimeridianId}, ST_GeomFromText('POINT(175 10)', 4326, 'axis-order=long-lat'))
+            """);
     }
 
     private static async Task AssertSpatialBuilderCasesAsync(MySqlConnection connection)
@@ -137,6 +240,16 @@ public sealed class MySqlGeographicEnvelopeIntegrationTests
                 Srid = 4326,
                 AttributeColumns = [],
                 GeometryType = GeometryType.Point
+            },
+            new MySqlLayerMapping
+            {
+                LayerId = SpreadLayerId,
+                TableName = "spread",
+                GeometryColumn = "geom",
+                PrimaryKeyColumn = "id",
+                Srid = 4326,
+                AttributeColumns = [],
+                GeometryType = GeometryType.Polygon
             }
         ]));
 
