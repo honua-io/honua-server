@@ -24,9 +24,13 @@ from __future__ import annotations
 
 import argparse
 import base64
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import json
+import math
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -34,6 +38,29 @@ from typing import Any
 
 API = "https://api.github.com"
 RAW = "https://raw.githubusercontent.com"
+RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
+MAX_RETRIES = 4
+BASE_BACKOFF_SECONDS = 1.0
+MAX_BACKOFF_SECONDS = 60.0
+
+
+def _retry_delay(exc: urllib.error.HTTPError, attempt: int) -> float:
+    header = exc.headers.get("Retry-After") if exc.headers else None
+    if header is not None:
+        raw = header.strip()
+        try:
+            delay = float(raw)
+            if math.isfinite(delay) and delay >= 0:
+                return min(delay, MAX_BACKOFF_SECONDS)
+        except ValueError:
+            try:
+                retry_at = parsedate_to_datetime(raw)
+                if retry_at.tzinfo is None:
+                    retry_at = retry_at.replace(tzinfo=timezone.utc)
+                return min(max(0.0, (retry_at - datetime.now(timezone.utc)).total_seconds()), MAX_BACKOFF_SECONDS)
+            except (TypeError, ValueError):
+                pass
+    return min(BASE_BACKOFF_SECONDS * (2 ** attempt), MAX_BACKOFF_SECONDS)
 
 
 def request(method: str, url: str, token: str, body: dict[str, Any] | None = None) -> Any:
@@ -44,8 +71,21 @@ def request(method: str, url: str, token: str, body: dict[str, Any] | None = Non
     req.add_header("X-GitHub-Api-Version", "2022-11-28")
     if data is not None:
         req.add_header("Content-Type", "application/json")
-    with urllib.request.urlopen(req, timeout=60) as response:  # noqa: S310 - fixed api.github.com host
-        return json.loads(response.read().decode("utf-8"))
+    for attempt in range(MAX_RETRIES + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as response:  # noqa: S310 - fixed api.github.com host
+                return json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            if exc.code not in RETRYABLE_STATUS_CODES or attempt == MAX_RETRIES:
+                raise
+            delay = _retry_delay(exc, attempt)
+            exc.close()
+            time.sleep(delay)
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError):
+            if attempt == MAX_RETRIES:
+                raise
+            time.sleep(min(BASE_BACKOFF_SECONDS * (2 ** attempt), MAX_BACKOFF_SECONDS))
+    raise AssertionError("unreachable")
 
 
 def head_of(repo: str, branch: str, token: str) -> str | None:
