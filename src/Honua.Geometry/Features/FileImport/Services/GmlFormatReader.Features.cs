@@ -305,24 +305,18 @@ internal static partial class GmlFormatReader
         CancellationToken cancellationToken)
     {
         var reader = context.Reader;
-        if (reader.IsEmptyElement)
-        {
-            var isNil = IsNil(reader);
-            var emptyNode = new XmlPropertyNode
-            {
-                IsNil = isNil,
-                IsGmlElement = IsGmlNamespace(reader.NamespaceURI),
-                Text = isNil ? null : new StringBuilder()
-            };
-            return new PropertyReadResult(emptyNode, null, null);
-        }
-
-        var (localName, depth) = (reader.LocalName, reader.Depth);
         var state = new PropertyReadState(new XmlPropertyNode
         {
             IsNil = IsNil(reader),
             IsGmlElement = IsGmlNamespace(reader.NamespaceURI)
         });
+        if (reader.IsEmptyElement)
+        {
+            state.Node.Text = state.Node.IsNil ? null : new StringBuilder();
+            return state.ToResult();
+        }
+
+        var (localName, depth) = (reader.LocalName, reader.Depth);
         while (await reader.ReadAsync())
         {
             cancellationToken.ThrowIfCancellationRequested();

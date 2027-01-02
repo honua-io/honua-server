@@ -4,7 +4,10 @@
 """Writes the CRS dimension table that CrsDimensionCatalog embeds.
 
 Reads a PROJ proj.db database using Python's built-in sqlite3 module. Run from the repository root:
-    python3 scripts/geoparquet/generate-crs-dimensions.py /path/to/proj.db
+    python3 scripts/geoparquet/generate-crs-dimensions.py /path/to/proj.db [AUTHORITY ...]
+
+Name the other authorities whose numeric codes the table also holds, such as the one that defines 102003.
+An EPSG code wins over the same number from another authority.
 """
 
 from collections import defaultdict
@@ -37,13 +40,14 @@ def read_dimensions(con: sqlite3.Connection, authority: str) -> dict[int, int]:
 
 
 def main() -> None:
-    if len(sys.argv) != 2:
-        raise SystemExit("Usage: generate-crs-dimensions.py /path/to/proj.db")
+    if len(sys.argv) < 2:
+        raise SystemExit("Usage: generate-crs-dimensions.py /path/to/proj.db [AUTHORITY ...]")
 
     con = sqlite3.connect(sys.argv[1])
     try:
-        # An EPSG code wins over the same number from another authority.
-        dimensions = read_dimensions(con, "ESRI") | read_dimensions(con, "EPSG")
+        dimensions: dict[int, int] = {}
+        for authority in (*sys.argv[2:], "EPSG"):
+            dimensions |= read_dimensions(con, authority)
     finally:
         con.close()
 
