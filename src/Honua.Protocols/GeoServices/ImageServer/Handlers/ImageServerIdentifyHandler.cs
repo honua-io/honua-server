@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json;
+using Honua.Core.Configuration;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
@@ -14,13 +15,14 @@ using Honua.Protocols.GeoServices.ImageServer.Models;
 using Honua.Protocols.GeoServices.ImageServer.Services;
 using Honua.ServiceDefaults;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Protocols.GeoServices.ImageServer.Handlers;
 
 internal sealed class ImageServerIdentifyHandler
 {
-    private const int MaxGeometryInputLength = 1000;
     private const string PointGeometryType = "esriGeometryPoint";
     private const string EnvelopeGeometryType = "esriGeometryEnvelope";
     private const string PolygonGeometryType = "esriGeometryPolygon";
@@ -76,11 +78,12 @@ internal sealed class ImageServerIdentifyHandler
             // Parse geometry coordinates. Point geometries identify at the point; envelope and
             // polygon geometries identify at their centroid (the representative pixel for the
             // AOI), matching how GSR resolves a single identify value for an area geometry.
-            var (x, y, srid) = ParseGeometry(request);
+            var (x, y, srid, geometryError) = ParseGeometry(request, ResolveMaxGeometryInputLength(context));
             if (!x.HasValue || !y.HasValue)
             {
-                ImageServerLog.InvalidIdentifyParameters(_logger, layerId, "Invalid geometry coordinates");
-                return StandardErrorHelpers.CreateBadRequest(context, "Invalid geometry coordinates");
+                var message = geometryError ?? "Invalid geometry coordinates";
+                ImageServerLog.InvalidIdentifyParameters(_logger, layerId, message);
+                return StandardErrorHelpers.CreateBadRequest(context, message);
             }
 
             var maskedFields = await ImageServerCatalogSecurity.ResolveMasksAsync(
@@ -482,22 +485,28 @@ internal sealed class ImageServerIdentifyHandler
            geometryType.Equals(EnvelopeGeometryType, StringComparison.OrdinalIgnoreCase) ||
            geometryType.Equals(PolygonGeometryType, StringComparison.OrdinalIgnoreCase);
 
-    private static (double? x, double? y, int? srid) ParseGeometry(IdentifyRequest request)
+    private static long ResolveMaxGeometryInputLength(HttpContext context)
+        => (context.RequestServices.GetService<IOptions<LimitsOptions>>()?.Value ?? new LimitsOptions())
+            .Geometry.MaxGeometrySize;
+
+    private static (double? x, double? y, int? srid, string? error) ParseGeometry(
+        IdentifyRequest request,
+        long maxGeometryInputLength)
     {
         if (string.IsNullOrWhiteSpace(request.Geometry))
         {
-            return (null, null, null);
+            return (null, null, null, null);
         }
 
-        if (request.Geometry.Length > MaxGeometryInputLength)
+        if (request.Geometry.Length > maxGeometryInputLength)
         {
-            return (null, null, null);
+            return (null, null, null, $"Geometry exceeds the maximum allowed length of {maxGeometryInputLength.ToString(CultureInfo.InvariantCulture)} characters.");
         }
 
         var srid = SpatialReferenceHelpers.TryParseSrid(request.Sr);
         if (!string.IsNullOrWhiteSpace(request.Sr) && !srid.HasValue)
         {
-            return (null, null, null);
+            return (null, null, null, null);
         }
 
         // Handle point geometry string (e.g., "x,y")
@@ -510,7 +519,7 @@ internal sealed class ImageServerIdentifyHandler
                 double.IsFinite(x) &&
                 double.IsFinite(y))
             {
-                return (x, y, srid);
+                return (x, y, srid, null);
             }
         }
 
@@ -520,7 +529,7 @@ internal sealed class ImageServerIdentifyHandler
              request.GeometryType.Equals(PointGeometryType, StringComparison.OrdinalIgnoreCase)) &&
             GeoServicesPointGeometryParser.TryParsePointLiteral(request.Geometry, out var literalX, out var literalY))
         {
-            return (literalX, literalY, srid);
+            return (literalX, literalY, srid, null);
         }
 
         // Handle JSON geometry: point ({x,y}), envelope, or polygon (rings). For area
@@ -531,21 +540,21 @@ internal sealed class ImageServerIdentifyHandler
         {
             if (!ImageServerGeometryHelpers.TryGetEnvelope(request.Geometry, out var envelope, out _))
             {
-                return (null, null, null);
+                return (null, null, null, null);
             }
 
             var centerX = (envelope.XMin * 0.5) + (envelope.XMax * 0.5);
             var centerY = (envelope.YMin * 0.5) + (envelope.YMax * 0.5);
             if (!double.IsFinite(centerX) || !double.IsFinite(centerY))
             {
-                return (null, null, null);
+                return (null, null, null, null);
             }
 
             // Explicit sr wins; otherwise honour the geometry's embedded spatialReference.
-            return (centerX, centerY, srid ?? envelope.Srid);
+            return (centerX, centerY, srid ?? envelope.Srid, null);
         }
 
-        return (null, null, null);
+        return (null, null, null, null);
     }
 
     // GSR identify reports the pixel as the band values in band order joined by ", "
@@ -576,7 +585,7 @@ internal sealed class ImageServerIdentifyHandler
 
     private static Dictionary<string, object?> CreateProperties(
         Core.Features.Raster.Domain.PixelValueResult pixelResult,
-        int? pixelSize)
+        double? pixelSize)
     {
         var properties = new Dictionary<string, object?>
         {

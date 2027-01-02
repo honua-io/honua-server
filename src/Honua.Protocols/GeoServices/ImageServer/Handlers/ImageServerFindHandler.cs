@@ -113,7 +113,11 @@ internal sealed class ImageServerFindHandler
             scope.SetSuccess(images.Length);
             scope.CategorizeLatency(stopwatch.Elapsed.TotalMilliseconds);
 
-            var response = new ImageServerFindResponse { Images = images };
+            var response = new ImageServerFindResponse
+            {
+                Images = images,
+                ExceededTransferLimit = page.ExceededTransferLimit,
+            };
             return Results.Json(response, ImageServerJsonContext.Default.ImageServerFindResponse);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -409,25 +413,24 @@ internal sealed class ImageServerFindHandler
         CancellationToken cancellationToken)
     {
         var distances = new Dictionary<long, double>(items.Count);
-        var targetSrid = target.Point.Srid.HasValue ? NormalizeSrid(target.Point.Srid.Value) : (int?)null;
+        var targetSrid = NormalizeSrid(target.Point.Srid);
         var pendingBySrid = new Dictionary<int, List<ImageServerCatalogItem>>();
         foreach (var item in items)
         {
-            var itemSrid = item.FootprintSrid.HasValue ? NormalizeSrid(item.FootprintSrid.Value) : (int?)null;
-            if (targetSrid.HasValue && itemSrid.HasValue && targetSrid.Value != itemSrid.Value)
+            var itemSrid = NormalizeSrid(item.FootprintSrid);
+            if (targetSrid.HasValue && !itemSrid.HasValue)
             {
-                if (!pendingBySrid.TryGetValue(itemSrid.Value, out var group))
-                {
-                    group = [];
-                    pendingBySrid[itemSrid.Value] = group;
-                }
+                distances[item.ObjectId] = double.MaxValue;
+                continue;
+            }
 
-                group.Add(item);
-            }
-            else
+            if (targetSrid.HasValue && targetSrid != itemSrid)
             {
-                distances[item.ObjectId] = SquaredDistance(item.CenterX, item.CenterY, target.Point);
+                AddPendingItem(pendingBySrid, itemSrid!.Value, item);
+                continue;
             }
+
+            distances[item.ObjectId] = DistanceToTarget((item.CenterX, item.CenterY), target.Point, itemSrid);
         }
 
         foreach (var (sourceSrid, group) in pendingBySrid)
@@ -438,6 +441,20 @@ internal sealed class ImageServerFindHandler
         }
 
         return distances;
+    }
+
+    private static void AddPendingItem(
+        Dictionary<int, List<ImageServerCatalogItem>> pendingBySrid,
+        int itemSrid,
+        ImageServerCatalogItem item)
+    {
+        if (!pendingBySrid.TryGetValue(itemSrid, out var group))
+        {
+            group = [];
+            pendingBySrid[itemSrid] = group;
+        }
+
+        group.Add(item);
     }
 
     private static async Task PopulateTransformedDistancesAsync(
@@ -453,19 +470,28 @@ internal sealed class ImageServerFindHandler
         for (var i = 0; i < batch.Items.Count; i++)
         {
             target.Distances[batch.Items[i].ObjectId] = transformed
-                ? SquaredDistance(xs[i], ys[i], target.Point)
+                ? DistanceToTarget((xs[i], ys[i]), target.Point, target.TargetSrid)
                 : double.MaxValue;
         }
     }
 
-    private static double SquaredDistance(double x, double y, FindPoint target)
+    private static double DistanceToTarget((double X, double Y) point, FindPoint target, int? targetSrid)
     {
-        var dx = x - target.X;
-        var dy = y - target.Y;
+        if (targetSrid.HasValue && ImageServerMensurationMath.IsGeographicSrid(targetSrid.Value))
+        {
+            var geodesic = ImageServerMensurationMath.GeodesicDistanceMeters(point.X, point.Y, target.X, target.Y);
+            return double.IsFinite(geodesic) ? geodesic : double.MaxValue;
+        }
+
+        var dx = point.X - target.X;
+        var dy = point.Y - target.Y;
         return (dx * dx) + (dy * dy);
     }
 
-    private static int NormalizeSrid(int srid) => srid == 102100 ? 3857 : srid;
+    private static int? NormalizeSrid(int? srid)
+        => srid.HasValue
+            ? Honua.Core.Features.Shared.Models.SpatialReferenceExtensions.NormalizeWebMercatorSrid(srid.Value)
+            : null;
 
     private static bool TryGetJsonDouble(JsonElement element, string propertyName, out double value)
     {

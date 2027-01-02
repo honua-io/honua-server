@@ -156,6 +156,65 @@ public sealed class ImageServerWmtsGetFeatureInfoTests
         await GeoServicesErrorAssertions.AssertGeoServicesErrorAsync(context, result, StatusCodes.Status402PaymentRequired);
     }
 
+    [UnitTest]
+    [Operation(Operations.Identify)]
+    public async Task HandleAsync_GetFeatureInfo_CogOnlyLayerWithLockRaster_ReturnsLockedCogPixel()
+    {
+        var first = CreateCogRegistration(id: 7, objectKey: "first.tif");
+        var second = CreateCogRegistration(id: 8, objectKey: "second.tif");
+        _rasterStore.QueryRastersAsync(1, Arg.Any<RasterSelectionQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Array.Empty<RasterInfo>());
+        _cogStore.ListByLayerAsync(1, Arg.Any<CancellationToken>())
+            .Returns([first, second]);
+
+        _tileResolver.GetTileAsync(first, 0, 0, 0, RasterFormat.Raw, Arg.Any<CancellationToken>())
+            .Returns(CreateSinglePixelRawTile(11, 22, 33));
+        _tileResolver.GetTileAsync(second, 0, 0, 0, RasterFormat.Raw, Arg.Any<CancellationToken>())
+            .Returns(CreateSinglePixelRawTile(44, 55, 66));
+
+        var mosaicRule = Uri.EscapeDataString("""{"mosaicMethod":"esriMosaicLockRaster","lockRasterIds":[8]}""");
+        var context = CreateContext(
+            $"?SERVICE=WMTS&REQUEST=GetFeatureInfo&VERSION=1.0.0&LAYER=1&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=0&TILEROW=0&TILECOL=0&I=128&J=128&INFOFORMAT=application/json&mosaicRule={mosaicRule}");
+
+        var result = await _handler.HandleAsync(context, 1, "1", cancellationToken: CancellationToken.None);
+        await result.ExecuteAsync(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+        context.Response.Body.Position = 0;
+        using var json = await JsonDocument.ParseAsync(context.Response.Body);
+        var properties = json.RootElement.GetProperty("features")[0].GetProperty("properties");
+        properties.GetProperty("band1").GetDouble().Should().Be(44);
+        properties.GetProperty("band2").GetDouble().Should().Be(55);
+        properties.GetProperty("band3").GetDouble().Should().Be(66);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Identify)]
+    public async Task HandleAsync_GetFeatureInfo_CogOnlyLayerWithUnknownLockRaster_ReturnsNoFeatures()
+    {
+        var first = CreateCogRegistration(id: 7, objectKey: "first.tif");
+        var second = CreateCogRegistration(id: 8, objectKey: "second.tif");
+        _rasterStore.QueryRastersAsync(1, Arg.Any<RasterSelectionQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Array.Empty<RasterInfo>());
+        _cogStore.ListByLayerAsync(1, Arg.Any<CancellationToken>())
+            .Returns([first, second]);
+
+        _tileResolver.GetTileAsync(Arg.Any<CogRegistration>(), 0, 0, 0, RasterFormat.Raw, Arg.Any<CancellationToken>())
+            .Returns(CreateSinglePixelRawTile(11, 22, 33));
+
+        var mosaicRule = Uri.EscapeDataString("""{"mosaicMethod":"esriMosaicLockRaster","lockRasterIds":[999]}""");
+        var context = CreateContext(
+            $"?SERVICE=WMTS&REQUEST=GetFeatureInfo&VERSION=1.0.0&LAYER=1&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=0&TILEROW=0&TILECOL=0&I=128&J=128&INFOFORMAT=application/json&mosaicRule={mosaicRule}");
+
+        var result = await _handler.HandleAsync(context, 1, "1", cancellationToken: CancellationToken.None);
+        await result.ExecuteAsync(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+        context.Response.Body.Position = 0;
+        using var json = await JsonDocument.ParseAsync(context.Response.Body);
+        json.RootElement.GetProperty("features").GetArrayLength().Should().Be(0);
+    }
+
     private DefaultHttpContext CreateContext(string queryString, Action<IServiceCollection>? configure = null)
     {
         var context = ImageServerTestFixtures.CreateContext("/rest/services/1/ImageServer/WMTS", services =>
@@ -170,14 +229,24 @@ public sealed class ImageServerWmtsGetFeatureInfoTests
         return context;
     }
 
-    private static CogRegistration CreateCogRegistration() => new()
+    private static RasterResult CreateSinglePixelRawTile(byte r, byte g, byte b)
     {
-        Id = 7,
+        var samples = new byte[256 * 256 * 3];
+        var pixelIndex = (128 * 256) + 128;
+        samples[pixelIndex * 3] = r;
+        samples[(pixelIndex * 3) + 1] = g;
+        samples[(pixelIndex * 3) + 2] = b;
+        return new RasterResult { Data = samples, ContentType = "application/octet-stream", Width = 256, Height = 256 };
+    }
+
+    private static CogRegistration CreateCogRegistration(long id = 7, string objectKey = "world.tif") => new()
+    {
+        Id = id,
         LayerId = 1,
-        Name = "world cog",
+        Name = $"world cog {id}",
         Provider = CloudStorageProvider.AwsS3,
         Bucket = "bucket",
-        ObjectKey = "world.tif",
+        ObjectKey = objectKey,
         Metadata = new CogMetadata(256, 256, 3, "uint8", 3857, "DEFLATE", 256, 256, [new(0, 256, 256, 0, [], [])], CogExtent, NoData: "0"),
         CreatedAt = DateTimeOffset.UnixEpoch,
     };
