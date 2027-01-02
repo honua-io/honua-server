@@ -86,7 +86,7 @@ public static class OgcApiFeaturesMigrationInventoryScanner
                 Title = displayName,
                 Description = snapshot.Description,
                 IsDefault = true,
-                Compatibility = BuildContainerCompatibility(resources, orderedDependencies, snapshot.ScanWarnings)
+                Compatibility = BuildContainerCompatibility(resources, orderedDependencies, snapshot)
             }
         };
 
@@ -476,8 +476,9 @@ public static class OgcApiFeaturesMigrationInventoryScanner
     private static MigrationCompatibilityAssessment BuildContainerCompatibility(
         MigrationInventoryResource[] resources,
         MigrationExternalDependency[] dependencies,
-        string[] scanWarnings)
+        OgcApiFeaturesMigrationSourceSnapshot snapshot)
     {
+        var scanWarnings = snapshot.ScanWarnings;
         if (resources.Length == 0)
         {
             return MigrationInventoryHelpers.Partial(
@@ -494,9 +495,16 @@ public static class OgcApiFeaturesMigrationInventoryScanner
         if (scanWarnings.Length > 0)
         {
             assessments = assessments.Append(MigrationInventoryHelpers.Partial(
-                "OGC API Features scan did not inspect every collection.",
+                snapshot.LeftOutCollections
+                    ? "OGC API Features scan did not inspect every collection."
+                    : "OGC API Features scan inspected every collection, but some requests to the source timed out.",
                 warnings: scanWarnings,
-                manualSteps: ["Rerun the scan with a higher collection limit or timeout to inspect remaining collections."],
+                manualSteps:
+                [
+                    snapshot.LeftOutCollections
+                        ? "Rerun the scan with a higher maxCollections or timeoutSeconds to inspect the remaining collections."
+                        : "Rerun the scan when the source answers faster to read the missing details."
+                ],
                 code: OgcApiFeaturesImportCompatibilityCodes.ManualReview));
         }
 

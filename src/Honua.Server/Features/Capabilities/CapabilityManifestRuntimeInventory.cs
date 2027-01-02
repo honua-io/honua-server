@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Collaboration.FeatureLocks;
 using Honua.Core.Features.Console.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
@@ -71,8 +72,17 @@ internal sealed class CapabilityManifestRuntimeInventory(
     public bool HasFileImportService { get; } = serviceInventory.IsService(typeof(IFileImportService));
 
     public async Task<bool> AreTravelTimeAreasAvailableAsync(CancellationToken cancellationToken)
-        => optionalServices.TravelTimeAreas is { } travelTimeAreas
-            && (await travelTimeAreas.DescribeAsync(cancellationToken).ConfigureAwait(false)).Available;
+    {
+        try
+        {
+            return optionalServices.TravelTimeAreas is { } travelTimeAreas
+                && (await travelTimeAreas.DescribeAsync(cancellationToken).ConfigureAwait(false)).Available;
+        }
+        catch (ServiceUnavailableException)
+        {
+            return false;
+        }
+    }
 
     public IReadOnlyCollection<PluginOutputFormatDescriptor> ActiveOutputFormats => outputFormats.HasFormats
         ? outputFormats.AdvertisedFormats : [];

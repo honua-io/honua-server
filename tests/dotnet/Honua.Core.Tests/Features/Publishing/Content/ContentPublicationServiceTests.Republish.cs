@@ -118,4 +118,114 @@ public sealed partial class ContentPublicationServiceTests
         upgraded!.ContentPayload.Should().BeNull();
         upgraded.ContentHash.Should().BeNull();
     }
+
+    [UnitTest]
+    [Operation(Operations.Update)]
+    public async Task Republish_TitleOnlyOnReferenceOnlyApp_PreservesReferencesAndContentHash()
+    {
+        var (service, _) = CreateService();
+        var published = await service.PublishAsync(
+            new PublishContentRequest
+            {
+                Kind = ContentPublicationKind.App,
+                RouteSlug = "ref-only-app",
+                Title = "Original",
+                SourceContentId = "source-a",
+                SourcePackageId = "package-a",
+                ContentVersionId = "version-a",
+                AppManifestId = "manifest-v1",
+                AppBundleArtifactId = "bundle-v1",
+                ContentHash = "hash-v1",
+            },
+            Actor,
+            null);
+
+        await service.RepublishAsync(
+            published.Route.PublicationId,
+            new RepublishContentRequest { Title = "Renamed" },
+            Actor,
+            null);
+
+        var renamed = await service.GetVersionAsync(published.Route.PublicationId, "2");
+        renamed!.Title.Should().Be("Renamed");
+        renamed.ContentPayload.Should().BeNull();
+        renamed.SourceContentId.Should().Be("source-a");
+        renamed.SourcePackageId.Should().Be("package-a");
+        renamed.ContentVersionId.Should().Be("version-a");
+        renamed.AppManifestId.Should().Be("manifest-v1");
+        renamed.AppBundleArtifactId.Should().Be("bundle-v1");
+        renamed.ContentHash.Should().Be("hash-v1");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Update)]
+    public async Task Republish_TitleOnlyWithoutNewDocument_CarriesForwardDependenciesProvenanceDefaultViewAndSourceMetadata()
+    {
+        var (service, _) = CreateService();
+        var bbox = new ContentPublicationBbox { MinX = -122.5, MinY = 37.7, MaxX = -122.3, MaxY = 37.8 };
+        ContentPublicationDependencyRef[] dependencies =
+        [
+            new() { Kind = ContentPublicationDependencyKind.Dataset, RefId = "res-roads" },
+            new() { Kind = ContentPublicationDependencyKind.Layer, RefId = "layer-roads" },
+        ];
+        ContentPublicationProvenanceRef[] provenance = [new() { Kind = "dataset", RefId = "res-roads", Rel = "source" }];
+        var published = await service.PublishAsync(
+            new PublishContentRequest
+            {
+                Kind = ContentPublicationKind.Map,
+                RouteSlug = "carry-forward-map",
+                Title = "Original",
+                ContentPayload = """{"layers":["roads"]}""",
+                SourceMetadataRevision = 12,
+                SourceMetadataEtag = "\"meta-12\"",
+                DefaultViewBbox = bbox,
+                Dependencies = dependencies,
+                Provenance = provenance,
+            },
+            Actor,
+            null);
+
+        await service.RepublishAsync(published.Route.PublicationId, new RepublishContentRequest { Title = "Renamed" }, Actor, null);
+
+        var v2 = await service.GetVersionAsync(published.Route.PublicationId, "2");
+        v2!.Title.Should().Be("Renamed");
+        v2.DefaultViewBbox.Should().Be(bbox);
+        v2.Dependencies.Should().BeEquivalentTo(dependencies);
+        v2.Provenance.Should().BeEquivalentTo(provenance);
+        v2.SourceMetadataRevision.Should().Be(12);
+        v2.SourceMetadataEtag.Should().Be("\"meta-12\"");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Update)]
+    public async Task Republish_WithExplicitEmptyDependenciesAndProvenance_ClearsCarriedCollections()
+    {
+        var (service, _) = CreateService();
+        var published = await service.PublishAsync(
+            new PublishContentRequest
+            {
+                Kind = ContentPublicationKind.Map,
+                RouteSlug = "clear-deps-map",
+                ContentPayload = """{"layers":["roads"]}""",
+                Dependencies = [new ContentPublicationDependencyRef { Kind = ContentPublicationDependencyKind.Dataset, RefId = "res-roads" }],
+                Provenance = [new ContentPublicationProvenanceRef { Kind = "dataset", RefId = "res-roads" }],
+            },
+            Actor,
+            null);
+
+        await service.RepublishAsync(
+            published.Route.PublicationId,
+            new RepublishContentRequest
+            {
+                Title = "Cleared",
+                Dependencies = [],
+                Provenance = [],
+            },
+            Actor,
+            null);
+
+        var v2 = await service.GetVersionAsync(published.Route.PublicationId, "2");
+        v2!.Dependencies.Should().BeEmpty();
+        v2.Provenance.Should().BeEmpty();
+    }
 }

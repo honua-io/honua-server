@@ -1,12 +1,25 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.Json.Serialization.Metadata;
 using FluentAssertions;
+using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Features.Styling.Abstractions;
+using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Rendering;
+using Honua.Infrastructure.Validation;
 using Honua.Server.Features.StaticMap;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.TestKit.Infrastructure;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
+using SkiaSharp;
 
 namespace Honua.Server.Tests.Features.StaticMap;
 
@@ -134,5 +147,93 @@ public sealed class CenterZoomToExtentTests
         var geoError = Math.Abs(geoCenter.Y - height / 2f);
         geoError.Should().BeGreaterThan(50,
             "linear geographic transform should visibly mis-place center at 60°N");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Render)]
+    public async Task HandleCenterZoom_NearAntimeridian_PlacesRequestedCenterAtImageCenter()
+    {
+        using var bitmap = await RenderCenterZoomPngAsync("179.9,0,10", "600x400", "179.9,0,ff0000");
+
+        var centerPixel = bitmap.GetPixel(300, 200);
+        centerPixel.Red.Should().BeGreaterThan(200);
+        centerPixel.Green.Should().BeLessThan(30);
+        centerPixel.Blue.Should().BeLessThan(30);
+        centerPixel.Alpha.Should().Be(255);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Render)]
+    public async Task HandleCenterZoom_LowZoomWiderThanWorld_PreservesUniformScale()
+    {
+        // At zoom 1, the world is 512 px wide and 512 px tall: 90° east of 0° is 128 px east of center (428, 200)
+        // and 66.51326° north of 0° is 128 px north of center (300, 72) in Web Mercator.
+        using var bitmap = await RenderCenterZoomPngAsync("0,0,1", "600x400", "90,0,ff0000|0,66.51326,00ff00");
+
+        var eastPixel = bitmap.GetPixel(428, 200);
+        eastPixel.Red.Should().BeGreaterThan(200);
+        eastPixel.Green.Should().BeLessThan(30);
+        eastPixel.Blue.Should().BeLessThan(30);
+        eastPixel.Alpha.Should().Be(255);
+
+        var northPixel = bitmap.GetPixel(300, 72);
+        northPixel.Green.Should().BeGreaterThan(200);
+        northPixel.Red.Should().BeLessThan(30);
+        northPixel.Blue.Should().BeLessThan(30);
+        northPixel.Alpha.Should().Be(255);
+    }
+
+    private static async Task<SKBitmap> RenderCenterZoomPngAsync(string center, string dimensions, string markers)
+    {
+        var graphProvider = new TestMetadataV2GraphBuilder()
+            .AddService("svc-static", "svc-static", protocols: [ServiceProtocols.MapServer])
+            .BuildProvider();
+
+        var services = new ServiceCollection();
+        services.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
+        services.AddSingleton<IMetadataV2GraphProvider>(graphProvider);
+        services.AddSingleton(Substitute.For<ILayerStyleCatalog>());
+        services.AddSingleton<IETagService>(new StubETagService());
+        services.AddValidationServices();
+
+        await using var serviceProvider = services.BuildServiceProvider();
+        using var responseBody = new MemoryStream();
+        var context = new DefaultHttpContext
+        {
+            RequestServices = serviceProvider,
+        };
+        context.Request.Method = HttpMethods.Get;
+        context.Request.RouteValues["serviceId"] = "svc-static";
+        context.Request.RouteValues["center"] = center;
+        context.Request.RouteValues["dimensions"] = dimensions;
+        context.Request.RouteValues["format"] = "png";
+        context.Request.QueryString = new QueryString($"?markers={Uri.EscapeDataString(markers)}");
+        context.Response.Body = responseBody;
+
+        var result = await StaticMapEndpoints.HandleCenterZoom(context);
+        await result.ExecuteAsync(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+        responseBody.Position = 0;
+        var bitmap = SKBitmap.Decode(responseBody);
+        bitmap.Should().NotBeNull();
+        return bitmap!;
+    }
+
+    private sealed class StubETagService : IETagService
+    {
+        public string ComputeETag<T>(T obj, JsonTypeInfo<T> jsonTypeInfo) => "\"stub\"";
+
+        public string ComputeETag(ReadOnlySpan<byte> data) => "\"stub\"";
+
+        public string ComputeETag(string content) => "\"stub\"";
+
+        public bool IsModified(string? ifNoneMatch, string currentETag) => true;
+
+        public bool MatchesPrecondition(string? ifMatch, string currentETag) => true;
+
+        public void SetCacheHeaders(HttpResponse response, string etag, DateTimeOffset? lastModified = null)
+        {
+        }
     }
 }

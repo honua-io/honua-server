@@ -41,7 +41,7 @@ public sealed partial class OgcApiFeaturesMigrationScanner
         CollectionListScanRequest input,
         ScanIssueAccumulator issues)
     {
-        var maxCollections = input.Request.MaxCollections <= 0 ? 100 : input.Request.MaxCollections;
+        var maxCollections = input.Request.MaxCollections <= 0 ? OgcApiFeaturesScanRequest.DefaultMaxCollections : input.Request.MaxCollections;
         var state = new CollectionPagingState(input, issues, maxCollections);
         var nextUri = input.CollectionsUri;
 
@@ -83,9 +83,9 @@ public sealed partial class OgcApiFeaturesMigrationScanner
 
         if (state.PagesFetched >= state.MaxPages)
         {
-            state.Issues.Warnings.Add(
+            state.Issues.AddLeftOutCollections(
+                "collections:truncated:more-pages",
                 $"OGC API Features scan reached the collections page limit ({state.MaxPages}); additional collections pages were not scanned.");
-            state.Issues.MissingArtifacts.Add("collections:truncated:more-pages");
             return false;
         }
 
@@ -137,9 +137,9 @@ public sealed partial class OgcApiFeaturesMigrationScanner
         {
             if (state.PagesFetched > 1)
             {
-                state.Issues.Warnings.Add(
+                state.Issues.AddLeftOutCollections(
+                    "collections:paging-error",
                     $"OGC API Features collections paging stopped after scanning {state.Collections.Count} collection(s) because a subsequent page did not include a collections array.");
-                state.Issues.MissingArtifacts.Add("collections:paging-error");
             }
 
             return null;
@@ -227,7 +227,7 @@ public sealed partial class OgcApiFeaturesMigrationScanner
         var warning = timeout.NextPageUri is null
             ? $"OGC API Features scan timed out after scanning {state.Collections.Count} of {state.DiscoveredCount} collection(s); {remainingCount} remaining collection(s) were not scanned."
             : $"OGC API Features scan timed out after scanning {state.Collections.Count} collection(s); at least {remainingCount} remaining collection(s) and additional pages were not scanned.";
-        state.Issues.AddTimeout("collections:timed-out", warning);
+        state.Issues.AddLeftOutCollections("collections:timed-out", warning);
         foreach (var (_, id) in entries.Skip(timeout.TimedOutAt).Take(MaxMissingCollectionArtifacts))
         {
             state.Issues.MissingArtifacts.Add($"collection:{id}");
@@ -256,9 +256,9 @@ public sealed partial class OgcApiFeaturesMigrationScanner
             return null;
         }
 
-        state.Issues.Warnings.Add(
+        state.Issues.AddLeftOutCollections(
+            "collections:truncated:more-pages",
             $"OGC API Features scan reached the collection limit ({state.MaxCollections}); additional collections pages were not scanned.");
-        state.Issues.MissingArtifacts.Add("collections:truncated:more-pages");
         return null;
     }
 
@@ -269,34 +269,34 @@ public sealed partial class OgcApiFeaturesMigrationScanner
     {
         if (nextPageUri is null)
         {
-            state.Issues.Warnings.Add(
+            state.Issues.AddLeftOutCollections(
+                $"collections:truncated:{omittedOnPage}",
                 $"OGC API Features scan reached the collection limit ({state.MaxCollections}); {omittedOnPage} of {state.DiscoveredCount} collection(s) were not scanned.");
-            state.Issues.MissingArtifacts.Add($"collections:truncated:{omittedOnPage}");
             return;
         }
 
-        state.Issues.Warnings.Add(
+        state.Issues.AddLeftOutCollections(
+            $"collections:truncated:{omittedOnPage}+",
             $"OGC API Features scan reached the collection limit ({state.MaxCollections}); at least {omittedOnPage} collection(s) on this page and additional pages were not scanned.");
-        state.Issues.MissingArtifacts.Add($"collections:truncated:{omittedOnPage}+");
     }
 
     private static void RecordAdditionalPagesTimeout(CollectionPagingState state)
-        => state.Issues.AddTimeout(
+        => state.Issues.AddLeftOutCollections(
             "collections:timed-out",
             $"OGC API Features scan timed out after scanning {state.Collections.Count} collection(s); additional collections pages were not scanned.");
 
     private static void RecordPagingCycle(CollectionPagingState state)
     {
-        state.Issues.Warnings.Add(
+        state.Issues.AddLeftOutCollections(
+            "collections:paging-cycle",
             "OGC API Features collections paging encountered a cycle; remaining collections may not have been scanned.");
-        state.Issues.MissingArtifacts.Add("collections:paging-cycle");
     }
 
     private void RecordPagingError(Uri pageUri, CollectionPagingState state, Exception ex)
     {
-        state.Issues.Warnings.Add(
+        state.Issues.AddLeftOutCollections(
+            "collections:paging-error",
             $"OGC API Features collections paging stopped after scanning {state.Collections.Count} collection(s) because a subsequent page could not be read.");
-        state.Issues.MissingArtifacts.Add("collections:paging-error");
         if (_logger.IsEnabled(LogLevel.Debug))
         {
             var pageUrl = MigrationSourceUrls.ToSafeSourceUrl(pageUri);
@@ -355,6 +355,13 @@ public sealed partial class OgcApiFeaturesMigrationScanner
     {
         public List<string> Warnings { get; } = [];
         public List<string> MissingArtifacts { get; } = [];
+        public bool LeftOutCollections { get; private set; }
+
+        public void AddLeftOutCollections(string missingArtifact, string warning)
+        {
+            LeftOutCollections = true;
+            AddTimeout(missingArtifact, warning);
+        }
 
         public void AddTimeout(string missingArtifact, string warning)
         {

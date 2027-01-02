@@ -51,7 +51,7 @@ internal static class McpWorkflowViewWire
         };
     }
 
-    public static McpWorkflowViewSummary BuildSummary(McpWorkflowViewProjection projection)
+    public static McpWorkflowViewSummary BuildSummary(McpWorkflowViewProjection projection, string address)
     {
         ArgumentNullException.ThrowIfNull(projection);
 
@@ -60,13 +60,12 @@ internal static class McpWorkflowViewWire
             Name = projection.Definition.Name,
             Title = projection.Definition.Title,
             Description = projection.Definition.Description,
+            Address = address,
             Revision = projection.Definition.Revision,
-            RevisionDigest = projection.RevisionDigest,
-            MembershipDigest = projection.MembershipDigest,
-            DescriptorDigest = projection.DescriptorDigest,
             ToolCount = projection.Members.Count,
             DescriptorBytes = projection.AggregateCanonicalBytes,
             EstimatedTokens = projection.EstimatedTokens,
+            Tools = projection.Members.Select(static m => m.ToolName).ToArray(),
             Stages = projection.Definition.Stages.Select(static s => s.Id).ToArray(),
         };
     }

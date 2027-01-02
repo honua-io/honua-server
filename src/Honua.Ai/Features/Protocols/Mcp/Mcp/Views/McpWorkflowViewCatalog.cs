@@ -420,7 +420,7 @@ internal static class McpWorkflowViewCatalog
         Description =
             "Read health, findings, events, release status, and deploy operations; investigate or cancel a job; "
             + "then propose one finding, an upgrade, or a rollback.",
-        Revision = "operate.v4",
+        Revision = "operate.v5",
         Stages =
         [
             new McpWorkflowViewStageDefinition
@@ -433,6 +433,7 @@ internal static class McpWorkflowViewCatalog
                     McpWorkflowViewMemberRule.Exact("honua_ops_health"),
                     McpWorkflowViewMemberRule.Exact("honua_ops_findings"),
                     McpWorkflowViewMemberRule.Exact("honua_operate_events"),
+                    McpWorkflowViewMemberRule.Exact("honua_ops_events"),
                     McpWorkflowViewMemberRule.Exact("honua_alert_events"),
                     McpWorkflowViewMemberRule.Exact("honua_platform_release_status"),
                     McpWorkflowViewMemberRule.Exact("honua_deploy_operations"),
