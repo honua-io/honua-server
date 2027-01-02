@@ -19,6 +19,7 @@ using Honua.Infrastructure.Abstractions;
 using Honua.Infrastructure.Security.Admission;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 
 using Honua.Geoprocessing.Inference;
@@ -87,6 +88,7 @@ internal static class GeoprocessingServiceCollectionExtensions
         services.TryAddSingleton<BuiltInProcessCatalog>();
         services.TryAddSingleton<PackReleaseProcessCatalog>();
         services.TryAddSingleton<IProcessCatalog, CompositeProcessCatalog>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, PackReleaseProcessCatalogWarmupService>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IExecutionJobRetryGuard, CustomCodeArtifactRetryGuard>());
 
         // Exposes the canonical plan validator's presence-based (including conditional)

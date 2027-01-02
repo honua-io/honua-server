@@ -36,6 +36,7 @@ using Honua.TestKit.Constants;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
@@ -1159,6 +1160,160 @@ public sealed class ManagedGpuPackAuditRemediationTests
             },
         },
     };
+
+    [UnitTest]
+    public async Task PackReleaseProcessCatalog_BackgroundRefreshFailure_LogsWarningAndPreservesSnapshot()
+    {
+        var lockDoc = CreateNonWildfirePackLock();
+        var binding = new GpProcessBinding
+        {
+            Process = lockDoc.Process.Name,
+            LockDigest = lockDoc.Digest,
+            BindingVersion = 1,
+            Operation = "deploy",
+            ActivatedBy = "tester",
+            ActivatedAt = DateTimeOffset.UtcNow,
+            Targets = [new GpProcessBindingTarget { Kind = "aws-batch", Image = ValidImage, JobDefinitionArn = JobDefArn }],
+        };
+        var release = new GpProcessReleaseRecord
+        {
+            Digest = lockDoc.Digest,
+            Lock = lockDoc,
+            PublishedBy = "tester",
+            PublishedAt = DateTimeOffset.UtcNow,
+        };
+
+        var shouldFail = false;
+        var expectedError = new InvalidOperationException("release store outage");
+        var store = Substitute.For<IGpProcessReleaseStore>();
+        store.ListBindingsAsync(Arg.Any<CancellationToken>())
+            .Returns(async _ =>
+            {
+                await Task.Yield();
+                if (shouldFail)
+                {
+                    throw expectedError;
+                }
+
+                return (IReadOnlyList<GpProcessBinding>)[binding];
+            });
+        store.GetReleaseAsync(lockDoc.Digest, Arg.Any<CancellationToken>())
+            .Returns(async _ =>
+            {
+                await Task.Yield();
+                return (GpProcessReleaseRecord?)release;
+            });
+
+        var gpuOpts = Substitute.For<IOptionsMonitor<GpuPacksOptions>>();
+        gpuOpts.CurrentValue.Returns(new GpuPacksOptions { Enabled = true });
+        var license = Substitute.For<ILicenseEntitlementService>();
+        license.CheckEntitlement(FeatureCatalog.GpuGeoprocessingKey)
+            .Returns(new LicenseEntitlementDecision(FeatureCatalog.GpuGeoprocessingKey, true, HonuaEdition.Pro, LicenseValidationState.Valid, HonuaEdition.Pro, ""));
+
+        var logger = new SignaledWarningLogger<PackReleaseProcessCatalog>();
+        var clock = new MutableTimeProvider(new DateTimeOffset(2026, 12, 12, 0, 0, 0, TimeSpan.Zero));
+        var catalog = new PackReleaseProcessCatalog(store, gpuOpts, license, logger) { Clock = clock };
+
+        await catalog.RefreshAsync();
+        catalog.GetProcess("honua.gpu.raster_ops").Should().NotBeNull();
+
+        shouldFail = true;
+        clock.Advance(TimeSpan.FromSeconds(20));
+
+        // Triggers background refresh while returning the preserved snapshot.
+        var preserved = catalog.GetProcess("honua.gpu.raster_ops");
+        preserved.Should().NotBeNull();
+
+        var logged = await logger.Logged.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        logged.Level.Should().Be(LogLevel.Warning);
+        logged.Exception.Should().BeSameAs(expectedError);
+        catalog.GetProcess("honua.gpu.raster_ops").Should().NotBeNull();
+    }
+
+    [UnitTest]
+    public async Task PackReleaseProcessCatalogWarmupService_PopulatesDurableCatalogAndSkipsWhenDisabled()
+    {
+        var lockDoc = CreateNonWildfirePackLock();
+        var binding = new GpProcessBinding
+        {
+            Process = lockDoc.Process.Name,
+            LockDigest = lockDoc.Digest,
+            BindingVersion = 1,
+            Operation = "deploy",
+            ActivatedBy = "tester",
+            ActivatedAt = DateTimeOffset.UtcNow,
+            Targets = [new GpProcessBindingTarget { Kind = "aws-batch", Image = ValidImage, JobDefinitionArn = JobDefArn }],
+        };
+        var release = new GpProcessReleaseRecord
+        {
+            Digest = lockDoc.Digest,
+            Lock = lockDoc,
+            PublishedBy = "tester",
+            PublishedAt = DateTimeOffset.UtcNow,
+        };
+
+        var store = Substitute.For<IGpProcessReleaseStore>();
+        store.ListBindingsAsync(Arg.Any<CancellationToken>())
+            .Returns(async _ =>
+            {
+                await Task.Yield();
+                return (IReadOnlyList<GpProcessBinding>)[binding];
+            });
+        store.GetReleaseAsync(lockDoc.Digest, Arg.Any<CancellationToken>())
+            .Returns(async _ =>
+            {
+                await Task.Yield();
+                return (GpProcessReleaseRecord?)release;
+            });
+
+        var disabledOpts = Substitute.For<IOptionsMonitor<GpuPacksOptions>>();
+        disabledOpts.CurrentValue.Returns(new GpuPacksOptions { Enabled = false });
+        var license = Substitute.For<ILicenseEntitlementService>();
+        license.CheckEntitlement(FeatureCatalog.GpuGeoprocessingKey)
+            .Returns(new LicenseEntitlementDecision(FeatureCatalog.GpuGeoprocessingKey, true, HonuaEdition.Pro, LicenseValidationState.Valid, HonuaEdition.Pro, ""));
+
+        var disabledCatalog = new PackReleaseProcessCatalog(store, disabledOpts, license);
+        var disabledWarmup = new PackReleaseProcessCatalogWarmupService(
+            disabledCatalog, NullLogger<PackReleaseProcessCatalogWarmupService>.Instance);
+        await disabledWarmup.StartAsync(CancellationToken.None);
+        await store.DidNotReceive().ListBindingsAsync(Arg.Any<CancellationToken>());
+
+        var enabledOpts = Substitute.For<IOptionsMonitor<GpuPacksOptions>>();
+        enabledOpts.CurrentValue.Returns(new GpuPacksOptions { Enabled = true });
+        var enabledCatalog = new PackReleaseProcessCatalog(store, enabledOpts, license);
+        var warmup = new PackReleaseProcessCatalogWarmupService(
+            enabledCatalog, NullLogger<PackReleaseProcessCatalogWarmupService>.Instance);
+
+        await warmup.StartAsync(CancellationToken.None);
+        enabledCatalog.GetProcess("honua.gpu.raster_ops").Should().NotBeNull();
+    }
+
+    private sealed class MutableTimeProvider(DateTimeOffset initial) : TimeProvider
+    {
+        private DateTimeOffset _now = initial;
+
+        public override DateTimeOffset GetUtcNow() => _now;
+
+        public void Advance(TimeSpan delta) => _now += delta;
+    }
+
+    private sealed class SignaledWarningLogger<T> : ILogger<T>
+    {
+        public TaskCompletionSource<(LogLevel Level, Exception? Exception)> Logged { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+            => Logged.TrySetResult((logLevel, exception));
+    }
 
     private sealed class DelegateHandler(Func<HttpRequestMessage, HttpResponseMessage> handler) : HttpMessageHandler
     {
