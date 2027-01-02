@@ -75,8 +75,9 @@ internal sealed class BilinearRasterWindow
             return null;
         }
 
+        var pixelType = reader.FieldCount > 11 && !reader.IsDBNull(11) ? reader.GetString(11) : null;
         var bounds = DefaultDisplayStretch.Resolve(
-            [new RasterStatistics { Band = 1, MinValue = min, MaxValue = max }]);
+            [new RasterStatistics { Band = 1, MinValue = min, MaxValue = max, PixelType = pixelType }]);
         return new BilinearRasterWindow((x, y), kernel, bounds?[0] ?? new StretchBounds(0, 255));
     }
 

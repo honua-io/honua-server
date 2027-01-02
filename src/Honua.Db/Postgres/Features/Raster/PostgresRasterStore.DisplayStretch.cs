@@ -101,8 +101,17 @@ internal sealed partial class PostgresRasterStore
 
         var maskedColorBands = colorBands == 2 ? 1 : colorBands;
         return "WHEN ST_BandPixelType(u.rast, 1) IN ('8BSI', '16BSI', '32BSI', '32BF', '64BF') "
-            + $"AND ST_BandNoDataValue(u.rast, 1) IS NOT NULL THEN {BuildMaskedByteDisplayExpression("u.rast", maskedColorBands)} ";
+            + $"AND ({BuildAnyBandHasNoDataSql("u.rast", maskedColorBands)}) THEN {BuildMaskedByteDisplayExpression("u.rast", maskedColorBands)} ";
     }
+
+    private static string BuildAnyBandHasNoDataSql(string raster, int colorBands)
+        => string.Join(" OR ", Enumerable.Range(1, colorBands).Select(band =>
+        {
+            var bandText = band.ToString(CultureInfo.InvariantCulture);
+            return band == 1
+                ? $"ST_BandNoDataValue({raster}, 1) IS NOT NULL"
+                : $"(ST_NumBands({raster}) >= {bandText} AND ST_BandNoDataValue({raster}, {bandText}) IS NOT NULL)";
+        }));
 
     private static string BuildMaskedByteDisplayExpression(string raster, int colorBands)
     {
@@ -111,12 +120,26 @@ internal sealed partial class PostgresRasterStore
             var bandText = band.ToString(CultureInfo.InvariantCulture);
             return $"ST_SetBandNoDataValue(ST_MapAlgebra({raster}, {bandText}, '8BUI', 'LEAST(255.0, GREATEST(0.0, [rast.val]))', 0), 1, NULL::double precision)";
         }));
-        var alpha = BuildValidMaskAlphaBand(raster);
+        var alpha = BuildValidMaskAlphaBand(raster, colorBands);
         return $"ST_AddBand(NULL::raster, ARRAY[{bands}, {alpha}]::raster[])";
     }
 
-    private static string BuildValidMaskAlphaBand(string raster)
-        => $"ST_SetBandNoDataValue(ST_MapAlgebra({raster}, 1, '8BUI', '255', 0), 1, NULL::double precision)";
+    private static string BuildValidMaskAlphaBand(string raster, int colorBands = 1)
+    {
+        var mask = BuildSingleBandValidMask(raster, 1);
+        for (var band = 2; band <= colorBands; band++)
+        {
+            mask = $"ST_SetBandNoDataValue(ST_MapAlgebra({mask}, 1, {BuildSingleBandValidMask(raster, band)}, 1, 'LEAST([rast1.val], [rast2.val])', '8BUI'), 1, NULL::double precision)";
+        }
+
+        return mask;
+    }
+
+    private static string BuildSingleBandValidMask(string raster, int band)
+    {
+        var bandText = band.ToString(CultureInfo.InvariantCulture);
+        return $"ST_SetBandNoDataValue(ST_MapAlgebra({raster}, {bandText}, '8BUI', '255', 0), 1, NULL::double precision)";
+    }
 
     private static string ClearBandNoData(string raster, int bandCount)
     {
@@ -233,7 +256,7 @@ internal sealed partial class PostgresRasterStore
         {
             var colors = ClearBandNoData("colors", DefaultDisplayStretch.ColorBands);
             var recordedAlpha = $"ST_SetBandNoDataValue({BuildByteAlphaExpression("rast", 4)}, 1, NULL::double precision)";
-            var validityAlpha = BuildValidMaskAlphaBand("rast");
+            var validityAlpha = BuildValidMaskAlphaBand("rast", DefaultDisplayStretch.ColorBands);
             var hasNoData = options.SourceNoDataCondition
                 ?? "ST_BandNoDataValue(rast, 1) IS NOT NULL "
                     + "OR ST_BandNoDataValue(rast, 2) IS NOT NULL "
@@ -323,9 +346,12 @@ internal sealed partial class PostgresRasterStore
         return backfilled.Count == 0 ? persisted : UnionRangesByBand(persisted.Concat(backfilled));
     }
 
+    internal const string AggregatePixelTypeSql =
+        "COALESCE(MAX(CASE WHEN UPPER(rd.pixel_type) IN ('32BF', '64BF') THEN rd.pixel_type END), MAX(rd.pixel_type))";
+
     private string ReadPersistedLayerRangeSql() => $"""
         SELECT rs.band_number, MIN(rs.min_value), MAX(rs.max_value), NULL::double precision, NULL::double precision,
-               NULL::bigint, NULL::bigint
+               NULL::bigint, NULL::bigint, {AggregatePixelTypeSql}
         FROM {_rasterStatisticsTable} rs
         INNER JOIN {_rasterDataTable} rd ON rd.id = rs.raster_data_id
         WHERE rd.layer_id = @layerId
@@ -353,7 +379,10 @@ internal sealed partial class PostgresRasterStore
             {
                 Band = band.Key,
                 MinValue = band.Min(static range => range.MinValue),
-                MaxValue = band.Max(static range => range.MaxValue)
+                MaxValue = band.Max(static range => range.MaxValue),
+                PixelType = band.Select(static range => range.PixelType)
+                    .FirstOrDefault(DefaultDisplayStretch.IsFloatingPointPixelType)
+                    ?? band.Select(static range => range.PixelType).FirstOrDefault(static pt => pt is not null)
             })];
 
     private async Task<List<long>> ReadRasterIdsWithoutStatisticsAsync(
@@ -384,7 +413,7 @@ internal sealed partial class PostgresRasterStore
 
     private string ReadPersistedSourceRangeSql() => $"""
         SELECT rs.band_number, MIN(rs.min_value), MAX(rs.max_value), NULL::double precision, NULL::double precision,
-               NULL::bigint, NULL::bigint
+               NULL::bigint, NULL::bigint, {AggregatePixelTypeSql}
         FROM {_rasterStatisticsTable} rs
         INNER JOIN {_rasterDataTable} rd ON rd.id = rs.raster_data_id
         WHERE rd.layer_id = @layerId

@@ -184,7 +184,8 @@ internal sealed class PostgresRasterMapRenderer : IRasterMapRenderer
                    FROM {_tables.RasterData} uncovered
                    WHERE uncovered.layer_id = ANY(@layerIds)
                      AND NOT EXISTS (SELECT 1 FROM {_rasterStatisticsTable} own WHERE own.raster_data_id = uncovered.id)
-               ) AS has_raster_without_statistics
+               ) AS has_raster_without_statistics,
+               {PostgresRasterStore.AggregatePixelTypeSql}
         FROM {_rasterStatisticsTable} rs
         INNER JOIN {_tables.RasterData} rd ON rd.id = rs.raster_data_id
         WHERE rd.layer_id = ANY(@layerIds)
@@ -211,7 +212,13 @@ internal sealed class PostgresRasterMapRenderer : IRasterMapRenderer
                 hasRasterWithoutStatistics = reader.GetBoolean(3);
                 if (!reader.IsDBNull(1) && !reader.IsDBNull(2))
                 {
-                    stats.Add(new RasterStatistics { Band = reader.GetInt32(0), MinValue = reader.GetDouble(1), MaxValue = reader.GetDouble(2) });
+                    stats.Add(new RasterStatistics
+                    {
+                        Band = reader.GetInt32(0),
+                        MinValue = reader.GetDouble(1),
+                        MaxValue = reader.GetDouble(2),
+                        PixelType = reader.IsDBNull(4) ? null : reader.GetString(4)
+                    });
                 }
             }
 

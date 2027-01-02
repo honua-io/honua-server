@@ -62,7 +62,7 @@ internal sealed class RasterNativeBlockWindow
         const string box = "ST_MakeEnvelope(s.west, s.south, s.east, s.north)";
         // Bilinear interpolation may need a sample across a block edge, outside the frame.
         var search = statisticsTable is null ? box : $"ST_Expand({box}, s.scalex, -s.scaley)";
-        var range = statisticsTable is null ? string.Empty : ", stats.min_value, stats.max_value, s.srid <> @srid";
+        var range = statisticsTable is null ? string.Empty : ", stats.min_value, stats.max_value, s.srid <> @srid, s.pixel_type";
         var statistics = statisticsTable is null ? string.Empty
             : $"LEFT JOIN {statisticsTable} stats ON stats.raster_data_id = s.id AND stats.band_number = 1";
         // A missing statistics row requires a one-time backfill. Signal it without sending
@@ -100,7 +100,7 @@ internal sealed class RasterNativeBlockWindow
         return $"""
             WITH source AS MATERIALIZED (
                 SELECT rd.id, rd.upper_left_x AS upperleftx, rd.upper_left_y AS upperlefty,
-                       rd.scale_x AS scalex, rd.scale_y AS scaley, rd.srid, a.west, a.south, a.east, a.north
+                       rd.scale_x AS scalex, rd.scale_y AS scaley, rd.srid, rd.pixel_type, a.west, a.south, a.east, a.north
                 FROM {rasterDataTable} rd
                 JOIN (VALUES (@srid, @west, @south, @east, @north){alternate}) a(srid, west, south, east, north)
                     ON a.srid = rd.srid
