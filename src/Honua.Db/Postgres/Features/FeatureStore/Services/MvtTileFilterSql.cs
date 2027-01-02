@@ -34,13 +34,15 @@ internal static class MvtTileFilterSql
 {
     private const int ProjectedTileFilterMaxWebMercatorZoom = 4;
     private const int ProjectedTileFilterMaxGeographicZoom = 3;
+    private const double CoarseProjectedTileWidthMeters = 2_500_000.0;
+    private const double CoarseGeographicTileWidthDegrees = 22.5;
     private const int EnvelopeEdgeSegments = 16;
 
     internal static (string FilterGeometry, string FilterEnvelope) ResolveTileFilter(
         MvtTileFilterContext context,
         MvtTileEnvelopeTransform transform,
         (string StorageGeometry, string TileGeometry) geometries)
-        => ShouldFilterInTileCrs(context)
+        => ShouldFilterInTileCrs(context, transform.TileWidth)
             ? (geometries.TileGeometry, transform.BufferedEnvelope)
             : (geometries.StorageGeometry, BuildTransformedFilterEnvelope(transform));
 
@@ -64,14 +66,28 @@ internal static class MvtTileFilterSql
             + $"OR ({BuildTileIntersectsClause(geometry, west)}))";
     }
 
-    internal static bool ShouldFilterInTileCrs(MvtTileFilterContext context)
-        => !context.IsCustomGrid
-            && context.LayerSrid != context.TargetTileSrid
-            && !GeographicSridClassifier.IsGeographicSrid(context.LayerSrid)
-            && !SpatialReferenceExtensions.IsWebMercatorSrid(context.LayerSrid)
-            && context.Zoom <= (context.IsGeographicTile
+    internal static bool ShouldFilterInTileCrs(MvtTileFilterContext context, double tileWidth = 0)
+    {
+        if (context.LayerSrid == context.TargetTileSrid
+            || GeographicSridClassifier.IsGeographicSrid(context.LayerSrid)
+            || SpatialReferenceExtensions.IsWebMercatorSrid(context.LayerSrid))
+        {
+            return false;
+        }
+
+        if (!context.IsCustomGrid)
+        {
+            return context.Zoom <= (context.IsGeographicTile
                 ? ProjectedTileFilterMaxGeographicZoom
                 : ProjectedTileFilterMaxWebMercatorZoom);
+        }
+
+        return tileWidth > 0
+            && double.IsFinite(tileWidth)
+            && tileWidth >= (context.IsGeographicTile
+                ? CoarseGeographicTileWidthDegrees
+                : CoarseProjectedTileWidthMeters);
+    }
 
     internal static string BuildTransformedFilterEnvelope(MvtTileEnvelopeTransform input)
     {
