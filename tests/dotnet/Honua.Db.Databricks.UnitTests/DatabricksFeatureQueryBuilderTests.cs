@@ -833,7 +833,7 @@ public class DatabricksFeatureQueryBuilderTests
         var timeLiteral = new TimeOnly(12, 34, 56, 500);
         var timeFilter = new SqlFragment("observed_time = $1", [timeLiteral])
         {
-            SourceExpression = new BinaryExpression(BinaryOperator.Equal, new PropertyReference("observed_time"), new Literal(timeLiteral, LiteralType.DateTime)),
+            SourceExpression = new BinaryExpression(new PropertyReference("observed_time"), BinaryOperator.Equal, new Literal(timeLiteral, LiteralType.DateTime)),
         };
         var timeStatement = DatabricksFeatureQueryBuilder.BuildSelect(mapping, new FeatureQuery { SqlFilter = timeFilter });
 
