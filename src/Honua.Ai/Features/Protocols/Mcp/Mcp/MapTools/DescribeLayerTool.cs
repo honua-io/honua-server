@@ -172,7 +172,7 @@ internal sealed class DescribeLayerTool : IMcpTool
         {
             // Row count is best-effort enrichment; a non-countable backing store
             // (e.g. a raster resource) still returns the schema description.
-            McpLog.ToolCompleted(_logger, ToolName, "row-count-unavailable");
+            McpLog.DescribeLayerRowCountFailed(_logger, layer.Service.Metadata.Id, layer.Publication.LayerIndex, ex);
             return null;
         }
     }

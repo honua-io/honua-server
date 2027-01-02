@@ -96,4 +96,7 @@ internal static partial class McpLog
 
     [LoggerMessage(EventId = 7750, Level = LogLevel.Warning, Message = "MCP workflow notification publication failed")]
     public static partial void WorkflowNotificationFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(8231, LogLevel.Warning, "MCP describe-layer row count unavailable: ServiceId={ServiceId}, LayerIndex={LayerIndex}")]
+    public static partial void DescribeLayerRowCountFailed(ILogger logger, string serviceId, int? layerIndex, Exception exception);
 }
