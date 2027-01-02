@@ -90,7 +90,7 @@ public sealed class ODataApplyResultShaperTests
         shape.Should().Throw<Honua.Core.Exceptions.ValidationException>().WithMessage("*'population(', which is not a property name.");
     }
 
-    [Theory]
+    [UnitTheory]
     [InlineData("\u0928\u093e\u092e")]
     [InlineData("\U00010400")]
     public void Shape_EmptyFilterResult_AcceptsAUnicodeOrderbyPropertyName(string propertyName)
