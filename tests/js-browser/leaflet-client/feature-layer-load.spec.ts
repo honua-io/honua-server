@@ -99,23 +99,32 @@ test.describe('FeatureLayer Load and Connection', () => {
     // Wait for the error event or a timeout
     const error = await page.evaluate(() => {
       return new Promise((resolve) => {
+        let settled = false;
+        let pollTimer: ReturnType<typeof setTimeout> | undefined;
+        let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
+
+        const finish = (value: unknown) => {
+          if (settled) return;
+          settled = true;
+          if (pollTimer !== undefined) clearTimeout(pollTimer);
+          if (timeoutTimer !== undefined) clearTimeout(timeoutTimer);
+          resolve(value);
+        };
+
         const checkError = () => {
+          if (settled) return;
           if ((window as any).__layerError) {
-            resolve((window as any).__layerError);
+            finish((window as any).__layerError);
           } else {
-            setTimeout(checkError, 200);
+            pollTimer = setTimeout(checkError, 200);
           }
         };
-        setTimeout(() => resolve(null), 10000);
+
+        timeoutTimer = setTimeout(() => finish(null), 10000);
         checkError();
       });
     });
 
-    // esri-leaflet should have received an error from the server
-    // Either a structured error object or the layer simply doesn't load
-    // (the server returns 404/error for nonexistent services)
-    const loadFired = await page.evaluate(() => (window as any).__loadFired);
-    // At minimum: either an error was raised or load never fired with valid data
-    expect(error !== null || !loadFired).toBe(true);
+    expect(error).not.toBeNull();
   });
 });
