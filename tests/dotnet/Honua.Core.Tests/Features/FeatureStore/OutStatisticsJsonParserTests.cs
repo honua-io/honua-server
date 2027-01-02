@@ -112,4 +112,23 @@ public sealed class OutStatisticsJsonParserTests
         parsed.Succeeded.Should().BeFalse();
         parsed.Error.Should().Contain(OutStatisticsJsonParser.MaxOutStatistics.ToString(CultureInfo.InvariantCulture));
     }
+
+    [UnitTheory]
+    [InlineData("n", "n")]
+    [InlineData("n", "N")]
+    public void Parse_DuplicateOutStatisticFieldNames_ReturnsErrorNamingDuplicateField(string firstAlias, string secondAlias)
+    {
+        var json = $$"""
+            [
+              {"statisticType":"count","onStatisticField":"objectid","outStatisticFieldName":"{{firstAlias}}"},
+              {"statisticType":"sum","onStatisticField":"pop","outStatisticFieldName":"{{secondAlias}}"}
+            ]
+            """;
+
+        var parsed = OutStatisticsJsonParser.Parse(json);
+
+        parsed.Succeeded.Should().BeFalse();
+        parsed.Error.Should().Contain(secondAlias);
+        parsed.Error.Should().ContainEquivalentOf("duplicate");
+    }
 }
