@@ -363,7 +363,7 @@ internal sealed partial class StreamingFileImportService
         }
         catch
         {
-            await transaction.RollbackAsync(CancellationToken.None);
+            await TryRollbackTransactionAsync(transaction);
             throw;
         }
     }
@@ -471,7 +471,7 @@ internal sealed partial class StreamingFileImportService
         }
         catch
         {
-            await transaction.RollbackAsync(CancellationToken.None);
+            await TryRollbackTransactionAsync(transaction);
             throw;
         }
     }
