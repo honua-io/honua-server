@@ -8,7 +8,6 @@ internal static class SpatialAnalyticsParameters
     // Shared filter parameters (same shape as queryH3, queryBins, etc.)
     public const string Where = "where";
     public const string OutStatistics = "outStatistics";
-    public const string Format = "f";
 
     // Shared FeatureQuery filter parameters parsed by TryBuildFeatureQuery so the
     // analytics endpoints honor the same objectIds / spatial / temporal filters as

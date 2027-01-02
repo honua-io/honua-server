@@ -48,6 +48,14 @@ class InteropEvidenceFreshnessTests(unittest.TestCase):
             MODULE.interop_freshness(cells[("cli", "wfs")], anchor),
         )
 
+    def test_the_newest_run_is_fresh_though_the_matrix_anchor_has_whole_seconds(self):
+        anchor = dt.datetime(2026, 12, 30, 16, 24, 27, tzinfo=dt.timezone.utc)
+        newest = cell(("desktop-qgis", "ogc-features"), "2026-12-30T16:24:27.814203+00:00")
+        self.assertEqual({"state": "fresh", "ageDays": 0}, {
+            key: value for key, value in MODULE.interop_freshness(newest, anchor).items() if key != "runDate"})
+        later = cell(("desktop-qgis", "ogc-features"), "2026-12-30T16:24:28+00:00")
+        self.assertEqual("stale", MODULE.interop_freshness(later, anchor)["state"])
+
     def test_failing_stale_and_unproven_cells_are_stale(self):
         documents = [cell(("js", "wms"), "2026-07-20T00:00:00Z", {"state": state}) for state in ("failing", "stale", "unproven")]
         for document in documents:
