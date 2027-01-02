@@ -41,10 +41,11 @@ internal sealed class MapTileExportProducer(IServiceScopeFactory scopeFactory) :
         var snapshot = await graphProvider.GetByRevisionAsync(descriptor.MetadataRevision, cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidOperationException(
                 $"Pinned metadata revision {descriptor.MetadataRevision} is no longer available for the tile export.");
-        if (!snapshot.Index.ServicesById.TryGetValue(plan.ResourceId, out var service))
+        var serviceId = TileExportSourceResourceId.Resolve(plan);
+        if (!snapshot.Index.ServicesById.TryGetValue(serviceId, out var service))
         {
             throw new InvalidOperationException(
-                $"MapServer service '{plan.ResourceId}' is not present in the pinned metadata revision.");
+                $"MapServer service '{serviceId}' is not present in the pinned metadata revision.");
         }
 
         // Resolve exactly the pinned layers to Web-Mercator render descriptors, mirroring the
@@ -113,7 +114,7 @@ internal sealed class MapTileExportSourceFence(IServiceScopeFactory scopeFactory
         var graphProvider = scope.ServiceProvider.GetRequiredService<IMetadataV2GraphProvider>();
         var snapshot = await graphProvider.GetByRevisionAsync(descriptor.MetadataRevision, cancellationToken).ConfigureAwait(false);
         return snapshot is not null
-            && snapshot.Index.ServicesById.TryGetValue(plan.ResourceId, out var service)
+            && snapshot.Index.ServicesById.TryGetValue(TileExportSourceResourceId.Resolve(plan), out var service)
             && MapTileExportLayerResolver.AllPinnedLayersResolve(snapshot, service, descriptor.Layers);
     }
 
@@ -129,7 +130,7 @@ internal sealed class MapTileExportSourceFence(IServiceScopeFactory scopeFactory
         var graphProvider = scope.ServiceProvider.GetRequiredService<IMetadataV2GraphProvider>();
         var snapshot = await graphProvider.GetByRevisionAsync(descriptor.MetadataRevision, cancellationToken).ConfigureAwait(false);
         return snapshot is null
-            || !snapshot.Index.ServicesById.TryGetValue(plan.ResourceId, out var service)
+            || !snapshot.Index.ServicesById.TryGetValue(TileExportSourceResourceId.Resolve(plan), out var service)
             || MapTileExportLayerResolver.AnyPinnedLayerReadsSource(snapshot, service, descriptor.Layers);
     }
 }

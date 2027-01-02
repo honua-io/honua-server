@@ -17,13 +17,35 @@ internal sealed class ObservabilityAlertEventResponse
 
     public long? ZoneId { get; init; }
 
+    public required string Source { get; init; }
+
+    public string? Title { get; init; }
+
+    public string? Body { get; init; }
+
+    public string? WhatToDo { get; init; }
+
+    public string? JobId { get; init; }
+
+    public string? OperationInstanceId { get; init; }
+
+    public string? CorrelationId { get; init; }
+
+    public string? ProposalId { get; init; }
+
+    public string? FindingId { get; init; }
+
+    public IReadOnlyDictionary<string, string>? Attributes { get; init; }
+
+    public IReadOnlyList<ObservabilityAlertDeliveryResponse>? Deliveries { get; init; }
+
     public required string ServiceId { get; init; }
 
-    public required int LayerId { get; init; }
+    public int? LayerId { get; init; }
 
-    public required long ObjectId { get; init; }
+    public long? ObjectId { get; init; }
 
-    public required string TriggerType { get; init; }
+    public string? TriggerType { get; init; }
 
     public required string Severity { get; init; }
 
@@ -46,6 +68,15 @@ internal sealed class ObservabilityAlertEventResponse
     public string? ResolvedBy { get; init; }
 
     public required string ResourceRef { get; init; }
+}
+
+internal sealed class ObservabilityAlertDeliveryResponse
+{
+    public required string Channel { get; init; }
+
+    public required string Status { get; init; }
+
+    public DateTimeOffset? DeliveredAt { get; init; }
 }
 
 internal sealed class ObservabilityAlertEventPageResponse

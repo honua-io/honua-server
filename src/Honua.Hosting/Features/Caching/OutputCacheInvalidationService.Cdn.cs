@@ -127,7 +127,7 @@ internal sealed partial class OutputCacheInvalidationService
             serviceNames.Add(service.EffectivePublicName);
         }
 
-        return CdnCacheTags.InvalidationsForEditedLayer([storageLayerId], serviceNames);
+        return CdnCacheTags.InvalidationsForEditedLayer(TileNumbersOfStorageLayer(snapshot, storageLayerId), serviceNames);
     }
 
     private Task InvalidateCdnAfterEditAsync(IReadOnlyCollection<string> paths, CancellationToken cancellationToken)
@@ -295,19 +295,10 @@ internal sealed partial class OutputCacheInvalidationService
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
         var storageLayerIds = publications
-            .SelectMany(publication =>
-            {
-                var resource = snapshot.ResolveResource(publication);
-                if (snapshot.ResolveStorageLayerId(publication, resource) is not int storageLayerId)
-                {
-                    return [];
-                }
-
-                var publicNumber = publication.LayerIndex is { } layerIndex
-                    ? SharedLayerName.PublicNumber(snapshot, publication, layerIndex)
-                    : storageLayerId;
-                return publicNumber == storageLayerId ? new[] { storageLayerId } : [storageLayerId, publicNumber];
-            })
+            .Select(publication => snapshot.ResolveStorageLayerId(publication, snapshot.ResolveResource(publication)))
+            .OfType<int>()
+            .Distinct()
+            .SelectMany(storageLayerId => TileNumbersOfStorageLayer(snapshot, storageLayerId))
             .Distinct()
             .ToArray();
         var servicePaths = services
@@ -316,4 +307,11 @@ internal sealed partial class OutputCacheInvalidationService
             .ToArray();
         return (serviceNames, servicePaths, storageLayerIds);
     }
+
+    // Every layer published from the edited rows has tiles to refresh, each at the number its TileJSON gives.
+    private static int[] TileNumbersOfStorageLayer(MetadataV2GraphSnapshot snapshot, int storageLayerId)
+        => [.. PublicationsEditedWithStorageLayer(snapshot, storageLayerId)
+            .Select(publication => SharedLayerName.PublicNumber(snapshot, publication, publication.LayerIndex ?? storageLayerId))
+            .Prepend(storageLayerId)
+            .Distinct()];
 }

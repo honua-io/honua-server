@@ -215,8 +215,10 @@ internal static class NAServerEndpoints
         }
 
         var capabilities = await routing.GetCapabilitiesAsync(ct).ConfigureAwait(false);
-        var dataset = await ResolveDatasetAsync(datasets, configuration, ct).ConfigureAwait(false);
-        var document = NAServerMetadata.BuildLayerResource(layerName, capabilities, dataset, configuration);
+        var document = NAServerMetadata.IsSupportedLayer(layerName, capabilities)
+            ? NAServerMetadata.BuildLayerResource(
+                layerName, capabilities, await ResolveDatasetAsync(datasets, configuration, ct).ConfigureAwait(false), configuration)
+            : null;
         if (document is null)
         {
             return SetSpanErrorAndReturn(
@@ -297,19 +299,7 @@ internal static class NAServerEndpoints
         var datasetId = string.IsNullOrWhiteSpace(configuration.NetworkDatasetId)
             ? NetworkDataset.DefaultId
             : configuration.NetworkDatasetId;
-        NetworkDataset? dataset = null;
-        try
-        {
-            dataset = await datasets.ResolveAsync(datasetId, ct).ConfigureAwait(false);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            // A registry that cannot be read (no Postgres, no table yet) must not take
-            // the metadata down with it; the default topology description still holds.
-            Activity.Current?.SetTag("honua.routing.dataset_resolution_failed", exception.GetType().Name);
-        }
-
-        return dataset ?? NetworkDataset.Default;
+        return await datasets.ResolveActiveAsync(datasetId, ct).ConfigureAwait(false);
     }
 
     private static async Task<IResult> HandleRouteSolve(
@@ -745,6 +735,28 @@ internal static class NAServerEndpoints
         }
     }
 
+    internal static IResult? TryMapWebToolException(
+        HttpContext context,
+        Exception exception,
+        string operation)
+    {
+        if (exception is NAServerParameterTranslation.NAServerParameterException parameter)
+        {
+            return SetSpanErrorAndReturn(
+                StandardErrorHelpers.CreateBadRequest(context, parameter.Message),
+                $"Invalid NAServer {operation} parameters");
+        }
+
+        if (TryMapRoutingSolveGuard(context, exception, operation, out var guard))
+        {
+            return guard;
+        }
+
+        return IsRoutingInvalidSpatialReferenceException(exception)
+            ? CreateInvalidSpatialReferenceResult(context, operation)
+            : null;
+    }
+
     private static bool TryMapRoutingSolveGuard(
         HttpContext context,
         Exception exception,
@@ -818,6 +830,8 @@ internal static class NAServerEndpoints
         => message.Contains("invalid", StringComparison.OrdinalIgnoreCase)
            || message.Contains("unknown", StringComparison.OrdinalIgnoreCase)
            || message.Contains("not found", StringComparison.OrdinalIgnoreCase)
+           || message.Contains("cannot find", StringComparison.OrdinalIgnoreCase)
+           || message.Contains("unsupported", StringComparison.OrdinalIgnoreCase)
            || message.Contains("does not exist", StringComparison.OrdinalIgnoreCase);
 
     private static IResult SetSpanErrorAndReturn(IResult result, string? message = null)

@@ -113,6 +113,24 @@ public sealed partial class PostgresConfiguredTrustStoreTests
     }
 
     [IntegrationTest]
+    public async Task TrustSnapshot_FirstRefreshAfterSavedProfileWasLost_KeepsTheProfileDisabled()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var options = TrustOptions(mappingEnabled: true);
+        using var initialTask = new PostgresClientCertificateTrustStore(harness.CreateConfigurationDocuments(), options);
+        await initialTask.ListProfilesAsync();
+        await harness.ExecuteAsync($"DELETE FROM {harness.Table("configuration_documents")}");
+        await using var restarted = CreateRegisteredTask(harness, options);
+
+        await restarted.Refresh.RefreshAsync(CancellationToken.None);
+
+        var projected = restarted.Snapshot.GetCurrentProfiles().Should().ContainSingle().Subject;
+        projected.ProfileId.Should().Be("partner");
+        projected.Enabled.Should().BeFalse();
+        projected.AwaitsConfirmation.Should().BeTrue();
+    }
+
+    [IntegrationTest]
     public async Task TrustSnapshot_RefreshWithDefaultAndConfiguredOptions_LeavesConfigurationDocumentsEmpty()
     {
         await using var harness = await CreateHarnessAsync();

@@ -58,7 +58,8 @@ internal sealed partial class PostgresClientCertificateTrustStore(
                 return false;
             }
 
-            ReplaceSnapshot(_bootstrap.ProjectEffectiveProfiles(profiles, manifests));
+            ReplaceSnapshot(await _bootstrap.ProjectEffectiveProfilesAsync(profiles, manifests, cancellationToken)
+                .ConfigureAwait(false));
             return true;
         }
 
@@ -191,6 +192,7 @@ internal sealed partial class PostgresClientCertificateTrustStore(
         {
             Revision = stored.Revision,
             Enabled = stored.Enabled && issuerTrust.Enabled,
+            AwaitsConfirmation = stored.AwaitsConfirmation,
             AllowedSanTypes = configured.AllowedSanTypes.Intersect(stored.AllowedSanTypes).ToArray(),
             AllowSubjectFallback = stored.AllowSubjectFallback && configured.AllowSubjectFallback,
             RequireClientAuthenticationEku = stored.RequireClientAuthenticationEku || configured.RequireClientAuthenticationEku,

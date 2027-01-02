@@ -332,6 +332,10 @@ internal sealed partial class HonuaTileGrpcService : Proto.TileService.TileServi
         {
             throw new RpcException(new Status(StatusCode.InvalidArgument, ex.Message));
         }
+        catch (TileTransformNotSupportedException ex)
+        {
+            throw new RpcException(new Status(StatusCode.FailedPrecondition, ex.Message));
+        }
     }
 
     private static DateTime ReadLastWriteUtcOrThrow(string path, string notFoundDetail)
