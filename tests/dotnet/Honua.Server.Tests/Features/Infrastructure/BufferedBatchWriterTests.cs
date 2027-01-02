@@ -155,6 +155,18 @@ public sealed class BufferedBatchWriterTests
         }
     }
 
+    [UnitTest]
+    public async Task StopLoopAndFlushRemainingAsync_WhenTheLimitCancelsTheStop_DoesNotThrow()
+    {
+        using var release = new ManualResetEventSlim();
+        var writer = CreateHangingWriter(release, []);
+
+        var stop = () => writer.StopLoopAndFlushRemainingAsync(
+            limit => Task.Delay(Timeout.InfiniteTimeSpan, limit), new CancellationToken(canceled: true));
+
+        await stop.Should().NotThrowAsync();
+    }
+
     private static BufferedBatchWriter<string> CreateHangingWriter(ManualResetEventSlim release, List<int> unconfirmed)
     {
         var clock = new LayerUsageHarness.ManualClock(Now);

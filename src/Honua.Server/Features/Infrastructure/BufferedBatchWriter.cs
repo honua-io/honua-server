@@ -134,24 +134,24 @@ internal sealed class BufferedBatchWriter<T>
         while (mayHoldMore);
     }
 
-    private async Task StopLoopAndFlushRemainingAsync(Func<CancellationToken, Task> stopLoop, CancellationToken cancellationToken)
+    internal async Task StopLoopAndFlushRemainingAsync(Func<CancellationToken, Task> stopLoop, CancellationToken cancellationToken)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         limit.CancelAfter(ShutdownWriteLimit);
-        await stopLoop(limit.Token).ConfigureAwait(false);
-        if (limit.IsCancellationRequested)
-        {
-            // The loop may still be using the batch.
-            return;
-        }
-
         try
         {
+            await stopLoop(limit.Token).ConfigureAwait(false);
+            if (limit.IsCancellationRequested)
+            {
+                // The loop may still be using the batch.
+                return;
+            }
+
             await FlushAsync(limit.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (limit.IsCancellationRequested)
         {
-            // StopAndFlushAsync reports what this write left behind.
+            // StopAndFlushAsync reports what was left behind.
         }
     }
 
