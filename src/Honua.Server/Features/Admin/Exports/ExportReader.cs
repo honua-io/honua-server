@@ -107,7 +107,7 @@ internal sealed class ExportReader(
         {
             return null;
         }
-        return new(store, descriptor, source, snapshot) 
+        return new(store, descriptor, source, snapshot)
         {
             ReadScope = ImmutableArchiveReadPolicy.ReadScope(pmtiles.Metadata),
             WholeLayerScope = ImmutableArchiveReadPolicy.WholeLayerScope(pmtiles.Metadata)

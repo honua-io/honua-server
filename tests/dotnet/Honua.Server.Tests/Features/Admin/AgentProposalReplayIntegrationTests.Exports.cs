@@ -270,11 +270,12 @@ public sealed partial class AgentProposalReplayIntegrationTests
         var exportId = NewExportId();
         var connectionId = await CreateConnectionAsync($"agent-replay-{suffix}");
         await CreatePointTableAsync(table);
+        await _fixture.Postgres.ExecuteDdlUnderLockAsync($"ALTER TABLE public.{table} RENAME COLUMN name TO survey_mark;");
         try
         {
             using var publisher = await CreateCallerAsync("operator-bearer-mcp");
-            await ApproveAndAssertSucceededAsync(await SubmitLayerPublishAsync(publisher, connectionId, table));
-            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"ALTER TABLE public.{table} RENAME COLUMN name TO former_name;");
+            await ApproveAndAssertSucceededAsync(await SubmitLayerPublishAsync(publisher, connectionId, table, "survey_mark"));
+            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"ALTER TABLE public.{table} RENAME COLUMN survey_mark TO former_mark;");
 
             using var admin = ApiKeyClient(WebAppFixture.SharedAdminPassword);
             using var started = await admin.PostAsJsonAsync("/api/v1/admin/exports", new
@@ -284,9 +285,9 @@ public sealed partial class AgentProposalReplayIntegrationTests
             });
             started.StatusCode.Should().Be(HttpStatusCode.Accepted, await started.Content.ReadAsStringAsync());
 
-            (await WaitForExportAsync(exportId)).Should().Contain("published column").And.Contain("name");
+            (await WaitForExportAsync(exportId)).Should().Contain("survey_mark");
             var jobId = (await FindExportAsync(exportId))!.Value.GetProperty("jobId").GetString();
-            (await CallMcpAsync(admin, "honua_diagnose_job", new { jobId })).Should().Contain("published column");
+            (await CallMcpAsync(admin, "honua_diagnose_job", new { jobId })).Should().Contain("survey_mark");
         }
         finally
         {

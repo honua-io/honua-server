@@ -180,6 +180,7 @@ internal sealed partial class TileOperationExecutionCore
         return await StoreValidateAndActivateAsync(context, (build, capture, runInputs.Services), cancellationToken).ConfigureAwait(false);
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<TileOperationProgress> StoreValidateAndActivateAsync(
         ExportPublishContext context,
         (PMTilesBuildResult Build, ExportFeatureCapture Capture, IServiceProvider Services) run,
@@ -363,6 +364,7 @@ internal sealed partial class TileOperationExecutionCore
         }
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<List<ExportValidationCheck>> StoreAndCheckAsync(
         ExportPublishContext context,
         ExportArtifactFiles artifacts,

@@ -234,7 +234,7 @@ public sealed partial class AgentProposalReplayIntegrationTests : IAsyncLifetime
         INSERT INTO public.{table} (name, geom) VALUES ('Replayed', ST_SetSRID(ST_Point(1, 1), 4326));
         """);
 
-    private Task<string> SubmitLayerPublishAsync(HttpClient agent, Guid connectionId, string table) =>
+    private Task<string> SubmitLayerPublishAsync(HttpClient agent, Guid connectionId, string table, string nameField = "name") =>
         SubmitMcpAsync(agent, "honua_admin_layer_publish", new
         {
             connectionId = connectionId.ToString("D"),
@@ -246,7 +246,7 @@ public sealed partial class AgentProposalReplayIntegrationTests : IAsyncLifetime
             geometryType = "Point",
             srid = 4326,
             primaryKey = "id",
-            fields = new[] { "id", "name" },
+            fields = new[] { "id", nameField },
         });
 
     private async Task RemovePublishedLayerAsync(Guid connectionId, string table, string service)

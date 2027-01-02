@@ -23,6 +23,7 @@ namespace Honua.Server.Features.Admin;
 internal static partial class ImportedTableDeletionEndpoints
 {
     private const string ConnectionNotFound = "The requested resource was not found.";
+    private const string ConnectionRefused = "The requester may not use this Connection.";
     private const string NamesRequired = "Schema and table are required.";
 
     internal sealed class ImportedTableDeletionEndpointsLog;
@@ -121,6 +122,10 @@ internal static partial class ImportedTableDeletionEndpoints
         catch (ArgumentException)
         {
             return NamesRequired;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return ConnectionRefused;
         }
         catch (DbException exception)
         {

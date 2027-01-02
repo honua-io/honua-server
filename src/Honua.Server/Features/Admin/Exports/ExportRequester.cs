@@ -100,7 +100,8 @@ internal static class ExportRequester
     {
         var membership = await JobSecurityContextCapture.RevalidateRoleMembershipAsync(
             submitted, services.GetService<IPrincipalMembershipSource>(), RbacOptionsOf(services), cancellationToken).ConfigureAwait(false);
-        return membership.Status is JobSecurityContextMembershipStatus.Inactive or JobSecurityContextMembershipStatus.ManagedUnresolved
+        return membership.HasRemovedRoles
+            || membership.Status is JobSecurityContextMembershipStatus.Inactive or JobSecurityContextMembershipStatus.ManagedUnresolved
             ? throw new ExportException(NotConfirmed)
             : membership.Context;
     }

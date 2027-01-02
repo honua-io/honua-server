@@ -58,7 +58,9 @@ The export job reads the Layer with the rights its requester has when the job ru
 - The Version holds only the rows and fields its requester may read. If that is less than the whole Layer, `isPartOfLayer` is `true` on the Version, `collection.json` carries `honua:part_of_layer`, and `README.md` and `AGENTS.md` say so.
 - Such a Version can be downloaded by callers who may read exactly the same rows and fields, and by callers who may read the whole Layer, such as administrators. Everyone else gets `403`. It is never published to the public CDN, and it cannot replace a Version that holds the whole Layer.
 - If a row rule or hidden field changes while the job reads the Layer, the Export fails and the previous Version stays current.
-- If the requester's API key or sign-in is no longer active, or they may no longer export the Layer, the Export fails and says so.
+- If the requester's API key or sign-in is no longer active, they lost a role, or they may no longer export the Layer, the Export fails and says so.
+- An approved Export that a signed-in person asked for through an agent knows only their id, issuer and roles, so a row rule on another sign-in claim leaves it no rows and it fails.
+- A Version made under a row rule that depends on the time of day or date can be downloaded only by callers who may read the whole Layer.
 
 Follow [Share parcels as files](../../guides/publish/export-as-files.md) for the end-to-end workflow.
 
