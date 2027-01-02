@@ -1080,7 +1080,9 @@ jobs:
           POSTGRES_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}
           POSTGRES_DB: honua_test
           # Test hosts in a shard share this server; match the PostgresFixture container limit.
-          POSTGRES_INITDB_ARGS: -c max_connections=200
+          # It is discarded with the job, so it does not flush to disk: each test database clone writes
+          # about 16 MB of log, and waiting for that on a shared disk times shards out.
+          POSTGRES_INITDB_ARGS: -c max_connections=200 -c fsync=off
           POSTGIS_GDAL_ENABLED_DRIVERS: ENABLE_ALL
         # An ephemeral host port: several self-hosted runners share one host.
         ports:
@@ -1290,7 +1292,9 @@ jobs:
           POSTGRES_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}
           POSTGRES_DB: honua_test
           # Test hosts in a shard share this server; match the PostgresFixture container limit.
-          POSTGRES_INITDB_ARGS: -c max_connections=200
+          # It is discarded with the job, so it does not flush to disk: each test database clone writes
+          # about 16 MB of log, and waiting for that on a shared disk times shards out.
+          POSTGRES_INITDB_ARGS: -c max_connections=200 -c fsync=off
           POSTGIS_GDAL_ENABLED_DRIVERS: ENABLE_ALL
         # An ephemeral host port: several self-hosted runners share one host.
         ports:
