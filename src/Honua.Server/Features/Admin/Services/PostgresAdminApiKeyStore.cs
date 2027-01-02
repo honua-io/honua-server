@@ -85,8 +85,10 @@ internal sealed class PostgresAdminApiKeyStore(
             now, now, expiresAt, null, null, null, issuer.CreatedBy,
             AdminApiKeyRestrictions.Normalize(restrictions?.AllowedReferrers),
             AdminApiKeyRestrictions.Normalize(restrictions?.AllowedIpRanges),
-            salt,
-            issuer.KnownPeople);
+            salt)
+        {
+            IssuedTo = issuer.KnownPeople,
+        };
 
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand($"""
@@ -154,11 +156,7 @@ internal sealed class PostgresAdminApiKeyStore(
         {
             var existing = await ReadOneAsync(connection, id, cancellationToken).ConfigureAwait(false);
             var now = _timeProvider.GetUtcNow();
-            // Rotation keeps ExpiresAt, so rotating an expired key would return material that
-            // ValidateAsync rejects at once. Approved-operation credentials are single-purpose.
-            if (existing is null || existing.RevokedAt is not null
-                || existing.Permissions.Any(AdminApiKeyPermission.IsApprovedOperationGrant)
-                || (existing.ExpiresAt.HasValue && existing.ExpiresAt.Value <= now))
+            if (existing is null || !CanRotate(existing, now))
             {
                 return null;
             }
@@ -189,6 +187,13 @@ internal sealed class PostgresAdminApiKeyStore(
 
         throw new InvalidOperationException($"Admin API key {id:D} changed on every rotation attempt.");
     }
+
+    // Rotation keeps ExpiresAt, so rotating an expired key would return material that
+    // ValidateAsync rejects at once. Approved-operation credentials are single-purpose.
+    private static bool CanRotate(AdminApiKeyRecord key, DateTimeOffset now)
+        => key.RevokedAt is null
+            && !key.Permissions.Any(AdminApiKeyPermission.IsApprovedOperationGrant)
+            && !(key.ExpiresAt <= now);
 
     public async Task<AdminApiKeyRecord?> RevokeAsync(Guid id, CancellationToken cancellationToken)
     {
@@ -336,8 +341,10 @@ internal sealed class PostgresAdminApiKeyStore(
         reader.IsDBNull(11) ? null : reader.GetString(11),
         reader.IsDBNull(12) ? null : reader.GetFieldValue<string[]>(12),
         reader.IsDBNull(13) ? null : reader.GetFieldValue<string[]>(13),
-        reader.IsDBNull(14) ? null : reader.GetFieldValue<byte[]>(14),
-        reader.IsDBNull(15) ? null : reader.GetFieldValue<string[]>(15));
+        reader.IsDBNull(14) ? null : reader.GetFieldValue<byte[]>(14))
+    {
+        IssuedTo = reader.IsDBNull(15) ? null : reader.GetFieldValue<string[]>(15),
+    };
 
     private static NpgsqlParameter TextArrayOrNull(string name, IReadOnlyList<string>? values)
         => new(name, NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = values is { Count: > 0 } ? values.ToArray() : DBNull.Value };

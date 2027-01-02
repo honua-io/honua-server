@@ -54,7 +54,7 @@ public sealed class AgentKeyCreatorApprovalIntegrationTests : IAsyncLifetime
     [Endpoint("POST /api/v1/admin/proposals/{id}/approve")]
     public async Task Approve_SelfApprovalOff_RefusesThePeopleWhoReceivedTheKeyAndAcceptsAnotherApprover(string channel)
     {
-        var fixture = await StartAsync(allowSelfApproval: false);
+        var fixture = await StartAsync(allowSelfApproval: "false");
         using var creator = await HumanApprovalHttpClient.AuthenticateAsync(fixture, _identity, "key-creator", Tenant);
         using var rotator = await HumanApprovalHttpClient.AuthenticateAsync(fixture, _identity, "key-rotator", Tenant);
         using var another = await HumanApprovalHttpClient.AuthenticateAsync(fixture, _identity, "another-approver", Tenant);
@@ -84,7 +84,7 @@ public sealed class AgentKeyCreatorApprovalIntegrationTests : IAsyncLifetime
     [Endpoint("POST /api/v1/admin/proposals/{id}/approve")]
     public async Task Approve_SelfApprovalOn_AcceptsTheCreatorOfTheRequestingKey()
     {
-        var fixture = await StartAsync(allowSelfApproval: true);
+        var fixture = await StartAsync(allowSelfApproval: "true");
         using var creator = await HumanApprovalHttpClient.AuthenticateAsync(fixture, _identity, "key-creator", Tenant);
         var created = await ReadKeyAsync(await creator.Client.PostAsJsonAsync("/api/v1/admin/api-keys", AgentKeyRequest));
         var proposalId = await ProposeAsync(fixture, created.Key, "rest");
@@ -97,7 +97,7 @@ public sealed class AgentKeyCreatorApprovalIntegrationTests : IAsyncLifetime
 
     private static object AgentKeyRequest => new { name = "agent", kind = "agent", permissions = new[] { "admin:read", "admin:write" } };
 
-    private async Task<WebAppFixture> StartAsync(bool allowSelfApproval)
+    private async Task<WebAppFixture> StartAsync(string allowSelfApproval)
     {
         _fixture = new WebAppFixture().WithProductionJobSubstrate().UsePrivateDatabase();
         HumanApprovalHttpClient.ConfigureKestrel(_fixture, _identity).ConfigureWebHost(builder =>
@@ -106,7 +106,7 @@ public sealed class AgentKeyCreatorApprovalIntegrationTests : IAsyncLifetime
             builder.UseSetting("Licensing:DevGrantEdition", "Pro");
             builder.UseSetting("HONUA_DEV_AUTH", "false");
             builder.UseSetting("HONUA_ADMIN_PASSWORD", WebAppFixture.SharedAdminPassword);
-            builder.UseSetting("Operations:Approval:AllowSelfApproval", allowSelfApproval ? "true" : "false");
+            builder.UseSetting("Operations:Approval:AllowSelfApproval", allowSelfApproval);
         });
         await _fixture.InitializeAsync();
         await _fixture.Postgres.DataSource.ClearJobSubstrateAsync();

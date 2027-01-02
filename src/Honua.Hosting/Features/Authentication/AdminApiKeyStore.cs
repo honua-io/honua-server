@@ -60,9 +60,12 @@ internal sealed record AdminApiKeyRecord(
     // record without restrictions serializes as it did before they existed.
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? AllowedReferrers = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? AllowedIpRanges = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] byte[]? KeySalt = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] byte[]? KeySalt = null)
+{
     // Canonical actors of every person who received the key material; null = not known.
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? IssuedTo = null);
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? IssuedTo { get; init; }
+}
 
 internal sealed record AdminApiKeyIssuer(string? CreatedBy, IReadOnlyList<string>? People = null)
 {
@@ -142,8 +145,10 @@ internal sealed class InMemoryAdminApiKeyStore(TimeProvider? timeProvider = null
             issuer.CreatedBy,
             AdminApiKeyRestrictions.Normalize(restrictions?.AllowedReferrers),
             AdminApiKeyRestrictions.Normalize(restrictions?.AllowedIpRanges),
-            salt,
-            issuer.KnownPeople);
+            salt)
+        {
+            IssuedTo = issuer.KnownPeople,
+        };
 
         if (!_keys.TryAdd(record.Id, record))
         {

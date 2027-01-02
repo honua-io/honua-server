@@ -129,16 +129,21 @@ public sealed partial class DeployWorkflowServiceTests
             Audit = operation.Audit with { RequestedByActorId = await host.IssueKeyAsync(creator) },
         };
 
-        var refused = () => DecideDeployAsync(host, creator, operation, action);
+        var decision = new DeployDecision(operation, action);
+
+        var refused = () => DecideDeployAsync(host, creator, decision);
 
         (await refused.Should().ThrowAsync<SecondApproverRequiredException>())
             .Which.Message.Should().EndWith(SecondApproverRequiredException.ApproverHoldsKey);
-        (await DecideDeployAsync(host, another, operation, action)).ApproverIsRequester.Should().BeFalse();
+        (await DecideDeployAsync(host, another, decision)).ApproverIsRequester.Should().BeFalse();
     }
 
+    private sealed record DeployDecision(WorkflowOperationRecord Operation, string Action);
+
     private static async Task<DeployHumanApproval> DecideDeployAsync(
-        OperationHumanApprovalTestHost host, ApprovalTestHuman human, WorkflowOperationRecord operation, string action)
+        OperationHumanApprovalTestHost host, ApprovalTestHuman human, DeployDecision decision)
     {
+        var (operation, action) = decision;
         host.DeployReviewRequest(human, operation, action);
         var review = await host.Authority.OpenDeployReviewAsync(operation, action, host.Context);
         host.DeployApproveRequest(human, operation, action, review);

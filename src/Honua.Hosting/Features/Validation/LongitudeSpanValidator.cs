@@ -33,7 +33,8 @@ internal static class LongitudeSpanValidator
             return null;
         }
 
-        var finder = new LongEdgeFinder(SpatialReferenceExtensions.IsWebMercatorSrid(srid));
+        var finder = new LongEdgeFinder(
+            SpatialReferenceExtensions.IsWebMercatorSrid(srid) ? WebMercatorMath.WebMercatorToLonLat : static (x, y) => (x, y));
         parsed.Apply(finder);
         return finder.LongEdge is { } edge ? FormatMessage(edge) : null;
     }
@@ -49,7 +50,7 @@ internal static class LongitudeSpanValidator
 
     private static double Span(LineSegment edge) => Math.Abs(edge.P1.X - edge.P0.X);
 
-    private sealed class LongEdgeFinder(bool isWebMercator) : IGeometryComponentFilter
+    private sealed class LongEdgeFinder(Func<double, double, (double Longitude, double Latitude)> toLonLat) : IGeometryComponentFilter
     {
         public LineSegment? LongEdge { get; private set; }
 
@@ -70,13 +71,7 @@ internal static class LongitudeSpanValidator
 
         private Coordinate LonLat(CoordinateSequence points, int index)
         {
-            var (x, y) = (points.GetX(index), points.GetY(index));
-            if (!isWebMercator)
-            {
-                return new Coordinate(x, y);
-            }
-
-            var (longitude, latitude) = WebMercatorMath.WebMercatorToLonLat(x, y);
+            var (longitude, latitude) = toLonLat(points.GetX(index), points.GetY(index));
             return new Coordinate(longitude, latitude);
         }
     }
