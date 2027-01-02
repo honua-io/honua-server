@@ -501,6 +501,9 @@ public sealed class SpecValidatorTests
     [InlineData("""{"grammar":"v1.0","map":{"layers":"not-an-array"}}""")]
     [InlineData("""{"grammar":123}""")]
     [InlineData("""{"grammar":"v1.0","sources":[{"id":"s","at":{"type":"geometry","crs":4326,"wkt":"POINT(1 2)"}}]}""")]
+    [InlineData("""{"grammar":"v1.0","outputs":[{"id":"o"}]}""")]
+    [InlineData("""{"grammar":"v1.0","meta":"not-an-object"}""")]
+    [InlineData("""{"grammar":"v1.0","meta":{"comments":["not-an-object"]}}""")]
     public void SpecJsonReader_WrongKindSectionOrInvalidScopeTarget_ThrowsFormatException(string json)
     {
         var act = () => SpecJsonReader.Read(json);
