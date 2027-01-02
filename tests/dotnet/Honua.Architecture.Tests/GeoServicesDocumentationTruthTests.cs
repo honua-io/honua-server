@@ -163,6 +163,40 @@ public sealed class GeoServicesDocumentationTruthTests
             .And.NotContain("are silently ignored. queryRelatedRecords");
     }
 
+    [ArchitectureTest]
+    public void ParityData_RestInfoAndVectorTileGlyphClaims_MatchRuntimeBehavior()
+    {
+        var root = ArchitectureTestHelpers.ResolveRepositoryRoot();
+        var parity = File.ReadAllText(ArchitectureTestHelpers.CombinePath(root, "docs", "reference", "compatibility", "geoservices-parity.md"));
+
+        foreach (var file in new[] { "geoservices-parity-judgment.json", "geoservices-rest-parity.json" })
+        {
+            var text = File.ReadAllText(ArchitectureTestHelpers.CombinePath(root, "docs", "gis", "data", file));
+            text.Should().NotContain("/rest/info always reports isTokenBasedSecurity=false and omits tokenServicesUrl");
+            text.Should().NotContain("tokenServicesUrl is absent from the response type entirely");
+            text.Should().NotContain("without reprojecting them while labelling the result with the service SR");
+            text.Should().NotContain("Basic Latin and Latin-1 only");
+            text.Should().NotContain("Basic Latin and Latin-1 text only");
+            text.Should().NotContain("other fontstacks return 404");
+            text.Should().NotContain("all other ranges return 404");
+            text.Should().Contain("Authentication:PortalToken:Enabled");
+            text.Should().Contain("VectorTileServerExtentResolver and GeoServicesExtentUnion");
+            text.Should().Contain("returns HTTP 200 with an empty glyph stack");
+
+            using var document = System.Text.Json.JsonDocument.Parse(text);
+            var catalog = document.RootElement.GetProperty("services").EnumerateArray()
+                .Single(service => service.GetProperty("id").GetString() == "geoservices-catalog");
+            var operations = catalog.GetProperty("operations");
+            var restInfo = operations.ValueKind == System.Text.Json.JsonValueKind.Array
+                ? operations.EnumerateArray().Single(op => op.GetProperty("name").GetString() == "REST Info")
+                : operations.GetProperty("implemented").EnumerateArray().Single(op => op.GetProperty("name").GetString() == "REST Info");
+            restInfo.GetProperty("status").GetString().Should().Be("implemented");
+        }
+
+        parity.Should().NotContain("Basic Latin and Latin-1 only");
+        parity.Should().Contain("ranges 0-255, 256-511, 512-767, and 8192-8447");
+    }
+
     private static System.Text.Json.JsonElement? FindProperty(System.Text.Json.JsonElement element, string name)
     {
         switch (element.ValueKind)

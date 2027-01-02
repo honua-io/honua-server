@@ -1734,7 +1734,7 @@
       "knownGaps": [
         "tilemap availability is grid arithmetic and never consults the tile store",
         "no sprite store: sprite resources are content-free placeholders",
-        "glyphs come from one bundled sans-serif face substituted for every requested fontstack, Basic Latin and Latin-1 only",
+        "glyphs come from one bundled sans-serif face substituted for every requested fontstack, covering ranges 0-255, 256-511, 512-767, and 8192-8447 (other valid ranges return an empty glyph stack)",
         "service metadata hardcodes capabilities/type/exportTilesAllowed and always reports minLOD 0"
       ],
       "evidence": {
@@ -1761,7 +1761,7 @@
           "geoServicesPaths": [
             "/VectorTileServer"
           ],
-          "notes": "Emits a real LOD table and a unioned extent for the resolved service, but capabilities (\"TilesOnly\"), type, the tiles template, and exportTilesAllowed=false are hardcoded; minLOD is always 0 even though the tile route rejects zooms below the configured minimum; the extent unions per-resource bboxes without reprojecting them while labelling the result with the service SR; and only f=json/pjson are accepted."
+          "notes": "Emits a real LOD table and a unioned extent for the resolved service, but capabilities (\"TilesOnly\"), type, the tiles template, and exportTilesAllowed=false are hardcoded; minLOD is always 0 even though the tile route rejects zooms below the configured minimum; the extent unions per-resource bboxes reprojected into the tiling spatial reference via VectorTileServerExtentResolver and GeoServicesExtentUnion (dropping bboxes that cannot be reprojected); and only f=json/pjson are accepted."
         },
         {
           "name": "Tile",
@@ -1809,12 +1809,12 @@
           "geoServicesPaths": [
             "/VectorTileServer/resources/fonts/{fontstack}/{range}.pbf"
           ],
-          "notes": "Returns signed-distance-field glyphs for the requested fontstack and range, labelled with the requested fontstack, from one bundled sans-serif face (DejaVu Sans). Any fontstack naming a common sans-serif family is served with that face, so weights and styles are not distinguished; other fontstacks return 404. The 0-255, 256-511, 512-767 and 8192-8447 ranges are bundled (Latin-1, Latin Extended-A and -B, General Punctuation and the euro sign); all other ranges return 404."
+          "notes": "Returns signed-distance-field glyphs labelled with the requested fontstack from one bundled sans-serif face (DejaVu Sans) for any non-empty fontstack up to MaxFontStackLength (1024); weights and styles are not distinguished. The 0-255, 256-511, 512-767, and 8192-8447 ranges are bundled (Basic Latin, Latin-1 Supplement, Latin Extended-A and -B, General Punctuation, and the euro sign). Any other well-formed 256-codepoint range returns HTTP 200 with an empty glyph stack; only invalid, blank, or oversized fontstacks or malformed ranges return 404."
         }
       ],
       "knownLimitations": [
         "Sprite resources are deliberately scoped-minimal placeholders (#1780): a client that renders icons from them gets nothing to draw.",
-        "Labels draw with one bundled sans-serif face for Basic Latin and Latin-1 text only (#5535)."
+        "Labels draw with one bundled sans-serif face covering ranges 0-255, 256-511, 512-767, and 8192-8447 (#5535); other valid ranges return an empty glyph stack."
       ]
     },
     {
@@ -2788,7 +2788,6 @@
         "REST info (/rest/info) auth-discovery document"
       ],
       "knownGaps": [
-        "/rest/info always reports isTokenBasedSecurity=false and omits tokenServicesUrl",
         "the catalog emits the Utilities folder for PrintingTools; other folder hierarchies are not implemented",
         "currentVersion is emitted only by /rest/info; catalogs and service descriptors omit it"
       ],
@@ -2842,11 +2841,11 @@
         },
         {
           "name": "REST Info",
-          "status": "stub",
+          "status": "implemented",
           "geoServicesPaths": [
             "/rest/info"
           ],
-          "notes": "Returns the spec-shaped {\"authInfo\":{\"isTokenBasedSecurity\":\u2026}} document, but the value is not wired to the portal-token configuration: it is always false, and tokenServicesUrl is absent from the response type entirely. An Esri client performing auth discovery at the canonical ArcGIS Server location is therefore told the server is not token-secured. /sharing/rest/info carries the real, configuration-driven authInfo. Tracked as a gap; the route is not removed because clients probe it."
+          "notes": "Returns currentVersion 10.8, owningSystemUrl, soapUrl, secureSoapUrl, and live authInfo with isTokenBasedSecurity populated from Authentication:PortalToken:Enabled and tokenServicesUrl pointing to /sharing/rest/generateToken when enabled (omitted when disabled)."
         }
       ],
       "knownLimitations": [
