@@ -127,6 +127,7 @@ internal sealed partial class OpsFindingsService
             token => EvaluateLayerSourceDriftAsync(pass.Now, pass.Findings, token), pass.Timeout, cancellationToken).ConfigureAwait(false);
         var external = await ReadWithIsolationAsync(
             token => EvaluateExternalEventsAsync(pass.Now, pass.Findings, token), pass.Timeout, cancellationToken).ConfigureAwait(false);
+        EvaluateServingResourceErrors(pass.Now, pass.Options, pass.Findings);
         var notificationSource = _notificationCheckHealth?.Evaluate(pass.Now, pass.Findings);
 
         var layerDrift = drift.Succeeded && drift.Value is not null

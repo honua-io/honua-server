@@ -22,6 +22,7 @@ internal static class OpsPlatformEventReason
             Text(detail, "statusMessage"),
             Text(detail, "Message"),
             Text(state, "reason"),
+            Text(OpsExternalEventMapper.Property(detail, "status-details"), "status-reason"),
             .. Containers(detail).Select(ContainerFact),
         ];
         return Clean(string.Join("; ", facts.Where(static fact => !string.IsNullOrWhiteSpace(fact))));

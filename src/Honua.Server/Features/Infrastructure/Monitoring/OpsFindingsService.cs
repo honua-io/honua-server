@@ -1003,7 +1003,6 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
     // breach has no single safe automatic remediation. Fails open when the rollup store is unavailable.
     private async Task<bool> EvaluateServingLatencySloAsync(DateTimeOffset now, OpsFindingsOptions options, List<OpsFinding> findings, CancellationToken cancellationToken)
     {
-        EvaluateServingResourceErrors(now, options, findings);
         if (_rollupStore is null)
         {
             return false;

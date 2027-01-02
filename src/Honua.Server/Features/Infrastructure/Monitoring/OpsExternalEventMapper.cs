@@ -38,14 +38,16 @@ internal static class OpsExternalEventMapper
         return new OpsExternalEvent(id, occurredAt.ToUniversalTime(), body);
     }
 
-    internal static OpsFinding? Map(string body)
+    internal static OpsFinding? Map(string body) => Read(body)?.Finding;
+
+    private static OpsPlatformReport? Read(string body)
     {
         var externalEvent = ParseEnvelope(body);
         using var document = JsonDocument.Parse(body);
         var root = document.RootElement;
         if (IsOfKind(root, OpsWatchdogEventMapper.IncidentKind))
         {
-            return OpsWatchdogEventMapper.Map(root);
+            return OpsWatchdogEventMapper.Map(root) is { } incident ? new OpsPlatformReport(incident) : null;
         }
 
         var detail = root.GetProperty("detail");
@@ -64,7 +66,8 @@ internal static class OpsExternalEventMapper
             : externalEvent.Id;
         var operationId = Text(detail, "taskArn") is { Length: > 0 } taskArn ? taskArn
             : healthEventArn.Length > 0 ? healthEventArn : null;
-        return new OpsFinding
+        var reason = OpsPlatformEventReason.Read(detail);
+        var finding = new OpsFinding
         {
             // Every report of one health event, cost anomaly or resource condition shares an id, so the open
             // finding keeps its reminder episode.
@@ -72,54 +75,85 @@ internal static class OpsExternalEventMapper
             Rule = template.Rule,
             Severity = template.Severity,
             Title = template.Title,
-            Explanation = costAnomaly?.Explanation ?? WithReason(template.Explanation, OpsPlatformEventReason.Read(detail)),
+            Explanation = costAnomaly?.Explanation ?? WithReason(template.Explanation, reason),
             DetectedAt = externalEvent.OccurredAt,
             Subject = new OpsFindingSubject { TargetId = targetId, OperationId = operationId },
             EvidenceRefs = [$"aws-event:{externalEvent.Id}"],
         };
+        return new OpsPlatformReport(finding)
+        {
+            Reason = reason,
+            DeploymentId = DeploymentId(detail),
+            TaskDefinition = Text(detail, "taskDefinitionArn") is { Length: > 0 } taskDefinition ? taskDefinition[(taskDefinition.LastIndexOf('/') + 1)..] : null,
+            ServingMetric = ServingMetric(detail),
+        };
     }
+
+    // A deployment names itself; a task names the deployment that started it.
+    private static string? DeploymentId(JsonElement detail)
+        => Text(detail, "deploymentId") is { Length: > 0 } own ? own
+            : Text(detail, "startedBy") is var startedBy && startedBy.StartsWith("ecs-svc/", StringComparison.Ordinal) ? startedBy : null;
+
+    // Only the load balancer and the distribution measure requests, which is what a release can break.
+    private static string? ServingMetric(JsonElement detail)
+    {
+        if (!detail.TryGetProperty("configuration", out var configuration) || configuration.ValueKind != JsonValueKind.Object ||
+            !configuration.TryGetProperty("metrics", out var metrics) || metrics.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        return metrics.EnumerateArray()
+            .Select(static metric => Property(Property(metric, "metricStat"), "metric"))
+            .Where(static metric => Text(metric, "namespace") is "AWS/ApplicationELB" or "AWS/CloudFront")
+            .Select(static metric => $"{Text(metric, "namespace")}/{Text(metric, "name")}")
+            .FirstOrDefault();
+    }
+
+    internal static JsonElement Property(JsonElement element, string name)
+        => element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) ? value : default;
 
     private static string WithReason(string explanation, string reason)
         => reason.Length == 0 ? explanation : $"AWS reported: {AsSentence(reason)} {explanation}";
 
-    private static string AsSentence(string text) => text[^1] is '.' or '!' or '?' or '…' ? text : text + ".";
+    internal static string AsSentence(string text) => text[^1] is '.' or '!' or '?' or '…' ? text : text + ".";
 
     internal static IReadOnlyList<OpsFinding> MapRecent(IReadOnlyList<OpsExternalEvent> events, DateTimeOffset now)
         => Consolidate(MapEach(events.DistinctBy(e => e.Id), now).ToArray(), now);
 
-    internal static IEnumerable<OpsFinding> MapEach(IEnumerable<OpsExternalEvent> events, DateTimeOffset now)
-        => events.Where(e => e.OccurredAt <= now).Select(e => Map(e.Body)).OfType<OpsFinding>();
+    internal static IEnumerable<OpsPlatformReport> MapEach(IEnumerable<OpsExternalEvent> events, DateTimeOffset now)
+        => events.Where(e => e.OccurredAt <= now).Select(e => Read(e.Body)).OfType<OpsPlatformReport>();
 
-    // Turns the finding of each event into one finding per open condition.
-    internal static IReadOnlyList<OpsFinding> Consolidate(IReadOnlyList<OpsFinding> mapped, DateTimeOffset now)
+    // Turns the finding of each event into one finding per open condition, and the events of one incident into one finding.
+    internal static IReadOnlyList<OpsFinding> Consolidate(IReadOnlyList<OpsPlatformReport> reports, DateTimeOffset now)
     {
+        var releases = OpsReleaseFindings.Follow(reports, now);
+        var failovers = OpsFailoverFindings.Follow(reports);
+        var partOfAnIncident = failovers.SelectMany(static failover => failover).Concat(reports.Where(releases.Covers))
+            .Select(static report => report.Finding.EvidenceRefs[0]).ToHashSet(StringComparer.Ordinal);
+        var mapped = reports.Where(report => report.Rule != OpsFailoverFindings.Rule
+                && (StateFamily(report.Finding) is not null || !partOfAnIncident.Contains(report.Finding.EvidenceRefs[0])))
+            .Select(report => OpsTaskStopFindings.DescribeCapacity(report, releases.HadCompleted(report.DeploymentId)))
+            .ToArray();
         var findings = OpenConditions(mapped)
             .GroupBy(f => f.Id, StringComparer.Ordinal).Select(reports => FirstSeenWithLatestDetail(reports, now)).ToList();
         findings.AddRange(mapped.Where(f => StateFamily(f) is not null)
             .GroupBy(StateKey)
             .Select(SelectLatestStateFinding)
-            .Where(latest => !ResolvedStateRules.Contains(latest.Rule))
+            .Where(latest => !ResolvedStateRules.Contains(latest.Rule) && !partOfAnIncident.Contains(latest.EvidenceRefs[0]))
             .Select(latest => AgeOneTimeEvent(latest, now)));
         findings.AddRange(OpsTaskStopFindings.Open(mapped, now));
+        findings.AddRange(releases.Open(now));
+        findings.AddRange(failovers.Select(failover => OpsFailoverFindings.ToFinding(failover, now)));
         return findings;
     }
 
     private static OpsFinding SelectLatestStateFinding(IGrouping<(string? Family, string? TargetId, string? IncidentId), OpsFinding> group)
-    {
-        var ordered = group.OrderByDescending(f => f.DetectedAt)
+        => group.OrderByDescending(f => f.DetectedAt)
             .ThenByDescending(OpsWatchdogEventMapper.StageOrder)
             .ThenByDescending(f => f.Severity)
             .ThenBy(f => f.Id, StringComparer.Ordinal)
-            .ToArray();
-        var latest = ordered[0];
-        if (latest.Rule == "ecs-deployment-rollback-completed"
-            && ordered.FirstOrDefault(f => f.Rule is "ecs-deployment-failed" or "ecs-deployment-completed") is { Rule: "ecs-deployment-failed" } failed)
-        {
-            return failed;
-        }
-
-        return latest;
-    }
+            .First();
 
     // One health event names a different first resource in each update, so its event identity alone groups it.
     private static (string? Family, string? TargetId, string? IncidentId) StateKey(OpsFinding finding)
@@ -211,8 +245,8 @@ internal static class OpsExternalEventMapper
         "gp-job-failed",
         "backup-job-failed",
         "backup-copy-failed",
-        "rds-failover",
-        "rds-availability",
+        OpsFailoverFindings.Rule,
+        OpsFailoverFindings.RestartRule,
     };
 
     // A resource whose latest state is one of these is healthy: the event closes that resource's
@@ -220,8 +254,6 @@ internal static class OpsExternalEventMapper
     private static readonly HashSet<string> ResolvedStateRules = new(StringComparer.Ordinal)
     {
         "cloudwatch-alarm-recovered",
-        "ecs-deployment-completed",
-        "cloudformation-update-complete",
         "aws-health-event-closed",
         "rds-recovered",
     };
@@ -230,8 +262,6 @@ internal static class OpsExternalEventMapper
     {
         "watchdog-incident" => "watchdog-incident",
         var rule when rule.StartsWith("cloudwatch-alarm", StringComparison.Ordinal) => "cloudwatch-alarm",
-        var rule when rule.StartsWith("ecs-deployment-", StringComparison.Ordinal) => "ecs-deployment",
-        var rule when rule.StartsWith("cloudformation-update", StringComparison.Ordinal) => "cloudformation-stack",
         var rule when rule.StartsWith(HealthFamily, StringComparison.Ordinal) => HealthFamily,
         "rds-failure" or "rds-availability" or "rds-recovered" => "rds",
         _ => null,
@@ -295,32 +325,32 @@ internal static class OpsExternalEventMapper
 
     private static OpsExternalEventTemplate? DeploymentTemplate(JsonElement detail) => Text(detail, "eventName") switch
     {
-        "SERVICE_DEPLOYMENT_FAILED" => OpsExternalEventTemplate.Critical("ecs-deployment-failed", "A server deployment failed", "Inspect the ECS deployment and circuit-breaker rollback. Verify which task definition is serving before attempting another deployment."),
-        "SERVICE_DEPLOYMENT_COMPLETED" => OpsExternalEventTemplate.Info("ecs-deployment-completed", "A server deployment completed", "ECS reports the deployment completed. Confirm the expected release is serving and that post-deployment checks pass."),
-        "SERVICE_DEPLOYMENT_ROLLBACK_COMPLETED" => OpsExternalEventTemplate.Info("ecs-deployment-rollback-completed", "A server deployment rollback completed", "ECS reports the rollback completed. Confirm the restored task definition is healthy before retrying the update."),
+        "SERVICE_DEPLOYMENT_IN_PROGRESS" => OpsExternalEventTemplate.Info(OpsReleaseFindings.DeploymentStarted, "A server deployment started", "ECS reports the deployment is in progress."),
+        "SERVICE_DEPLOYMENT_FAILED" => OpsExternalEventTemplate.Critical(OpsTroubledRelease.Rule, "A server deployment failed", "Inspect the ECS deployment and circuit-breaker rollback. Verify which task definition is serving before attempting another deployment."),
+        "SERVICE_DEPLOYMENT_COMPLETED" => OpsExternalEventTemplate.Info(OpsReleaseFindings.DeploymentCompleted, "A server deployment completed", "ECS reports the deployment completed. Confirm the expected release is serving and that post-deployment checks pass."),
+        "SERVICE_DEPLOYMENT_ROLLBACK_COMPLETED" => OpsExternalEventTemplate.Info(OpsReleaseFindings.DeploymentUndone, "A server deployment rollback completed", "ECS reports the rollback completed. Confirm the restored task definition is healthy before retrying the update."),
         _ => null,
     };
 
     private static OpsExternalEventTemplate? StackUpdateTemplate(JsonElement detail)
     {
-        var details = detail.TryGetProperty("status-details", out var nested) && nested.ValueKind == JsonValueKind.Object
-            ? nested
-            : detail;
-        var status = Text(details, "status");
-        var reason = OpsPlatformEventReason.Clean(Text(details, "status-reason"));
-        var suffix = reason.Length == 0 ? "" : $" Reason: {AsSentence(reason)}";
+        var status = Text(Property(detail, "status-details"), "status");
         return status switch
         {
+            "UPDATE_ROLLBACK_IN_PROGRESS" => OpsExternalEventTemplate.Info(
+                OpsReleaseFindings.StackUndoStarted,
+                "A stack update is being undone",
+                "CloudFormation is rolling back the stack update."),
             "UPDATE_ROLLBACK_COMPLETE" => Warning(
-                "cloudformation-update-rollback",
+                OpsReleaseFindings.StackUndone,
                 "A stack update was undone",
-                $"CloudFormation rolled back the stack update.{suffix} Review the cause before retrying."),
+                "CloudFormation rolled back the stack update. Review the cause before retrying."),
             "UPDATE_ROLLBACK_FAILED" => OpsExternalEventTemplate.Critical(
-                "cloudformation-update-rollback-failed",
+                OpsReleaseFindings.StackUndoFailed,
                 "Undoing a stack update failed",
-                $"CloudFormation could not complete the stack rollback.{suffix} Operator intervention is required."),
+                "CloudFormation could not complete the stack rollback. Operator intervention is required."),
             "UPDATE_COMPLETE" => OpsExternalEventTemplate.Info(
-                "cloudformation-update-complete",
+                OpsReleaseFindings.StackUpdated,
                 "A stack update completed",
                 "CloudFormation reports the stack update completed."),
             _ => null,
@@ -337,7 +367,7 @@ internal static class OpsExternalEventMapper
         var state = detail.TryGetProperty("state", out var current) ? Text(current, "value") : "";
         return state switch
         {
-            "ALARM" => Warning("cloudwatch-alarm", $"{alarm} is active", $"{purpose}Review the CloudWatch alarm's metric, threshold and affected resource. The alarm does not authorize an automatic configuration change."),
+            "ALARM" => Warning(OpsReleaseFindings.ActiveAlarm, $"{alarm} is active", $"{purpose}Review the CloudWatch alarm's metric, threshold and affected resource. The alarm does not authorize an automatic configuration change."),
             "OK" => OpsExternalEventTemplate.Info("cloudwatch-alarm-recovered", $"{alarm} recovered", "CloudWatch reports the alarm returned to OK. Review the preceding event if failures continue."),
             "INSUFFICIENT_DATA" => Warning("cloudwatch-alarm-no-data", $"{alarm} has insufficient data", $"{purpose}CloudWatch cannot evaluate this alarm. Check metric publication and alarm configuration."),
             _ => null,

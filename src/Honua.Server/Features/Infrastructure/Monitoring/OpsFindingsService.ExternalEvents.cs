@@ -36,10 +36,10 @@ internal sealed partial class OpsFindingsService
         return collection.Publish(_collectionLedger, SignalValidity);
     }
 
-    private async Task<List<OpsFinding>> ReadExternalEventFindingsAsync(
+    private async Task<List<OpsPlatformReport>> ReadExternalEventFindingsAsync(
         OpsFindingsStoreCollection collection, DateTimeOffset now, CancellationToken cancellationToken)
     {
-        var mapped = new List<OpsFinding>();
+        var mapped = new List<OpsPlatformReport>();
         var query = new OpsExternalEventQuery { Since = now - ExternalEventWindow, Kinds = OpsExternalEventMapper.FindingKinds };
         for (var page = 1; ; page++)
         {

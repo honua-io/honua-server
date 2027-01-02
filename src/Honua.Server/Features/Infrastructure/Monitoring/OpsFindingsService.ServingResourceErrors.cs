@@ -10,6 +10,8 @@ internal sealed partial class OpsFindingsService
 {
     internal const string RuleServingResourceErrors = "serving-resource-errors";
 
+    private static readonly TimeSpan FailoverErrorsFadeAfter = TimeSpan.FromMinutes(15);
+
     private readonly ServingResourceErrorTracker _resourceErrors;
 
     private void EvaluateServingResourceErrors(
@@ -17,8 +19,11 @@ internal sealed partial class OpsFindingsService
         OpsFindingsOptions options,
         List<OpsFinding> findings)
     {
-        foreach (var snapshot in _resourceErrors.ReadSnapshots(now))
+        var databaseInterrupted = findings.Any(finding =>
+            finding.Rule is OpsFailoverFindings.Rule or OpsFailoverFindings.RestartRule && finding.DetectedAt > now - FailoverErrorsFadeAfter);
+        foreach (var recorded in _resourceErrors.ReadSnapshots(now))
         {
+            var snapshot = databaseInterrupted || recorded.DatabaseOutageIsBrief ? recorded.WithoutDatabaseOutage() : recorded;
             if (snapshot.RequestCount < options.ServingResourceErrorMinRequests
                 || snapshot.ServerErrorCount < options.ServingResourceErrorMinCount)
             {
