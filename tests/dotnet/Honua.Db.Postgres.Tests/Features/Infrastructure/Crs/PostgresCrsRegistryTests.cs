@@ -1,12 +1,17 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Exceptions;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Crs;
 using Honua.Core.Features.Shared.Models;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Db.Postgres.Features.Infrastructure.Crs;
 using Honua.TestKit;
+using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
+using Polly.CircuitBreaker;
 
 namespace Honua.Db.Postgres.Tests.Features.Infrastructure.Crs;
 
@@ -148,5 +153,36 @@ public sealed class PostgresCrsRegistryTests : IAsyncLifetime
         await _fixture.ApplyGlobalSeedSqlAsync(
             "DELETE FROM spatial_ref_sys WHERE srid = @srid",
             command => command.Parameters.AddWithValue("srid", GeocentricTestSrid));
+    }
+}
+
+public sealed class PostgresCrsRegistryOutageTests
+{
+    [UnitTest]
+    public async Task ResolveBySridAsync_WhenConnectionProviderThrowsServiceUnavailableWithoutInner_Propagates()
+    {
+        var provider = Substitute.For<IAdoNetDatabaseConnectionProvider>();
+        provider.OpenConnectionAsync(Arg.Any<CancellationToken>())
+            .Returns<Task<System.Data.Common.DbConnection>>(_ =>
+                Task.FromException<System.Data.Common.DbConnection>(new ServiceUnavailableException("Query admission slots exhausted.")));
+        var registry = new PostgresCrsRegistry(provider, NullLogger<PostgresCrsRegistry>.Instance);
+
+        var act = async () => await registry.ResolveBySridAsync(25832);
+
+        await act.Should().ThrowAsync<ServiceUnavailableException>();
+    }
+
+    [UnitTest]
+    public async Task ResolveBySridAsync_WhenConnectionProviderThrowsBrokenCircuit_Propagates()
+    {
+        var provider = Substitute.For<IAdoNetDatabaseConnectionProvider>();
+        provider.OpenConnectionAsync(Arg.Any<CancellationToken>())
+            .Returns<Task<System.Data.Common.DbConnection>>(_ =>
+                Task.FromException<System.Data.Common.DbConnection>(new BrokenCircuitException("Circuit is open.")));
+        var registry = new PostgresCrsRegistry(provider, NullLogger<PostgresCrsRegistry>.Instance);
+
+        var act = async () => await registry.ResolveBySridAsync(32618);
+
+        await act.Should().ThrowAsync<BrokenCircuitException>();
     }
 }

@@ -7,6 +7,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
+using Honua.Core.Features.Migration.Services;
 using Microsoft.Extensions.Logging;
 
 namespace Honua.Db.Postgres.Features.Geoprocessing;
@@ -15,6 +16,7 @@ internal sealed partial class WfsDagSource : IDagFeatureSource
 {
     private const int DefaultMaxPages = 1000;
     private const string DefaultVersion = "2.0.0";
+    private const string Crs84Urn = "urn:ogc:def:crs:OGC:1.3:CRS84";
 
     private readonly HttpClient _httpClient;
     private readonly ILogger<WfsDagSource> _logger;
@@ -103,31 +105,39 @@ internal sealed partial class WfsDagSource : IDagFeatureSource
         var version = DefaultVersion;
         var builder = new UriBuilder(request.ServiceUrl!);
 
-        var query = new List<string>
+        var query = new Dictionary<string, string?>
         {
-            "service=WFS",
-            $"version={version}",
-            "request=GetFeature",
-            $"typeNames={Uri.EscapeDataString(request.CollectionId!)}",
-            "outputFormat=application/json",
-            "srsName=urn%3Aogc%3Adef%3Acrs%3AOGC%3A1.3%3ACRS84",
-            $"count={count.ToString(CultureInfo.InvariantCulture)}",
-            $"startIndex={startIndex.ToString(CultureInfo.InvariantCulture)}"
+            ["service"] = "WFS",
+            ["version"] = version,
+            ["request"] = "GetFeature",
+            ["typeNames"] = request.CollectionId!,
+            ["outputFormat"] = "application/json",
+            ["srsName"] = Crs84Urn,
+            ["count"] = count.ToString(CultureInfo.InvariantCulture),
+            ["startIndex"] = startIndex.ToString(CultureInfo.InvariantCulture)
         };
 
         if (!string.IsNullOrWhiteSpace(request.Bbox))
         {
-            query.Add($"bbox={Uri.EscapeDataString(request.Bbox)}");
+            query["bbox"] = FormatBboxParameter(request.Bbox);
         }
 
         if (!string.IsNullOrWhiteSpace(request.Where))
         {
             // Explicit CQL_FILTER extension, documented on the source catalog input.
-            query.Add($"CQL_FILTER={Uri.EscapeDataString(request.Where)}");
+            query["CQL_FILTER"] = request.Where;
         }
 
-        builder.Query = string.Join("&", query);
+        builder.Query = MigrationSourceUrls.BuildQuery(builder.Query, query);
         return builder.Uri;
+    }
+
+    private static string FormatBboxParameter(string bbox)
+    {
+        var parts = bbox.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return parts.Length == 4
+            ? $"{string.Join(',', parts)},{Crs84Urn}"
+            : bbox.Trim();
     }
 
     private static partial class Log

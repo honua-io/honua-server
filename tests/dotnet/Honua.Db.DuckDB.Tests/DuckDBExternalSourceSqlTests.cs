@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using DuckDB.NET.Data;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -370,6 +371,131 @@ public sealed class DuckDBExternalSourceSqlTests
         Assert.True(mapping.SupportsBboxPushdown);
         Assert.Equal("\"bbox\"", mapping.QuotedBboxColumn);
         Assert.Equal("s3://county-geoparquet/analytics/parcels.parquet", Assert.Single(mapping.ExternalSourcePaths));
+    }
+
+    [Fact]
+    public async Task ManagedSource_NinthConcurrentStage_WaitsForReleasedSlotAndSucceeds()
+    {
+        using var bootstrap = new DuckDBSpatialBootstrap(null, NullLogger<DuckDBSpatialBootstrap>.Instance);
+        var (mapping, gate, sources) = await CreateContendedStagingPoolAsync(bootstrap);
+        try
+        {
+            var blockers = sources[..8].Select(source => OpenManagedConnectionAsync(source, mapping)).ToArray();
+            await gate.AllHoldersEntered.WaitAsync(TimeSpan.FromSeconds(10));
+
+            var ninth = OpenManagedConnectionAsync(sources[8], mapping);
+            await Task.Delay(50);
+            gate.Release();
+
+            await Task.WhenAll([.. blockers, ninth]);
+            Assert.Equal(9, gate.EnteredCount);
+        }
+        finally
+        {
+            ReleaseAndDispose(gate, sources);
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteCountQueryAsync_WhenStagingSlotsStayHeld_ThrowsServiceUnavailable()
+    {
+        using var bootstrap = new DuckDBSpatialBootstrap(null, NullLogger<DuckDBSpatialBootstrap>.Instance);
+        var (mapping, gate, sources) = await CreateContendedStagingPoolAsync(bootstrap);
+        try
+        {
+            var blockers = sources[..8].Select(source => OpenManagedConnectionAsync(source, mapping)).ToArray();
+            await gate.AllHoldersEntered.WaitAsync(TimeSpan.FromSeconds(10));
+
+            var dataAccess = new DuckDBFeatureDataAccess(
+                sources[8].CreateConnectionProvider(mapping),
+                new DuckDBLayerRegistry([mapping]),
+                null,
+                NullLogger<DuckDBFeatureDataAccess>.Instance);
+            var ex = await Assert.ThrowsAsync<ServiceUnavailableException>(() => dataAccess.ExecuteCountQueryAsync(
+                new ParameterizedQuery("SELECT 1", []), new FeatureQuery(), mapping.LayerId, CancellationToken.None));
+            Assert.True(ex.RetryAfterSeconds > 0);
+
+            gate.Release();
+            await Task.WhenAll(blockers);
+        }
+        finally
+        {
+            ReleaseAndDispose(gate, sources);
+        }
+    }
+
+    private static async Task<(DuckDBLayerMapping Mapping, BlockingObjectStoreReader Gate, DuckDBManagedSource[] Sources)> CreateContendedStagingPoolAsync(
+        DuckDBSpatialBootstrap bootstrap)
+    {
+        var data = await CreateParquetAsync();
+        var connection = new ObjectStorageConnection
+        {
+            Id = Guid.NewGuid(),
+            Name = "county",
+            Provider = "s3",
+            Bucket = "county-data",
+            Prefix = "exports/",
+            Region = "us-west-2",
+        };
+        var gate = new BlockingObjectStoreReader(data, holdCount: 8);
+        var sources = Enumerable.Range(0, 9).Select(_ => CreateManagedSource(bootstrap, connection, gate)).ToArray();
+        return (ManagedMapping(connection.Id, "exports/parcels.parquet"), gate, sources);
+    }
+
+    private static void ReleaseAndDispose(BlockingObjectStoreReader gate, DuckDBManagedSource[] sources)
+    {
+        gate.Release();
+        foreach (var source in sources)
+        {
+            source.Dispose();
+        }
+    }
+
+    private static DuckDBManagedSource CreateManagedSource(
+        DuckDBSpatialBootstrap bootstrap,
+        ObjectStorageConnection connection,
+        IImportObjectStoreReader reader)
+        => new(
+            bootstrap,
+            NullLogger<DuckDBConnectionProvider>.Instance,
+            new StubObjectStorageConnectionResolver(connection),
+            reader);
+
+    private static async Task OpenManagedConnectionAsync(DuckDBManagedSource source, DuckDBLayerMapping mapping)
+    {
+        var provider = source.CreateConnectionProvider(mapping);
+        await using var connection = await provider.OpenConnectionAsync();
+    }
+
+    private sealed class BlockingObjectStoreReader(byte[] data, int holdCount) : IImportObjectStoreReader
+    {
+        private readonly TaskCompletionSource _allEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _entered;
+
+        public Task AllHoldersEntered => _allEntered.Task;
+
+        public int EnteredCount => Volatile.Read(ref _entered);
+
+        public void Release() => _release.TrySetResult();
+
+        public Task<ImportObjectHead> HeadAsync(ImportObjectLocation location, CancellationToken cancellationToken)
+            => Task.FromResult(new ImportObjectHead { SizeBytes = data.Length, ETag = "test-etag" });
+
+        public async Task<Stream> OpenReadAsync(ImportObjectLocation location, string etag, CancellationToken cancellationToken)
+        {
+            if (Interlocked.Increment(ref _entered) <= holdCount)
+            {
+                if (Volatile.Read(ref _entered) >= holdCount)
+                {
+                    _allEntered.TrySetResult();
+                }
+
+                await _release.Task.WaitAsync(cancellationToken);
+            }
+
+            return new MemoryStream(data, writable: false);
+        }
     }
 
     private sealed class StubObjectStorageConnectionResolver(ObjectStorageConnection connection) : IObjectStorageConnectionResolver

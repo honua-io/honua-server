@@ -108,6 +108,7 @@ internal static class CollectionAgentNoteEndpoints
             Publication = validation.Publication!,
             VisibleResource = visibleResource,
             HasCallerFieldMasks = visibleResource.HiddenSchemaFieldNames().Count > baseHiddenCount,
+            AdvertisedCollectionId = LayerValidationHelpers.AdvertisedCollectionId(snapshot, validation.Publication!, rawResource),
         });
 
         return Results.Json(note, AgentNoteJsonContext.Default.AgentNoteDocument, MediaTypes.Json);

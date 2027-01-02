@@ -4,6 +4,7 @@
 using System.Buffers;
 using System.Collections.Frozen;
 using System.Text.RegularExpressions;
+using Honua.Core.Features.Security;
 
 namespace Honua.Infrastructure.Security;
 
@@ -23,12 +24,14 @@ internal static partial class FileUploadSecurity
             "application/x-sqlite3",
             "application/wkt",
             "text/csv",
+            "text/tab-separated-values",
             "application/vnd.ms-excel",
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             "application/geo+json",
             "application/json",
             "text/plain",
             "application/gpx+xml",
+            "application/gml+xml",
             "text/xml",
             "application/xml",
             // KML/KMZ
@@ -49,7 +52,7 @@ internal static partial class FileUploadSecurity
         }
         .ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
-    private static readonly FrozenSet<string> _allowedExtensions = new[]
+    internal static FrozenSet<string> AllowedExtensions { get; } = new[]
         {
             ".shp", ".dbf", ".shx", ".prj", ".cpg", ".sbn", ".sbx", ".fbn", ".fbx", // Shapefile components
             ".zip", // Zipped shapefiles
@@ -210,9 +213,9 @@ internal static partial class FileUploadSecurity
             return FileValidationResult.Invalid("File must have an extension.");
         }
 
-        if (!_allowedExtensions.Contains(extension))
+        if (!AllowedExtensions.Contains(extension))
         {
-            return FileValidationResult.Invalid($"File extension '{extension}' is not allowed. Allowed extensions: {string.Join(", ", _allowedExtensions)}");
+            return FileValidationResult.Invalid($"File extension '{extension}' is not allowed. Allowed extensions: {string.Join(", ", AllowedExtensions)}");
         }
 
         return FileValidationResult.Valid();
@@ -307,27 +310,11 @@ internal static partial class FileUploadSecurity
 
         await using var stream = await openReadStream();
 
-        // Read first few KB for magic number detection
-        var signatureLength = (int)Math.Min(8192, scanLimit);
-        var buffer = ArrayPool<byte>.Shared.Rent(signatureLength);
-        try
+        var scanner = UploadContentSignature.CreateScanner(fileName, scanLimit);
+        var signatureResult = await ScanBinarySignatureAsync(stream, scanner, cancellationToken);
+        if (!signatureResult.IsValid)
         {
-            var bytesRead = await stream.ReadAsync(buffer.AsMemory(0, signatureLength), cancellationToken);
-
-            if (bytesRead == 0)
-            {
-                return FileValidationResult.Invalid("File appears to be empty or cannot be read.");
-            }
-
-            var signatureResult = UploadContentSignature.Validate(buffer.AsSpan(0, bytesRead), fileName);
-            if (!signatureResult.IsValid)
-            {
-                return signatureResult;
-            }
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+            return signatureResult;
         }
 
         // Additional content validation for text files. The deep dangerous-pattern scan reads
@@ -345,6 +332,38 @@ internal static partial class FileUploadSecurity
         }
 
         return FileValidationResult.Valid();
+    }
+
+    private static async Task<FileValidationResult> ScanBinarySignatureAsync(
+        Stream stream,
+        UploadContentSignatureScanner scanner,
+        CancellationToken cancellationToken)
+    {
+        const int chunkBufferSize = 8192;
+        var remaining = scanner.ScanLimit;
+        var bufferSize = (int)Math.Min(chunkBufferSize, remaining);
+        var buffer = ArrayPool<byte>.Shared.Rent(bufferSize);
+        try
+        {
+            while (remaining > 0 && !scanner.IsComplete)
+            {
+                var toRead = (int)Math.Min(bufferSize, remaining);
+                var bytesRead = await stream.ReadAsync(buffer.AsMemory(0, toRead), cancellationToken);
+                if (bytesRead == 0)
+                {
+                    break;
+                }
+
+                scanner.Advance(buffer.AsSpan(0, bytesRead));
+                remaining -= bytesRead;
+            }
+
+            return scanner.Complete();
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+        }
     }
 
     private static async Task<FileValidationResult> ValidateTextFileContentAsync(Stream stream, CancellationToken cancellationToken)
@@ -463,51 +482,7 @@ internal static partial class FileUploadSecurity
         return lastSeparator >= 0 ? fileName[(lastSeparator + 1)..] : fileName;
     }
 
-    public static string SanitizeFileName(string fileName)
-    {
-        if (string.IsNullOrWhiteSpace(fileName))
-        {
-            return "unnamed_file";
-        }
-
-        var cleanedName = fileName.Replace("\0", string.Empty, StringComparison.Ordinal);
-        cleanedName = new string(cleanedName.Where(c => !char.IsControl(c)).ToArray());
-        var baseName = GetBaseFileName(cleanedName);
-
-        // Remove dangerous characters
-        var invalidChars = Path.GetInvalidFileNameChars();
-        var sanitized = new string(baseName.Where(c => !invalidChars.Contains(c)
-            && c >= 32
-            && c != '<'
-            && c != '>'
-            && c != '"'
-            && c != '\''
-            && c != ':'
-            && c != '|'
-            && c != '?'
-            && c != '*').ToArray());
-        sanitized = sanitized.Replace("\0", string.Empty, StringComparison.Ordinal);
-
-        // Collapse path traversal patterns
-        while (sanitized.Contains("..", StringComparison.Ordinal))
-        {
-            sanitized = sanitized.Replace("..", ".", StringComparison.Ordinal);
-        }
-
-        // Trim leading/trailing dots that can hide names or imply traversal
-        sanitized = sanitized.Trim('.');
-
-        // Ensure it's not too long
-        if (sanitized.Length > 200)
-        {
-            var extension = Path.GetExtension(sanitized);
-            var nameWithoutExtension = Path.GetFileNameWithoutExtension(sanitized);
-            sanitized = nameWithoutExtension[..Math.Max(0, Math.Min(200 - extension.Length, nameWithoutExtension.Length))] + extension;
-        }
-
-        // Ensure it's not empty after sanitization
-        return string.IsNullOrWhiteSpace(sanitized) ? "sanitized_file" : sanitized;
-    }
+    public static string SanitizeFileName(string fileName) => UploadFileNameSanitizer.Sanitize(fileName);
 }
 
 internal sealed class FileValidationResult

@@ -20,31 +20,6 @@ namespace Honua.Server.Tests.Features.Protocols.Tiles;
 
 public sealed class PMTilesProxyServiceTests
 {
-    [Theory]
-    [InlineData("bytes=0-9", 0L, 9L)]
-    [InlineData("bytes=10-19", 10L, 19L)]
-    [InlineData("bytes=0-", 0L, 99L)]
-    [InlineData("bytes=50-", 50L, 99L)]
-    [InlineData("bytes=-10", 90L, 99L)]
-    public void TryParseSingleByteRange_ValidRanges_ReturnsTrue(string header, long expectedStart, long expectedEnd)
-    {
-        var ok = PMTilesProxyService.TryParseSingleByteRange(header, totalSize: 100, out var start, out var end);
-        ok.Should().BeTrue();
-        start.Should().Be(expectedStart);
-        end.Should().Be(expectedEnd);
-    }
-
-    [Theory]
-    [InlineData("bytes=100-200")]
-    [InlineData("bytes=150-")]
-    [InlineData("bytes=-0")]
-    [InlineData("garbage")]
-    public void TryParseSingleByteRange_OutOfRange_ReturnsFalse(string header)
-    {
-        var ok = PMTilesProxyService.TryParseSingleByteRange(header, totalSize: 100, out _, out _);
-        ok.Should().BeFalse();
-    }
-
     [Fact]
     public async Task ResolveAsync_MissingArtifact_ReturnsNotFound()
     {

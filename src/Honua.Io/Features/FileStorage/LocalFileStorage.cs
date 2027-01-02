@@ -13,6 +13,10 @@ namespace Honua.FileStorage;
 internal sealed class LocalFileStorage : CloudFileStorageBase
 {
     private const int MutationLockStripeCount = 64;
+
+    // File systems cap a name at 255 bytes, and a stored name also holds the file id, generation id and pending suffix.
+    private const int MaxStoredExtensionLength = 32;
+
     private readonly LocalStorageOptions _options;
     private readonly LocalFileMetadataStore _records;
     private readonly SemaphoreSlim[] _mutationLocks = Enumerable.Range(0, MutationLockStripeCount)
@@ -639,7 +643,7 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
     private static string BuildStoragePath(string fileId, string fileName, string? folder)
     {
         var extension = Path.GetExtension(fileName);
-        var storageName = $"{fileId}{extension}";
+        var storageName = extension.Length > MaxStoredExtensionLength ? fileId : $"{fileId}{extension}";
 
         if (string.IsNullOrWhiteSpace(folder))
         {

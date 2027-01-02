@@ -89,6 +89,45 @@ public sealed class AgentNoteGeneratorTests
     }
 
     [Fact]
+    public void LayerAgentNoteGenerator_LayerNameWithSpaces_EscapesCollectionIdInUrlAndCommand()
+    {
+        var baseInput = BuildLayerInput(new LayerFixtureOptions());
+        var input = baseInput with
+        {
+            Publication = baseInput.Publication with
+            {
+                Metadata = baseInput.Publication.Metadata with { Name = "Road Centrelines" },
+            },
+        };
+
+        var note = LayerAgentNoteGenerator.Generate(input);
+
+        note.StableUrls.Metadata.Should().Be("/ogc/features/collections/Road%20Centrelines/agents");
+        note.QueryPatterns.Should().Contain(p =>
+            p.Protocol == "ogc-api-features"
+            && p.Command == "honua.ogcFeatures.items(\"Road%20Centrelines\", { limit: 50 })");
+        AgentNoteValidator.Validate(note).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void LayerAgentNoteGenerator_ExplicitAdvertisedCollectionId_PrefersAndEscapesAdvertisedId()
+    {
+        var baseInput = BuildLayerInput(new LayerFixtureOptions());
+        var input = baseInput with
+        {
+            AdvertisedCollectionId = "Road Centrelines",
+        };
+
+        var note = LayerAgentNoteGenerator.Generate(input);
+
+        note.StableUrls.Metadata.Should().Be("/ogc/features/collections/Road%20Centrelines/agents");
+        note.QueryPatterns.Should().Contain(p =>
+            p.Protocol == "ogc-api-features"
+            && p.Command == "honua.ogcFeatures.items(\"Road%20Centrelines\", { limit: 50 })");
+        AgentNoteValidator.Validate(note).Should().BeEmpty();
+    }
+
+    [Fact]
     public void OperationAgentNoteGenerator_DerivesValidDeterministicNoteFromProcessDefinition()
     {
         var process = BuildBufferProcess();
@@ -107,6 +146,21 @@ public sealed class AgentNoteGeneratorTests
         var json = JsonSerializer.Serialize(first, AgentNoteJsonContext.Default.AgentNoteDocument);
         using var doc = JsonDocument.Parse(json);
         AgentNoteValidator.ValidateSerializedJson(doc.RootElement).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(null, "Community")]
+    [InlineData("analytics.spatial-join", "Pro")]
+    [InlineData("import.geoservices", "Enterprise")]
+    public void OperationAgentNoteGenerator_EntitlementGatedProcess_ReportsMinimumEditionFromFeatureCatalog(
+        string? entitlementKey,
+        string expectedEdition)
+    {
+        var process = BuildBufferProcess() with { RequiredEntitlementKey = entitlementKey };
+
+        var note = OperationAgentNoteGenerator.Generate(process, "honua.process_catalog.v1");
+
+        note.OperationDetails!.Edition.Should().Be(expectedEdition);
     }
 
     private static ProcessDefinition BuildBufferProcess() => new()

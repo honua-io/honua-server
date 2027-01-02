@@ -106,28 +106,14 @@ internal sealed partial class PostgresAttachmentStore
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            // Queue instead of directly deleting: a lost commit acknowledgement can mean the
-            // new row is already live. Cleanup checks references before touching object storage.
-            try
+            await QueueFailedUploadCleanupAsync(new FailedUploadCleanup
             {
-                await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(CancellationToken.None).ConfigureAwait(false);
-                var tables = await ResolveTablesAsync(connection, null, true, CancellationToken.None).ConfigureAwait(false);
-                await using var queue = new NpgsqlCommand($"""
-                    INSERT INTO {tables.Cleanup} (storage_path, layer_id, feature_id)
-                    VALUES ($1, $2, $3) ON CONFLICT (storage_path) DO NOTHING
-                    """, connection);
-                queue.Parameters.AddWithValue(path);
-                queue.Parameters.AddWithValue(layerId);
-                queue.Parameters.AddWithValue(featureId);
-                await queue.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
-                await DrainImportCleanupAsync(layerId).ConfigureAwait(false);
-            }
-            catch (Exception cleanupException) when (cleanupException is not OutOfMemoryException)
-            {
-                await RecordOrphanAsync(path, layerId, featureId, AttachmentOrphanKind.ObjectWithoutMetadata,
-                    $"Imported attachment write failed ({ex.GetType().Name}); cleanup could not be queued ({cleanupException.GetType().Name}).").ConfigureAwait(false);
-            }
-
+                StoragePath = path,
+                LayerId = layerId,
+                FeatureId = featureId,
+                Operation = "imported attachment write failed",
+                Failure = ex
+            }).ConfigureAwait(false);
             throw;
         }
 
@@ -254,35 +240,18 @@ internal sealed partial class PostgresAttachmentStore
             await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(CancellationToken.None).ConfigureAwait(false);
             var tables = await ResolveTablesAsync(connection, null, true, CancellationToken.None).ConfigureAwait(false);
             var pending = await ReadPendingCleanupAsync(connection, tables.Cleanup, layerId).ConfigureAwait(false);
+            var context = new CleanupContext(connection, tables, CancellationToken.None);
 
             foreach (var item in pending)
             {
-                try
+                await TryDrainCleanupAsync(context, new PendingCleanup
                 {
-                    await using var referenced = new NpgsqlCommand($"SELECT EXISTS (SELECT 1 FROM {tables.Attachments} WHERE storage_path = $1)", connection);
-                    referenced.Parameters.AddWithValue(item.Path);
-                    var isReferenced = await referenced.ExecuteScalarAsync(CancellationToken.None).ConfigureAwait(false) is true;
-                    if (!isReferenced)
-                    {
-                        var storage = RequireFileStorage();
-                        var deleted = await storage.DeleteAsync(item.Path, CancellationToken.None).ConfigureAwait(false);
-                        if (!deleted && await storage.ExistsAsync(item.Path, CancellationToken.None).ConfigureAwait(false))
-                        {
-                            throw new IOException("Attachment object deletion did not complete.");
-                        }
-                    }
-
-                    await using var remove = new NpgsqlCommand($"DELETE FROM {tables.Cleanup} WHERE storage_path = $1", connection);
-                    remove.Parameters.AddWithValue(item.Path);
-                    await remove.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
-                    await ClearCleanupRetryAsync(connection, tables.Cleanup, item.Path).ConfigureAwait(false);
-                }
-                catch (Exception ex) when (ex is not OutOfMemoryException)
-                {
-                    await ScheduleCleanupRetryAsync(connection, tables.Cleanup, item.Path).ConfigureAwait(false);
-                    await RecordOrphanAsync(item.Path, layerId, item.FeatureId, AttachmentOrphanKind.UndeletedObject,
-                        $"Imported attachment cleanup queued for retry ({ex.GetType().Name}).").ConfigureAwait(false);
-                }
+                    StoragePath = item.Path,
+                    LayerId = layerId,
+                    FeatureId = item.FeatureId,
+                    OrphanKind = AttachmentOrphanKind.UndeletedObject,
+                    FailureSummary = "Imported attachment cleanup queued for retry"
+                }).ConfigureAwait(false);
             }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)

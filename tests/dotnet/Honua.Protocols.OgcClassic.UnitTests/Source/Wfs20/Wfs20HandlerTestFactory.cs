@@ -63,9 +63,12 @@ internal static class Wfs20HandlerTestFactory
         return Create(queryServices, Substitute.For<IFeatureWriter>());
     }
 
-    public static Wfs20Handler Create(Wfs20QueryServices queryServices, IFeatureWriter writer)
+    public static Wfs20Handler Create(
+        Wfs20QueryServices queryServices,
+        IFeatureWriter writer,
+        ICoordinateTransformService? coordinateTransform = null)
     {
-        var coordinateTransform = Substitute.For<ICoordinateTransformService>();
+        coordinateTransform ??= Substitute.For<ICoordinateTransformService>();
         var editServices = new Wfs20EditServices(
             writer,
             new Wfs20EditParameterAdapter(NullLogger<Wfs20EditParameterAdapter>.Instance),

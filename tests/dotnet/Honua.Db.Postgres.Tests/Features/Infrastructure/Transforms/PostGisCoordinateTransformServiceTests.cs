@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Crs;
@@ -10,6 +11,9 @@ using Honua.Db.Postgres.Features.Infrastructure.Transforms;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
+using NSubstitute;
+using Polly.CircuitBreaker;
 
 namespace Honua.Db.Postgres.Tests.Features.Infrastructure.Transforms;
 
@@ -135,27 +139,28 @@ public sealed class PostGisCoordinateTransformServiceTests : IAsyncLifetime
     [IntegrationTest]
     public async Task TransformPointAsync_Nad83ToWgs84_ReturnsNonZeroOffset()
     {
-        // NAD83 (4269) -> WGS84 (4326) has a small but non-zero offset (~1-2m)
-        var result = await _service!.TransformPointAsync(-122.4194, 37.7749, 4269, 4326);
+        var catalog = GeoServicesDatumTransformationCatalog.Create();
+        catalog.TryGetByWkid(108190, 4269, 4326, out var selection).Should().BeTrue();
+
+        var result = await _service!.TransformPointAsync(-122.4194, 37.7749, 4269, 4326, selection);
 
         result.Should().NotBeNull();
-        // The offset should be small but the transform should not be identity
         var point = result is { } r ? r : throw new InvalidOperationException("Expected a transform result.");
-        point.X.Should().BeApproximately(-122.4194, 0.01);
-        point.Y.Should().BeApproximately(37.7749, 0.01);
+        point.X.Should().BeApproximately(-122.4194132152, 1e-7);
+        point.Y.Should().BeApproximately(37.7749049442, 1e-7);
+        Math.Abs(point.X - (-122.4194)).Should().BeGreaterThan(5e-6);
     }
 
     [IntegrationTest]
     public async Task TransformPointAsync_Nad27ToWgs84_ReturnsSignificantOffset()
     {
-        // NAD27 (4267) -> WGS84 (4326) has a significant offset
         var result = await _service!.TransformPointAsync(-122.4194, 37.7749, 4267, 4326);
 
         result.Should().NotBeNull();
-        // NAD27 to WGS84 offset is typically 10-100m, so coordinates should be close but measurably different
         var point = result is { } r ? r : throw new InvalidOperationException("Expected a transform result.");
-        point.X.Should().BeApproximately(-122.4194, 0.1);
-        point.Y.Should().BeApproximately(37.7749, 0.1);
+        point.X.Should().BeApproximately(-122.42045, 3e-4);
+        point.Y.Should().BeApproximately(37.77480, 3e-4);
+        Math.Abs(point.X - (-122.4194)).Should().BeGreaterThan(5e-4);
     }
 
     [IntegrationTest]
@@ -590,5 +595,63 @@ public sealed class PostGisCoordinateTransformServiceTests : IAsyncLifetime
         var x = longitude * Math.PI / 180.0 * earthRadius;
         var y = Math.Log(Math.Tan((90.0 + clampedLat) * Math.PI / 360.0)) * earthRadius;
         return (x, y);
+    }
+}
+
+public sealed class PostGisCoordinateTransformServiceOutageTests
+{
+    [UnitTest]
+    public async Task PostGisFallback_WhenServiceUnavailableWithoutInner_PropagatesAcrossAllTransformMethods()
+    {
+        var service = CreateFailingService(new ServiceUnavailableException("Database circuit open."));
+
+        await AssertPropagatesAsync<ServiceUnavailableException>(service);
+    }
+
+    [UnitTest]
+    public async Task PostGisFallback_WhenBrokenCircuit_PropagatesAcrossAllTransformMethods()
+    {
+        var service = CreateFailingService(new BrokenCircuitException("Database circuit open."));
+
+        await AssertPropagatesAsync<BrokenCircuitException>(service);
+    }
+
+    [UnitTest]
+    public async Task PostGisFallback_WhenTransientNpgsqlException_PropagatesAcrossAllTransformMethods()
+    {
+        var service = CreateFailingService(new NpgsqlException("Connection reset by peer", new IOException("Connection reset")));
+
+        await AssertPropagatesAsync<NpgsqlException>(service);
+    }
+
+    [UnitTest]
+    public async Task PostGisFallback_WhenPermanentError_ReturnsNullOrFalseAcrossAllTransformMethods()
+    {
+        var service = CreateFailingService(
+            new PostgresException("Cannot find SRID (999999) in spatial_ref_sys", "ERROR", "ERROR", PostgresErrorCodes.RaiseException));
+
+        (await service.TransformExtentAsync(-101, 39, -99, 41, 4267, 4269)).Should().BeNull();
+        (await service.TransformPointAsync(-100, 40, 4267, 4269)).Should().BeNull();
+        (await service.TransformPointsAsync([-100.0], [40.0], 4267, 4269)).Should().BeFalse();
+    }
+
+    private static PostGisCoordinateTransformService CreateFailingService(Exception failure)
+    {
+        var provider = Substitute.For<IAdoNetDatabaseConnectionProvider>();
+        provider.OpenConnectionAsync(Arg.Any<CancellationToken>())
+            .Returns<Task<System.Data.Common.DbConnection>>(_ => Task.FromException<System.Data.Common.DbConnection>(failure));
+        return new PostGisCoordinateTransformService(provider, NullLogger<PostGisCoordinateTransformService>.Instance);
+    }
+
+    private static async Task AssertPropagatesAsync<TException>(PostGisCoordinateTransformService service)
+        where TException : Exception
+    {
+        var extentAct = async () => await service.TransformExtentAsync(-101, 39, -99, 41, 4267, 4269);
+        var pointAct = async () => await service.TransformPointAsync(-100, 40, 4267, 4269);
+        var batchAct = async () => await service.TransformPointsAsync([-100.0], [40.0], 4267, 4269);
+
+        await extentAct.Should().ThrowAsync<TException>();
+        await pointAct.Should().ThrowAsync<TException>();
+        await batchAct.Should().ThrowAsync<TException>();
     }
 }

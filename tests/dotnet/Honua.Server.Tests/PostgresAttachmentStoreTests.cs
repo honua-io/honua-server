@@ -641,7 +641,7 @@ public partial class PostgresAttachmentStoreTests : IAsyncLifetime
     {
         private readonly List<AttachmentOrphan> _orphans = [];
 
-        public IReadOnlyList<AttachmentOrphan> Orphans
+        public AttachmentOrphan[] Orphans
         {
             get
             {

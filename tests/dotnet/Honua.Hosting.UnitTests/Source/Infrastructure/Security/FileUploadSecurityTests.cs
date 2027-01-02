@@ -315,6 +315,77 @@ public class FileUploadSecurityTests
         Assert.False(result.IsValid);
     }
 
+    [UnitTest]
+    [SecurityTest]
+    public async Task ValidateFileContent_BinaryPayloadPast8KiBWithinConfiguredScanLimit_RejectsFile()
+    {
+        var payload = new byte[12_288];
+        Array.Fill(payload, (byte)'A');
+        payload[10_000] = 0;
+        payload[10_001] = 0;
+
+        var withinLimit = await FileUploadSecurity.ValidateFileContentAsync(
+            "data.csv", "text/csv", payload.Length, () => new MemoryStream(payload, false), maxScanSizeBytes: 16_384);
+        var cappedAt8KiB = await FileUploadSecurity.ValidateFileContentAsync(
+            "data.csv", "text/csv", payload.Length, () => new MemoryStream(payload, false), maxScanSizeBytes: 8_192);
+
+        Assert.False(withinLimit.IsValid);
+        Assert.Equal(UploadContentSignature.NotTextMessage, withinLimit.ErrorMessage);
+        Assert.True(cappedAt8KiB.IsValid);
+    }
+
+    [UnitTheory]
+    [SecurityTest]
+    [InlineData("parcels.tsv", "text/tab-separated-values", "id\tname\n1\talpha\n")]
+    [InlineData("parcels.gml", "application/gml+xml", "<FeatureCollection></FeatureCollection>")]
+    public async Task ValidateFileAsync_TsvAndGmlWithRegisteredMimeTypes_AcceptsFile(
+        string fileName, string contentType, string body)
+    {
+        var mockFile = CreateMockFormFile(fileName, contentType, Encoding.UTF8.GetBytes(body));
+
+        var result = await FileUploadSecurity.ValidateFileAsync(mockFile);
+
+        Assert.True(result.IsValid, result.ErrorMessage);
+    }
+
+    [UnitTest]
+    [SecurityTest]
+    public void ValidateMimeType_EveryAllowedExtension_AcceptsRegisteredMimeType()
+    {
+        Assert.All(FileUploadSecurity.AllowedExtensions, extension =>
+        {
+            var mimeType = RegisteredMimeTypeFor(extension);
+            Assert.True(FileUploadSecurity.ValidateMimeType(mimeType).IsValid, $"{extension}: {mimeType}");
+        });
+    }
+
+    private static string RegisteredMimeTypeFor(string extension) => extension switch
+    {
+        ".shp" or ".shx" or ".dbf" or ".sbn" or ".sbx" or ".fbn" or ".fbx" or ".gdb" or ".wkb" => "application/octet-stream",
+        ".prj" or ".cpg" or ".txt" or ".tab" or ".mif" or ".mid" => "text/plain",
+        ".pgw" or ".jgw" or ".tfw" or ".wld" => "text/plain",
+        ".zip" => "application/zip",
+        ".csv" => "text/csv",
+        ".tsv" => "text/tab-separated-values",
+        ".xls" => "application/vnd.ms-excel",
+        ".xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        ".geojson" => "application/geo+json",
+        _ when extension.EndsWith("json", StringComparison.Ordinal) => "application/json",
+        ".gpkg" => "application/geopackage+sqlite3",
+        ".wkt" => "application/wkt",
+        ".gpx" => "application/gpx+xml",
+        ".kml" => "application/vnd.google-earth.kml+xml",
+        ".kmz" => "application/vnd.google-earth.kmz",
+        ".gml" => "application/gml+xml",
+        ".xml" => "application/xml",
+        ".parquet" or ".geoparquet" => "application/vnd.apache.parquet",
+        ".fgb" => "application/vnd.flatgeobuf",
+        ".tif" or ".tiff" => "image/tiff",
+        ".png" => "image/png",
+        ".jpg" or ".jpeg" => "image/jpeg",
+        _ => throw new ArgumentOutOfRangeException(nameof(extension), extension, "No registered MIME type is listed."),
+    };
+
     private static Func<Stream> FailAfterTheSignatureRead()
     {
         var opened = 0;

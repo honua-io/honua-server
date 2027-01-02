@@ -45,6 +45,7 @@ internal static partial class ExceptionMapper
     internal static int? GetRetryAfterSeconds(Exception exception) => exception switch
     {
         ServiceUnavailableException serviceEx => serviceEx.RetryAfterSeconds,
+        _ when FindServiceUnavailable(exception) is { } nestedUnavailable => nestedUnavailable.RetryAfterSeconds,
         TemporaryStorageLimitExceededException storageFull => storageFull.RetryAfterSeconds,
         _ when IsTransientDatabaseFailure(exception) => DatabaseUnavailableRetryAfterSeconds,
         _ => null
@@ -58,6 +59,7 @@ internal static partial class ExceptionMapper
         => exception is ServiceUnavailableException
             or BrokenCircuitException
             or Honua.Infrastructure.Progress.DistributedProgressStateUnavailableException
+            || FindServiceUnavailable(exception) is not null
             || IsTransientDatabaseFailure(exception);
 
     // A layer that only an administrator can fix (its table changed or its data connection is inactive), or one that the
@@ -202,6 +204,15 @@ internal static partial class ExceptionMapper
                 "The service is temporarily unavailable. Please try again later.",
                 serviceEx.RetryAfterSeconds.HasValue
                     ? [$"Retry-After: {serviceEx.RetryAfterSeconds}s"]
+                    : null
+            ),
+
+            _ when FindServiceUnavailable(exception) is { } nestedUnavailable => (
+                StatusCodes.Status503ServiceUnavailable,
+                "Service Unavailable",
+                "The service is temporarily unavailable. Please try again later.",
+                nestedUnavailable.RetryAfterSeconds.HasValue
+                    ? [$"Retry-After: {nestedUnavailable.RetryAfterSeconds}s"]
                     : null
             ),
 
@@ -350,6 +361,31 @@ internal static partial class ExceptionMapper
         return false;
     }
 
+    private static ServiceUnavailableException? FindServiceUnavailable(Exception exception)
+    {
+        if (exception is ServiceUnavailableException direct)
+        {
+            return direct;
+        }
+
+        if (exception is AggregateException aggregate)
+        {
+            foreach (var inner in aggregate.InnerExceptions)
+            {
+                if (FindServiceUnavailable(inner) is { } found)
+                {
+                    return found;
+                }
+            }
+
+            return null;
+        }
+
+        return exception.InnerException is not null
+            ? FindServiceUnavailable(exception.InnerException)
+            : null;
+    }
+
     private static bool IsSafeException(Exception exception)
     {
         return exception is InvalidPersistedExportProgressException
@@ -358,6 +394,7 @@ internal static partial class ExceptionMapper
             || exception is ResourceNotFoundException
             || exception is ResourceConflictException
             || exception is ServiceUnavailableException
+            || FindServiceUnavailable(exception) is not null
             || exception is SourceSchemaDriftException
             || exception is DataConnectionInactiveException;
     }

@@ -36,6 +36,8 @@ public sealed record ProcessDefinition
     public string? ExecutionCapabilityReason { get; init; }
 
     public string? GPServerTaskName { get; init; }
+
+    public string? RequiredEntitlementKey { get; init; }
 }
 
 public enum ProcessExecutionKind

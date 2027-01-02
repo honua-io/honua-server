@@ -142,4 +142,56 @@ public partial class PostgresAttachmentStoreTests
         Assert.Equal(0L, reader.GetInt64(0));
         Assert.Equal(0L, reader.GetInt64(1));
     }
+
+    [IntegrationTest]
+    [Operation(Operations.DeleteAttachments)]
+    public async Task DeleteAndReplaceAsync_WhenStorageDeleteFails_PersistsCleanupRetryAndMaintenanceDeletesAfterRecovery()
+    {
+        await CreateUploadSessionStoreAsync();
+        var outage = true;
+        var storage = new DeleteFailingFileStorage(_fileStorage, (fileId, ct) =>
+            outage ? Task.FromException<bool>(new IOException("Simulated S3 503 during delete.")) : _fileStorage.DeleteAsync(fileId, ct));
+        var ledger = new RecordingOrphanLedger();
+        var provider = new TestDatabaseConnectionProvider(_database.DataSource);
+        var store = new PostgresAttachmentStore(
+            provider, storage, Microsoft.Extensions.Logging.Abstractions.NullLogger<PostgresAttachmentStore>.Instance,
+            _schemaName, orphanLedger: ledger,
+            migrationContract: Honua.Server.Startup.ServerCoreSchemaMigrations.Manifest.Attachments!,
+            schemaOptions: new AttachmentStoreSchemaOptions(null, _schemaName));
+
+        var toDelete = await CreateTestAttachment("delete-me.txt");
+        var toReplace = await CreateTestAttachment("replace-me.txt");
+        var forFeatureDelete = await CreateTestAttachment("feature-delete.txt");
+        var paths = new[] { toDelete.StoragePath, toReplace.StoragePath, forFeatureDelete.StoragePath };
+
+        Assert.True(await store.DeleteAsync(TestLayerId, TestFeatureId, toDelete.Id));
+        await using (var replacementStream = new MemoryStream("replacement-content"u8.ToArray()))
+        {
+            await store.ReplaceAsync(TestLayerId, TestFeatureId, toReplace.Id, "replaced.txt", "text/plain", replacementStream);
+        }
+        await store.DeleteBlobsAsync([new DeletedAttachmentBlob(TestLayerId, TestFeatureId, forFeatureDelete.StoragePath)], CancellationToken.None);
+
+        Assert.Equal(3, ledger.Orphans.Length);
+        Assert.Equal((3L, 3L), await CountCleanupQueueRowsAsync(paths));
+
+        await _database.ExecuteAsync($"DELETE FROM \"{_schemaName}\".attachments WHERE id = {forFeatureDelete.Id};");
+        outage = false;
+        await new PostgresAttachmentMaintenance(provider, _schemaName, store).RunOnceAsync();
+
+        foreach (var path in paths) Assert.False(await _fileStorage.ExistsAsync(path));
+        Assert.Equal((0L, 0L), await CountCleanupQueueRowsAsync(paths));
+    }
+
+    private async Task<(long CleanupRows, long RetryRows)> CountCleanupQueueRowsAsync(string[] paths)
+    {
+        await using var connection = await _database.DataSource.OpenConnectionAsync();
+        await using var command = new Npgsql.NpgsqlCommand($"""
+            SELECT (SELECT count(*) FROM "{_schemaName}".import_attachment_cleanup WHERE storage_path = ANY($1)),
+                   (SELECT count(*) FROM "{_schemaName}".attachment_cleanup_retries WHERE storage_path = ANY($1))
+            """, connection);
+        command.Parameters.AddWithValue(paths);
+        await using var reader = await command.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync());
+        return (reader.GetInt64(0), reader.GetInt64(1));
+    }
 }

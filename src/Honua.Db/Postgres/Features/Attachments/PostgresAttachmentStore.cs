@@ -9,6 +9,7 @@ using Honua.Core.Features.Attachments.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Security;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Db.Postgres.Features.Infrastructure.Migrations;
 using Microsoft.Extensions.Logging;
@@ -173,28 +174,16 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
     public async Task<Attachment> UpdateAsync(int layerId, long featureId, Attachment attachment, CancellationToken cancellationToken = default)
     {
         AgentFeatureWriteGuard.EnsureAllowed();
-        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var tables = await ResolveTablesAsync(connection, null, false, cancellationToken).ConfigureAwait(false);
-        var sql = CreateAttachmentUpdateSql(tables.Attachments);
-
-        await using var command = new NpgsqlCommand(sql, connection);
-        command.Parameters.AddWithValue(layerId);
-        command.Parameters.AddWithValue(featureId);
-        command.Parameters.AddWithValue(attachment.Id);
-        command.Parameters.AddWithValue(attachment.Filename);
-        command.Parameters.AddWithValue(attachment.ContentType);
-        command.Parameters.AddWithValue(attachment.Size);
-        command.Parameters.AddWithValue(attachment.StoragePath);
-        command.Parameters.AddWithValue(NpgsqlTypes.NpgsqlDbType.Text, attachment.Keywords ?? (object)DBNull.Value);
-        command.Parameters.AddWithValue(tables.Attachments);
-
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        if (!await reader.ReadAsync(cancellationToken))
-        {
-            throw new ResourceNotFoundException($"Attachment {attachment.Id} not found for update");
-        }
-
-        return ReadAttachment(reader);
+        var (updated, _) = await UpdateAttachmentWithoutQuotaAsync(
+            new AttachmentUpdateSpec
+            {
+                LayerId = layerId,
+                FeatureId = featureId,
+                Attachment = attachment,
+                Keywords = AttachmentKeywordChange.Set(attachment.Keywords),
+            },
+            cancellationToken).ConfigureAwait(false);
+        return updated;
     }
 
     public async Task<Attachment> UpdateKeywordsAsync(
@@ -248,119 +237,36 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
         string? keywords = null,
         CancellationToken cancellationToken = default)
     {
-        AgentFeatureWriteGuard.EnsureAllowed();
-        var existingAttachment = await GetAsync(layerId, featureId, attachmentId, cancellationToken).ConfigureAwait(false);
-        if (!existingAttachment.HasValue)
-        {
-            throw new ResourceNotFoundException($"Attachment {attachmentId} not found for update");
-        }
-
-        var existing = existingAttachment.Value;
-        var sanitizedFilename = SanitizeFileName(filename);
-        var folder = BuildAttachmentFolder(layerId, featureId);
-        var sizeBytes = content.CanSeek ? content.Length : (long?)null;
-
-        var uploadResult = await RequireFileStorage().UploadAsync(new FileUploadRequest
-        {
-            Content = content,
-            FileName = sanitizedFilename,
-            ContentType = contentType,
-            SizeBytes = sizeBytes,
-            Folder = folder
-        }, cancellationToken).ConfigureAwait(false);
-
-        if (!uploadResult.Success || uploadResult.File == null)
-        {
-            var message = uploadResult.ErrorMessage ?? "Attachment upload failed.";
-            AttachmentLog.AttachmentUploadFailed(_logger, layerId, featureId, message);
-            throw new InvalidOperationException(message);
-        }
-
-        var updatedAttachment = Attachment.Create(
-            existing.Id,
-            existing.FeatureId,
-            existing.LayerId,
-            sanitizedFilename,
-            uploadResult.File.ContentType,
-            uploadResult.File.SizeBytes,
-            existing.CreatedAt,
-            uploadResult.File.FileId,
-            keywords);
-
-        Attachment updated;
-        try
-        {
-            updated = await UpdateAsync(layerId, featureId, updatedAttachment, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception updateException)
-        {
-            try
+        return await ReplaceAsync(
+            new AttachmentReplacementRequest
             {
-                // A false result means the object was not found, so the upload left nothing
-                // behind and the compensation is complete; only a failure leaks an object.
-                await RequireFileStorage().DeleteAsync(uploadResult.File.FileId, cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                AttachmentLog.AttachmentCleanupFailed(_logger, ex, uploadResult.File.FileId);
-                await RecordOrphanAsync(
-                    uploadResult.File.FileId,
-                    layerId,
-                    featureId,
-                    AttachmentOrphanKind.ObjectWithoutMetadata,
-                    $"replace metadata update failed ({updateException.GetType().Name}) and compensating delete failed ({ex.Message})").ConfigureAwait(false);
-            }
-
-            throw;
-        }
-
-        // Delete the superseded blob outside the update catch block so a timeout or cancellation
-        // here cannot trigger compensating deletion of the newly committed object.
-        if (!string.Equals(existing.StoragePath, updated.StoragePath, StringComparison.Ordinal))
-        {
-            try
-            {
-                var deleted = await RequireFileStorage().DeleteAsync(existing.StoragePath, cancellationToken).ConfigureAwait(false);
-                if (!deleted)
-                {
-                    AttachmentLog.AttachmentFileMissing(_logger, existing.StoragePath, layerId, featureId);
-                }
-            }
-            catch (OperationCanceledException ex)
-            {
-                await RecordOrphanAsync(
-                    existing.StoragePath,
-                    layerId,
-                    featureId,
-                    AttachmentOrphanKind.UndeletedObject,
-                    $"superseded-object delete was canceled after the metadata update committed ({ex.GetType().Name})").ConfigureAwait(false);
-                throw;
-            }
-            // codeql[cs/catch-of-all-exceptions]: any storage failure becomes an orphan record so the committed metadata update is not rolled back
-            catch (Exception ex)
-            {
-                AttachmentLog.AttachmentFileDeleteFailed(_logger, ex, existing.StoragePath);
-                await RecordOrphanAsync(
-                    existing.StoragePath,
-                    layerId,
-                    featureId,
-                    AttachmentOrphanKind.UndeletedObject,
-                    ex.Message).ConfigureAwait(false);
-            }
-        }
-
-        return updated;
+                LayerId = layerId,
+                FeatureId = featureId,
+                AttachmentId = attachmentId,
+                Filename = filename,
+                ContentType = contentType,
+                Content = content,
+                Keywords = AttachmentKeywordChange.Set(keywords),
+            },
+            cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<bool> DeleteAsync(int layerId, long featureId, long attachmentId, CancellationToken cancellationToken = default)
     {
         AgentFeatureWriteGuard.EnsureAllowed();
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var tables = await ResolveTablesAsync(connection, null, false, cancellationToken).ConfigureAwait(false);
+        var tables = await ResolveTablesAsync(connection, null, true, cancellationToken).ConfigureAwait(false);
         var sql = $@"
-            DELETE FROM {tables.Attachments}
-            WHERE layer_id = $1 AND feature_id = $2 AND id = $3
-            RETURNING storage_path";
+            WITH removed AS (
+                DELETE FROM {tables.Attachments}
+                WHERE layer_id = $1 AND feature_id = $2 AND id = $3
+                RETURNING storage_path, layer_id, feature_id
+            ), retired AS (
+                INSERT INTO {tables.Cleanup} (storage_path, layer_id, feature_id)
+                SELECT storage_path, layer_id, feature_id FROM removed
+                ON CONFLICT (storage_path) DO NOTHING
+            )
+            SELECT storage_path FROM removed";
 
         await using var command = new NpgsqlCommand(sql, connection);
         command.Parameters.AddWithValue(layerId);
@@ -373,42 +279,13 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
             return false;
         }
 
-        try
+        await DeleteRetiredBlobAsync(new RetiredBlob
         {
-            var deleted = await RequireFileStorage().DeleteAsync(storagePath, cancellationToken);
-            if (!deleted)
-            {
-                // ICloudFileStorage.DeleteAsync defines false as "file was not found". The row
-                // is gone and so is the object, so the two stores agree and there is nothing to
-                // reconcile — recording an orphan here would be a false positive.
-                AttachmentLog.AttachmentFileMissing(_logger, storagePath, layerId, featureId);
-            }
-        }
-        catch (OperationCanceledException ex)
-        {
-            // The row was committed away before storage deletion began, so a cancellation
-            // mid-delete leaves an object nothing references. Record it before rethrowing:
-            // this is exactly the divergence the ledger exists to surface.
-            await RecordOrphanAsync(
-                storagePath,
-                layerId,
-                featureId,
-                AttachmentOrphanKind.UndeletedObject,
-                $"storage delete was canceled after the metadata row was committed away ({ex.GetType().Name})").ConfigureAwait(false);
-            throw;
-        }
-        // codeql[cs/catch-of-all-exceptions]: any storage failure becomes an orphan record so the committed metadata delete is not rolled back
-        catch (Exception ex)
-        {
-            AttachmentLog.AttachmentFileDeleteFailed(_logger, ex, storagePath);
-            await RecordOrphanAsync(
-                storagePath,
-                layerId,
-                featureId,
-                AttachmentOrphanKind.UndeletedObject,
-                ex.Message).ConfigureAwait(false);
-        }
-
+            StoragePath = storagePath,
+            LayerId = layerId,
+            FeatureId = featureId,
+            CommittedChange = "metadata delete"
+        }, cancellationToken).ConfigureAwait(false);
         return true;
     }
 
@@ -456,29 +333,16 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
 
             return await InsertWithinQuotaAsync(layerId, featureId, attachment, cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception insertException)
+        catch (Exception insertException) when (insertException is not OutOfMemoryException)
         {
-            try
+            await QueueFailedUploadCleanupAsync(new FailedUploadCleanup
             {
-                // Best-effort compensating cleanup of the orphaned uploaded file after the metadata
-                // insert failed; a cleanup failure must not mask the original exception being rethrown.
-                // A false result means the object was not found, so nothing survived the failed
-                // insert; only a throwing cleanup leaves an object with no row.
-                await RequireFileStorage().DeleteAsync(uploadResult.File.FileId, cancellationToken);
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                AttachmentLog.AttachmentCleanupFailed(_logger, ex, uploadResult.File.FileId);
-
-                // Both halves failed: the object is live and no row will ever reference it.
-                await RecordOrphanAsync(
-                    uploadResult.File.FileId,
-                    layerId,
-                    featureId,
-                    AttachmentOrphanKind.ObjectWithoutMetadata,
-                    $"metadata insert failed ({insertException.GetType().Name}) and compensating delete failed ({ex.Message})").ConfigureAwait(false);
-            }
-
+                StoragePath = uploadResult.File.FileId,
+                LayerId = layerId,
+                FeatureId = featureId,
+                Operation = "metadata insert failed",
+                Failure = insertException
+            }).ConfigureAwait(false);
             throw;
         }
     }
@@ -500,44 +364,7 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
         return AttachmentContent.Create(attachment.Value, fileStream);
     }
 
-    private static string SanitizeFileName(string filename)
-    {
-        if (string.IsNullOrWhiteSpace(filename))
-        {
-            return "unnamed_file";
-        }
-
-        // Remove null bytes and control characters
-        var cleanedName = new string(filename.Where(c => c >= 32 && c != 127).ToArray());
-
-        // Get just the filename, not any path components
-        var baseName = Path.GetFileName(cleanedName);
-
-        // Remove dangerous characters
-        var invalidChars = Path.GetInvalidFileNameChars();
-        var sanitized = new string(baseName
-            .Where(c => !invalidChars.Contains(c) && c != '<' && c != '>' && c != '"' && c != '\'')
-            .ToArray());
-
-        // Collapse path traversal patterns
-        while (sanitized.Contains("..", StringComparison.Ordinal))
-        {
-            sanitized = sanitized.Replace("..", ".", StringComparison.Ordinal);
-        }
-
-        // Trim leading/trailing dots
-        sanitized = sanitized.Trim('.');
-
-        // Ensure filename is not too long (preserve extension)
-        if (sanitized.Length > 200)
-        {
-            var extension = Path.GetExtension(sanitized);
-            var nameWithoutExtension = Path.GetFileNameWithoutExtension(sanitized);
-            sanitized = nameWithoutExtension[..Math.Min(200 - extension.Length, nameWithoutExtension.Length)] + extension;
-        }
-
-        return string.IsNullOrWhiteSpace(sanitized) ? "sanitized_file" : sanitized;
-    }
+    private static string SanitizeFileName(string filename) => UploadFileNameSanitizer.Sanitize(filename);
 
     private static string BuildAttachmentFolder(int layerId, long featureId)
     {

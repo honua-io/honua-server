@@ -5,6 +5,7 @@ using System.Globalization;
 using Honua.Core.Configuration;
 using Honua.Core.Features.AttributeRules;
 using Honua.Core.Features.Attachments.Abstractions;
+using Honua.Core.Features.Attachments.Domain;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Security.Abstractions;
@@ -214,7 +215,9 @@ internal static partial class AttachmentEndpoints
             return;
         }
 
-        var keywords = form.TryGetValue("keywords", out var keywordsValue) ? keywordsValue.ToString() : null;
+        var keywords = form.TryGetValue("keywords", out var keywordsValue)
+            ? AttachmentKeywordChange.Set(keywordsValue.ToString())
+            : AttachmentKeywordChange.Preserve;
         var file = form.Files.Count > 0 ? form.Files[0] : null;
 
         var attachmentStore = context.RequestServices.GetRequiredService<IAttachmentStore>();
@@ -223,18 +226,21 @@ internal static partial class AttachmentEndpoints
         var logger = context.RequestServices.GetRequiredService<ILogger<AttachmentOperations>>();
 
         var result = await AttachmentHandler.UpdateAttachmentAsync(
-            context,
-            layerId,
-            featureId,
-            attachmentId,
-            file,
-            keywords,
-            attachmentStore,
-            limitsOptions.Value.Attachments,
-            securityOptions.Value,
-            logger,
-            context.RequestAborted,
-            feature.Value.Id);
+            new UpdateAttachmentCall
+            {
+                Context = context,
+                LayerId = layerId,
+                FeatureId = featureId,
+                AttachmentId = attachmentId,
+                File = file,
+                Keywords = keywords,
+                AttachmentStore = attachmentStore,
+                Limits = limitsOptions.Value.Attachments,
+                SecurityOptions = securityOptions.Value,
+                Logger = logger,
+                StorageFeatureId = feature.Value.Id,
+            },
+            context.RequestAborted);
 
         await result.ExecuteAsync(context);
     }

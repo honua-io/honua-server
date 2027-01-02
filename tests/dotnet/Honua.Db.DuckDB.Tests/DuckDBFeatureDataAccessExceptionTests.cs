@@ -3,6 +3,7 @@
 
 using System.Data.Common;
 using System.IO;
+using Honua.Core.Exceptions;
 using Honua.Db.DuckDB.Features.FeatureStore.Services;
 
 namespace Honua.Db.DuckDB.Tests;
@@ -22,6 +23,11 @@ public sealed class DuckDBFeatureDataAccessExceptionTests
 
         Assert.True(DuckDBFeatureDataAccess.ShouldWrapQueryException(exception));
     }
+
+    [Fact]
+    public void ShouldWrapQueryException_ForServiceUnavailable_ReturnsFalse()
+        => Assert.False(DuckDBFeatureDataAccess.ShouldWrapQueryException(
+            new ServiceUnavailableException("at capacity", retryAfterSeconds: 1)));
 
     [Fact]
     public void CreateSafeQueryException_ForTimeout_ReturnsSanitizedTimeout()

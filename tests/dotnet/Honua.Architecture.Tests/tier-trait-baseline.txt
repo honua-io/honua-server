@@ -1283,8 +1283,6 @@ Honua.Server.Tests:Honua.Server.Tests.Features.Protocols.Tiles.PMTilesProxyServi
 Honua.Server.Tests:Honua.Server.Tests.Features.Protocols.Tiles.PMTilesProxyServiceTests.ResolveAsync_MissingPublishOperationTag_ReturnsNotFound`0()
 Honua.Server.Tests:Honua.Server.Tests.Features.Protocols.Tiles.PMTilesProxyServiceTests.ResolveAsync_NonPMTilesContentType_ReturnsNotFound`0()
 Honua.Server.Tests:Honua.Server.Tests.Features.Protocols.Tiles.PMTilesProxyServiceTests.ResolveAsync_ProviderPrefixedPublishKey_IsAccepted`0()
-Honua.Server.Tests:Honua.Server.Tests.Features.Protocols.Tiles.PMTilesProxyServiceTests.TryParseSingleByteRange_OutOfRange_ReturnsFalse`0(System.String)
-Honua.Server.Tests:Honua.Server.Tests.Features.Protocols.Tiles.PMTilesProxyServiceTests.TryParseSingleByteRange_ValidRanges_ReturnsTrue`0(System.String,System.Int64,System.Int64)
 Honua.Server.Tests:Honua.Server.Tests.Features.Reporting.RenderGoldenTests.HtmlGoldenMatches`0(System.String,System.Func`1[Honua.Core.Features.Geoprocessing.Domain.AnalysisResultPackage])
 Honua.Server.Tests:Honua.Server.Tests.Features.Reporting.RenderGoldenTests.MarkdownGoldenMatches`0(System.String,System.Func`1[Honua.Core.Features.Geoprocessing.Domain.AnalysisResultPackage])
 Honua.Server.Tests:Honua.Server.Tests.Features.Security.AccessPolicyEvaluatorTests.Evaluate_WithConflictingRoles_RequiresBothPolicies`0()

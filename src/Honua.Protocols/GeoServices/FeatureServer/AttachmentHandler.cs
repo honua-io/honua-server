@@ -103,13 +103,13 @@ internal static partial class AttachmentHandler
         {
             throw;
         }
-        // Intentional catch-all request-handling boundary: logs and returns a GeoServices-format
-        // 500 rather than letting an unmapped provider/store exception crash the request.
+        // Intentional catch-all request-handling boundary: maps retryable outages to 503 and
+        // returns a GeoServices-format 500 for unexpected provider/store failures.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             var featureId = featureIds.Count > 0 ? featureIds[0] : 0;
             LogQueryAttachmentsError(logger, layerId, featureId, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "Failed to query attachments");
+            return CreateStorageFailure(context, ex, "Failed to query attachments");
         }
     }
 
@@ -141,12 +141,12 @@ internal static partial class AttachmentHandler
         {
             throw;
         }
-        // Intentional catch-all request-handling boundary: logs and returns a GeoServices-format
-        // 500 rather than letting an unmapped provider/store exception crash the request.
+        // Intentional catch-all request-handling boundary: maps retryable outages to 503 and
+        // returns a GeoServices-format 500 for unexpected provider/store failures.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             LogQueryAttachmentsError(logger, layerId, featureId, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "Failed to query attachments");
+            return CreateStorageFailure(context, ex, "Failed to query attachments");
         }
     }
 
@@ -256,13 +256,13 @@ internal static partial class AttachmentHandler
         {
             throw;
         }
-        // Intentional catch-all request-handling boundary: logs and returns a GeoServices-format
-        // 500 rather than letting an unmapped provider/store exception crash the request.
+        // Intentional catch-all request-handling boundary: maps retryable outages to 503 and
+        // returns a GeoServices-format 500 for unexpected provider/store failures.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             var safeFileName = FileUploadSecurity.SanitizeFileName(file.FileName);
             LogAddAttachmentError(logger, layerId, featureId, safeFileName, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "Failed to add attachment");
+            return CreateAddFailure(context, ex);
         }
     }
 
@@ -279,113 +279,22 @@ internal static partial class AttachmentHandler
         ILogger<AttachmentOperations> logger,
         CancellationToken cancellationToken,
         long? storageFeatureId = null)
-    {
-        var storageId = storageFeatureId ?? featureId;
-        try
-        {
-            AgentFeatureWriteGuard.EnsureAllowed();
-            LogUpdateAttachment(logger, layerId, featureId, attachmentId);
-            if (IsKeywordsTooLong(keywords))
+        => await UpdateAttachmentAsync(
+            new UpdateAttachmentCall
             {
-                return KeywordsTooLong(context);
-            }
-
-            var existingAttachment = await attachmentStore.GetAsync(layerId, storageId, attachmentId, cancellationToken);
-            if (!existingAttachment.HasValue)
-            {
-                return StandardErrorHelpers.CreateNotFound(context,
-                    $"Attachment {attachmentId} not found for feature {featureId}");
-            }
-
-            if (file != null)
-            {
-                var fileNameValidation = FileUploadSecurity.ValidateFileName(file.FileName);
-                if (!fileNameValidation.IsValid)
-                {
-                    LogSecurityValidationFailed(logger, layerId, featureId, "filename", fileNameValidation.ErrorMessage);
-                    return StandardErrorHelpers.CreateBadRequest(context,
-                        "Invalid file name",
-                        [fileNameValidation.ErrorMessage ?? "File name validation failed"]);
-                }
-
-                var (normalizedContentType, validationError) = await ValidateAttachmentFileAsync(
-                    context,
-                    new AttachmentFileValidationRequest
-                    {
-                        File = file,
-                        Limits = limits,
-                        SecurityOptions = securityOptions,
-                        Logger = logger,
-                        LayerId = layerId,
-                        FeatureId = featureId,
-                    },
-                    cancellationToken);
-                if (validationError is not null)
-                {
-                    return validationError;
-                }
-
-                var existingAttachments = await attachmentStore.ListAsync(layerId, storageId, cancellationToken);
-                var totalOtherAttachmentSize = existingAttachments
-                    .Where(existing => existing.Id != attachmentId)
-                    .Sum(existing => existing.Size);
-                if (totalOtherAttachmentSize + file.Length > limits.MaxTotalAttachmentSize)
-                {
-                    return StandardErrorHelpers.CreateBadRequest(context,
-                        $"Total attachment size would exceed maximum allowed ({limits.MaxTotalAttachmentSize:N0} bytes)");
-                }
-
-                await using var stream = file.OpenReadStream();
-                await attachmentStore.ReplaceAsync(
-                    layerId,
-                    storageId,
-                    attachmentId,
-                    FileUploadSecurity.SanitizeFileName(file.FileName),
-                    normalizedContentType,
-                    stream,
-                    keywords,
-                    cancellationToken);
-            }
-            else
-            {
-                // Only mutate keywords: the file may have been replaced since the existence check.
-                await attachmentStore.UpdateKeywordsAsync(layerId, storageId, attachmentId, keywords, cancellationToken);
-            }
-
-            var response = new UpdateAttachmentResponse
-            {
-                UpdateAttachmentResult = new UpdateAttachmentResult
-                {
-                    ObjectId = attachmentId,
-                    Success = true
-                }
-            };
-
-            LogUpdateAttachmentSuccess(logger, layerId, featureId, attachmentId);
-            return Results.Ok(response);
-        }
-        catch (AgentFeatureWriteApprovalRequiredException ex)
-        {
-            return StandardErrorHelpers.CreateForbidden(context, ex.Message);
-        }
-        catch (ResourceNotFoundException ex)
-        {
-            LogUpdateAttachmentError(logger, layerId, featureId, attachmentId, ex);
-            return StandardErrorHelpers.CreateNotFound(context,
-                $"Attachment {attachmentId} not found for feature {featureId}");
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        // Intentional catch-all request-handling boundary: logs and returns a GeoServices-format
-        // 500 rather than letting an unmapped provider/store exception crash the request.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            LogUpdateAttachmentError(logger, layerId, featureId, attachmentId, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "Failed to update attachment");
-        }
-    }
+                Context = context,
+                LayerId = layerId,
+                FeatureId = featureId,
+                AttachmentId = attachmentId,
+                File = file,
+                Keywords = AttachmentKeywordChange.Set(keywords),
+                AttachmentStore = attachmentStore,
+                Limits = limits,
+                SecurityOptions = securityOptions,
+                Logger = logger,
+                StorageFeatureId = storageFeatureId,
+            },
+            cancellationToken);
 
     public static async Task<IResult> DeleteAttachmentsAsync(
         HttpContext context,
@@ -468,12 +377,12 @@ internal static partial class AttachmentHandler
         {
             throw;
         }
-        // Intentional catch-all request-handling boundary: logs and returns a GeoServices-format
-        // 500 rather than letting an unmapped provider/store exception crash the request.
+        // Intentional catch-all request-handling boundary: maps retryable outages to 503 and
+        // returns a GeoServices-format 500 for unexpected provider/store failures.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             LogDeleteAttachmentsError(logger, layerId, featureId, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "Failed to delete attachments");
+            return CreateStorageFailure(context, ex, "Failed to delete attachments");
         }
     }
 
@@ -525,14 +434,28 @@ internal static partial class AttachmentHandler
         {
             throw;
         }
-        // Intentional catch-all request-handling boundary: logs and returns a GeoServices-format
-        // 500 rather than letting an unmapped provider/store exception crash the request.
+        // Intentional catch-all request-handling boundary: maps retryable outages to 503 and
+        // returns a GeoServices-format 500 for unexpected provider/store failures.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             LogDownloadAttachmentError(logger, layerId, featureId, attachmentId, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "Failed to download attachment");
+            return CreateStorageFailure(context, ex, "Failed to download attachment");
         }
     }
+
+    // A database failure may follow a committed row, so a client told to retry could add the attachment twice.
+    private static IResult CreateAddFailure(HttpContext context, Exception exception)
+    {
+        const string detail = "Failed to add attachment";
+        return exception is not ServiceUnavailableException && ExceptionMapper.IsTransientDatabaseFailure(exception)
+            ? StandardErrorHelpers.CreateInternalServerError(context, detail)
+            : CreateStorageFailure(context, exception, detail);
+    }
+
+    private static IResult CreateStorageFailure(HttpContext context, Exception exception, string fallbackDetail)
+        => ExceptionMapper.IsRetryableServiceUnavailable(exception)
+            ? StandardErrorHelpers.CreateFromException(context, exception)
+            : StandardErrorHelpers.CreateInternalServerError(context, fallbackDetail);
 
     private static bool IsKeywordsTooLong(string? keywords) => keywords?.Length > MaxKeywordsLength;
 

@@ -1,14 +1,22 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Frozen;
 using System.Globalization;
 using Honua.Core.Features.Geoprocessing.Domain;
+using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Mcp.Provenance;
 
 namespace Honua.Core.Features.Metadata.AgentNotes;
 
 public static class OperationAgentNoteGenerator
 {
+    private static readonly FrozenDictionary<string, HonuaEdition> EditionsByEntitlementKey =
+        FeatureCatalog.All.ToFrozenDictionary(
+            static feature => feature.Key,
+            static feature => feature.MinimumEdition,
+            StringComparer.OrdinalIgnoreCase);
+
     public static AgentNoteDocument Generate(ProcessDefinition process, string? catalogVersion = null)
     {
         ArgumentNullException.ThrowIfNull(process);
@@ -49,7 +57,7 @@ public static class OperationAgentNoteGenerator
     {
         var fingerprint = string.Create(
             CultureInfo.InvariantCulture,
-            $"ver={catalogVersion ?? "v1"}|id={process.ProcessId}|cat={process.Category}|kind={process.ExecutionKind}|modes={process.SupportedExecutionModes}|params={process.Parameters.Count}");
+            $"ver={catalogVersion ?? "v1"}|id={process.ProcessId}|cat={process.Category}|kind={process.ExecutionKind}|modes={process.SupportedExecutionModes}|params={process.Parameters.Count}|entitlement={process.RequiredEntitlementKey ?? string.Empty}");
         return new AgentNoteSourceCatalog
         {
             Path = AgentNoteConstants.LiveProcessCatalogPath,
@@ -180,11 +188,22 @@ public static class OperationAgentNoteGenerator
         {
             CapabilityKey = capabilityKey.Length <= 128 ? capabilityKey : capabilityKey[..128],
             Category = category,
-            Edition = "Community",
+            Edition = ResolveEdition(process),
             Status = isAvailable ? "available" : "unavailable",
             MaturityImplemented = isAvailable ? 1 : 0,
             MaturityExperimental = 0,
             EntryCount = process.Parameters.Count,
         };
+    }
+
+    private static string ResolveEdition(ProcessDefinition process)
+    {
+        if (!string.IsNullOrWhiteSpace(process.RequiredEntitlementKey)
+            && EditionsByEntitlementKey.TryGetValue(process.RequiredEntitlementKey, out var edition))
+        {
+            return edition.ToString();
+        }
+
+        return HonuaEdition.Community.ToString();
     }
 }

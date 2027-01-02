@@ -146,12 +146,19 @@ internal sealed class CogTileEndpointService
         }
 
         using var heavyScope = heavyLease;
-        var outcome = await _resolver.ResolveStandaloneTileAsync(
-                BuildTileRequest(route, target),
-                cancellationToken)
-            .ConfigureAwait(false);
+        try
+        {
+            var outcome = await _resolver.ResolveStandaloneTileAsync(
+                    BuildTileRequest(route, target),
+                    cancellationToken)
+                .ConfigureAwait(false);
 
-        return await MapOutcomeToHttpResultAsync(route.Context, outcome, target.Route.RenderSpec).ConfigureAwait(false);
+            return await MapOutcomeToHttpResultAsync(route.Context, outcome, target.Route.RenderSpec).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ExceptionMapper.IsRetryableServiceUnavailable(ex))
+        {
+            return StandardErrorHelpers.CreateFromException(route.Context, ex);
+        }
     }
 
     private async Task<TileRouteValidation> ValidateTileRouteAsync(CogTileRouteInput route)
@@ -230,6 +237,11 @@ internal sealed class CogTileEndpointService
             return await _problemWriter
                 .CreateAsync(context, supportFailure, StatusCodes.Status501NotImplemented)
                 .ConfigureAwait(false);
+        }
+
+        if (outcome.ReadFailed)
+        {
+            return CogTileRefusalHttpResults.CreateUnavailable(context);
         }
 
         if (outcome.Tile is not { } tile)

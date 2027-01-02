@@ -112,9 +112,6 @@ internal sealed class PMTilesProxyService
     public Task<ArtifactRangeResult> ReadFullAsync(CloudFile metadata, CancellationToken cancellationToken)
         => _byteReader.ReadFullAsync(metadata, cancellationToken);
 
-    internal static bool TryParseSingleByteRange(string header, long totalSize, out long start, out long end)
-        => ArtifactByteReader.TryParseSingleByteRange(header, totalSize, out start, out end);
-
     internal static bool IsProviderNotFound(Exception exception, IReadOnlyList<ICloudNotFoundClassifier> classifiers)
         => ArtifactByteReader.IsProviderNotFound(exception, classifiers);
 

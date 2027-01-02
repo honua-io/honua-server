@@ -292,12 +292,9 @@ internal sealed class AwsS3FileStorage : CloudFileStorageBase
         // ReportFailedUploadAsync -> FileStorageLog.FileUploadFailed.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (progressWriter != null)
-            {
-                await progressWriter.CloseAndDrainAsync().ConfigureAwait(false);
-            }
+            await DrainProgressAsync(progressWriter).ConfigureAwait(false);
 
-            return await ReportFailedUploadAsync(
+            var failed = await ReportFailedUploadAsync(
                 uploadId,
                 request,
                 stopwatch,
@@ -306,6 +303,9 @@ internal sealed class AwsS3FileStorage : CloudFileStorageBase
                 ex,
                 "File upload failed",
                 "File upload failed.");
+            return AwsS3TransientErrors.IsTransientOrTimeout(ex, uploadToken)
+                ? throw AwsS3TransientErrors.WrapUnavailable(ex)
+                : failed;
         }
         finally
         {
@@ -329,12 +329,14 @@ internal sealed class AwsS3FileStorage : CloudFileStorageBase
 
         try
         {
-            var response = await _client.GetObjectAsync(new GetObjectRequest
-            {
-                BucketName = _options.BucketName,
-                Key = fileId,
-                EtagToMatch = expectedETag
-            }, cancellationToken);
+            var response = await AwsS3TransientErrors.ExecuteAsync(
+                () => _client.GetObjectAsync(new GetObjectRequest
+                {
+                    BucketName = _options.BucketName,
+                    Key = fileId,
+                    EtagToMatch = expectedETag
+                }, cancellationToken),
+                cancellationToken).ConfigureAwait(false);
             return new ResponseDisposingStream(response.ResponseStream, response);
         }
         catch (AmazonS3Exception ex) when (ex.StatusCode == HttpStatusCode.PreconditionFailed)
@@ -383,12 +385,14 @@ internal sealed class AwsS3FileStorage : CloudFileStorageBase
 
         try
         {
-            await _client.DeleteObjectAsync(new DeleteObjectRequest
-            {
-                BucketName = _options.BucketName,
-                Key = fileId,
-                IfMatch = expectedETag
-            }, cancellationToken);
+            await AwsS3TransientErrors.ExecuteAsync(
+                () => _client.DeleteObjectAsync(new DeleteObjectRequest
+                {
+                    BucketName = _options.BucketName,
+                    Key = fileId,
+                    IfMatch = expectedETag
+                }, cancellationToken),
+                cancellationToken).ConfigureAwait(false);
             FileStorageLog.FileDeleted(Logger, fileId);
             return true;
         }
@@ -404,7 +408,9 @@ internal sealed class AwsS3FileStorage : CloudFileStorageBase
 
         try
         {
-            var response = await _client.GetObjectMetadataAsync(_options.BucketName, fileId, cancellationToken);
+            var response = await AwsS3TransientErrors.ExecuteAsync(
+                () => _client.GetObjectMetadataAsync(_options.BucketName, fileId, cancellationToken),
+                cancellationToken).ConfigureAwait(false);
             var metadata = ToMetadataDictionary(response.Metadata);
             var fileName = CloudStorageMetadata.GetFileName(metadata) ?? CloudStoragePath.GetFileNameFromKey(fileId);
             var expiresAt = CloudStorageMetadata.GetExpiresAt(metadata);
@@ -437,7 +443,9 @@ internal sealed class AwsS3FileStorage : CloudFileStorageBase
 
         try
         {
-            _ = await _client.GetObjectMetadataAsync(_options.BucketName, fileId, cancellationToken);
+            _ = await AwsS3TransientErrors.ExecuteAsync(
+                () => _client.GetObjectMetadataAsync(_options.BucketName, fileId, cancellationToken),
+                cancellationToken).ConfigureAwait(false);
             return true;
         }
         catch (AmazonS3Exception ex) when (IsNotFound(ex))
@@ -474,7 +482,9 @@ internal sealed class AwsS3FileStorage : CloudFileStorageBase
                 ContinuationToken = continuationToken
             };
 
-            var response = await _client.ListObjectsV2Async(request, cancellationToken);
+            var response = await AwsS3TransientErrors.ExecuteAsync(
+                () => _client.ListObjectsV2Async(request, cancellationToken),
+                cancellationToken).ConfigureAwait(false);
 
             // AWS SDK v4 leaves response collections null when S3 returns no items (an empty
             // prefix produces a ListBucketResult with no <Contents>, unmarshalled as
@@ -989,7 +999,9 @@ internal sealed class AwsS3FileStorage : CloudFileStorageBase
     {
         try
         {
-            await _client.DeleteObjectAsync(_options.BucketName, fileId, cancellationToken);
+            await AwsS3TransientErrors.ExecuteAsync(
+                () => _client.DeleteObjectAsync(_options.BucketName, fileId, cancellationToken),
+                cancellationToken).ConfigureAwait(false);
             return true;
         }
         catch (AmazonS3Exception ex) when (IsNotFound(ex))
@@ -1063,4 +1075,7 @@ internal sealed class AwsS3FileStorage : CloudFileStorageBase
 
     protected override Task<bool> DeleteBatchFileAsync(string fileId, CancellationToken cancellationToken)
         => DeleteObjectAsync(fileId, cancellationToken);
+
+    private static Task DrainProgressAsync(SerializedUploadProgressWriter? progressWriter)
+        => progressWriter is null ? Task.CompletedTask : progressWriter.CloseAndDrainAsync();
 }
