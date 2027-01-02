@@ -1141,6 +1141,12 @@ internal static class JobEndpoints
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or Newtonsoft.Json.JsonException)
         {
+            OgcProcessesResults.RecordException(exception);
+            if (context.RequestServices.GetService<ILogger<OgcProcessesEndpointsLog>>() is { } logger)
+            {
+                OgcProcessesLog.FeatureStreamMaterializationFailed(logger, job.OperationId, descriptor.ObjectKey, exception);
+            }
+
             return new MaterializedArtifact(null, mediaType, "The feature stream output is unavailable.", false);
         }
     }
