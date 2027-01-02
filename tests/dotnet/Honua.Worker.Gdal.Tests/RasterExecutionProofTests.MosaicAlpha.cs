@@ -3,19 +3,26 @@
 
 using FluentAssertions;
 using Honua.TestKit.Attributes;
-using Xunit;
 
 namespace Honua.Worker.Gdal.Tests;
 
 public sealed partial class RasterExecutionProofTests
 {
-    [IntegrationTheory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Mosaic_OnlyOneSourceHasAlpha_PublishesOneAlphaBandThatMasksTheGaps(bool firstHasAlpha)
+    private const int Opaque = 1;
+    private const int WithAlpha = 2;
+
+    [IntegrationTest]
+    public Task Mosaic_OnlyTheFirstSourceHasAlpha_PublishesOneAlphaBandThatMasksTheGaps()
+        => AssertOneAlphaBandMasksTheGaps(WithAlpha, Opaque);
+
+    [IntegrationTest]
+    public Task Mosaic_OnlyALaterSourceHasAlpha_PublishesOneAlphaBandThatMasksTheGaps()
+        => AssertOneAlphaBandMasksTheGaps(Opaque, WithAlpha);
+
+    private async Task AssertOneAlphaBandMasksTheGaps(int northWestBandCount, int southEastBandCount)
     {
-        var northWest = await CreateDiagonalTile(new(OriginX: 0, OriginY: 4, Value: 10, HasAlpha: firstHasAlpha));
-        var southEast = await CreateDiagonalTile(new(OriginX: 2, OriginY: 2, Value: 50, HasAlpha: !firstHasAlpha));
+        var northWest = await CreateDiagonalTile(new() { OriginX = 0, OriginY = 4, Value = 10, BandCount = northWestBandCount });
+        var southEast = await CreateDiagonalTile(new() { OriginX = 2, OriginY = 2, Value = 50, BandCount = southEastBandCount });
 
         var output = await ExecuteRaster(
             "raster.mosaic", ("sources", northWest + "|" + southEast), ("resampling", "nearest"));
@@ -27,14 +34,23 @@ public sealed partial class RasterExecutionProofTests
         AssertBand(output, 1, expectedMask.Select(value => (double)value).ToArray(), "Byte", nodata: null, mask: Enumerable.Repeat(255, 16).ToArray());
     }
 
-    private sealed record DiagonalTile(int OriginX, int OriginY, int Value, bool HasAlpha);
+    private sealed record DiagonalTile
+    {
+        public required int OriginX { get; init; }
+
+        public required int OriginY { get; init; }
+
+        public required int Value { get; init; }
+
+        public required int BandCount { get; init; }
+    }
 
     private async Task<string> CreateDiagonalTile(DiagonalTile tile)
     {
         Directory.CreateDirectory(_scratch);
         await Run("python3", ["-c", $$"""
             from osgeo import gdal, osr
-            band_count = {{(tile.HasAlpha ? 2 : 1)}}
+            band_count = {{tile.BandCount}}
             dataset = gdal.GetDriverByName('GTiff').Create('diagonal-tile.tif', 2, 2, band_count, gdal.GDT_Byte)
             crs = osr.SpatialReference()
             crs.ImportFromEPSG(4326)

@@ -133,18 +133,18 @@ public sealed class GdalNoDataTests
         args.Should().Equal("-dstalpha");
     }
 
-    [UnitTheory]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    public void AppendMosaicWarpMaskArgs_MixedAlphaSources_AddsAlphaOnlyWhenTheFirstSourceHasNone(bool firstHasAlpha, bool addsAlpha)
-    {
-        const string opaque = """{"bands":[{"band":1,"type":"Byte"}]}""";
-        const string withAlpha =
-            """{"bands":[{"band":1,"type":"Byte"},{"band":2,"type":"Byte","colorInterpretation":"Alpha"}]}""";
-        string?[] probes = firstHasAlpha ? [withAlpha, opaque] : [opaque, withAlpha];
+    private const string OpaqueBandInfo = """{"bands":[{"band":1,"type":"Byte"}]}""";
 
-        GdalNoData.AppendMosaicWarpMaskArgs([], probes).Should().Be(addsAlpha);
-    }
+    private const string AlphaBandInfo =
+        """{"bands":[{"band":1,"type":"Byte"},{"band":2,"type":"Byte","colorInterpretation":"Alpha"}]}""";
+
+    [UnitTest]
+    public void AppendMosaicWarpMaskArgs_FirstSourceHasAlpha_DoesNotAddAnAlphaBand()
+        => GdalNoData.AppendMosaicWarpMaskArgs([], [AlphaBandInfo, OpaqueBandInfo]).Should().BeFalse();
+
+    [UnitTest]
+    public void AppendMosaicWarpMaskArgs_OnlyALaterSourceHasAlpha_AddsAnAlphaBand()
+        => GdalNoData.AppendMosaicWarpMaskArgs([], [OpaqueBandInfo, AlphaBandInfo]).Should().BeTrue();
 
     [UnitTheory]
     [InlineData("UInt32", "Int32", "Int64")]
