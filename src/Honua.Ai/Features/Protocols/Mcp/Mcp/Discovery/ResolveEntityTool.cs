@@ -147,42 +147,59 @@ internal sealed class ResolveEntityTool : IMcpTool
         ResolveQuery query,
         List<McpEntityMatch> matches)
     {
+        var bestByLayer = new Dictionary<(string ServiceId, int LayerIndex), McpEntityMatch>();
         foreach (var entry in publications)
         {
             query.CancellationToken.ThrowIfCancellationRequested();
-            var publication = entry.Publication;
-            if (publication.LayerIndex is not { } layerIndex)
-            {
-                continue;
-            }
-            var service = entry.Service;
-            var routableResource = entry.Resource;
-
-            var layerName = !string.IsNullOrWhiteSpace(publication.TitleOverride)
-                ? publication.TitleOverride!
-                : (!string.IsNullOrWhiteSpace(routableResource.Metadata.Title)
-                    ? routableResource.Metadata.Title!
-                    : routableResource.Metadata.Name);
-
-            var score = Score(query, layerName, routableResource.Metadata.Name, routableResource.Metadata.Description);
-            if (score <= 0)
+            if (TryMatchLayer(entry, query) is not { } match)
             {
                 continue;
             }
 
-            matches.Add(new McpEntityMatch
+            var key = (match.ServiceId, match.ServiceLayerIndex!.Value);
+            if (!bestByLayer.TryGetValue(key, out var existing) || match.Score > existing.Score)
             {
-                Kind = EntityTypeLayer,
-                ServiceId = service.Metadata.Id,
-                ServiceName = service.Metadata.Name,
-                ServiceLayerIndex = layerIndex,
-                Name = layerName,
-                Type = routableResource.Type.ToString(),
-                GeometryType = (routableResource.Spatial?.GeometryType ?? MetadataV2GeometryType.None).ToString(),
-                Description = routableResource.Metadata.Description,
-                Score = score
-            });
+                bestByLayer[key] = match;
+            }
         }
+
+        matches.AddRange(bestByLayer.Values);
+    }
+
+    private static McpEntityMatch? TryMatchLayer(ReadableMetadataPublication entry, ResolveQuery query)
+    {
+        var publication = entry.Publication;
+        if (publication.LayerIndex is not { } layerIndex)
+        {
+            return null;
+        }
+
+        var service = entry.Service;
+        var routableResource = entry.Resource;
+        var layerName = !string.IsNullOrWhiteSpace(publication.TitleOverride)
+            ? publication.TitleOverride!
+            : (!string.IsNullOrWhiteSpace(routableResource.Metadata.Title)
+                ? routableResource.Metadata.Title!
+                : routableResource.Metadata.Name);
+
+        var score = Score(query, layerName, routableResource.Metadata.Name, routableResource.Metadata.Description);
+        if (score <= 0)
+        {
+            return null;
+        }
+
+        return new McpEntityMatch
+        {
+            Kind = EntityTypeLayer,
+            ServiceId = service.Metadata.Id,
+            ServiceName = service.Metadata.Name,
+            ServiceLayerIndex = layerIndex,
+            Name = layerName,
+            Type = routableResource.Type.ToString(),
+            GeometryType = (routableResource.Spatial?.GeometryType ?? MetadataV2GeometryType.None).ToString(),
+            Description = routableResource.Metadata.Description,
+            Score = score
+        };
     }
 
     private static double Score(ResolveQuery query, params string?[] candidates)
