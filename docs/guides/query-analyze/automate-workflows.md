@@ -116,7 +116,7 @@ Expected (trimmed): a bare PascalCase `WorkflowProgress` object whose run ends i
 - **503 on orchestration operations** — no system database: the orchestration engine and scheduler are not hosted without one. Configure `ConnectionStrings__DefaultConnection` and restart.
 - **400 on publish: `cannot resolve cross-node data bindings`** — graphs with data edges must use `"target": "Schedule"`, not `Job` or `ProcessEndpoint`.
 - **Validation errors name `steps[simplify].inputs.wkb`** — a required input is neither a literal parameter nor fed by a data edge; add the edge `targetPort` or the parameter.
-- **Schedule never fires** — invalid cron expressions or unknown time zones are skipped and logged at warning (event 8116); fix the expression. Cron is 5-field (`min hour dom mon dow`).
+- **Schedule never fires** — publishing a schedule rejects invalid cron expressions (`INVALID_SCHEDULE_CRON`) or unknown time zones (`INVALID_SCHEDULE_TIMEZONE`) with HTTP 400; previously stored invalid definitions are skipped and logged at warning (event 8116). Cron is 5-field (`min hour dom mon dow`).
 - **Run stuck with warnings about job observation** — transient database reads are retried each reconcile tick; persistent warnings point at database health. See [troubleshooting](../deploy/troubleshooting.md).
 
 ## Next steps
