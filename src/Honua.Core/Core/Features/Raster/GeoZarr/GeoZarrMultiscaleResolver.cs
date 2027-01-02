@@ -384,9 +384,7 @@ public static class GeoZarrMultiscaleResolver
             : 0.0;
 
     private static string FormatCrsUri(int srid)
-        => srid == 4326
-            ? "http://www.opengis.net/def/crs/OGC/1.3/CRS84"
-            : $"http://www.opengis.net/def/crs/EPSG/0/{srid.ToString(CultureInfo.InvariantCulture)}";
+        => CrsIdentifier.ToStorageCrsUri(srid);
 
     private static bool IsConfinedRelativePath(string relativePath)
         => string.IsNullOrEmpty(relativePath) || GeoZarrMultiscalesParser.IsSafeAssetPath(relativePath);

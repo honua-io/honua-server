@@ -846,7 +846,7 @@ internal static class CollectionsEndpoints
             storageCrsDefinition = await crsRegistry.ResolveAsync(
                 // PostGIS WGS84 ordinates are longitude/latitude. Advertise that
                 // order so clients use the same CRS for pages and default items.
-                resourceSrid.Value == 4326 ? OgcFeaturesUtilities.Crs84Uri : resourceSrid.Value.ToOgcCrs(),
+                CrsIdentifier.ToStorageCrsUri(resourceSrid.Value),
                 cancellationToken);
         }
         var supportedCrs = await OgcFeaturesUtilities.GetSupportedCrsUrisAsync(

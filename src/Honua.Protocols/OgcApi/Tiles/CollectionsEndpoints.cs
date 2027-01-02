@@ -480,7 +480,7 @@ internal static class CollectionsEndpoints
         if (resourceSrid.HasValue)
         {
             storageCrsDefinition = await crsRegistry.ResolveAsync(
-                resourceSrid.Value.ToOgcCrs(),
+                CrsIdentifier.ToStorageCrsUri(resourceSrid.Value),
                 cancellationToken);
         }
         var supportedCrs = await OgcFeaturesUtilities.GetSupportedCrsUrisAsync(
