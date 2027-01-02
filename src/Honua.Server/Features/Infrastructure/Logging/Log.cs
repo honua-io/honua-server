@@ -46,17 +46,6 @@ internal static partial class Log
 
     #endregion
 
-    #region Performance Warnings (3000-3999)
-
-    [LoggerMessage(
-        EventId = 3001,
-        Level = LogLevel.Warning,
-        Message = "Slow query on layer {LayerId}: {ElapsedMs:F2}ms exceeded threshold of {ThresholdMs}ms")]
-    public static partial void SlowQuery(
-        ILogger logger, string layerId, double elapsedMs, int thresholdMs);
-
-    #endregion
-
     #region Infrastructure Operations (4000-4999)
 
     [LoggerMessage(
