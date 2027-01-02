@@ -183,21 +183,31 @@ describe('EvidenceCollector', () => {
   });
 });
 
+function withTempCertDir(prefix: string, run: (dir: string) => void): void {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  try {
+    run(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function writeMvtSeed(dir: string, runId: string, connStatus: 'pass' | 'fail', extNotes: string): void {
+  vi.stubEnv('CERT_RUN_ID', runId);
+  const collector = new EvidenceCollector('mvt', { outDir: dir });
+  collector.attempt('CERT-CONN-01');
+  collector.record('CERT-CONN-01', connStatus, { notes: extNotes });
+  collector.attemptExtension('JS-EXT-01');
+  collector.recordExtension('JS-EXT-01', 'pass', { notes: extNotes });
+  collector.write();
+}
+
 describe('EvidenceCollector run-scoped merge', () => {
   afterEach(() => vi.unstubAllEnvs());
 
   it('merges prior results and extensions when run_id matches', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'honua-cert-merge-same-'));
-    try {
-      vi.stubEnv('CERT_RUN_ID', 'run-123');
-
-      const first = new EvidenceCollector('mvt', { outDir: dir });
-      first.attempt('CERT-CONN-01');
-      first.record('CERT-CONN-01', 'pass', { notes: 'from vitest' });
-      first.attemptExtension('JS-EXT-01');
-      first.recordExtension('JS-EXT-01', 'pass', { notes: 'from vitest' });
-      first.write();
-
+    withTempCertDir('honua-cert-merge-same-', (dir) => {
+      writeMvtSeed(dir, 'run-123', 'pass', 'from vitest');
       const second = new EvidenceCollector('mvt', { outDir: dir });
       second.attempt('CERT-RNDR-01');
       second.record('CERT-RNDR-01', 'pass', { notes: 'from playwright' });
@@ -206,22 +216,12 @@ describe('EvidenceCollector run-scoped merge', () => {
       expect(envelope.results.find(r => r.test_case_id === 'CERT-CONN-01')?.status).toBe('pass');
       expect(envelope.results.find(r => r.test_case_id === 'CERT-RNDR-01')?.status).toBe('pass');
       expect(envelope.extensions.find(e => e.test_case_id === 'JS-EXT-01')?.status).toBe('pass');
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   it('ignores prior results and extensions when run_id differs', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'honua-cert-merge-diff-'));
-    try {
-      vi.stubEnv('CERT_RUN_ID', 'run-old');
-      const oldRun = new EvidenceCollector('mvt', { outDir: dir });
-      oldRun.attempt('CERT-CONN-01');
-      oldRun.record('CERT-CONN-01', 'fail', { notes: 'stale failure' });
-      oldRun.attemptExtension('JS-EXT-01');
-      oldRun.recordExtension('JS-EXT-01', 'pass', { notes: 'stale extension pass' });
-      oldRun.write();
-
+    withTempCertDir('honua-cert-merge-diff-', (dir) => {
+      writeMvtSeed(dir, 'run-old', 'fail', 'stale failure');
       vi.stubEnv('CERT_RUN_ID', 'run-new');
       const newRun = new EvidenceCollector('mvt', { outDir: dir });
       newRun.attempt('CERT-RNDR-01');
@@ -231,9 +231,7 @@ describe('EvidenceCollector run-scoped merge', () => {
       expect(envelope.results.find(r => r.test_case_id === 'CERT-CONN-01')?.status).toBe('skip');
       expect(envelope.results.find(r => r.test_case_id === 'CERT-RNDR-01')?.status).toBe('pass');
       expect(envelope.extensions).toHaveLength(0);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 });
 

@@ -632,32 +632,7 @@ describe('Edge Cases', () => {
   });
 
   it('should clamp a very large resultRecordCount to maxRecordCount', async () => {
-    // A resultRecordCount beyond the layer maxRecordCount is clamped (OGC fc-limit-response-1
-    // / GSR maxRecordCount semantics) — the server returns 200 with a capped page, not 400.
-    const countResponse = await client.query({ where: '1=1', returnCountOnly: true });
-    expect(countResponse.status).toBe(200);
-    const totalCount = (countResponse.data as { count?: number }).count ?? 0;
-    expect(totalCount).toBeGreaterThan(1);
-
-    const clampLimit = Math.min(3, totalCount - 1);
-    const original = await getRuntimeServerSettings();
-    await putRuntimeServerSettings({ defaultMaxRecordCount: clampLimit });
-    try {
-      await waitForLayerMaxRecordCount(clampLimit);
-      const response = await client.query({
-        where: '1=1',
-        resultRecordCount: 1000000,
-      });
-      const data = assertFeatureSet(response);
-      expect(data.features.length).toBe(clampLimit);
-      expect(data.exceededTransferLimit).toBe(true);
-    } finally {
-      const restore = original.source === 'configuration'
-        ? { resetDefaultMaxRecordCount: true }
-        : { defaultMaxRecordCount: original.defaultMaxRecordCount };
-      await putRuntimeServerSettings(restore);
-      await waitForLayerMaxRecordCount(original.defaultMaxRecordCount);
-    }
+    await assertOversizedRecordCountClamped();
   });
 
   it('should reject negative resultOffset', async () => {
@@ -668,6 +643,32 @@ describe('Edge Cases', () => {
     assertGeoServicesError(response, { bodyCodes: [400] });
   });
 });
+
+async function assertOversizedRecordCountClamped(): Promise<void> {
+  // A resultRecordCount beyond the layer maxRecordCount is clamped (OGC fc-limit-response-1
+  // / GSR maxRecordCount semantics) — the server returns 200 with a capped page, not 400.
+  const countResponse = await client.query({ where: '1=1', returnCountOnly: true });
+  expect(countResponse.status).toBe(200);
+  const totalCount = (countResponse.data as { count?: number }).count ?? 0;
+  expect(totalCount).toBeGreaterThan(1);
+
+  const clampLimit = Math.min(3, totalCount - 1);
+  const original = await getRuntimeServerSettings();
+  await putRuntimeServerSettings({ defaultMaxRecordCount: clampLimit });
+  try {
+    await waitForLayerMaxRecordCount(clampLimit);
+    const response = await client.query({ where: '1=1', resultRecordCount: 1000000 });
+    const data = assertFeatureSet(response);
+    expect(data.features.length).toBe(clampLimit);
+    expect(data.exceededTransferLimit).toBe(true);
+  } finally {
+    const restore = original.source === 'configuration'
+      ? { resetDefaultMaxRecordCount: true }
+      : { defaultMaxRecordCount: original.defaultMaxRecordCount };
+    await putRuntimeServerSettings(restore);
+    await waitForLayerMaxRecordCount(original.defaultMaxRecordCount);
+  }
+}
 
 interface RuntimeSettingsSnapshot {
   source: string;

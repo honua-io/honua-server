@@ -244,6 +244,12 @@ function mergeFileMatchesRun(filepath: string, runId: string): boolean {
   }
 }
 
+function shouldRemoveCertEntry(entry: string, outDir: string, preserveRunId?: string): boolean {
+  if (entry === '.cert-run-id') return !preserveRunId;
+  if (!/^js-.+\.cert\.json$/.test(entry)) return false;
+  return !preserveRunId || !mergeFileMatchesRun(resolve(outDir, entry), preserveRunId);
+}
+
 /** Clear prior merge files and run-ID sentinel before a new test run starts. */
 export function clearMergeCertFiles(outDir: string = certOutputDir(), preserveRunId?: string): void {
   let entries: string[];
@@ -254,15 +260,9 @@ export function clearMergeCertFiles(outDir: string = certOutputDir(), preserveRu
   }
 
   for (const entry of entries) {
-    const isSentinel = entry === '.cert-run-id' && !preserveRunId;
-    const isMergeFile = /^js-.+\.cert\.json$/.test(entry);
-    if (!isSentinel && !isMergeFile) continue;
-
-    const filepath = resolve(outDir, entry);
-    if (isMergeFile && preserveRunId && mergeFileMatchesRun(filepath, preserveRunId)) continue;
-
+    if (!shouldRemoveCertEntry(entry, outDir, preserveRunId)) continue;
     try {
-      unlinkSync(filepath);
+      unlinkSync(resolve(outDir, entry));
     } catch {
       // Ignore files already removed concurrently.
     }
@@ -404,13 +404,9 @@ export class EvidenceCollector {
     try {
       const filepath = resolve(this.outDir ?? certOutputDir(), mergeFilename(this.protocol));
       const existing: CertEnvelope = JSON.parse(readFileSync(filepath, 'utf-8'));
-      if (existing.run_id !== runId) {
-        return { priorResults, priorExtensions };
-      }
-      for (const r of existing.results) {
-        if (r.status === 'pass' || r.status === 'fail') {
-          priorResults.set(r.test_case_id, r);
-        }
+      if (existing.run_id !== runId) return { priorResults, priorExtensions };
+      for (const r of existing.results.filter((item) => item.status === 'pass' || item.status === 'fail')) {
+        priorResults.set(r.test_case_id, r);
       }
       for (const e of existing.extensions) {
         priorExtensions.set(e.test_case_id, e);
