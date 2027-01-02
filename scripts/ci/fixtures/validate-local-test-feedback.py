@@ -209,8 +209,13 @@ class FeedbackTests(unittest.TestCase):
             if command[1] not in ('restore', 'build'):
                 os.kill(os.getpid(), signal.SIGINT)  # Ctrl-C lands in the main thread while this job runs
                 time.sleep(0.5)
-        with tempfile.TemporaryDirectory() as root, self.assertRaises(KeyboardInterrupt):
-            feedback.execute(Path(root), self.plan([self.unit], ['Unit', 'Component']), run=run)
+        # A background job of a shell without job control starts with SIGINT ignored.
+        previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+        try:
+            with tempfile.TemporaryDirectory() as root, self.assertRaises(KeyboardInterrupt):
+                feedback.execute(Path(root), self.plan([self.unit], ['Unit', 'Component']), run=run)
+        finally:
+            signal.signal(signal.SIGINT, previous)
         self.assertEqual(len(started), 3)
 
     @patch.dict(os.environ, {'HONUA_STAGE0_MAX_CPU_COUNT': '4', 'HONUA_STAGE0_TEST_PARALLELISM': '1'})

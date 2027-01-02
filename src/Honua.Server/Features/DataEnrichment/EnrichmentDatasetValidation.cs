@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 using Honua.Core.Features.EnrichmentCatalog.Domain;
 using Honua.Core.Features.Licensing.Domain;
@@ -121,6 +123,79 @@ internal static partial class EnrichmentDatasetValidation
             ?? (string.Equals(predicate?.Trim(), "dwithin", StringComparison.OrdinalIgnoreCase) && distanceMeters > maxDWithinDistanceMeters
                 ? $"distanceMeters must not exceed {maxDWithinDistanceMeters} meters."
                 : null);
+
+    public static string? AttributionError(string? attribution)
+    {
+        if (string.IsNullOrEmpty(attribution))
+        {
+            return null;
+        }
+
+        foreach (var ch in attribution)
+        {
+            if (char.IsControl(ch) || ch is '\u2028' or '\u2029')
+            {
+                return "attribution must be a single line of printable characters without control characters.";
+            }
+        }
+
+        return null;
+    }
+
+    public static string? FormatAttributionHeaderValue(string? attribution)
+    {
+        if (string.IsNullOrWhiteSpace(attribution))
+        {
+            return null;
+        }
+
+        var builder = new StringBuilder(attribution.Length);
+        var pendingSpace = false;
+        foreach (var rune in attribution.EnumerateRunes())
+        {
+            if (IsDisallowedHeaderRune(rune) || rune.Value == ' ')
+            {
+                pendingSpace = builder.Length > 0;
+                continue;
+            }
+
+            if (pendingSpace)
+            {
+                builder.Append(' ');
+                pendingSpace = false;
+            }
+
+            AppendAsciiSafeRune(builder, rune);
+        }
+
+        return builder.Length == 0 ? null : builder.ToString();
+    }
+
+    private static bool IsDisallowedHeaderRune(Rune rune)
+        => Rune.IsControl(rune) || rune.Value is 0x2028 or 0x2029;
+
+    private static void AppendAsciiSafeRune(StringBuilder builder, Rune rune)
+    {
+        if (rune.Value == '%')
+        {
+            builder.Append("%25");
+            return;
+        }
+
+        if (rune.IsAscii)
+        {
+            builder.Append((char)rune.Value);
+            return;
+        }
+
+        Span<byte> utf8 = stackalloc byte[4];
+        var written = rune.EncodeToUtf8(utf8);
+        for (var i = 0; i < written; i++)
+        {
+            builder.Append('%');
+            builder.Append(utf8[i].ToString("X2", CultureInfo.InvariantCulture));
+        }
+    }
 
     public static bool TryValidateMinimumEdition(string? minimumEdition, out HonuaEdition edition, out string error)
     {

@@ -20,8 +20,6 @@ namespace Honua.Server.Tests.Features.Styling;
 [Protocol(TestProtocols.OgcApiStyles)]
 public sealed class StyleCatalogPhase2Tests : IAsyncLifetime
 {
-    private const string GlStyleMediaType = "application/vnd.mapbox.style+json";
-
     private readonly WebAppFixture _fixture = new();
 
     public Task InitializeAsync() => _fixture.InitializeAsync();

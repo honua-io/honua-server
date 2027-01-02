@@ -62,7 +62,7 @@ Every route above enforces the `analytics.spatial-join` entitlement via `DataEnr
 | `defaultPredicate` | string | `intersects` (default), `contains`, `within`, or `dwithin` |
 | `distanceMeters` | double? | Default radius for `dwithin` |
 | `provenance` | string? | Optional provenance note |
-| `attribution` | string? | Provider attribution string downstream consumers must surface |
+| `attribution` | string? | Provider attribution string downstream consumers must surface; `POST /api/enrich` emits it in `X-Honua-Data-Attribution` as printable ASCII (literal `%` escaped as `%25`, non-ASCII percent-encoded as UTF-8, and control characters in legacy rows collapsed to a single space) |
 | `license` | string? | Optional license label |
 | `minimumEdition` | string | `Community`, `Pro` (default), or `Enterprise` |
 | `source` | string | `"managed"` or `"config"` |
@@ -87,3 +87,4 @@ Returns `{ datasets: [{ key, displayName?, category?, defaultPredicate, attribut
 | `distanceMeters` | If provided, must be a finite number `> 0`. When `defaultPredicate` is `dwithin`, must not exceed `LimitsOptions.Analytics.MaxDWithinDistanceMeters`. |
 | `minimumEdition` | Optional (defaults to `Pro`); exact enum name among `Community`, `Pro`, `Enterprise` (case-insensitive; numeric or composite values are rejected). |
 | `attributes` | Optional; blank entries are dropped and remaining entries trimmed. |
+| `attribution` | Optional; single line of printable characters without control characters (`char.IsControl`, U+2028, or U+2029). |

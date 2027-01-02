@@ -1013,14 +1013,16 @@ jobs:
             exit 1
           fi
 
-      # The manifest jobs run the immutable-tag guard (#6865) but build nothing,
-      # so they check out only that script, at the candidate this run is at.
-      - name: Check out the immutable-tag guard
+      # The manifest jobs build nothing, so they check out only these scripts. The
+      # step above makes the candidate and this workflow the same commit.
+      - name: Check out the immutable-tag guard and the registry retry
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.select-candidate.outputs.sha }}
           persist-credentials: false
-          sparse-checkout: scripts/ci/immutable-container-tags.py
+          sparse-checkout: |
+            scripts/ci/immutable-container-tags.py
+            scripts/ci/lib/retry-registry.sh
           sparse-checkout-cone-mode: false
 
       - name: Set up Docker Buildx
@@ -1060,10 +1062,11 @@ jobs:
           CANDIDATE_SHA: ${{ needs.select-candidate.outputs.sha }}
         run: |
           set -euo pipefail
+          source scripts/ci/lib/retry-registry.sh
           for tag in $TAGS; do
             destination="$(printf '%s\n' "$tag" | python3 scripts/ci/immutable-container-tags.py --sha "$CANDIDATE_SHA" --release-version "$RELEASE_VERSION")"
             [ -n "$destination" ] || continue
-            docker buildx imagetools create -t "$tag" \
+            retry_transient docker buildx imagetools create -t "$tag" \
               --annotation "index:org.opencontainers.image.revision=${CANDIDATE_SHA}" \
               --annotation "index:org.opencontainers.image.licenses=LicenseRef-FCL-1.0-ALv2" \
               --annotation "index:org.opencontainers.image.version=${IMAGE_VERSION}" \
@@ -1072,7 +1075,7 @@ jobs:
           done
           subject_name="${REGISTRY_GHCR}/${IMAGE_NAME_GHCR}"
           subject_ref="${subject_name}:nightly-lambda-aot-${{ needs.select-candidate.outputs.sha7 }}"
-          subject_digest="$(docker buildx imagetools inspect "$subject_ref" --format '{{.Manifest.Digest}}')"
+          subject_digest="$(retry_transient docker buildx imagetools inspect "$subject_ref" --format '{{.Manifest.Digest}}')"
           echo "subject_name=$subject_name" >> "$GITHUB_OUTPUT"
           echo "subject_digest=$subject_digest" >> "$GITHUB_OUTPUT"
 
@@ -1244,14 +1247,16 @@ jobs:
             exit 1
           fi
 
-      # The manifest jobs run the immutable-tag guard (#6865) but build nothing,
-      # so they check out only that script, at the candidate this run is at.
-      - name: Check out the immutable-tag guard
+      # The manifest jobs build nothing, so they check out only these scripts. The
+      # step above makes the candidate and this workflow the same commit.
+      - name: Check out the immutable-tag guard and the registry retry
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.select-candidate.outputs.sha }}
           persist-credentials: false
-          sparse-checkout: scripts/ci/immutable-container-tags.py
+          sparse-checkout: |
+            scripts/ci/immutable-container-tags.py
+            scripts/ci/lib/retry-registry.sh
           sparse-checkout-cone-mode: false
 
       - name: Set up Docker Buildx
@@ -1294,6 +1299,7 @@ jobs:
           ECS_ONLY: ${{ inputs.ecs_only }}
         run: |
           set -euo pipefail
+          source scripts/ci/lib/retry-registry.sh
           for tag in $TAGS; do
             repository="${tag%:*}"
             tag_name="${tag##*:}"
@@ -1308,7 +1314,7 @@ jobs:
             [ -n "$destinations" ] || continue
             tag_args=()
             while IFS= read -r destination; do tag_args+=(-t "$destination"); done <<< "$destinations"
-            docker buildx imagetools create "${tag_args[@]}" \
+            retry_transient docker buildx imagetools create "${tag_args[@]}" \
               --annotation "index:org.opencontainers.image.revision=${CANDIDATE_SHA}" \
               --annotation "index:org.opencontainers.image.licenses=LicenseRef-FCL-1.0-ALv2" \
               --annotation "index:org.opencontainers.image.version=${IMAGE_VERSION}" \
@@ -1321,7 +1327,7 @@ jobs:
               --release-version "$RELEASE_VERSION" --ecs-only --tag "$subject_ref")"
             test -n "$subject_digest"
           else
-            subject_digest="$(docker buildx imagetools inspect "$subject_ref" --format '{{.Manifest.Digest}}')"
+            subject_digest="$(retry_transient docker buildx imagetools inspect "$subject_ref" --format '{{.Manifest.Digest}}')"
           fi
           echo "subject_name=$subject_name" >> "$GITHUB_OUTPUT"
           echo "subject_digest=$subject_digest" >> "$GITHUB_OUTPUT"
@@ -1568,14 +1574,16 @@ jobs:
             exit 1
           fi
 
-      # The manifest jobs run the immutable-tag guard (#6865) but build nothing,
-      # so they check out only that script, at the candidate this run is at.
-      - name: Check out the immutable-tag guard
+      # The manifest jobs build nothing, so they check out only these scripts. The
+      # step above makes the candidate and this workflow the same commit.
+      - name: Check out the immutable-tag guard and the registry retry
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.select-candidate.outputs.sha }}
           persist-credentials: false
-          sparse-checkout: scripts/ci/immutable-container-tags.py
+          sparse-checkout: |
+            scripts/ci/immutable-container-tags.py
+            scripts/ci/lib/retry-registry.sh
           sparse-checkout-cone-mode: false
 
       - name: Set up Docker Buildx
@@ -1620,29 +1628,7 @@ jobs:
           CANDIDATE_SHA: ${{ needs.select-candidate.outputs.sha }}
         run: |
           set -euo pipefail
-          # Below the job's time limit, so sustained throttling ends with the registry's error.
-          retry_budget_seconds=480
-          retry_transient() {
-            local err_file attempt=1 max_attempts=5 delay=15 status
-            err_file="$(mktemp)"
-            while true; do
-              status=0
-              "$@" 2>"$err_file" || status=$?
-              if [ "$status" -eq 0 ]; then
-                rm -f "$err_file"
-                return 0
-              fi
-              cat "$err_file" >&2
-              if ! grep -Eiq '\b429 too many|status[^:]*: 429\b|toomanyrequests|too many requests|unexpected status.*: 50[0-9]|status [^ ]* 50[0-9]|HTTP/[^ ]* 50[0-9]|timeout|timed out|temporary failure|temporarily unavailable|connection reset|unexpected EOF' "$err_file" || [ "$attempt" -ge "$max_attempts" ] || [ $((SECONDS + delay)) -gt "$retry_budget_seconds" ]; then
-                rm -f "$err_file"
-                return "$status"
-              fi
-              echo "::warning::command failed (attempt ${attempt}/${max_attempts}, exit ${status}); retrying in ${delay}s" >&2
-              sleep "$delay"
-              delay=$((delay * 2))
-              attempt=$((attempt + 1))
-            done
-          }
+          source scripts/ci/lib/retry-registry.sh
           groups_file="$(mktemp)"
           trap 'rm -f "$groups_file"' EXIT
           for tag in $TAGS; do

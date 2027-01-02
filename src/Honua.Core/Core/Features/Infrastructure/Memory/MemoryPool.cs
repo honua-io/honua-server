@@ -9,10 +9,6 @@ public static class MemoryPool
 {
     public static readonly ArrayPool<byte> ByteArray = ArrayPool<byte>.Shared;
 
-    public static readonly ArrayPool<double> DoubleArray = ArrayPool<double>.Shared;
-
-    public static readonly ArrayPool<char> CharArray = ArrayPool<char>.Shared;
-
     public static byte[] RentByteArray(int minimumLength)
     {
         return ByteArray.Rent(minimumLength);

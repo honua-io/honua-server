@@ -33,6 +33,8 @@ routes:
     human-only: "The global autonomy kill-switch state is an operator safety control; agents are governed by it but do not receive the control setting surface."
   "PUT /api/v1/admin/observability/autonomy/settings":
     human-only: "Changing the global autonomy kill switch must remain a human operator safety decision."
+  "GET /api/v1/admin/observability/ops-events":
+    tool: honua_ops_events
   "GET /api/v1/admin/observability/findings":
     tool: honua_ops_findings
   "POST /api/v1/admin/observability/findings/{findingId}/acknowledge":

@@ -64,7 +64,10 @@ is intentionally not accepted as isolation evidence. Enable the soak with
 `HONUA_GP_RUN_SOAK=true` and tune `HONUA_GP_SOAK_SECONDS` and
 `HONUA_GP_SOAK_CONCURRENCY`.
 
-`GP geometry.buffer Canary` runs every six hours. Each run retains both a
+`GP Candidate Canary` runs by hand until a candidate deployment exists; a run
+without a target fails. Each run retains both a
 `honua.gp-buffer-canary.v1` output receipt and a
 `honua.gp-buffer-canary-streak.v1` seven-run history receipt for burn-in readers.
-Configure repository variable `GP_CANARY_URL` and secret `GP_CANARY_TOKEN`.
+Configure repository variable `GP_CANARY_URL` and secret `GP_CANARY_TOKEN`, and
+add the six-hour schedule (`17 */6 * * *`) to `gp-buffer-canary.yml` in the same
+change: only scheduled runs count toward the seven-run history.
