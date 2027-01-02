@@ -69,7 +69,7 @@ public sealed partial class McpPlatformOpsReaderTests
     }
 
     private static OpsFinding ComposeRestartOf(string targetId) => WithAction(
-        DeploymentFindingFixture("complete").Findings.Single(), OpsActionExecutionPayloads.RestartComposeService(targetId, "redis"));
+        DeploymentFindingFixture("complete").Findings.Single(), OpsActionExecutionPayloads.RestartComposeService(targetId, "honua"));
 
     private static IOpsFindingsEvidenceSource AlertRedriveFinding()
     {
