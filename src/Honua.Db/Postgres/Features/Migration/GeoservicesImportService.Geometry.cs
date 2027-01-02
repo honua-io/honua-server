@@ -227,54 +227,52 @@ internal sealed partial class GeoservicesImportService
         builder.Append(')');
     }
 
-    private static bool HasHigherDimensionCoordinates(JsonElement geometry)
+    private static bool HasDroppedHigherDimensionCoordinates(
+        JsonElement geometry,
+        GeometryDimensions target)
     {
+        if (target.HasZ && target.HasM)
+        {
+            return false;
+        }
+
         try
         {
-            var hasExplicitZ = geometry.TryGetProperty("hasZ", out var hasZFlag);
-            if (hasExplicitZ && hasZFlag.ValueKind == JsonValueKind.False)
+            if (!target.HasZ && (geometry.TryGetProperty("z", out _) || HasTrueProperty(geometry, "hasZ")))
+            {
+                return true;
+            }
+
+            if (!target.HasM && (geometry.TryGetProperty("m", out _) || HasTrueProperty(geometry, "hasM")))
+            {
+                return true;
+            }
+
+            if (HasFalseProperty(geometry, "hasZ") && HasFalseProperty(geometry, "hasM"))
             {
                 return false;
             }
 
-            // Point: check for z property
-            if (geometry.TryGetProperty("z", out _))
-                return true;
-
-            // Rings (polygon), paths (polyline), points (multipoint): check coordinate array lengths
-            var propertyIndex = 0;
-            while (propertyIndex < NestedCoordinatePropertyNames.Length)
-            {
-                var propertyName = NestedCoordinatePropertyNames[propertyIndex];
-                if (geometry.TryGetProperty(propertyName, out var arrays) &&
-                    arrays.EnumerateArray().Any(static array =>
-                        array.EnumerateArray().Any(static coordinate => coordinate.GetArrayLength() > 2)))
-                {
-                    return true;
-                }
-
-                propertyIndex++;
-            }
-
-            if (geometry.TryGetProperty("curvePaths", out var curvePaths) &&
-                curvePaths.EnumerateArray().Any(CurvePartHasHigherDimensionCoordinates))
-            {
-                return true;
-            }
-
-            if (geometry.TryGetProperty("curveRings", out var curveRings) &&
-                curveRings.EnumerateArray().Any(CurvePartHasHigherDimensionCoordinates))
-            {
-                return true;
-            }
-
-            if (geometry.TryGetProperty("points", out var pts) &&
-                pts.EnumerateArray().Any(coord => coord.GetArrayLength() > 2))
-            {
-                return true;
-            }
-
+            var keptOrdinates = 2 + (target.HasZ ? 1 : 0) + (target.HasM ? 1 : 0);
+            return HasCoordinateArrayLongerThan(geometry, keptOrdinates);
+        }
+        catch (Exception caughtException) when (caughtException is not OutOfMemoryException)
+        {
             return false;
+        }
+    }
+
+    private static bool HasHigherDimensionCoordinates(JsonElement geometry)
+    {
+        try
+        {
+            if (HasFalseProperty(geometry, "hasZ"))
+            {
+                return false;
+            }
+
+            return geometry.TryGetProperty("z", out _)
+                || HasCoordinateArrayLongerThan(geometry, maxAllowedLength: 2);
         }
         catch (Exception caughtException) when (caughtException is not OutOfMemoryException)
         {
@@ -286,7 +284,41 @@ internal sealed partial class GeoservicesImportService
         }
     }
 
-    private static bool CurvePartHasHigherDimensionCoordinates(JsonElement part)
+    private static bool HasTrueProperty(JsonElement geometry, string propertyName)
+        => geometry.TryGetProperty(propertyName, out var value) && value.ValueKind == JsonValueKind.True;
+
+    private static bool HasFalseProperty(JsonElement geometry, string propertyName)
+        => geometry.TryGetProperty(propertyName, out var value) && value.ValueKind == JsonValueKind.False;
+
+    private static bool HasCoordinateArrayLongerThan(JsonElement geometry, int maxAllowedLength)
+    {
+        foreach (var propertyName in NestedCoordinatePropertyNames)
+        {
+            if (geometry.TryGetProperty(propertyName, out var arrays) &&
+                arrays.EnumerateArray().Any(array =>
+                    array.EnumerateArray().Any(coordinate => coordinate.GetArrayLength() > maxAllowedLength)))
+            {
+                return true;
+            }
+        }
+
+        if (geometry.TryGetProperty("curvePaths", out var curvePaths) &&
+            curvePaths.EnumerateArray().Any(part => CurvePartHasCoordinateLongerThan(part, maxAllowedLength)))
+        {
+            return true;
+        }
+
+        if (geometry.TryGetProperty("curveRings", out var curveRings) &&
+            curveRings.EnumerateArray().Any(part => CurvePartHasCoordinateLongerThan(part, maxAllowedLength)))
+        {
+            return true;
+        }
+
+        return geometry.TryGetProperty("points", out var pts) &&
+               pts.EnumerateArray().Any(coord => coord.GetArrayLength() > maxAllowedLength);
+    }
+
+    private static bool CurvePartHasCoordinateLongerThan(JsonElement part, int maxAllowedLength)
     {
         if (part.ValueKind != JsonValueKind.Array)
         {
@@ -295,26 +327,26 @@ internal sealed partial class GeoservicesImportService
 
         foreach (var element in part.EnumerateArray())
         {
-            if (element.ValueKind == JsonValueKind.Array && element.GetArrayLength() >= 3)
+            if (element.ValueKind == JsonValueKind.Array && element.GetArrayLength() > maxAllowedLength)
             {
                 return true;
             }
 
-            if (element.ValueKind == JsonValueKind.Object)
+            if (element.ValueKind == JsonValueKind.Object &&
+                CurveObjectHasCoordinateLongerThan(element, maxAllowedLength))
             {
-                foreach (var prop in element.EnumerateObject())
-                {
-                    if (prop.Value.ValueKind == JsonValueKind.Array &&
-                        prop.Value.EnumerateArray().Any(static v => v.ValueKind == JsonValueKind.Array && v.GetArrayLength() >= 3))
-                    {
-                        return true;
-                    }
-                }
+                return true;
             }
         }
 
         return false;
     }
+
+    private static bool CurveObjectHasCoordinateLongerThan(JsonElement element, int maxAllowedLength)
+        => element.EnumerateObject().Any(prop =>
+            prop.Value.ValueKind == JsonValueKind.Array &&
+            prop.Value.EnumerateArray().Any(v =>
+                v.ValueKind == JsonValueKind.Array && v.GetArrayLength() > maxAllowedLength));
 
     private static string BuildPointGeoJson(
         double x,

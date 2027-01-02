@@ -361,8 +361,10 @@ internal sealed partial class GeoservicesImportService : IGeoservicesImportServi
         [LoggerMessage(7827, LogLevel.Error, "Import failed: {TableName}")]
         public static partial void ImportFailed(ILogger logger, string tableName, Exception exception);
 
-        [LoggerMessage(7828, LogLevel.Debug, "Feature insert failed: {ErrorMessage}")]
-        public static partial void FeatureInsertFailed(ILogger logger, string errorMessage);
+        [LoggerMessage(7828, LogLevel.Debug,
+            "Feature insert failed in table {TableName} for source object ID {SourceObjectId}")]
+        public static partial void FeatureInsertFailed(
+            ILogger logger, string tableName, string sourceObjectId, Exception exception);
 
         [LoggerMessage(7829, LogLevel.Warning,
             "Geoservices import encountered {FailedCount} insert failures. First error: {ErrorMessage}")]
@@ -434,5 +436,15 @@ internal sealed partial class GeoservicesImportService : IGeoservicesImportServi
         [LoggerMessage(7847, LogLevel.Warning,
             "Rollback of failed import into table {TableName} did not complete; the originating failure is reported and the server discards the transaction with the session")]
         public static partial void ImportRollbackFailed(ILogger logger, string tableName, Exception exception);
+
+        [LoggerMessage(78219, LogLevel.Warning,
+            "Legacy attachment check failed for layer {LayerId} ({PublishedLayerId})")]
+        public static partial void AttachmentLegacyCheckFailed(
+            ILogger logger, int layerId, int publishedLayerId, Exception exception);
+
+        [LoggerMessage(78220, LogLevel.Warning,
+            "Imported attachment reconciliation failed for layer {LayerId} ({PublishedLayerId})")]
+        public static partial void AttachmentReconciliationFailed(
+            ILogger logger, int layerId, int publishedLayerId, Exception exception);
     }
 }

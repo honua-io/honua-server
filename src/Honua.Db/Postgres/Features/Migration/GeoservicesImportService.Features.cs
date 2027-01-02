@@ -24,6 +24,8 @@ namespace Honua.Db.Postgres.Features.Migration;
 
 internal sealed partial class GeoservicesImportService
 {
+    private const int MaxReportedFailedObjectIds = 5;
+
     private async Task<InsertFeaturesResult> InsertFeaturesAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction transaction,
@@ -41,6 +43,7 @@ internal sealed partial class GeoservicesImportService
         string? firstError = null;
         string? firstFailureReason = null;
         var higherDimensionCount = 0;
+        var failedObjectIds = new List<long>();
 
         // Build insert statement. Column names follow the same mapping as CREATE TABLE so a
         // source OBJECTID/GEOM attribute, or two names that sanitize identically, cannot collide
@@ -204,7 +207,9 @@ internal sealed partial class GeoservicesImportService
                 await transaction.RollbackAsync(savepointName, CancellationToken.None).ConfigureAwait(false);
                 firstError ??= ex is InvalidDataException ? ex.Message : "Feature import failed.";
                 firstFailureReason ??= DescribeFeatureInsertFailure(ex);
-                Log.FeatureInsertFailed(_logger, ex.Message);
+                var failedSourceObjectId = RecordFailedSourceObjectId(
+                    feature, sourceObjectIdField, failedObjectIds);
+                Log.FeatureInsertFailed(_logger, tableName, failedSourceObjectId, ex);
                 failed++;
             }
 
@@ -235,8 +240,28 @@ internal sealed partial class GeoservicesImportService
             invalidSourceGeometryTargetIds)
         {
             GeneratedObjectIds = generatedObjectIds,
-            Deferred = deferred
+            Deferred = deferred,
+            FailedObjectIds = failedObjectIds
         };
+    }
+
+    private static string RecordFailedSourceObjectId(
+        GeoServicesSourceFeature feature,
+        string? sourceObjectIdField,
+        List<long> failedObjectIds)
+    {
+        if (sourceObjectIdField is null
+            || !TryReadSourceObjectId(feature, sourceObjectIdField, out var sourceOid))
+        {
+            return "<none>";
+        }
+
+        if (failedObjectIds.Count < MaxReportedFailedObjectIds)
+        {
+            failedObjectIds.Add(sourceOid);
+        }
+
+        return sourceOid.ToString(CultureInfo.InvariantCulture);
     }
 
     private sealed record DeferredFeatures(
@@ -293,17 +318,15 @@ internal sealed partial class GeoservicesImportService
             return (false, false, false);
         }
 
-        if (!feature.Geometry.HasValue)
+        if (!feature.Geometry.HasValue || IsEmptyPointGeometry(feature.Geometry.Value))
         {
             cmd.Parameters["geom"].Value = DBNull.Value;
             return (true, false, false);
         }
 
-        var higherDimension = HasHigherDimensionCoordinates(feature.Geometry.Value);
-        var ewkb = ConvertGsrGeometryToEwkb(
-            feature.Geometry.Value,
-            new GeometryDimensions { HasZ = shape.Layer.HasZ, HasM = shape.Layer.HasM },
-            shape.TargetSrid);
+        var dimensions = new GeometryDimensions { HasZ = shape.Layer.HasZ, HasM = shape.Layer.HasM };
+        var higherDimension = HasDroppedHigherDimensionCoordinates(feature.Geometry.Value, dimensions);
+        var ewkb = ConvertGsrGeometryToEwkb(feature.Geometry.Value, dimensions, shape.TargetSrid);
         if (ewkb is null)
         {
             Log.GeometryConversionFailed(_logger, shape.TableName);
@@ -400,6 +423,8 @@ internal sealed partial class GeoservicesImportService
         public int GeneratedObjectIds { get; init; }
 
         public IReadOnlyList<GeoServicesSourceFeature> Deferred { get; init; } = [];
+
+        public IReadOnlyList<long> FailedObjectIds { get; init; } = [];
     }
 
     private sealed record FeatureInsert(int TargetSrid)

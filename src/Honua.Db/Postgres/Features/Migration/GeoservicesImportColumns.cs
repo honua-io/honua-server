@@ -36,19 +36,19 @@ internal static class GeoservicesImportColumns
             }
 
             var sanitized = field.Name.SanitizeFieldName();
-            var columnName = sanitized;
-            var renamed = false;
-            if (used.Contains(columnName))
-            {
-                columnName = Disambiguate(sanitized, used);
-                renamed = true;
-            }
-
+            var columnName = used.Contains(sanitized) ? Disambiguate(sanitized, used) : sanitized;
             used.Add(columnName);
-            columns.Add(new GeoservicesImportColumn(field, sanitized, columnName, renamed));
+            columns.Add(new GeoservicesImportColumn(field, sanitized, columnName, columnName != sanitized));
         }
 
-        return new GeoservicesImportColumnMap(columns, spatial);
+        return new GeoservicesImportColumnMap(columns, spatial)
+        {
+            ObjectIdFieldName = layerInfo.Fields.FirstOrDefault(static field => field.IsObjectId)?.Name,
+            GeometryFieldNames = layerInfo.Fields
+                .Where(GeoservicesImportService.IsGeometryField)
+                .Select(static field => field.Name)
+                .ToArray()
+        };
     }
 
     internal static IEnumerable<string> DescribeChangedFields(GeoservicesLayerInfo layerInfo)
@@ -453,6 +453,10 @@ internal sealed record GeoservicesImportColumnMap(
     IReadOnlyList<GeoservicesImportColumn> Columns,
     bool Spatial)
 {
+    internal string? ObjectIdFieldName { get; init; }
+
+    internal IReadOnlyList<string> GeometryFieldNames { get; init; } = [];
+
     internal string MapReference(string? sourceName)
     {
         if (string.IsNullOrWhiteSpace(sourceName))
@@ -466,6 +470,17 @@ internal sealed record GeoservicesImportColumnMap(
             {
                 return column.ColumnName;
             }
+        }
+
+        if (ObjectIdFieldName is not null
+            && ObjectIdFieldName.Equals(sourceName, StringComparison.OrdinalIgnoreCase))
+        {
+            return "objectid";
+        }
+
+        if (Spatial && GeometryFieldNames.Any(name => name.Equals(sourceName, StringComparison.OrdinalIgnoreCase)))
+        {
+            return "geom";
         }
 
         var sanitized = sourceName.SanitizeFieldName();

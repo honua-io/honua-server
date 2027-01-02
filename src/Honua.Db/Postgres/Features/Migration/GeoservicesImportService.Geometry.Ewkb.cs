@@ -48,6 +48,11 @@ internal sealed partial class GeoservicesImportService
     {
         try
         {
+            if (IsEmptyPointGeometry(geometry))
+            {
+                return null;
+            }
+
             var factory = new GeometryFactory(new PrecisionModel(), srid);
             return ReadShape(geometry, factory, dimensions);
         }
@@ -62,6 +67,33 @@ internal sealed partial class GeoservicesImportService
             return null;
         }
     }
+
+    internal static bool IsEmptyPointGeometry(JsonElement geometry)
+    {
+        if (geometry.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        var hasX = geometry.TryGetProperty("x", out var x);
+        var hasY = geometry.TryGetProperty("y", out var y);
+        if (!hasX && !hasY)
+        {
+            return false;
+        }
+
+        if (hasX && TryReadNaNOrNull(x))
+        {
+            return !hasY || TryReadNaNOrNull(y) || IsFiniteNumber(y);
+        }
+
+        return hasY && TryReadNaNOrNull(y) && (!hasX || IsFiniteNumber(x));
+    }
+
+    private static bool IsFiniteNumber(JsonElement element)
+        => element.ValueKind == JsonValueKind.Number
+           && element.TryGetDouble(out var value)
+           && double.IsFinite(value);
 
     private static NtsGeometry? ReadShape(
         JsonElement geometry,

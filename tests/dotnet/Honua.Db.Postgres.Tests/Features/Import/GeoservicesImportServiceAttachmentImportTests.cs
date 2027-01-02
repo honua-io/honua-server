@@ -16,6 +16,7 @@ using Honua.Core.Features.Shared.Models;
 using Honua.Db.Postgres.Features.Migration;
 using Honua.Db.Postgres.Features.Attachments;
 using Honua.TestKit;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 
@@ -27,6 +28,7 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests : IAsy
     // Each test owns a migrated database, so the honua attachment family and its cleanup ledgers hold
     // only that test's rows.
     private readonly PostgresFixture _fixture = new();
+    private ILogger<GeoservicesImportService> _serviceLogger = NullLogger<GeoservicesImportService>.Instance;
 
     public Task InitializeAsync() => _fixture.InitializePrivateDatabaseAsync(nameof(GeoservicesImportServiceAttachmentImportTests));
 
@@ -206,7 +208,7 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests : IAsy
             new FixtureConnectionProvider(_fixture),
             crsRegistry.Object,
             new GeoServicesConstructCapabilityRegistry(GeoServicesConstructCapabilityRegistry.BuiltInDescriptors),
-            NullLogger<GeoservicesImportService>.Instance,
+            _serviceLogger,
             new GeoservicesLayerPublicationService(
                 NullLogger<GeoservicesLayerPublicationService>.Instance,
                 layerPublishingService: publishingService),
@@ -216,8 +218,13 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests : IAsy
 
     private sealed class RecordingAttachmentStore : IAttachmentStore, IImportedAttachmentStore
     {
+        public bool FailLegacyCheck { get; set; }
+        public bool FailCompleteImport { get; set; }
+
         public Task<bool> HasLegacyAttachmentsAsync(int layerId, CancellationToken cancellationToken)
-            => Task.FromResult(false);
+            => FailLegacyCheck
+                ? Task.FromException<bool>(new InvalidOperationException("Local legacy attachment check failed."))
+                : Task.FromResult(false);
 
         public Task<Honua.Core.Features.Attachments.Domain.Attachment> UploadImportedAsync(
             int layerId, long featureId, string source, long sourceParentId, long sourceAttachmentId,
@@ -226,7 +233,9 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests : IAsy
             => UploadAsync(layerId, featureId, filename, contentType, content, keywords, cancellationToken);
 
         public Task<bool> CompleteImportAsync(int layerId, Guid generation, CancellationToken cancellationToken)
-            => Task.FromResult(false);
+            => FailCompleteImport
+                ? Task.FromException<bool>(new InvalidOperationException("Local attachment reconciliation failed."))
+                : Task.FromResult(false);
 
         public Task RemapImportedAttachmentsAsync(
             int layerId,
@@ -401,6 +410,7 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests : IAsy
         public long? FailedDownload { get; set; } = failAttachmentId;
         public bool FailInventory { get; set; }
         public bool HasAttachments { get; set; } = true;
+        public string? LayerInfoJson { get; set; }
         public string? InventoryJson { get; set; }
         public string? FeaturesJson { get; set; }
         public int FeatureCount { get; set; } = 2;
@@ -466,6 +476,11 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests : IAsy
                       ]
                     }
                     """));
+            }
+
+            if (pathAndQuery.EndsWith("/0?f=json", StringComparison.Ordinal) && LayerInfoJson != null)
+            {
+                return Task.FromResult(JsonResponse(LayerInfoJson));
             }
 
             if (pathAndQuery.EndsWith("/0?f=json", StringComparison.Ordinal) && !HasAttachments)
