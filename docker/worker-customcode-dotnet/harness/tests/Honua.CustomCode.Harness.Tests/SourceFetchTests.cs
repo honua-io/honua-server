@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Diagnostics;
 using FluentAssertions;
 using Honua.CustomCode.Harness;
 using Xunit;
@@ -111,33 +112,16 @@ public sealed class SourceFetchTests
     public void DrainAndWait_LargeConcurrentStdOutAndStdErr_DoesNotDeadlock()
     {
         const int lineCount = 4096;
-        var psi = OperatingSystem.IsWindows()
-            ? new System.Diagnostics.ProcessStartInfo("powershell")
-            {
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-            }
-            : new System.Diagnostics.ProcessStartInfo("/bin/sh")
-            {
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-            };
-
-        if (OperatingSystem.IsWindows())
-        {
-            psi.ArgumentList.Add("-NoProfile");
-            psi.ArgumentList.Add("-Command");
-            psi.ArgumentList.Add($"$s = 'x' * 40; for ($i = 0; $i -lt {lineCount}; $i++) {{ [Console]::Out.WriteLine($s); [Console]::Error.WriteLine($s) }}");
-        }
-        else
-        {
-            psi.ArgumentList.Add("-c");
-            psi.ArgumentList.Add($"i=0; line='xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'; while [ \"$i\" -lt {lineCount} ]; do printf '%s\\n' \"$line\"; printf '%s\\n' \"$line\" >&2; i=$((i+1)); done");
-        }
-
-        using var process = System.Diagnostics.Process.Start(psi)!;
+        using var process = OperatingSystem.IsWindows()
+            ? StartRedirectedProcess(
+                "powershell",
+                "-NoProfile",
+                "-Command",
+                $"$s = 'x' * 40; for ($i = 0; $i -lt {lineCount}; $i++) {{ [Console]::Out.WriteLine($s); [Console]::Error.WriteLine($s) }}")
+            : StartRedirectedProcess(
+                "/bin/sh",
+                "-c",
+                $"i=0; line='xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'; while [ \"$i\" -lt {lineCount} ]; do printf '%s\\n' \"$line\"; printf '%s\\n' \"$line\" >&2; i=$((i+1)); done");
         var result = SourceFetch.DrainAndWait(process);
 
         result.ExitCode.Should().Be(0);
@@ -156,7 +140,89 @@ public sealed class SourceFetchTests
         using var process = StartSleepProcess("3");
         var act = () => SourceFetch.DrainAndWait(process, TimeSpan.FromMilliseconds(150));
 
+        act.Should().Throw<SourceFetchException>()
+            .WithMessage("*timed out*")
+            .Which.IsTimeout.Should().BeTrue();
+        process.HasExited.Should().BeTrue();
+    }
+
+    [Fact]
+    public void ClonePinned_DirectFetchTimeout_DoesNotFallBack()
+    {
+        var dir = Directory.CreateTempSubdirectory("ccnet-fetch-timeout");
+        try
+        {
+            var fetchCalls = 0;
+
+            ProcessResult Runner(IReadOnlyList<string> args, string? cwd)
+            {
+                if (args.Count > 0 && args[0] == "fetch")
+                {
+                    fetchCalls++;
+                    throw new SourceFetchException("git timed out after 0.1s.") { IsTimeout = true };
+                }
+
+                return new ProcessResult(0, "", "");
+            }
+
+            var fetch = new SourceFetch(Runner);
+            var act = () => fetch.ClonePinned("https://github.com/x/y.git", ValidSha, dir.FullName);
+
+            act.Should().Throw<SourceFetchException>().WithMessage("*timed out*");
+            fetchCalls.Should().Be(1, "a fetch timeout must propagate instead of falling back");
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void DrainAndWait_DescendantHoldingPipeOpen_TimesOutWithinBound()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var process = StartPipeHoldingDescendantProcess("2");
+        var sw = Stopwatch.StartNew();
+        var act = () => SourceFetch.DrainAndWait(process, TimeSpan.FromMilliseconds(150));
+
         act.Should().Throw<SourceFetchException>().WithMessage("*timed out*");
+        sw.Elapsed.Should().BeLessThan(TimeSpan.FromMilliseconds(1500));
+    }
+
+    [Fact]
+    public void DrainAndWait_DescendantHoldingPipeOpen_CancelsPromptly()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var process = StartPipeHoldingDescendantProcess("2");
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(150));
+        var sw = Stopwatch.StartNew();
+        var act = () => SourceFetch.DrainAndWait(process, TimeSpan.FromSeconds(30), cts.Token);
+
+        act.Should().Throw<OperationCanceledException>();
+        sw.Elapsed.Should().BeLessThan(TimeSpan.FromMilliseconds(1500));
+    }
+
+    [Fact]
+    public void DrainAndWaitForBuild_StalledProcess_ThrowsOnCancellationAndKillsProcess()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var process = StartSleepProcess("3");
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(150));
+        var act = () => UserProjectBuilder.DrainAndWaitForBuild(process, TimeSpan.FromSeconds(30), cts.Token);
+
+        act.Should().Throw<OperationCanceledException>();
         process.HasExited.Should().BeTrue();
     }
 
@@ -207,18 +273,11 @@ public sealed class SourceFetchTests
         try
         {
             var env = CreateMinimalHarnessEnv();
-            var workDir = Path.Join(root.FullName, "out");
-            var options = new HarnessOptions
+            var options = CreateHarnessOptions(root, env, new SourceFetch((_, _) =>
             {
-                SourceRoot = Path.Join(root.FullName, "src"),
-                BuildOutput = Path.Join(root.FullName, "build"),
-                WorkDir = workDir,
-                SourceFetch = new SourceFetch((_, _) => { gitCalled = true; return new ProcessResult(0, "", ""); }),
-                ClientFactory = (_, _) => new object(),
-                UploaderFactory = prefix => new ArtifactUploader(prefix, (_, _, _) => { }),
-                MutableEnv = env,
-                StripEnvironment = true,
-            };
+                gitCalled = true;
+                return new ProcessResult(0, "", "");
+            }));
 
             using var cts = new CancellationTokenSource();
             cts.Cancel();
@@ -227,7 +286,7 @@ public sealed class SourceFetchTests
 
             exit.Should().Be(Harness.ExitCancelled);
             gitCalled.Should().BeFalse();
-            var terminal = EventJournal.Read(Path.Join(workDir, EventJournal.FileName)).Last();
+            var terminal = EventJournal.Read(Path.Join(options.WorkDir, EventJournal.FileName)).Last();
             terminal["status"]!.GetValue<string>().Should().Be("cancelled");
             terminal["phase"]!.GetValue<string>().Should().Be("source");
         }
@@ -236,6 +295,60 @@ public sealed class SourceFetchTests
             root.Delete(recursive: true);
         }
     }
+
+    [Fact]
+    public async Task Harness_CancelledDuringBuild_CancelsBuildAndRecordsBuildPhase()
+    {
+        var buildCalled = false;
+        var root = Directory.CreateTempSubdirectory("ccnet-harness-build-cancel");
+        try
+        {
+            var env = CreateMinimalHarnessEnv();
+            using var cts = new CancellationTokenSource();
+            var options = CreateHarnessOptions(root, env, new SourceFetch((args, _) =>
+            {
+                if (args is ["rev-parse", "HEAD"])
+                {
+                    cts.Cancel();
+                    return new ProcessResult(0, ValidSha + "\n", "");
+                }
+
+                return new ProcessResult(0, "", "");
+            }));
+            options.ProjectBuilder = new UserProjectBuilder((_, _) =>
+            {
+                buildCalled = true;
+                return new ProcessResult(0, "", "");
+            });
+
+            var exit = await new Harness(options).RunAsync(env, cts.Token);
+
+            exit.Should().Be(Harness.ExitCancelled);
+            buildCalled.Should().BeFalse();
+            var terminal = EventJournal.Read(Path.Join(options.WorkDir, EventJournal.FileName)).Last();
+            terminal["status"]!.GetValue<string>().Should().Be("cancelled");
+            terminal["phase"]!.GetValue<string>().Should().Be("build");
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    private static HarnessOptions CreateHarnessOptions(
+        DirectoryInfo root,
+        Dictionary<string, string?> env,
+        SourceFetch sourceFetch) => new()
+    {
+        SourceRoot = Path.Join(root.FullName, "src"),
+        BuildOutput = Path.Join(root.FullName, "build"),
+        WorkDir = Path.Join(root.FullName, "out"),
+        SourceFetch = sourceFetch,
+        ClientFactory = (_, _) => new object(),
+        UploaderFactory = prefix => new ArtifactUploader(prefix, (_, _, _) => { }),
+        MutableEnv = env,
+        StripEnvironment = true,
+    };
 
     private static Dictionary<string, string?> CreateMinimalHarnessEnv() => new(StringComparer.Ordinal)
     {
@@ -250,11 +363,25 @@ public sealed class SourceFetchTests
         ["HONUA_JOB_TOKEN"] = "scoped-token",
     };
 
-    private static System.Diagnostics.Process StartSleepProcess(string seconds)
-        => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("sleep", seconds)
+    private static Process StartSleepProcess(string seconds)
+        => StartRedirectedProcess("sleep", seconds);
+
+    private static Process StartPipeHoldingDescendantProcess(string seconds)
+        => StartRedirectedProcess("/bin/sh", "-c", $"sleep {seconds} & exit 0");
+
+    private static Process StartRedirectedProcess(string fileName, params string[] args)
+    {
+        var psi = new ProcessStartInfo(fileName)
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
-        })!;
+        };
+        foreach (var arg in args)
+        {
+            psi.ArgumentList.Add(arg);
+        }
+
+        return Process.Start(psi)!;
+    }
 }

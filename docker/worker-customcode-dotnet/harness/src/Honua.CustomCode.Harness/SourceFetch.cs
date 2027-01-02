@@ -7,7 +7,10 @@ using System.Diagnostics;
 namespace Honua.CustomCode.Harness;
 
 /// <summary>Raised when cloning/checkout/verification of user code fails.</summary>
-public sealed class SourceFetchException(string message) : Exception(message);
+public sealed class SourceFetchException(string message) : Exception(message)
+{
+    internal bool IsTimeout { get; init; }
+}
 
 /// <summary>The outcome of running a process: exit code + captured stdout/stderr.</summary>
 /// <param name="ExitCode">The process exit code.</param>
@@ -100,7 +103,7 @@ public sealed class SourceFetch
         {
             Git(destination, cancellationToken, "fetch", "--depth", "1", "origin", gitRef);
         }
-        catch (SourceFetchException)
+        catch (SourceFetchException ex) when (!ex.IsTimeout)
         {
             // Some hosts disable uploadpack.allowReachableSHA1InWant; fall back to a
             // shallow clone of the default branch + a deeper fetch by SHA.
@@ -158,7 +161,10 @@ public sealed class SourceFetch
         }
         catch (TimeoutException)
         {
-            throw new SourceFetchException($"git timed out after {timeout.TotalSeconds:0.#}s.");
+            throw new SourceFetchException($"git timed out after {timeout.TotalSeconds:0.#}s.")
+            {
+                IsTimeout = true,
+            };
         }
     }
 
@@ -167,39 +173,75 @@ public sealed class SourceFetch
         TimeSpan timeout,
         CancellationToken cancellationToken = default)
     {
-        if (cancellationToken.IsCancellationRequested)
-        {
-            KillProcessTree(process);
-            cancellationToken.ThrowIfCancellationRequested();
-        }
-
-        var stdoutTask = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
-        var stderrTask = process.StandardError.ReadToEndAsync(CancellationToken.None);
+        ThrowIfCancelled(process, cancellationToken);
+        var startedAt = Stopwatch.GetTimestamp();
+        using var drainCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var stdoutTask = process.StandardOutput.ReadToEndAsync(drainCts.Token);
+        var stderrTask = process.StandardError.ReadToEndAsync(drainCts.Token);
         using var registration = cancellationToken.Register(
             static state => KillProcessTree((Process)state!),
             process);
-        var waitMs = (int)Math.Min(int.MaxValue, Math.Max(1, timeout.TotalMilliseconds));
-        var exited = process.WaitForExit(waitMs);
-
-        if (cancellationToken.IsCancellationRequested)
-        {
-            KillProcessTree(process);
-            cancellationToken.ThrowIfCancellationRequested();
-        }
-
+        var exited = process.WaitForExit(ToWaitMilliseconds(timeout));
+        ThrowIfCancelled(process, cancellationToken);
         if (!exited)
         {
-            KillProcessTree(process);
-            throw new TimeoutException($"Process timed out after {timeout.TotalSeconds:0.#}s.");
+            AbortOnTimeout(process, drainCts, $"Process timed out after {timeout.TotalSeconds:0.#}s.");
         }
 
         process.WaitForExit();
-        Task.WaitAll(stdoutTask, stderrTask);
+        var remaining = timeout - Stopwatch.GetElapsedTime(startedAt);
+        if (!TryWaitForDrain([stdoutTask, stderrTask], remaining, cancellationToken))
+        {
+            AbortOnTimeout(process, drainCts, $"Process output drain timed out after {timeout.TotalSeconds:0.#}s.");
+        }
+
         return new ProcessResult(
             process.ExitCode,
             stdoutTask.GetAwaiter().GetResult(),
             stderrTask.GetAwaiter().GetResult());
     }
+
+    private static void ThrowIfCancelled(Process process, CancellationToken cancellationToken)
+    {
+        if (!cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+
+        KillProcessTree(process);
+        cancellationToken.ThrowIfCancellationRequested();
+    }
+
+    private static void AbortOnTimeout(Process process, CancellationTokenSource drainCts, string message)
+    {
+        drainCts.Cancel();
+        KillProcessTree(process);
+        throw new TimeoutException(message);
+    }
+
+    private static bool TryWaitForDrain(
+        Task[] drainTasks,
+        TimeSpan remaining,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return Task.WaitAll(drainTasks, ToDrainMilliseconds(remaining), cancellationToken);
+        }
+        catch (AggregateException) when (cancellationToken.IsCancellationRequested)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            throw;
+        }
+    }
+
+    private static int ToWaitMilliseconds(TimeSpan timeout)
+        => (int)Math.Min(int.MaxValue, Math.Max(1, timeout.TotalMilliseconds));
+
+    private static int ToDrainMilliseconds(TimeSpan remaining)
+        => remaining <= TimeSpan.Zero
+            ? 0
+            : (int)Math.Min(int.MaxValue, Math.Ceiling(remaining.TotalMilliseconds));
 
     private static void KillProcessTree(Process process)
     {

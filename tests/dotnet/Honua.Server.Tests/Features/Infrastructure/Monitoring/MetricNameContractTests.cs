@@ -302,7 +302,7 @@ public sealed class MetricNameContractTests : IClassFixture<TestWebApplicationFa
         // empty vector and no error. Every `honua_`, `raster_`, `wfs20_`, or `execution_` identifier
         // used inside a committed PromQL expression must therefore resolve to a series this repository
         // exports, to a label name, or to an explicitly recorded known gap. Only expressions are scanned:
-        // panel description may name a metric freely.
+        // prose in a panel description may name a metric freely.
         var contract = LoadContract();
         var known = contract.SelectMany(entry => entry.Series).ToHashSet(StringComparer.Ordinal);
         known.UnionWith(ContractStringArray("label_names", "names"));

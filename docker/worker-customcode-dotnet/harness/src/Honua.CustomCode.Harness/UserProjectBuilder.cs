@@ -13,6 +13,8 @@ public sealed class UserBuildException(string message) : Exception(message);
 /// <param name="OutputDirectory">The directory holding the built assemblies.</param>
 public sealed record UserBuildResult(string ProjectPath, string OutputDirectory);
 
+internal sealed record UserBuildTarget(string SourceRoot, string DepsManifest, string OutputDirectory);
+
 /// <summary>
 /// Restores + builds the user's <c>.csproj</c> against the warm NuGet cache baked into
 /// the image (NetTopologySuite + the Honua .NET SDK), so the common tool needs no
@@ -25,7 +27,7 @@ public sealed class UserProjectBuilder
 {
     internal static readonly TimeSpan DefaultBuildTimeout = TimeSpan.FromMinutes(5);
 
-    private readonly Func<IReadOnlyList<string>, string?, ProcessResult> _runner;
+    private readonly Func<IReadOnlyList<string>, string?, CancellationToken, ProcessResult> _runner;
     private readonly TimeSpan _buildTimeout;
 
     // The image's warm NuGet package folder, the user build's only package source.
@@ -52,7 +54,13 @@ public sealed class UserProjectBuilder
         }
 
         _buildTimeout = buildTimeout;
-        _runner = dotnetRunner ?? ((args, cwd) => RunDotnet(args, cwd, _buildTimeout));
+        _runner = dotnetRunner is not null
+            ? (args, cwd, ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                return dotnetRunner(args, cwd);
+            }
+            : (args, cwd, ct) => RunDotnet(args, cwd, ct);
     }
 
     /// <summary>
@@ -66,11 +74,15 @@ public sealed class UserProjectBuilder
     /// <returns>The resolved project path + the build output directory.</returns>
     /// <exception cref="UserBuildException">On a path-escape, a missing project, or a failed build.</exception>
     public UserBuildResult Build(string sourceRoot, string depsManifest, string outputDirectory)
+        => Build(new UserBuildTarget(sourceRoot, depsManifest, outputDirectory));
+
+    internal UserBuildResult Build(UserBuildTarget target, CancellationToken cancellationToken = default)
     {
-        var (root, project) = ResolveAndValidateProject(sourceRoot, depsManifest);
-        Directory.CreateDirectory(outputDirectory);
-        var args = BuildDotnetArguments(project, outputDirectory);
-        var result = _runner(args, root);
+        cancellationToken.ThrowIfCancellationRequested();
+        var (root, project) = ResolveAndValidateProject(target.SourceRoot, target.DepsManifest);
+        Directory.CreateDirectory(target.OutputDirectory);
+        var args = BuildDotnetArguments(project, target.OutputDirectory);
+        var result = _runner(args, root, cancellationToken);
         if (result.ExitCode != 0)
         {
             var tail = (result.StdErr + "\n" + result.StdOut).Trim();
@@ -82,7 +94,7 @@ public sealed class UserProjectBuilder
             throw new UserBuildException($"dotnet build {project} failed ({result.ExitCode}): {tail}");
         }
 
-        return new UserBuildResult(project, outputDirectory);
+        return new UserBuildResult(project, target.OutputDirectory);
     }
 
     private static (string Root, string Project) ResolveAndValidateProject(string sourceRoot, string depsManifest)
@@ -150,8 +162,12 @@ public sealed class UserProjectBuilder
         return args;
     }
 
-    private static ProcessResult RunDotnet(IReadOnlyList<string> args, string? cwd, TimeSpan timeout)
+    private ProcessResult RunDotnet(
+        IReadOnlyList<string> args,
+        string? cwd,
+        CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var psi = new ProcessStartInfo("dotnet")
         {
             RedirectStandardOutput = true,
@@ -168,14 +184,17 @@ public sealed class UserProjectBuilder
         EnsureWritableCliHome(psi, cwd);
         using var process = Process.Start(psi)
             ?? throw new UserBuildException("failed to start dotnet.");
-        return DrainAndWaitForBuild(process, timeout);
+        return DrainAndWaitForBuild(process, _buildTimeout, cancellationToken);
     }
 
-    internal static ProcessResult DrainAndWaitForBuild(Process process, TimeSpan timeout)
+    internal static ProcessResult DrainAndWaitForBuild(
+        Process process,
+        TimeSpan timeout,
+        CancellationToken cancellationToken = default)
     {
         try
         {
-            return SourceFetch.DrainAndWaitProcess(process, timeout);
+            return SourceFetch.DrainAndWaitProcess(process, timeout, cancellationToken);
         }
         catch (TimeoutException)
         {

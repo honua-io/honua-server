@@ -15,7 +15,7 @@
       }
     ]
   },
-  "description": "Slow span / slow trace investigation board. Per-ActivitySource span duration histograms are not natively exported to Prometheus by the OpenTelemetry SDK (spans flow over OTLP to a tracing backend, not as Prometheus histograms). These panels use the closest equivalents already emitted: the honua_* duration histograms (HTTP, database, serving, transaction, operation, geometry), plus OTel's http.server.request.duration.",
+  "description": "Slow span / slow trace investigation board. Per-ActivitySource span duration histograms are not natively exported to Prometheus by the OpenTelemetry SDK (spans flow over OTLP to a tracing backend, not as Prometheus histograms). These panels use the closest equivalents already emitted: the honua_* duration histograms (HTTP, database, serving, operation, geometry), plus OTel's http.server.request.duration.",
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 0,
@@ -109,7 +109,7 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "WFS 2.0 serving latency (honua_serving_request_duration_ms filtered to WFS-2.0) and database transaction latency (honua_transaction_duration_ms).",
+      "description": "WFS 2.0 serving latency (honua_serving_request_duration_ms filtered to WFS-2.0).",
       "fieldConfig": {
         "defaults": {
           "min": 0,
@@ -145,11 +145,6 @@
           "expr": "histogram_quantile(0.95, sum(rate(honua_serving_request_duration_ms_bucket{honua_protocol=\"WFS-2.0\"}[5m])) by (le, honua_operation))",
           "legendFormat": "wfs20 op p95 {{honua_operation}}",
           "refId": "C"
-        },
-        {
-          "expr": "histogram_quantile(0.95, sum(rate(honua_transaction_duration_ms_bucket[5m])) by (le))",
-          "legendFormat": "db txn p95",
-          "refId": "D"
         }
       ],
       "title": "WFS 2.0 Transactions p95 / p99",

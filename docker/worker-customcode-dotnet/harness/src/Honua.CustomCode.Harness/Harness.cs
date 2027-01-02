@@ -249,7 +249,8 @@ public sealed class Harness
             try
             {
                 log.Info($"building {spec.DepsManifest}");
-                build = _options.ProjectBuilder.Build(_options.SourceRoot, spec.DepsManifest, _options.BuildOutput);
+                var buildTarget = new UserBuildTarget(_options.SourceRoot, spec.DepsManifest, _options.BuildOutput);
+                build = _options.ProjectBuilder.Build(buildTarget, cancellationToken);
             }
             catch (UserBuildException ex)
             {
