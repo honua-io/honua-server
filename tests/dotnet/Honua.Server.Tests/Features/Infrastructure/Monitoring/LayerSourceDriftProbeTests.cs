@@ -349,7 +349,7 @@ public sealed class LayerSourceDriftProbeTests
     private LayerValidationSourceDriftProbe CreateProbe(TestMetadataV2GraphProvider graph, LayerSourceDriftSweep? sweep = null)
     {
         var validation = new LayerValidationService(
-            new LayerValidationDependencies(_discovery, Substitute.For<IAdoNetDatabaseConnectionProvider>(), _connections, _features, _clock),
+            new LayerValidationDependencies(_discovery, Substitute.For<IAdoNetDatabaseConnectionProvider>(), _connections) { FeatureReader = _features, Clock = _clock },
             Substitute.For<IFilterExpressionService>(),
             graph);
         return new LayerValidationSourceDriftProbe(graph, validation, sweep ?? new LayerSourceDriftSweep(_clock));

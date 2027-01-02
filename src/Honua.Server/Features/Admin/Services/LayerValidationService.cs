@@ -23,9 +23,12 @@ namespace Honua.Server.Features.Admin.Services;
 internal sealed record LayerValidationDependencies(
     ITableDiscoveryService TableDiscoveryService,
     IAdoNetDatabaseConnectionProvider ConnectionProvider,
-    ISecureConnectionResolver? ConnectionResolver = null,
-    ILayerFeatureReader? FeatureReader = null,
-    TimeProvider? Clock = null);
+    ISecureConnectionResolver? ConnectionResolver = null)
+{
+    public ILayerFeatureReader? FeatureReader { get; init; }
+
+    public TimeProvider? Clock { get; init; }
+}
 
 internal sealed partial class LayerValidationService(
     LayerValidationDependencies storage,
@@ -186,7 +189,6 @@ internal sealed partial class LayerValidationService(
         {
             return StorageTableRead.Failed(UnsupportedConnection(storageMapping));
         }
-
         await using (externalConnection)
         {
             try

@@ -65,7 +65,6 @@ internal static class OpsExternalEventMapper
             : externalEvent.Id;
         var operationId = Text(detail, "taskArn") is { Length: > 0 } taskArn ? taskArn
             : healthEventArn.Length > 0 ? healthEventArn : null;
-        var reason = OpsPlatformEventReason.Read(detail);
         var finding = new OpsFinding
         {
             // Every report of one health event, cost anomaly or resource condition shares an id, so the open
@@ -74,16 +73,17 @@ internal static class OpsExternalEventMapper
             Rule = template.Rule,
             Severity = template.Severity,
             Title = template.Title,
-            Explanation = costAnomaly?.Explanation ?? WithReason(template.Explanation, reason),
+            Explanation = costAnomaly?.Explanation ?? WithReason(template.Explanation, OpsPlatformEventReason.Read(detail)),
             DetectedAt = externalEvent.OccurredAt,
             Subject = new OpsFindingSubject { TargetId = targetId, OperationId = operationId },
             EvidenceRefs = [$"aws-event:{externalEvent.Id}"],
         };
-        return Describe(finding, detail) with { Reason = reason };
+        return Describe(finding, detail);
     }
 
     private static OpsPlatformReport Describe(OpsFinding finding, JsonElement detail) => new(finding)
     {
+        Reason = OpsPlatformEventReason.Read(detail),
         DeploymentId = DeploymentId(detail),
         TaskDefinition = Text(detail, "taskDefinitionArn") is { Length: > 0 } taskDefinition ? taskDefinition[(taskDefinition.LastIndexOf('/') + 1)..] : null,
         ServingMetric = ServingMetric(detail),

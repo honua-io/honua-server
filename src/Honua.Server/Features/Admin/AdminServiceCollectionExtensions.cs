@@ -2,7 +2,10 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Configuration;
+using Honua.Core.Features.Admin.Abstractions;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Validation;
+using Honua.Core.Features.Security.Abstractions;
 using Honua.Infrastructure.Configuration;
 using Honua.Server.Features.Admin.Services;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -56,7 +59,14 @@ public static class AdminServiceCollectionExtensions
     private static void AddLayerValidation(this IServiceCollection services)
     {
         services.TryAddSingleton<ILayerFeatureReader, PostgresLayerFeatureReader>();
-        services.TryAddScoped<LayerValidationDependencies>();
+        services.TryAddScoped(static provider => new LayerValidationDependencies(
+            provider.GetRequiredService<ITableDiscoveryService>(),
+            provider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
+            provider.GetService<ISecureConnectionResolver>())
+        {
+            FeatureReader = provider.GetService<ILayerFeatureReader>(),
+            Clock = provider.GetService<TimeProvider>(),
+        });
         services.TryAddScoped<LayerValidationService>();
     }
 
