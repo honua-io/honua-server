@@ -63,13 +63,14 @@ public sealed class DatabaseOutageRecoveryIntegrationTests
     [
         ("/rest/services/test_service/FeatureServer/0/addFeatures", "application/x-www-form-urlencoded", "f=json&features=" + Uri.EscapeDataString("""[{"geometry":{"x":-122.4,"y":37.75,"spatialReference":{"wkid":4326}},"attributes":{"name":"interrupted"}}]""")),
         ("/ogc/features/collections/0/items", "application/geo+json", """{"type":"Feature","geometry":{"type":"Point","coordinates":[-122.4,37.75]},"properties":{"name":"interrupted"}}"""),
+        ("/ogc/features/collections/0/items/batch", "application/json", """{"operations":[{"id":"a","type":"create","feature":{"type":"Feature","geometry":{"type":"Point","coordinates":[-122.4,37.75]},"properties":{"name":"interrupted"}}}]}"""),
         ("/odata/Layers(0)/Features", "application/json", """{"Attributes":{"name":"interrupted"}}"""),
         ("/wfs", "application/xml", WfsInsert),
     ];
 
     private const string WfsInsert = """
         <wfs:Transaction service="WFS" version="2.0.0" xmlns:wfs="http://www.opengis.net/wfs/2.0"
-            xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:test="http://honua.io/wfs/test">
+            xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:test="http://honua.io/wfs/test_service">
           <wfs:Insert><test:Test_Layer><test:name>interrupted</test:name></test:Test_Layer></wfs:Insert>
         </wfs:Transaction>
         """;
@@ -78,6 +79,7 @@ public sealed class DatabaseOutageRecoveryIntegrationTests
     [Operation(Operations.Create)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/addFeatures")]
     [Endpoint("POST /ogc/features/collections/{collectionId}/items")]
+    [Endpoint("POST /ogc/features/collections/{collectionId}/items/batch")]
     [Endpoint("POST /odata/Layers({layerId})/Features")]
     [Endpoint("POST /wfs")]
     public async Task Write_WhenTheDatabaseEndsTheConnectionInsideTheStatement_AnswersRetryable503InEveryProtocol()
@@ -86,7 +88,7 @@ public sealed class DatabaseOutageRecoveryIntegrationTests
         await container.StartAsync();
         var connectionString = BuildConnectionString(container.GetConnectionString());
         await PrepareDatabaseAsync(connectionString);
-        await using var factory = MigratedPostgresTestHost.Create(connectionString);
+        await using var factory = MigratedPostgresTestHost.CreateLicensed(connectionString);
         using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-API-Key", WebAppFixture.SharedAdminPassword);
         await AssertHealthyCountAsync(client);
@@ -103,7 +105,7 @@ public sealed class DatabaseOutageRecoveryIntegrationTests
             using var response = await client.PostAsync(path, content);
             var answer = await response.Content.ReadAsStringAsync();
 
-            answer.Should().Contain("503", path);
+            (response.StatusCode == HttpStatusCode.ServiceUnavailable || answer.Contains("\"code\":503", StringComparison.Ordinal)).Should().BeTrue($"{path} answered {(int)response.StatusCode}: {answer}");
             response.Headers.Contains("Retry-After").Should().BeTrue($"{path} answered {(int)response.StatusCode}: {answer}");
         }
 

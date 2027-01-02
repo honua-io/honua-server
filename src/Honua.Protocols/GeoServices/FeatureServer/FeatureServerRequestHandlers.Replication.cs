@@ -1366,6 +1366,11 @@ internal static partial class FeatureServerEndpoints
                         // Every layer that committed rows holds its own receipt, so the upload key is freed: a retry
                         // replays each layer whose edits are unchanged and re-attempts the others.
                         await ReleaseReplicaUploadReservationAsync(uploadStore, uploadScope, uploadReservation);
+                        if (applier.StoppedByUnavailableDatabase)
+                        {
+                            return StandardErrorHelpers.CreateInterruptedWrite(context);
+                        }
+
                         return StandardErrorHelpers.CreateBadRequest(
                             context,
                             "Uploaded replica edits failed to apply.",

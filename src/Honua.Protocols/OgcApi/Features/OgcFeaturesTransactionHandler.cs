@@ -203,6 +203,10 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                     cancellationToken,
                     perOperationRequestIds: batchPerOperationRequestIds,
                     perOperationGeometryChangedOverride: batchPerOperationGeometryChanged).ConfigureAwait(false);
+                if (editResult.StoppedByUnavailableDatabase)
+                {
+                    return StandardErrorHelpers.CreateInterruptedWrite(context);
+                }
 
                 objectIdsByOperationIndex = MapBatchObjectIdsByOperationIndex(
                     batchRequest.Operations.Count,

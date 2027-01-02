@@ -416,6 +416,7 @@ internal sealed partial class FeatureServerEditsHandler(
 
             if (editResult.StoppedByUnavailableDatabase)
             {
+                writeOutcome.StoppedByUnavailableDatabase = true;
                 return StandardErrorHelpers.CreateInterruptedWrite(httpContext);
             }
 

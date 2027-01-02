@@ -108,6 +108,11 @@ internal static class ODataUtilityService
         string? target = null,
         ErrorDetail[]? details = null)
     {
+        if (statusCode == StatusCodes.Status503ServiceUnavailable)
+        {
+            context.Response.Headers.RetryAfter = ExceptionMapper.DatabaseUnavailableRetryAfterSeconds.ToString(CultureInfo.InvariantCulture);
+        }
+
         // Convert to standardized error response
         var additionalDetails = details?.Select(d => d.Message).ToList();
         var errorResponse = statusCode switch

@@ -33,7 +33,7 @@ using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer;
 
-public sealed class FeatureServerBoundWriterEventsTests
+public sealed partial class FeatureServerBoundWriterEventsTests
 {
     [UnitTest]
     public async Task HandleApplyEditsAsync_BoundNonOutboxWriterOnOutboxHost_PublishesPostCommitEvents()
@@ -95,7 +95,7 @@ public sealed class FeatureServerBoundWriterEventsTests
         await managedReader.DidNotReceive().QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>());
     }
 
-    private static ApplyEditsFixture CreateApplyEditsFixture()
+    private static ApplyEditsFixture CreateApplyEditsFixture(FeatureEditResult? boundResult = null)
     {
         var connectionId = Guid.NewGuid();
         var bundle = BoundSqlServerEditFixture.CreateSnapshot(connectionId);
@@ -103,7 +103,7 @@ public sealed class FeatureServerBoundWriterEventsTests
         var boundWriter = new StubOutboxFeatureWriter
         {
             SupportsTransactionalOutbox = false,
-            FixedResult = FeatureEditResult.Success(0, 0, 1, [], deleteResults: [EditOperationResult.Success(42)])
+            FixedResult = boundResult ?? FeatureEditResult.Success(0, 0, 1, [], deleteResults: [EditOperationResult.Success(42)])
         };
         var boundReader = Substitute.For<IFeatureReader>();
         boundReader.QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())

@@ -30,6 +30,8 @@ internal sealed class FeatureServerReplicaEditApplier : IReplicaEditApplier
 
     public bool LastApplyDispatched { get; private set; }
 
+    public bool StoppedByUnavailableDatabase { get; private set; }
+
     internal ReplicaLayerReceiptTracker? ReceiptTracker { get; set; }
 
     public async Task<ReplicaLayerApplyResult> ApplyAsync(ReplicaLayerEditBatch batch, CancellationToken cancellationToken = default)
@@ -71,13 +73,15 @@ internal sealed class FeatureServerReplicaEditApplier : IReplicaEditApplier
 
         using var evidenceScope = FeatureOperationEvidenceScope.Begin();
         LastApplyDispatched = true;
+        var writeOutcome = new EditWriteOutcome { Receipt = LayerReceipt(batch, partitioned) };
         var editResult = await _editsHandler.HandleApplyEditsAsync(
             batch.ServiceId,
             publicLayerId,
             request,
             _editLimits,
-            new ApplyEditsIdempotencyChoice(null) { WriteOutcome = new EditWriteOutcome { Receipt = LayerReceipt(batch, partitioned) } },
+            new ApplyEditsIdempotencyChoice(null) { WriteOutcome = writeOutcome },
             cancellationToken: cancellationToken).ConfigureAwait(false);
+        StoppedByUnavailableDatabase |= writeOutcome.StoppedByUnavailableDatabase;
 
         if (editResult is not JsonHttpResult<ApplyEditsResponse> { Value: { } response })
         {
@@ -85,7 +89,8 @@ internal sealed class FeatureServerReplicaEditApplier : IReplicaEditApplier
             // failed; the synchronize adapter maps this to a bad-request without leaking internals.
             return new ReplicaLayerApplyResult(
                 publicLayerId, 0, 0, 0, Failed: true,
-                FailureMessage: "Uploaded replica edits failed to apply.")
+                FailureMessage: "Uploaded replica edits failed to apply.",
+                IndeterminateEditIndexes: writeOutcome.MayHaveCommitted ? [.. Enumerable.Range(0, edits.Length)] : [])
             {
                 FailureDetails = ReplicaEditFailureDetails.FromErrorResult(editResult)
             };
