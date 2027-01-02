@@ -264,6 +264,11 @@ internal sealed partial class PostgresHonuaLayerSink(
         }
 
         await LockAsync(transaction, $"honua-layer-sink:schema:{schema}:receipts", cancellationToken).ConfigureAwait(false);
+        if (await ReceiptsTableExistsAsync(transaction, schema, cancellationToken).ConfigureAwait(false))
+        {
+            return;
+        }
+
         var sql = $"""
             CREATE SCHEMA IF NOT EXISTS "{schema}";
             CREATE TABLE IF NOT EXISTS "{schema}"."{ReceiptsTableName}" (
@@ -284,8 +289,9 @@ internal sealed partial class PostgresHonuaLayerSink(
         NpgsqlTransaction transaction, string schema, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand(
-            "SELECT to_regclass(@receiptsTable) IS NOT NULL", transaction.Connection, transaction);
-        command.Parameters.AddWithValue("receiptsTable", $"\"{schema}\".\"{ReceiptsTableName}\"");
+            $"SELECT {LayerSinkTableReader.TableOidSql} IS NOT NULL", transaction.Connection, transaction);
+        command.Parameters.AddWithValue("schema", schema);
+        command.Parameters.AddWithValue("table", ReceiptsTableName);
         return (bool)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
     }
 

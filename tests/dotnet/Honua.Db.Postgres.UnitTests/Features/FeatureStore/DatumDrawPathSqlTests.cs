@@ -138,6 +138,23 @@ public sealed class DatumDrawPathSqlTests
         alaskaTileSql.Should().NotContain("us_noaa_conus.tif");
     }
 
+    [UnitTheory]
+    [InlineData(96, true)]
+    [InlineData(88, false)]
+    public void H3Tile_Nad27TileInsideConus_SelectsTheConusGridOnlyWhenTheCellsAroundItAreInsideToo(int tileY, bool usesConusGrid)
+    {
+        var pool = new DefaultObjectPoolProvider().Create(
+            new Honua.Db.Postgres.Features.FeatureStore.Services.StringBuilderPooledObjectPolicy());
+
+        var sql = new FeatureQueryBuilder(pool, new GeometryProcessor()).BuildH3TileQuery(
+            1, 56, tileY, 8, 4,
+            new FeatureQuery { SpatialReferenceSrid = 4267 },
+            new TileOptions { TileBuffer = 0, TileExtent = 4096 },
+            new TileLimits()).Sql;
+
+        sql.Contains("us_noaa_conus.tif", StringComparison.Ordinal).Should().Be(usesConusGrid);
+    }
+
     private static string BuildMvt(FeatureQuery query, int x, int y, int z)
     {
         var pool = new DefaultObjectPoolProvider().Create(

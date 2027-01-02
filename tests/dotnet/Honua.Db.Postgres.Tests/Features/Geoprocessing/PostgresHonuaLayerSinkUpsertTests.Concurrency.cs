@@ -17,32 +17,47 @@ public sealed partial class PostgresHonuaLayerSinkUpsertTests
     [IntegrationTheory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task LoadAsync_ConcurrentAppendLoadsIntoANewTable_SucceedWithoutDdlRace(bool schemaAlreadyLoaded)
+    public async Task LoadAsync_AppendsWaitingForTheLoadThatCreatesTheirTable_WriteIntoIt(bool schemaAlreadyLoaded)
     {
-        var freshSchema = $"sink_race_{Guid.NewGuid():N}";
+        var schema = $"sink_race_{Guid.NewGuid():N}";
+        await using var loaders = new WarmedLoaders(this, count: 4);
         try
         {
-            var sink = CreateSinkForSchema(freshSchema);
+            await loaders.WarmAsync();
             if (schemaAlreadyLoaded)
             {
-                await LoadAppendRowAsync(sink, (freshSchema, "earlier_target", 0));
+                await LoadAppendRowAsync(CreateSinkForSchema(schema), (schema, "earlier_target", 0));
             }
 
-            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var tasks = Enumerable.Range(0, 6)
-                .Select(index => LoadConcurrentAppendRowAsync(sink, (freshSchema, index), gate.Task))
-                .ToArray();
+            await using var blocker = await fixture.DataSource.OpenConnectionAsync();
+            await using var blockingTransaction = await blocker.BeginTransactionAsync();
+            await using (var holdTheCreatingLoad = new NpgsqlCommand(
+                schemaAlreadyLoaded
+                    ? $"LOCK TABLE \"{schema}\".\"__honua_layer_sink_receipts\" IN SHARE MODE"
+                    : $"SELECT pg_advisory_xact_lock(hashtextextended('honua-layer-sink:{schema}.new_target:batch:batch-0', 0))",
+                blocker,
+                blockingTransaction))
+            {
+                await holdTheCreatingLoad.ExecuteNonQueryAsync();
+            }
 
-            gate.SetResult();
-            var outcomes = await Task.WhenAll(tasks);
+            var loads = new List<Task<HonuaLayerSinkOutcome>>();
+            foreach (var (index, sink) in loaders.Sinks.Index())
+            {
+                loads.Add(LoadAppendRowAsync(sink, (schema, "new_target", index)));
+                await loaders.WaitUntilBlockedAsync(loads.Count);
+            }
+
+            await blockingTransaction.RollbackAsync();
+            var outcomes = await Task.WhenAll(loads);
 
             Assert.All(outcomes, outcome => Assert.Equal(1, outcome.FeaturesWritten));
-            await using var check = new NpgsqlCommand($"SELECT count(*)::bigint FROM \"{freshSchema}\".\"new_append_target\"", _connection);
-            Assert.Equal(6L, (long)(await check.ExecuteScalarAsync())!);
+            await using var check = new NpgsqlCommand($"SELECT count(*) FROM \"{schema}\".\"new_target\"", _connection);
+            Assert.Equal((long)loads.Count, await check.ExecuteScalarAsync());
         }
         finally
         {
-            await fixture.DropSchemaAsync(freshSchema);
+            await fixture.DropSchemaAsync(schema);
         }
     }
 
@@ -91,23 +106,18 @@ public sealed partial class PostgresHonuaLayerSinkUpsertTests
         }
     }
 
-    private PostgresHonuaLayerSink CreateSinkForSchema(string schema)
+    private PostgresHonuaLayerSink CreateSinkForSchema(string schema) => CreateSinkForSchema(fixture.DataSource, schema);
+
+    private static PostgresHonuaLayerSink CreateSinkForSchema(NpgsqlDataSource dataSource, string schema)
     {
         var customerTablesOnly = new ServiceCollection()
             .AddSingleton(Substitute.For<IServerOwnedTableCheck>())
             .BuildServiceProvider()
             .GetRequiredService<IServiceScopeFactory>();
         return new PostgresHonuaLayerSink(
-            fixture.DataSource,
+            dataSource,
             customerTablesOnly,
             new PostgresSchemaConfiguration("honua", schema, [schema]));
-    }
-
-    private static async Task<HonuaLayerSinkOutcome> LoadConcurrentAppendRowAsync(
-        PostgresHonuaLayerSink sink, (string Schema, int Index) target, Task startGate)
-    {
-        await startGate;
-        return await LoadAppendRowAsync(sink, (target.Schema, "new_append_target", target.Index));
     }
 
     private static async Task<HonuaLayerSinkOutcome> LoadAppendRowAsync(
@@ -117,4 +127,70 @@ public sealed partial class PostgresHonuaLayerSinkUpsertTests
             target.Schema, target.Table, "geom", 4326, HonuaLayerLoadMode.Append, $"batch-{target.Index}", []);
         return await sink.LoadAsync(request, [Feature($$"""{"parcel_id":"P{{target.Index}}"}""")], CancellationToken.None);
     }
+
+    // Each loader keeps one pooled connection that has already created a schema and prepared the sink's statements,
+    // as a connection of a running server has.
+    private sealed class WarmedLoaders : IAsyncDisposable
+    {
+        private const int LoadsThatPrepareEveryStatement = 3;
+
+        private readonly PostgresHonuaLayerSinkUpsertTests _tests;
+        private readonly string _applicationName = $"sink-race-{Guid.NewGuid():N}";
+        private readonly string _warmSchema = $"sink_warm_{Guid.NewGuid():N}";
+        private readonly NpgsqlDataSource[] _dataSources;
+
+        public WarmedLoaders(PostgresHonuaLayerSinkUpsertTests tests, int count)
+        {
+            _tests = tests;
+            var connectionString = new NpgsqlConnectionStringBuilder(tests.ConnectionString)
+            {
+                ApplicationName = _applicationName,
+                MinPoolSize = 0,
+                MaxPoolSize = 1,
+                MaxAutoPrepare = 50,
+                AutoPrepareMinUsages = 2,
+            }.ConnectionString;
+            _dataSources = [.. Enumerable.Range(0, count).Select(_ => NpgsqlDataSource.Create(connectionString))];
+            Sinks = [.. _dataSources.Select(dataSource => CreateSinkForSchema(dataSource, _warmSchema))];
+        }
+
+        public IReadOnlyList<PostgresHonuaLayerSink> Sinks { get; }
+
+        public async Task WarmAsync()
+        {
+            foreach (var (index, sink) in Sinks.Index())
+            {
+                for (var load = 0; load < LoadsThatPrepareEveryStatement; load++)
+                {
+                    await LoadAppendRowAsync(sink, ($"{_warmSchema}_{index}", "warm_target", load));
+                }
+            }
+        }
+
+        public async Task WaitUntilBlockedAsync(int count)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await using var blocked = new NpgsqlCommand(
+                "SELECT count(*) FROM pg_stat_activity WHERE application_name = @name AND wait_event_type = 'Lock'",
+                _tests._connection);
+            blocked.Parameters.AddWithValue("name", _applicationName);
+            while ((long)(await blocked.ExecuteScalarAsync(timeout.Token))! < count)
+            {
+                await Task.Delay(50, timeout.Token);
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            foreach (var (index, dataSource) in _dataSources.Index())
+            {
+                await dataSource.DisposeAsync();
+                await _tests.DropSchemaAsync($"{_warmSchema}_{index}");
+            }
+        }
+    }
+
+    private string ConnectionString => fixture.ConnectionString;
+
+    private Task DropSchemaAsync(string schema) => fixture.DropSchemaAsync(schema);
 }
