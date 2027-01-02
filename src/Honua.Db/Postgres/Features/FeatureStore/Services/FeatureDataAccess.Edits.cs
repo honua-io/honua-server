@@ -469,8 +469,8 @@ internal sealed partial class FeatureDataAccess
                     : "Transaction failed.";
                 var (createResults, updateResults, deleteResults) = CreateFailedOperationResults(
                     editBatch,
-                    errorMessage,
-                    commitOutcomeUnknown);
+                    ex,
+                    errorMessage);
 
                 return commitOutcomeUnknown
                     ? FeatureEditResult.FailureWithUnknownCommitOutcome(createResults, updateResults, deleteResults)
@@ -486,21 +486,22 @@ internal sealed partial class FeatureDataAccess
             var unrecordedMessage = ex is OperationCanceledException
                 ? "Edit cancelled."
                 : "Edit batch failed.";
+            var unrecordedCode = FailureCodeOf(ex);
             var tailCreateFailures = editBatch.Creates.Length > partialCreateResults.Length
                 ? System.Linq.Enumerable
-                    .Repeat(EditOperationResult.FailureWithUnknownCommitOutcome(unrecordedMessage), editBatch.Creates.Length - partialCreateResults.Length)
+                    .Repeat(EditOperationResult.FailureWithUnknownCommitOutcome(unrecordedMessage, unrecordedCode), editBatch.Creates.Length - partialCreateResults.Length)
                     .ToImmutableArray()
                 : ImmutableArray<EditOperationResult>.Empty;
             var tailUpdateFailures = editBatch.Updates.Length > partialUpdateResults.Length
                 ? editBatch.Updates
                     .Skip(partialUpdateResults.Length)
-                    .Select(f => EditOperationResult.FailureWithUnknownCommitOutcome(unrecordedMessage, objectId: f.Id))
+                    .Select(f => EditOperationResult.FailureWithUnknownCommitOutcome(unrecordedMessage, unrecordedCode, f.Id))
                     .ToImmutableArray()
                 : ImmutableArray<EditOperationResult>.Empty;
             var tailDeleteFailures = editBatch.Deletes.Length > partialDeleteResults.Length
                 ? editBatch.Deletes
                     .Skip(partialDeleteResults.Length)
-                    .Select(id => EditOperationResult.FailureWithUnknownCommitOutcome(unrecordedMessage, objectId: id))
+                    .Select(id => EditOperationResult.FailureWithUnknownCommitOutcome(unrecordedMessage, unrecordedCode, id))
                     .ToImmutableArray()
                 : ImmutableArray<EditOperationResult>.Empty;
 

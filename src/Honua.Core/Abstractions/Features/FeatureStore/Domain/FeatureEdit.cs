@@ -172,6 +172,12 @@ public readonly record struct FeatureEditResult
          UpdateResults.Any(static result => result.IsCommitOutcomeUnknown) ||
          DeleteResults.Any(static result => result.IsCommitOutcomeUnknown));
 
+    public bool StoppedByUnavailableDatabase =>
+        CreatedCount + UpdatedCount + DeletedCount == 0 &&
+        ((ImmutableArray<EditOperationResult>[])[CreateResults, UpdateResults, DeleteResults])
+            .Any(static results => !results.IsDefaultOrEmpty
+                && results.Any(static result => result.ErrorCode == EditOperationResult.DatabaseUnavailableErrorCode));
+
     public static FeatureEditResult Success(
         int createdCount,
         int updatedCount,
@@ -289,6 +295,9 @@ public readonly record struct EditOperationResult
 
     // The row may have been saved. Every protocol that reports edit results per row uses this code for it.
     public const int CommitOutcomeUnknownErrorCode = 1009;
+
+    // The database could not be reached or ended the connection; the caller may try again later.
+    public const int DatabaseUnavailableErrorCode = 1010;
 
     public long? ObjectId { get; init; }
 

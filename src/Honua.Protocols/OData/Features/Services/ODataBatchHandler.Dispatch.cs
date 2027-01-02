@@ -149,9 +149,11 @@ internal sealed partial class ODataBatchHandler
         catch (Exception ex) when (IsHandledBatchException(ex, cancellationToken))
         {
             Log.BatchSingleRequestFailed(_logger, request.Id, ex);
-            if (ExceptionMapper.IsLayerSourceRefusal(ex))
+            if (ExceptionMapper.ExplainsFailedWrite(ex))
             {
-                return CreateLayerSourceRefusalResponse(request.Id, ex);
+                return CreateExplainedFailureResponse(
+                    request.Id,
+                    HttpMethods.IsGet(request.Method) ? ExceptionMapper.Map(ex) : ExceptionMapper.MapFailedWrite(ex));
             }
 
             // Use safe error message to avoid leaking internal details
@@ -159,9 +161,8 @@ internal sealed partial class ODataBatchHandler
         }
     }
 
-    private static ODataBatchResponseItem CreateLayerSourceRefusalResponse(string requestId, Exception refusal)
+    private static ODataBatchResponseItem CreateExplainedFailureResponse(string requestId, ExceptionMappingResult mapped)
     {
-        var mapped = ExceptionMapper.Map(refusal);
         var code = mapped.StatusCode switch
         {
             StatusCodes.Status400BadRequest => "InvalidRequest",

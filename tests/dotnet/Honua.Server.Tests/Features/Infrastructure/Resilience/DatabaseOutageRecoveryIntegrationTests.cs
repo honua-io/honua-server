@@ -3,8 +3,10 @@
 
 using System.Net;
 using System.Net.Sockets;
+using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using FluentAssertions.Execution;
 using Honua.Db.Postgres.Features.Infrastructure.Migrations;
 using Honua.Server.Startup;
 using Honua.Server.Tests.Infrastructure;
@@ -48,6 +50,55 @@ public sealed class DatabaseOutageRecoveryIntegrationTests
 
         await container.StartAsync();
         await WaitForDatabaseRecoveryAsync(client);
+    }
+
+    private static readonly (string Path, string MediaType, string Body)[] Writes =
+    [
+        ("/rest/services/test_service/FeatureServer/0/addFeatures", "application/x-www-form-urlencoded", "f=json&features=" + Uri.EscapeDataString("""[{"geometry":{"x":-122.4,"y":37.75,"spatialReference":{"wkid":4326}},"attributes":{"name":"interrupted"}}]""")),
+        ("/ogc/features/collections/0/items", "application/geo+json", """{"type":"Feature","geometry":{"type":"Point","coordinates":[-122.4,37.75]},"properties":{"name":"interrupted"}}"""),
+        ("/odata/Layers(0)/Features", "application/json", """{"Attributes":{"name":"interrupted"}}"""),
+        ("/wfs", "application/xml", WfsInsert),
+    ];
+
+    private const string WfsInsert = """
+        <wfs:Transaction service="WFS" version="2.0.0" xmlns:wfs="http://www.opengis.net/wfs/2.0"
+            xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:test="http://honua.io/wfs/test">
+          <wfs:Insert><test:Test_Layer><test:name>interrupted</test:name></test:Test_Layer></wfs:Insert>
+        </wfs:Transaction>
+        """;
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/addFeatures")]
+    [Endpoint("POST /ogc/features/collections/{collectionId}/items")]
+    [Endpoint("POST /odata/Layers({layerId})/Features")]
+    [Endpoint("POST /wfs")]
+    public async Task Write_WhenTheDatabaseEndsTheConnectionInsideTheStatement_AnswersRetryable503InEveryProtocol()
+    {
+        await using var container = BuildRestartableContainer();
+        await container.StartAsync();
+        var connectionString = BuildConnectionString(container.GetConnectionString());
+        await PrepareDatabaseAsync(connectionString);
+        await using var factory = MigratedPostgresTestHost.Create(connectionString);
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-API-Key", WebAppFixture.SharedAdminPassword);
+        await AssertHealthyCountAsync(client);
+        await ExecuteAsync(connectionString, """
+            CREATE FUNCTION public.end_connection() RETURNS trigger LANGUAGE plpgsql
+                AS $$ BEGIN PERFORM pg_terminate_backend(pg_backend_pid()); RETURN NEW; END $$;
+            CREATE TRIGGER end_connection BEFORE INSERT ON honua.features FOR EACH ROW EXECUTE FUNCTION public.end_connection();
+            """);
+
+        using var scope = new AssertionScope();
+        foreach (var (path, mediaType, body) in Writes)
+        {
+            using var content = new StringContent(body, Encoding.UTF8, mediaType);
+            using var response = await client.PostAsync(path, content);
+            var answer = await response.Content.ReadAsStringAsync();
+
+            answer.Should().Contain("503", path);
+            response.Headers.Contains("Retry-After").Should().BeTrue($"{path} answered {(int)response.StatusCode}: {answer}");
+        }
     }
 
     private static PostgreSqlContainer BuildRestartableContainer()

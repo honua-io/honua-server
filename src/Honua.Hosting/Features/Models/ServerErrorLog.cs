@@ -29,6 +29,7 @@ internal static partial class ServerErrorLog
 
     internal static void RecordExceptionTelemetry(HttpContext context, Exception cause, int statusCode)
     {
+        UnreachableDatabase.MarkWhenCausedBy(context, cause);
         if (statusCode < StatusCodes.Status500InternalServerError ||
             (cause is OperationCanceledException && context.RequestAborted.IsCancellationRequested) ||
             context.Items.ContainsKey(TelemetryRecordedItemKey))

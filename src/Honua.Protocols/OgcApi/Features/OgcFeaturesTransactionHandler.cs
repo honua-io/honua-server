@@ -320,7 +320,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         {
             Log.BatchTransactionFailed(_logger, collectionId, ex);
             HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while processing the batch operation.");
+            return StandardErrorHelpers.CreateWriteFailure(context, ex, "An error occurred while processing the batch operation.");
         }
     }
 
@@ -669,7 +669,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             {
                 Log.ReplaceFeatureFailed(_logger, collectionId, ex);
                 HonuaTelemetry.RecordException(Activity.Current, ex);
-                return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while replacing the feature.");
+                return StandardErrorHelpers.CreateWriteFailure(context, ex, "An error occurred while replacing the feature.");
             }
             catch (ArgumentException ex)
             {
@@ -704,7 +704,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         {
             Log.ReplaceFeatureFailed(_logger, collectionId, ex);
             HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while replacing the feature.");
+            return StandardErrorHelpers.CreateWriteFailure(context, ex, "An error occurred while replacing the feature.");
         }
     }
 
@@ -998,7 +998,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             {
                 Log.PatchFeatureFailed(_logger, collectionId, ex);
                 HonuaTelemetry.RecordException(Activity.Current, ex);
-                return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while patching the feature.");
+                return StandardErrorHelpers.CreateWriteFailure(context, ex, "An error occurred while patching the feature.");
             }
             catch (ArgumentException ex)
             {
@@ -1033,7 +1033,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         {
             Log.PatchFeatureFailed(_logger, collectionId, ex);
             HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while patching the feature.");
+            return StandardErrorHelpers.CreateWriteFailure(context, ex, "An error occurred while patching the feature.");
         }
     }
 
@@ -1268,7 +1268,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         // Intentionally generic: this prepares a single operation within a batch transaction;
         // any unanticipated failure must be reported as that operation's own batch-item error
         // rather than aborting or crashing the entire batch request.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not OutOfMemoryException && !ExceptionMapper.IsTransientDatabaseFailure(ex))
         {
             Log.BatchOperationFailed(_logger, layerId.ToString(), operation.Id ?? "unknown", ex);
             return PreparedBatchValidationResult.Failure(CreateBatchFailure(

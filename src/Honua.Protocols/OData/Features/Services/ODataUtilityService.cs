@@ -118,7 +118,7 @@ internal static class ODataUtilityService
             StatusCodes.Status404NotFound => StandardErrorResponse.NotFound(message, additionalDetails),
             StatusCodes.Status409Conflict => StandardErrorResponse.Conflict(message, additionalDetails),
             StatusCodes.Status500InternalServerError => StandardErrorResponse.InternalServerError(message, additionalDetails),
-            StatusCodes.Status503ServiceUnavailable => StandardErrorResponse.ServiceUnavailable(message, null, additionalDetails),
+            StatusCodes.Status503ServiceUnavailable => StandardErrorResponse.ServiceUnavailable(message, ExceptionMapper.DatabaseUnavailableRetryAfterSeconds, additionalDetails),
             _ => new StandardErrorResponse(statusCode, code, message, additionalDetails)
         };
 

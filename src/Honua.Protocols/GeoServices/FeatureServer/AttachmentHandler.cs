@@ -262,7 +262,7 @@ internal static partial class AttachmentHandler
         {
             var safeFileName = FileUploadSecurity.SanitizeFileName(file.FileName);
             LogAddAttachmentError(logger, layerId, featureId, safeFileName, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "Failed to add attachment");
+            return StandardErrorHelpers.CreateWriteFailure(context, ex, "Failed to add attachment");
         }
     }
 
@@ -383,7 +383,7 @@ internal static partial class AttachmentHandler
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             LogUpdateAttachmentError(logger, layerId, featureId, attachmentId, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "Failed to update attachment");
+            return StandardErrorHelpers.CreateWriteFailure(context, ex, "Failed to update attachment");
         }
     }
 
@@ -473,7 +473,7 @@ internal static partial class AttachmentHandler
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             LogDeleteAttachmentsError(logger, layerId, featureId, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "Failed to delete attachments");
+            return StandardErrorHelpers.CreateWriteFailure(context, ex, "Failed to delete attachments");
         }
     }
 

@@ -414,6 +414,11 @@ internal sealed partial class FeatureServerEditsHandler(
                 return RefuseKeyInUse(new(serviceId, layerId), writeOutcome);
             }
 
+            if (editResult.StoppedByUnavailableDatabase)
+            {
+                return StandardErrorHelpers.CreateInterruptedWrite(httpContext);
+            }
+
             var editCommittedRows = !editResult.WasRolledBack &&
                 (editResult.CreatedCount + editResult.UpdatedCount + editResult.DeletedCount) > 0;
 
@@ -519,7 +524,7 @@ internal sealed partial class FeatureServerEditsHandler(
         {
             FeatureServerLog.ApplyEditsFailed(_logger, serviceId, layerId, ex.Message, ex);
             scope.RecordException(ex);
-            return StandardErrorHelpers.CreateInternalServerError(httpContext, "Apply edits failed");
+            return StandardErrorHelpers.CreateWriteFailure(httpContext, ex, "Apply edits failed");
         }
         finally
         {
@@ -763,7 +768,7 @@ internal sealed partial class FeatureServerEditsHandler(
             }
             // Intentional catch-all: one add-slot's unexpected failure must not abort the whole
             // batch; it is logged and reported as a per-slot GeoServices edit failure.
-            catch (Exception ex) when (ex is not OutOfMemoryException)
+            catch (Exception ex) when (ex is not OutOfMemoryException && !ExceptionMapper.IsTransientDatabaseFailure(ex))
             {
                 FeatureServerLog.FeatureAddFailed(logger, i, ex.Message, ex);
                 context.HasValidationErrors = true;
@@ -940,7 +945,8 @@ internal sealed partial class FeatureServerEditsHandler(
             // Intentional catch-all: one update-slot's unexpected failure must not abort the whole
             // batch; it is logged and reported as a per-slot GeoServices edit failure.
             // A refused layer applies to the whole request and must propagate as 403.
-            catch (Exception ex) when (ex is not OutOfMemoryException and not ResourceAccessDeniedException)
+            catch (Exception ex) when (ex is not OutOfMemoryException and not ResourceAccessDeniedException
+                && !ExceptionMapper.IsTransientDatabaseFailure(ex))
             {
                 FeatureServerLog.FeatureUpdateFailed(logger, i, ex.Message, ex);
                 context.HasValidationErrors = true;

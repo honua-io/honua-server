@@ -105,6 +105,29 @@ internal static class StandardErrorHelpers
             ? CreateFromException(context, exception)
             : CreateInternalServerError(context, internalErrorDetail);
 
+    internal static IResult CreateWriteFailure(HttpContext context, Exception exception, string internalErrorDetail)
+    {
+        if (!ExceptionMapper.ExplainsFailedWrite(exception))
+        {
+            return CreateInternalServerError(context, internalErrorDetail);
+        }
+
+        if (!ExceptionMapper.IsTransientDatabaseFailure(exception))
+        {
+            return CreateFromException(context, exception);
+        }
+
+        ServerErrorLog.RecordExceptionTelemetry(context, exception, StatusCodes.Status503ServiceUnavailable);
+        return CreateInterruptedWrite(context);
+    }
+
+    internal static IResult CreateInterruptedWrite(HttpContext context)
+    {
+        UnreachableDatabase.Mark(context);
+        return CreateServiceUnavailable(
+            context, ExceptionMapper.InterruptedWriteDetail, ExceptionMapper.DatabaseUnavailableRetryAfterSeconds);
+    }
+
     internal static IResult CreateMethodNotAllowed(HttpContext context, string detail, IReadOnlyList<string>? additionalDetails = null)
     {
         var errorResponse = new StandardErrorResponse(
@@ -192,6 +215,7 @@ internal static class StandardErrorHelpers
 
     internal static IResult CreateConfigurationDatabaseUnavailable(HttpContext context, int retryAfterSeconds)
     {
+        UnreachableDatabase.Mark(context);
         const string detail = "The server cannot read its configuration from the database. Please try again later.";
         var errorResponse = StandardErrorResponse.ServiceUnavailable(detail, retryAfterSeconds);
         var options = CreateBackpressureOptions(

@@ -9,7 +9,7 @@ internal sealed record OpsNotificationCheckStatus
 {
     public DateTimeOffset? LastSucceededAt { get; init; }
 
-    public DateTimeOffset? LastFailedAt { get; init; }
+    public DateTimeOffset? FailingSince { get; init; }
 
     public string? LastErrorType { get; init; }
 }
@@ -21,6 +21,9 @@ internal sealed class OpsNotificationCheckHealth
     internal const string RuleFailed = "ops-notification-check-failed";
     internal const string SourceId = "honua_ops_findings.notification-check";
 
+    // The check needs the database, so it fails once or twice while a failover runs and then succeeds again.
+    internal static readonly TimeSpan OutlastsAFailover = TimeSpan.FromMinutes(5);
+
     private readonly object _gate = new();
     private OpsNotificationCheckStatus _status = new();
 
@@ -28,7 +31,7 @@ internal sealed class OpsNotificationCheckHealth
     {
         lock (_gate)
         {
-            _status = _status with { LastSucceededAt = at };
+            _status = new OpsNotificationCheckStatus { LastSucceededAt = at };
         }
     }
 
@@ -36,7 +39,7 @@ internal sealed class OpsNotificationCheckHealth
     {
         lock (_gate)
         {
-            _status = _status with { LastFailedAt = at, LastErrorType = errorType };
+            _status = _status with { FailingSince = _status.FailingSince ?? at, LastErrorType = errorType };
         }
     }
 
@@ -51,9 +54,7 @@ internal sealed class OpsNotificationCheckHealth
     internal EvidenceSourceEnvelope Evaluate(DateTimeOffset now, List<OpsFinding> findings)
     {
         var status = ReadStatus();
-        var failed = status.LastFailedAt is { } failedAt
-            && (status.LastSucceededAt is not { } succeededAt || failedAt > succeededAt);
-        if (failed)
+        if (status.FailingSince is { } failingSince && now - failingSince >= OutlastsAFailover)
         {
             var subject = new OpsFindingSubject { WorkloadId = "ops-notification-reminders" };
             var reason = string.IsNullOrWhiteSpace(status.LastErrorType) ? "unexpected error" : status.LastErrorType;
@@ -64,7 +65,7 @@ internal sealed class OpsNotificationCheckHealth
                 Severity = OpsFindingSeverity.Warning,
                 Title = "Operations notice check is failing",
                 Explanation = $"The periodic check that sends operations notices failed ({reason}). Notices and reminders may be delayed until it succeeds again.",
-                DetectedAt = now,
+                DetectedAt = failingSince,
                 Subject = subject,
                 EvidenceRefs = [RuleFailed],
             });

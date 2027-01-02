@@ -173,6 +173,11 @@ internal sealed partial class Wfs20Handler
             // triggered the rollback path) or there was a protocol-level error. Returning 400 on
             // a partial success causes clients to retry the whole request, re-inserting the
             // already-committed features and producing duplicates (BH3-010).
+            if (editResult.StoppedByUnavailableDatabase)
+            {
+                return StandardErrorHelpers.CreateInterruptedWrite(context);
+            }
+
             if (editResult.HasErrors && editResult.WasRolledBack)
             {
                 var firstError = GetFirstTransactionError(editResult);
@@ -267,7 +272,7 @@ internal sealed partial class Wfs20Handler
             // ExceptionReport.
             Wfs20Log.DatabaseQueryFailed(_logger, ex, Wfs20Utilities.Operations.Transaction, ex.Message);
             HonuaTelemetry.RecordException(activity, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "Failed to process Transaction request.");
+            return StandardErrorHelpers.CreateWriteFailure(context, ex, "Failed to process Transaction request.");
         }
     }
 

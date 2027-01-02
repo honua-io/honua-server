@@ -177,7 +177,7 @@ internal sealed partial class OgcFeaturesCrudHandler(
         {
             Log.CreateFeatureFailed(_logger, collectionId, ex);
             HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while creating the feature.");
+            return StandardErrorHelpers.CreateWriteFailure(context, ex, "An error occurred while creating the feature.");
         }
     }
 
@@ -327,7 +327,7 @@ internal sealed partial class OgcFeaturesCrudHandler(
         {
             Log.DeleteFeatureFailed(_logger, collectionId, ex);
             HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while deleting the feature.");
+            return StandardErrorHelpers.CreateWriteFailure(context, ex, "An error occurred while deleting the feature.");
         }
     }
 
@@ -460,6 +460,11 @@ internal sealed partial class OgcFeaturesCrudHandler(
             return StandardErrorHelpers.CreateBadRequest(
                 context,
                 string.IsNullOrWhiteSpace(deleteResult.ErrorMessage) ? "The delete was rejected." : deleteResult.ErrorMessage);
+        }
+
+        if (OgcFeatureEditFailureMapper.DetermineStatus(deleteResult) == EditOperationFailureStatus.DatabaseUnavailableStatus)
+        {
+            return StandardErrorHelpers.CreateInterruptedWrite(context);
         }
 
         return IsNotFound(deleteResult)

@@ -17,6 +17,7 @@ public static class EditOperationFailureStatus
 
     private const int FailedDependencyStatus = 424;
     private const int ServerErrorStatus = 500;
+    public const int DatabaseUnavailableStatus = 503;
 
     public static int Of(EditOperationResult result)
     {
@@ -54,6 +55,7 @@ public static class EditOperationFailureStatus
     private static int ClassifyCode(int errorCode) => errorCode switch
     {
         EditOperationResult.NotPermittedErrorCode => EditOperationResult.NotPermittedErrorCode,
+        EditOperationResult.DatabaseUnavailableErrorCode => DatabaseUnavailableStatus,
         >= ServerErrorStatus => ServerErrorStatus,
         _ => 400,
     };

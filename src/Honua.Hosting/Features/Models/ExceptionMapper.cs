@@ -15,6 +15,8 @@ namespace Honua.Infrastructure.Models;
 internal static partial class ExceptionMapper
 {
     internal const int DatabaseUnavailableRetryAfterSeconds = 5;
+    internal const string InterruptedWriteDetail =
+        "The database is temporarily unavailable. The change may or may not have been stored. Check before you send it again.";
     private const int RegexMatchTimeoutMilliseconds = 200;
 
     [GeneratedRegex(@"\bSystem\.[\w\.]+", RegexOptions.IgnoreCase, RegexMatchTimeoutMilliseconds)]
@@ -41,6 +43,14 @@ internal static partial class ExceptionMapper
 
         return new ExceptionMappingResult(statusCode, title, safeDetail, details, debugInfo);
     }
+
+    // The connection may be lost after the commit, so an outage does not tell whether the change was stored.
+    internal static ExceptionMappingResult MapFailedWrite(Exception exception)
+        => IsTransientDatabaseFailure(exception) ? Map(exception) with { Detail = InterruptedWriteDetail } : Map(exception);
+
+    // Failures of a write that keep their own status. Any other failure is a generic 500.
+    internal static bool ExplainsFailedWrite(Exception exception)
+        => IsRetryableServiceUnavailable(exception) || IsLayerSourceRefusal(exception);
 
     internal static int? GetRetryAfterSeconds(Exception exception) => exception switch
     {

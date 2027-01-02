@@ -21,6 +21,7 @@ internal static class OgcFeatureEditFailureMapper
             409 => StandardErrorHelpers.CreateConflict(context, clientDetail),
             403 => StandardErrorHelpers.CreateForbidden(context, clientDetail),
             400 => StandardErrorHelpers.CreateBadRequest(context, clientDetail),
+            EditOperationFailureStatus.DatabaseUnavailableStatus => StandardErrorHelpers.CreateInterruptedWrite(context),
             _ => StandardErrorHelpers.CreateInternalServerError(context, serverDetail)
         };
     }
