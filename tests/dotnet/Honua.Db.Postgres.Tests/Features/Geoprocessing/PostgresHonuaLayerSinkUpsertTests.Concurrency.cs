@@ -165,7 +165,7 @@ public sealed partial class PostgresHonuaLayerSinkUpsertTests
             Sinks = [.. _dataSources.Select(dataSource => CreateSinkForSchema(dataSource, _warmSchema))];
         }
 
-        public IReadOnlyList<PostgresHonuaLayerSink> Sinks { get; }
+        public PostgresHonuaLayerSink[] Sinks { get; }
 
         public async Task WarmAsync()
         {
@@ -178,7 +178,7 @@ public sealed partial class PostgresHonuaLayerSinkUpsertTests
             }
         }
 
-        public async Task WaitUntilBlockedAsync(IReadOnlyCollection<Task<HonuaLayerSinkOutcome>> loads)
+        public async Task WaitUntilBlockedAsync(List<Task<HonuaLayerSinkOutcome>> loads)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             await using var blocked = new NpgsqlCommand(
@@ -187,7 +187,7 @@ public sealed partial class PostgresHonuaLayerSinkUpsertTests
             blocked.Parameters.AddWithValue("name", _applicationName);
             while ((long)(await blocked.ExecuteScalarAsync(timeout.Token))! < loads.Count)
             {
-                if (loads.FirstOrDefault(load => load.IsCompleted) is { } finished)
+                if (loads.Find(load => load.IsCompleted) is { } finished)
                 {
                     await finished;
                     Assert.Fail("A load finished before the creating load was released.");
