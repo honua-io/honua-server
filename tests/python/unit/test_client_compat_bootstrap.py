@@ -148,16 +148,7 @@ def _stage_refresh_stubs(tmp_path):
     return fake_bin, invoked
 
 
-def test_baseline_refresh_lanes_match_matrix_manifest(tmp_path):
-    import json
-    import os
-    import subprocess
-
-    manifest_lanes = sorted(
-        json.loads((ROOT / "docker/client-compat/lanes.json").read_text(encoding="utf-8"))["lanes"]
-    )
-    assert "leaflet-gsr" in manifest_lanes
-
+def _stage_refresh_repo(tmp_path):
     stage_root = tmp_path / "repo"
     script = stage_root / "scripts/client-compat/refresh-baselines.sh"
     script.parent.mkdir(parents=True)
@@ -168,7 +159,20 @@ def test_baseline_refresh_lanes_match_matrix_manifest(tmp_path):
     manifest = stage_root / "docker/client-compat/lanes.json"
     manifest.parent.mkdir(parents=True)
     manifest.write_text((ROOT / "docker/client-compat/lanes.json").read_text(encoding="utf-8"), encoding="utf-8")
+    return script
 
+
+def test_baseline_refresh_lanes_match_matrix_manifest(tmp_path):
+    import json
+    import os
+    import subprocess
+
+    manifest_lanes = sorted(
+        json.loads((ROOT / "docker/client-compat/lanes.json").read_text(encoding="utf-8"))["lanes"]
+    )
+    assert "leaflet-gsr" in manifest_lanes
+
+    script = _stage_refresh_repo(tmp_path)
     fake_bin, invoked = _stage_refresh_stubs(tmp_path)
     env = {**os.environ, "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}"}
 

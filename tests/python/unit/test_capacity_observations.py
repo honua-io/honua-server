@@ -454,7 +454,7 @@ def test_2026_10_28_ruling_fields_applied_in_receipt():
     assert result["signals"]["queueAgeSeconds"]["value"] is None
     assert result["signals"]["queueAgeSeconds"]["status"] == "unobserved"
 
-    # Ruled evaluation applies the 2026-10-28 ruling fields (refusals, db time-mean, preview signals/failures).
+    # Ruled evaluation applies expected refusals, db time-mean, and preview signals/failures.
     ruled = result["ruledEvaluation"]
     assert ruled["expectedRefusals"] == 5000
     assert ruled["availability"] == (4320000 - 2) / 4320000

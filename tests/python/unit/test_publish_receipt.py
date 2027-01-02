@@ -103,7 +103,7 @@ class PublishReceiptRetryTests(unittest.TestCase):
             receipt.write_text("{}", encoding="utf-8")
             seen_post = False
 
-            def fake_request(method: str, url: str, token: str, body: dict | None = None):
+            def fake_request(method: str, url: str, *_args: object):
                 nonlocal seen_post
                 if url.endswith("/git/blobs"):
                     return {"sha": "blob-sha"}

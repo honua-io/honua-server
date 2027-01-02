@@ -40,6 +40,7 @@ from typing import Any
 API = "https://api.github.com"
 RAW = "https://raw.githubusercontent.com"
 RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
+UNPROCESSABLE_STATUS_CODE = 422
 MAX_RETRIES = 4
 BASE_BACKOFF_SECONDS = 1.0
 MAX_BACKOFF_SECONDS = 60.0
@@ -149,7 +150,7 @@ def main() -> int:
             request("POST", f"{API}/repos/{args.repo}/git/refs", token,
                     {"ref": f"refs/heads/{args.branch}", "sha": commit["sha"]})
         except urllib.error.HTTPError as exc:
-            if exc.code != 422 or head_of(args.repo, args.branch, token) != commit["sha"]:
+            if exc.code != UNPROCESSABLE_STATUS_CODE or head_of(args.repo, args.branch, token) != commit["sha"]:
                 raise
 
     url = f"{RAW}/{args.repo}/{commit['sha']}/{args.path}"
