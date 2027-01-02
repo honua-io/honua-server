@@ -61,7 +61,7 @@ internal sealed partial class GeoservicesLayerPublicationService
                 jobId,
                 layerInfo,
                 publishedLayer,
-                request.TargetSrid,
+                NormalizeSrid(request.TargetSrid),
                 artifact.Layers.SingleOrDefault(layer =>
                     layer.TargetHonuaLayerId == publishedLayer.StorageLayerId &&
                     layer.SourceLayerId == reconciliationRequest.Layers[0].SourceLayerId)?.Extent.Target,
@@ -116,7 +116,9 @@ internal sealed partial class GeoservicesLayerPublicationService
                 extent.Ymin,
                 extent.Xmax,
                 extent.Ymax,
-                extent.SpatialReferenceWkid ?? layerInfo.SpatialReferenceWkid ?? GeoservicesImportService.ResolveTargetSrid(request.TargetSrid, layerInfo))
+                NormalizeSrid(extent.SpatialReferenceWkid)
+                    ?? NormalizeSrid(layerInfo.SpatialReferenceWkid)
+                    ?? GeoservicesImportService.ResolveTargetSrid(request.TargetSrid, layerInfo))
             : null;
 
         var layerInput = new LayerReconciliationLayerInput
@@ -127,7 +129,7 @@ internal sealed partial class GeoservicesLayerPublicationService
             SourceFeatureCount = layerInfo.FeatureCount,
             SourceHasGeometry = !string.IsNullOrEmpty(layerInfo.GeometryType),
             SourceExtent = sourceExtent,
-            PlannedTargetSrid = request.TargetSrid,
+            PlannedTargetSrid = NormalizeSrid(request.TargetSrid),
             SourceFieldNames = sourceFieldNames,
             // The import writes only the selected source population into its own target table, and
             // the caller supplies the source count under the import filter. The where-clause is kept
@@ -136,7 +138,7 @@ internal sealed partial class GeoservicesLayerPublicationService
             FilterMirror = string.IsNullOrWhiteSpace(request.WhereClause) ? null : request.WhereClause,
             FilterFieldMappings = BuildFilterFieldMappings(layerInfo),
             SourceGeometry = sourceGeometry,
-            QueriedSourceExtent = queriedSourceExtent
+            QueriedSourceExtent = NormalizeBoundingBoxSrid(queriedSourceExtent)
         };
 
         return new LayerReconciliationRequest
@@ -236,8 +238,8 @@ internal sealed partial class GeoservicesLayerPublicationService
 
     internal static MigrationInventoryResource BuildInventoryResourceFromLayerInfo(GeoservicesLayerInfo layerInfo)
     {
-        var srid = layerInfo.SpatialReferenceWkid
-            ?? layerInfo.Extent?.SpatialReferenceWkid;
+        var srid = NormalizeSrid(layerInfo.SpatialReferenceWkid
+            ?? layerInfo.Extent?.SpatialReferenceWkid);
 
         var spatialReferences = srid.HasValue
             ? new[]
@@ -333,6 +335,14 @@ internal sealed partial class GeoservicesLayerPublicationService
             DomainValues = domainValues
         };
     }
+
+    private static int? NormalizeSrid(int? srid)
+        => srid is { } value ? SpatialReferenceExtensions.NormalizeWebMercatorSrid(value) : null;
+
+    private static BoundingBox? NormalizeBoundingBoxSrid(BoundingBox? extent)
+        => extent is { SpatialReferenceId: { } srid } value
+            ? value with { SpatialReferenceId = SpatialReferenceExtensions.NormalizeWebMercatorSrid(srid) }
+            : extent;
 
     private static string? CodedValueToString(System.Text.Json.JsonElement element)
         => element.ValueKind switch

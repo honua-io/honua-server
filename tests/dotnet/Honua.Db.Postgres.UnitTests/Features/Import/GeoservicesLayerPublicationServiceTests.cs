@@ -11,6 +11,7 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Migration.Abstractions;
 using Honua.Core.Features.Migration.Domain;
+using Honua.Core.Features.Shared.Models;
 using Honua.Db.Postgres.Features.Attachments;
 using Honua.Db.Postgres.Features.Metadata;
 using Honua.Db.Postgres.Features.Migration;
@@ -568,17 +569,111 @@ public sealed class GeoservicesLayerPublicationServiceTests
         }
     }
 
-    private static PublishedLayerSummary PublishedParcels() => new()
+    private static PublishedLayerSummary PublishedParcels(int srid = 4326) => new()
     {
         StorageLayerId = 27,
         LayerName = "Parcels",
         Schema = "honua_data",
         Table = "parcels",
         GeometryType = "MULTIPOLYGON",
-        Srid = 4326,
+        Srid = srid,
         ServiceName = "planning",
         Enabled = true
     };
+
+    [Theory]
+    [InlineData(102100, 102100, 102100)]
+    [InlineData(null, 102113, 900913)]
+    [InlineData(102100, null, 3785)]
+    [InlineData(102100, null, null)]
+    public async Task RunReconciliationGateAsync_WebMercatorAliasWkids_NormalizesTo3857(
+        int? extentWkid,
+        int? layerWkid,
+        int? targetAndQueriedWkid)
+    {
+        var reconciliation = new CapturingLayerReconciliationService();
+        var sut = new GeoservicesLayerPublicationService(
+            NullLogger<GeoservicesLayerPublicationService>.Instance,
+            reconciliationService: reconciliation);
+        var request = ReplaceRequest() with { TargetSrid = targetAndQueriedWkid };
+        var layerInfo = PolygonLayer() with
+        {
+            SpatialReferenceWkid = layerWkid,
+            Extent = WebMercatorExtent(extentWkid)
+        };
+        BoundingBox? queriedExtent = targetAndQueriedWkid.HasValue
+            ? BoundingBox.Create(-1000, -1000, 1000, 1000, targetAndQueriedWkid)
+            : null;
+
+        var outcome = await sut.RunReconciliationGateAsync(
+            request, "job-wkid", layerInfo, PublishedParcels(3857), CancellationToken.None, queriedSourceExtent: queriedExtent);
+
+        outcome.DataCheckExecuted.Should().BeTrue();
+        var captured = reconciliation.CapturedRequest!.Layers.Should().ContainSingle().Subject;
+        captured.SourceExtent!.Value.SpatialReferenceId.Should().Be(3857);
+        if (targetAndQueriedWkid.HasValue)
+        {
+            captured.PlannedTargetSrid.Should().Be(3857);
+            captured.QueriedSourceExtent!.Value.SpatialReferenceId.Should().Be(3857);
+        }
+    }
+
+    private static GeoServicesExtent WebMercatorExtent(int? wkid) => new()
+    {
+        Xmin = -20037508.34,
+        Ymin = -20037508.34,
+        Xmax = 20037508.34,
+        Ymax = 20037508.34,
+        SpatialReferenceWkid = wkid
+    };
+
+    [Theory]
+    [InlineData(102100, null)]
+    [InlineData(null, 102100)]
+    [InlineData(102113, null)]
+    [InlineData(900913, null)]
+    [InlineData(3785, null)]
+    public void BuildInventoryResourceFromLayerInfo_WebMercatorAliasWkid_NormalizesSridAndCrsUri(
+        int? layerWkid,
+        int? extentWkid)
+    {
+        var layerInfo = PolygonLayer() with
+        {
+            SpatialReferenceWkid = layerWkid,
+            Extent = extentWkid.HasValue
+                ? new GeoServicesExtent { Xmin = 0, Ymin = 0, Xmax = 10, Ymax = 10, SpatialReferenceWkid = extentWkid }
+                : null
+        };
+
+        var inventory = GeoservicesLayerPublicationService.BuildInventoryResourceFromLayerInfo(layerInfo);
+
+        var spatialRef = inventory.SpatialReferences.Should().ContainSingle().Subject;
+        spatialRef.Srid.Should().Be(3857);
+        spatialRef.CrsUri.Should().Be("EPSG:3857");
+    }
+
+    private sealed class CapturingLayerReconciliationService : ILayerReconciliationService
+    {
+        public LayerReconciliationRequest? CapturedRequest { get; private set; }
+
+        public Task<MigrationReconciliationArtifact> ReconcileAsync(
+            LayerReconciliationRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            CapturedRequest = request;
+            var now = DateTimeOffset.UtcNow;
+            return Task.FromResult(new MigrationReconciliationArtifact
+            {
+                RunId = request.RunId,
+                SourceKind = request.SourceKind,
+                Classification = MigrationReconciliationClassifications.Pass,
+                StartedAt = now,
+                CompletedAt = now,
+                Summary = new MigrationReconciliationSummary { LayerCount = request.Layers.Count, PassCount = request.Layers.Count },
+                Options = request.Options
+            });
+        }
+    }
 
     private sealed class RecordingImportedAttachmentStore : IImportedAttachmentStore
     {
