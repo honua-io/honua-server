@@ -693,6 +693,32 @@ def test_ext_error_surface(wmts: WebMapTileService, wmts_layer: str,
     )
 
 
+def _parse_positive_int(name: str, raw: object) -> int:
+    assert not isinstance(raw, bool), f"LegendURL {name} must be a positive integer, got {raw!r}"
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError) as exc:
+        raise AssertionError(
+            f"LegendURL {name} must be a positive integer, got {raw!r}"
+        ) from exc
+    assert value > 0, f"LegendURL {name} must be a positive integer, got {raw!r}"
+    return value
+
+
+def _parse_legend_dimensions(style: dict[str, object]) -> tuple[int, int] | None:
+    raw_width = style.get("width")
+    raw_height = style.get("height")
+    has_width = raw_width is not None and str(raw_width).strip() != ""
+    has_height = raw_height is not None and str(raw_height).strip() != ""
+    if not has_width and not has_height:
+        return None
+    assert has_width and has_height, (
+        f"LegendURL declares partial dimensions (width={raw_width!r}, height={raw_height!r}); "
+        "both width and height must be declared together"
+    )
+    return _parse_positive_int("width", raw_width), _parse_positive_int("height", raw_height)
+
+
 @pytest.mark.cert("NB-OWS-WMTS-CAP-05")
 def test_ext_style_legend(wmts: WebMapTileService, wmts_layer: str,
                           wmts_collector: CertificationEvidenceCollector) -> None:
@@ -702,18 +728,27 @@ def test_ext_style_legend(wmts: WebMapTileService, wmts_layer: str,
     assert legend, "the default style advertises no LegendURL"
     assert style.get("format") == "image/png", style
     image, payload = _png(openURL(legend, timeout=30))
-    declared = (int(style["width"]), int(style["height"])) if style.get("width") else None
-    if declared:
+    assert image.size[0] > 0 and image.size[1] > 0, (
+        f"the LegendURL returned empty dimensions {image.size}"
+    )
+    declared = _parse_legend_dimensions(style)
+    if declared is not None:
         assert image.size == declared, (
             f"the LegendURL declares {declared} but returned {image.size}"
+        )
+        notes = (
+            f"The default style's LegendURL returned a decodable {image.size[0]}x{image.size[1]} "
+            f"PNG matching the declared LegendURL dimensions {declared[0]}x{declared[1]}."
+        )
+    else:
+        notes = (
+            f"The default style's LegendURL returned a decodable {image.size[0]}x{image.size[1]} "
+            "PNG; capabilities declared no LegendURL dimensions."
         )
     wmts_collector.record(
         "NB-OWS-WMTS-CAP-05", "pass",
         measured_count=len(payload),
-        notes=(
-            f"The default style's LegendURL returned a decodable {image.size[0]}x{image.size[1]} "
-            f"PNG matching the declared LegendURL width/height {declared}."
-        ),
+        notes=notes,
         evidence_ref=legend,
     )
 

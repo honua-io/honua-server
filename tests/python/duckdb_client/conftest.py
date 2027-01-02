@@ -250,9 +250,9 @@ def _write_cert_evidence(
 def pytest_runtest_makereport(item: pytest.Item, call):
     """Record failures/skips for ``@pytest.mark.cert``-marked tests.
 
-    A test body that fails before its own ``record`` call would otherwise leave
-    the case as an unexplained ``skip``; this hook downgrades it to ``fail``
-    with the failure text so the baseline diff sees the regression.
+    A fixture setup or test body that fails before its own ``record`` call would
+    otherwise leave the case as an unexplained ``skip``; this hook downgrades it
+    to ``fail`` with the failure text so the baseline diff sees the regression.
     """
     outcome = yield
     report: TestReport = outcome.get_result()
@@ -270,7 +270,7 @@ def pytest_runtest_makereport(item: pytest.Item, call):
         # try_record, not record: the hook fires for every test, and a strict
         # record() would raise (and take the session down) if a marker ever
         # named a case this lane declares not-applicable.
-        if report.when == "call" and report.failed:
+        if report.when in ("setup", "call") and report.failed:
             _evidence.try_record(case_id, "fail", notes=(report.longreprtext or "")[:500])
         elif report.skipped:
             _evidence.try_record(

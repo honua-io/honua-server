@@ -453,7 +453,7 @@ The five canonical analyst lanes ([#3392](https://github.com/honua-io/honua-serv
 | `NB-OWS-WMTS-CAP-02` | `SF-RNDR-TILE` | Both tile matrix sets are internally consistent: contiguous zoom identifiers, 256px tiles, a fixed TopLeftCorner, power-of-two matrix growth and halving scale denominators. |
 | `NB-OWS-WMTS-CAP-03` | `SF-RNDR-TILE` | 38 TileMatrixLimits entries across both grids stay within the row/column range of the tile matrix they constrain, so a limits-aware client cannot be steered at a tile that does not exist. |
 | `NB-OWS-WMTS-CAP-04` | `SF-RNDR-TILE` | 3 ResourceURL entries (['FeatureInfo', 'tile']); OWSLib's own buildTileResource substituted the tile template to.... |
-| `NB-OWS-WMTS-CAP-05` | `SF-RNDR-TILE` | The default style's LegendURL returned a decodable 256x256 PNG matching the declared LegendURL width/height (256, 256). |
+| `NB-OWS-WMTS-CAP-05` | `SF-RNDR-TILE` | The default style's LegendURL returned a decodable PNG matching the declared LegendURL dimensions when present. |
 | `NB-OWS-WMTS-ERR-01` | `SF-RNDR-TILE` | Every out-of-contract GetTile returned a coded ows:ExceptionReport: row-out-of-range=TileOutOfRange, column-out-of-range=TileOutOfRange, unknown-tilematrixset=InvalidParameterValue,.... |
 | `NB-OWS-WMTS-GFI-01` | `SF-RNDR-TILE` | The advertised FeatureInfo ResourceURL, substituted for tile 14/6332/2620 at pixel I/J (142, 194) -- derived from the capabilities tile geometry -- identified the seeded pt-alpha.... |
 | `NB-OWS-WMTS-TILE-01` | `SF-RNDR-TILE` | Tile indices derived from the capabilities scale denominators with the WMTS pixel-span formula produced in-range tiles at every sampled level and all decoded as 256x256 PNGs: {'0': (0,.... |

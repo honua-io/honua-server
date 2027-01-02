@@ -375,7 +375,7 @@ cases (CERT-DISC-01/02 and CERT-PAGE-01/02) through OWSLib's Records client.
 | NB-OWS-WMTS-CAP-02 | NB-OWS | Both tile matrix sets are internally consistent: contiguous zoom identifiers, 256px tiles, a fixed TopLeftCorner, power-of-two matrix growth and halving scale denominators | wmts | pass/fail |
 | NB-OWS-WMTS-CAP-03 | NB-OWS | 38 TileMatrixLimits entries across both grids stay within the row/column range of the tile matrix they constrain, so a limits-aware client cannot be steered at a tile that does not exist | wmts | pass/fail |
 | NB-OWS-WMTS-CAP-04 | NB-OWS | 3 ResourceURL entries (['FeatureInfo', 'tile']); OWSLib's own buildTileResource substituted the tile template to... | wmts | pass/fail |
-| NB-OWS-WMTS-CAP-05 | NB-OWS | The default style's LegendURL returned a decodable 256x256 PNG matching the declared LegendURL width/height (256, 256) | wmts | pass/fail |
+| NB-OWS-WMTS-CAP-05 | NB-OWS | The default style's LegendURL returned a decodable PNG matching the declared LegendURL dimensions when present | wmts | pass/fail |
 | NB-OWS-WMTS-ERR-01 | NB-OWS | Every out-of-contract GetTile returned a coded ows:ExceptionReport: row-out-of-range=TileOutOfRange, column-out-of-range=TileOutOfRange, unknown-tilematrixset=InvalidParameterValue,... | wmts | pass/fail |
 | NB-OWS-WMTS-GFI-01 | NB-OWS | The advertised FeatureInfo ResourceURL, substituted for tile 14/6332/2620 at pixel I/J (142, 194) -- derived from the capabilities tile geometry -- identified the seeded pt-alpha... | wmts | pass/fail |
 | NB-OWS-WMTS-TILE-01 | NB-OWS | Tile indices derived from the capabilities scale denominators with the WMTS pixel-span formula produced in-range tiles at every sampled level and all decoded as 256x256 PNGs: {'0': (0,... | wmts | pass/fail |

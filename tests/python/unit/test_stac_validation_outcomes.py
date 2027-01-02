@@ -1,6 +1,7 @@
 """Authored classifier controls; never live STAC candidate evidence."""
 from __future__ import annotations
 
+import importlib
 import json
 import socket
 import subprocess
@@ -22,6 +23,12 @@ from stac_client.validation_outcomes import (
     classify_validator_result,
     process_output_text,
     validate_with_pystac,
+)
+from unit.cert_test_helpers import (
+    invoke_makereport,
+    make_cert_item,
+    make_failure_report,
+    make_skip_report,
 )
 
 SCHEMA = "https://schemas.stacspec.org/v1.1.0/control.schema.json"
@@ -165,6 +172,56 @@ class ExternalValidatorOutcomeTests(unittest.TestCase):
             peer.shutdown()
             peer.server_close()
             thread.join(timeout=2)
+
+
+class StacPytestHookOutcomeTests(unittest.TestCase):
+    def _load_conftest(self):
+        return importlib.import_module("stac_client.conftest")
+
+    def _make_collectors(self):
+        cert_records = []
+        evidence_records = []
+
+        class CertStub:
+            def try_record(self, *args, **kwargs):
+                cert_records.append((args[0], args[1], kwargs.get("notes", "")))
+
+        class EvidenceStub:
+            def record(self, *args, **kwargs):
+                evidence_records.append((args[0], args[2], kwargs.get("detail", "")))
+
+        return CertStub(), EvidenceStub(), cert_records, evidence_records
+
+    def test_setup_failure_is_recorded_as_fail_by_both_collectors(self):
+        conftest = self._load_conftest()
+        cert_stub, evidence_stub, cert_records, evidence_records = self._make_collectors()
+        item = make_cert_item("test_common_core", "CERT-CONN-01")
+        report = make_failure_report("setup", "RuntimeError: fixture boom")
+
+        with patch.object(conftest, "_cert_evidence", cert_stub), patch.object(conftest, "_evidence", evidence_stub):
+            invoke_makereport(conftest, item, report)
+
+        self.assertEqual([("CERT-CONN-01", "fail", "RuntimeError: fixture boom")], cert_records)
+        self.assertEqual([("test_common_core", "fail", "RuntimeError: fixture boom")], evidence_records)
+
+    def test_call_failure_and_setup_skip_are_recorded_and_teardown_failure_is_ignored(self):
+        conftest = self._load_conftest()
+        cert_stub, evidence_stub, cert_records, evidence_records = self._make_collectors()
+        item = make_cert_item("test_ext", "NB-STAC-CONF-04")
+
+        with patch.object(conftest, "_cert_evidence", cert_stub), patch.object(conftest, "_evidence", evidence_stub):
+            invoke_makereport(conftest, item, make_failure_report("call", "call boom"))
+            invoke_makereport(conftest, item, make_skip_report("setup", "skip reason"))
+            invoke_makereport(conftest, item, make_failure_report("teardown", "teardown boom"))
+
+        self.assertEqual(
+            [("NB-STAC-CONF-04", "fail", "call boom"), ("NB-STAC-CONF-04", "skip", "skip reason")],
+            cert_records,
+        )
+        self.assertEqual(
+            [("test_ext", "fail", "call boom"), ("test_ext", "skip", "skip reason")],
+            evidence_records,
+        )
 
 
 if __name__ == "__main__":
