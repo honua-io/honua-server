@@ -267,6 +267,7 @@ public sealed class ClassifiedRendererDelimiterBoundsTests
             .AddSingleton(Options.Create(new RbacOptions()))
             .BuildServiceProvider();
         var context = new DefaultHttpContext { RequestServices = services, Response = { Body = new MemoryStream() } };
+        context.Request.Path = $"/rest/services/{ServiceId}/FeatureServer/{LayerId}/generateRenderer";
         return (handler, context);
     }
 
