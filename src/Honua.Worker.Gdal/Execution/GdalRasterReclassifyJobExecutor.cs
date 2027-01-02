@@ -83,6 +83,11 @@ internal sealed partial class GdalRasterReclassifyJobExecutor(
             return JobExecutionResult.InvalidInput($"Invalid reclassify inputs: {noDataError}");
         }
 
+        if (ValidateExplicitNoData(explicitNoData, dataType, job.OperationId) is { } explicitNoDataFailure)
+        {
+            return explicitNoDataFailure;
+        }
+
         if (!GdalJobInputReader.TryGetRasterInput(parameters, "source", opts, out var sourceInput, out var sourceError))
         {
             Log.InvalidInputs(logger, job.OperationId, sourceError);
@@ -306,7 +311,21 @@ internal sealed partial class GdalRasterReclassifyJobExecutor(
         ReclassifyNoDataRequest request,
         CancellationToken cancellationToken)
     {
+        var sourceType = GdalNoData.ReadBandType(request.ProbeJson, 1);
+        var effectiveType = request.DataType ?? sourceType;
+        if (ValidateExplicitNoData(request.ExplicitNoData, effectiveType, request.OperationId) is { } explicitFailure)
+        {
+            return explicitFailure;
+        }
+
         var sourceNoData = request.ProbeJson is null ? null : GdalNoData.ParseBandNoData(request.ProbeJson);
+        var noPixelCanMatchSourceNoData = sourceNoData is { } declaredNoData && sourceType is not null
+            && !GdalNoData.CanHold(sourceType, declaredNoData);
+        if (noPixelCanMatchSourceNoData)
+        {
+            sourceNoData = null;
+        }
+
         var (literal, failure) = await ResolveReclassifyNoDataLiteralAsync(request, sourceNoData, cancellationToken)
             .ConfigureAwait(false);
         if (failure is not null)
@@ -319,10 +338,9 @@ internal sealed partial class GdalRasterReclassifyJobExecutor(
             request.Args[1] = GdalNoData.WrapSourceNoDataMask(request.Args[1], new('A', srcNd, literal), request.DataType);
         }
 
-        if (literal is not null)
-        {
-            request.Args.Add($"--NoDataValue={literal}");
-        }
+        request.Args.Add(literal is not null
+            ? $"--NoDataValue={literal}"
+            : "--NoDataValue=none");
 
         return null;
     }
@@ -332,22 +350,15 @@ internal sealed partial class GdalRasterReclassifyJobExecutor(
         double? sourceNoData,
         CancellationToken cancellationToken)
     {
-        // gdal_calc.py matches source NoData with `==` (missing NaN) and multiplies
-        // non-finite --NoDataValue by mask (NaN * 0 == NaN), so select a finite sentinel.
         var effectiveNoData = request.ExplicitNoData ?? sourceNoData;
-        var fitsOutputType = effectiveNoData is { } checkNoData
-            && (request.DataType is null || request.ExplicitNoData.HasValue || GdalNoData.CanHold(request.DataType, checkNoData));
-        if (effectiveNoData is { } nodata && double.IsFinite(nodata) && fitsOutputType)
+        var outputType = request.DataType ?? GdalNoData.ReadBandType(request.ProbeJson, 1);
+        if (effectiveNoData is { } nodata && double.IsFinite(nodata) && (outputType is null || GdalNoData.CanHold(outputType, nodata)))
         {
             return (nodata.ToString("R", CultureInfo.InvariantCulture), null);
         }
 
-        if (sourceNoData is not { } srcNoData)
-        {
-            return (null, null);
-        }
-
-        if (double.IsFinite(srcNoData) && (request.DataType is null || GdalNoData.CanHold(request.DataType, srcNoData)))
+        if (sourceNoData is not { } srcNoData
+            || (double.IsFinite(srcNoData) && (outputType is null || GdalNoData.CanHold(outputType, srcNoData))))
         {
             return (null, null);
         }
@@ -366,6 +377,17 @@ internal sealed partial class GdalRasterReclassifyJobExecutor(
         return fallback.Literal is null
             ? (null, JobExecutionResult.Failed(fallback.ErrorMessage ?? "Could not determine the reclassify output nodata value."))
             : (fallback.Literal, null);
+    }
+
+    private JobExecutionResult? ValidateExplicitNoData(double? explicitNoData, string? effectiveDataType, string operationId)
+    {
+        if (GdalNoData.ValidateExplicitNoDataForType(explicitNoData, effectiveDataType) is not { } error)
+        {
+            return null;
+        }
+
+        Log.InvalidInputs(logger, operationId, error);
+        return JobExecutionResult.InvalidInput($"Invalid reclassify inputs: {error}");
     }
 
     private static bool TryParseNumber(string raw, out double value)

@@ -199,7 +199,7 @@ public sealed class GdalPositiveDriverAllowlistTests : IDisposable
         {
             ExpectedTool = "gdal_calc.py",
             ExecutorFactory = runner => new GdalRasterMapAlgebraJobExecutor(runner, GdalJobFactory.Options(_scratch), NullLogger<GdalRasterMapAlgebraJobExecutor>.Instance),
-            Job = GdalJobFactory.Job(GdalRasterMapAlgebraJobExecutor.HandledProcessId, ("sources", GdalCli.RasterBase64("dem")), ("expression", "A*2"), ("noData", "-9999")),
+            Job = GdalJobFactory.Job(GdalRasterMapAlgebraJobExecutor.HandledProcessId, ("sources", GdalCli.RasterBase64("dem")), ("expression", "A*2"), ("dataType", "Float32"), ("noData", "-9999")),
             ExpectedAllowed = ["GTiff", "PNG", "JPEG"],
             ExpectedSkipped = ["PDS", "VRT", "GeoJSON", ShapefileDriver],
         });
@@ -282,6 +282,7 @@ public sealed class GdalPositiveDriverAllowlistTests : IDisposable
         var job = GdalJobFactory.Job(
             GdalRasterInterpolateJobExecutor.IdwProcessId,
             ("points", GdalCli.Base64(GeoJson)),
+            ("zField", "value"),
             ("width", "16"),
             ("height", "16"));
 

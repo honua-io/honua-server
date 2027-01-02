@@ -7,7 +7,7 @@ using Honua.Core.Features.ControlPlane.Abstractions;
 
 namespace Honua.Worker.Gdal.Execution;
 
-internal static class GdalNoData
+internal static partial class GdalNoData
 {
     public const string InputName = "noData";
 

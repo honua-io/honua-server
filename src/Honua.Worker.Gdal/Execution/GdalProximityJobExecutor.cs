@@ -149,8 +149,7 @@ internal sealed partial class GdalProximityJobExecutor(
                 }
                 if (values is not null)
                 {
-                    allocArgs.Add("--values");
-                    allocArgs.Add(values);
+                    allocArgs.Add($"--values={values}");
                 }
                 if (!string.IsNullOrWhiteSpace(sourceInput.ExpectedETag))
                 {

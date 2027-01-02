@@ -357,6 +357,59 @@ public sealed class GdalRasterMapAlgebraExecutorTests
         }
     }
 
+    [UnitTest]
+    public async Task MapAlgebra_ExplicitDataTypeCannotHoldNoData_ReturnsInvalidInputWithoutLaunchingCalc()
+    {
+        var runner = FakeGdalCommandRunner.Succeeding(Encoding.UTF8.GetBytes("ok"));
+        var executor = NewExecutor(runner, out var scratch);
+        try
+        {
+            var job = GdalJobFactory.Job(
+                GdalRasterMapAlgebraJobExecutor.HandledProcessId,
+                ("sources", RasterSources("raster-a")),
+                ("expression", "A+1"),
+                ("dataType", "Byte"),
+                ("noData", "-9999"));
+
+            var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
+
+            result.Status.Should().Be(ExecutionJobStatus.Failed);
+            result.IsRetryable.Should().BeFalse();
+            result.ErrorMessage.Should().Contain("noData");
+            runner.Invocations.Should().NotContain(i => i.Tool == "gdal_calc.py");
+        }
+        finally
+        {
+            CleanupScratch(scratch);
+        }
+    }
+
+    [UnitTest]
+    public async Task MapAlgebra_ByteSourceWithoutExplicitDataTypeAndUnrepresentableNoData_ReturnsInvalidInputWithoutLaunchingCalc()
+    {
+        var runner = FakeGdalCommandRunner.Succeeding(Encoding.UTF8.GetBytes("ok"));
+        var executor = NewExecutor(runner, out var scratch);
+        try
+        {
+            var job = GdalJobFactory.Job(
+                GdalRasterMapAlgebraJobExecutor.HandledProcessId,
+                ("sources", RasterSources("raster-a")),
+                ("expression", "A+1"),
+                ("noData", "-9999"));
+
+            var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
+
+            result.Status.Should().Be(ExecutionJobStatus.Failed);
+            result.IsRetryable.Should().BeFalse();
+            result.ErrorMessage.Should().Contain("noData");
+            runner.Invocations.Should().NotContain(i => i.Tool == "gdal_calc.py");
+        }
+        finally
+        {
+            CleanupScratch(scratch);
+        }
+    }
+
     private static FakeGdalCommandRunner SucceedingCalc(byte[] output) => new((tool, args, _) =>
     {
         if (tool == "gdalinfo")

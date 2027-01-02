@@ -7,7 +7,7 @@ namespace Honua.Worker.Gdal.Execution;
 
 internal static partial class GdalOutputGridGuard
 {
-    private sealed class MosaicGridAccumulator
+    private sealed class MosaicGridAccumulator(int extraOutputBands = 0)
     {
         private bool _hasBounds;
         private bool _hasScale;
@@ -36,7 +36,7 @@ internal static partial class GdalOutputGridGuard
                 return;
             }
 
-            MaxBytesPerPixel = Math.Max(MaxBytesPerPixel, ComputeBytesPerPixel(dims));
+            MaxBytesPerPixel = Math.Max(MaxBytesPerPixel, ComputeOutputBytesPerPixel(dims, extraOutputBands));
             var bounds = GdalGeoTiffBoundsReader.ReadBounds(source, dims);
             if (bounds is not null)
             {
@@ -186,12 +186,13 @@ internal static partial class GdalOutputGridGuard
 
     public static GridAdmissionDecision EvaluateMosaic(
         IReadOnlyList<byte[]> sources,
-        GdalWorkerOptions options)
+        GdalWorkerOptions options,
+        int extraOutputBands = 0)
     {
         ArgumentNullException.ThrowIfNull(sources);
         ArgumentNullException.ThrowIfNull(options);
 
-        var accumulator = new MosaicGridAccumulator();
+        var accumulator = new MosaicGridAccumulator(extraOutputBands);
         for (var i = 0; i < sources.Count; i++)
         {
             accumulator.Include(sources[i]);

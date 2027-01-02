@@ -62,7 +62,7 @@ public sealed partial class WorkflowPackageSchedulePublicationTests
 
         foreach (var blankTimeZone in new[] { "", "   " })
         {
-            var pubId = $"pub-blank-tz-{Guid.NewGuid():N}"[..16];
+            var pubId = $"pub-blank-tz-{Guid.NewGuid():N}";
             var request = new PublishWorkflowPackageRequest
             {
                 PublicationId = pubId,

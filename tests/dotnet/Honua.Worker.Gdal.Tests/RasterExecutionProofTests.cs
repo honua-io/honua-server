@@ -196,6 +196,31 @@ public sealed partial class RasterExecutionProofTests : IDisposable
         AssertBand(output, 1, [11, 12, policy == "first" ? 13 : 130, 140, 150, 14, 15, 160, NoData, 180]);
     }
 
+    [IntegrationTest]
+    public async Task Mosaic_DiagonalByteTilesWithoutNoDataOrAlpha_MasksUncoveredCornersAsTransparent()
+    {
+        Directory.CreateDirectory(_scratch);
+        await Run("python3", ["-c",
+            "import numpy; from osgeo import gdal, osr; " +
+            "c=osr.SpatialReference(); c.ImportFromEPSG(4326); w=c.ExportToWkt(); " +
+            "d=gdal.GetDriverByName('GTiff').Create('mosaic-nw.tif',2,2,1,gdal.GDT_Byte); " +
+            "d.SetProjection(w); d.SetGeoTransform([0,1,0,4,0,-1]); " +
+            "d.GetRasterBand(1).WriteArray(numpy.array([[10,20],[30,40]],dtype=numpy.uint8)); d=None; " +
+            "d=gdal.GetDriverByName('GTiff').Create('mosaic-se.tif',2,2,1,gdal.GDT_Byte); " +
+            "d.SetProjection(w); d.SetGeoTransform([2,1,0,2,0,-1]); " +
+            "d.GetRasterBand(1).WriteArray(numpy.array([[50,60],[70,80]],dtype=numpy.uint8)); d=None"]);
+        var nw = Convert.ToBase64String(await File.ReadAllBytesAsync(Path.Join(_scratch, "mosaic-nw.tif")));
+        var se = Convert.ToBase64String(await File.ReadAllBytesAsync(Path.Join(_scratch, "mosaic-se.tif")));
+
+        var output = await ExecuteRaster("raster.mosaic", ("sources", nw + "|" + se), ("resampling", "nearest"));
+
+        int[] expectedMask = [255, 255, 0, 0, 255, 255, 0, 0, 0, 0, 255, 255, 0, 0, 255, 255];
+        AssertGrid(output, 4, 4, 4326, [0, 1, 0, 4, 0, -1], 2);
+        AssertBand(output, 0, [10, 20, 0, 0, 30, 40, 0, 0, 0, 0, 50, 60, 0, 0, 70, 80], "Byte", nodata: null, mask: expectedMask);
+        output.GetProperty("bands")[1].GetProperty("color").GetString().Should().Be("Alpha");
+        AssertBand(output, 1, expectedMask.Select(v => (double)v).ToArray(), "Byte", nodata: null, mask: Enumerable.Repeat(255, 16).ToArray());
+    }
+
     [Theory]
     [InlineData("nearest")]
     [InlineData("bilinear")]
@@ -453,6 +478,24 @@ public sealed partial class RasterExecutionProofTests : IDisposable
         var nodata = overrideNoData ? -1234 : NoData;
         AssertBand(output, 0, [7, 10, 10, 20, 30, 30, useDefault ? -7 : 5,
             40, 40, useDefault ? -7 : 10, nodata, useDefault ? -7 : 11], "Int16", nodata);
+    }
+
+    [IntegrationTest]
+    public async Task Reclassify_ByteSourceWithoutNoData_KeepsClass255ValidWithoutSyntheticNoDataTag()
+    {
+        Directory.CreateDirectory(_scratch);
+        await Run("python3", ["-c",
+            "import numpy; from osgeo import gdal, osr; " +
+            "d=gdal.GetDriverByName('GTiff').Create('byte-no-nodata.tif',2,2,1,gdal.GDT_Byte); " +
+            "c=osr.SpatialReference(); c.ImportFromEPSG(4326); d.SetProjection(c.ExportToWkt()); " +
+            "d.SetGeoTransform([0,1,0,2,0,-1]); " +
+            "d.GetRasterBand(1).WriteArray(numpy.array([[1,2],[255,3]],dtype=numpy.uint8)); d=None"]);
+        var source = Convert.ToBase64String(await File.ReadAllBytesAsync(Path.Join(_scratch, "byte-no-nodata.tif")));
+
+        var output = await ExecuteRaster("raster.reclassify", ("source", source), ("remap", "1:255"));
+
+        AssertGrid(output, 2, 2, 4326, [0, 1, 0, 2, 0, -1], 1);
+        AssertBand(output, 0, [255, 2, 255, 3], "Byte", nodata: null, mask: [255, 255, 255, 255]);
     }
 
     [Theory]

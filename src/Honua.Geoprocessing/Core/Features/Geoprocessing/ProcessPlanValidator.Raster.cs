@@ -229,6 +229,7 @@ internal static partial class ProcessPlanValidator
 
         ValidateCalcDataType(step, violations);
         RequireFiniteDouble(step, "noData", violations);
+        ValidateCalcNoDataFitsDataType(step, violations);
     }
 
     private static void ValidateRasterSpectralIndexSemantics(
@@ -265,6 +266,7 @@ internal static partial class ProcessPlanValidator
 
         RequireDoubleInClosedRange(step, "L", 0d, 1d, "(soil factor)", violations);
         RequireFiniteDouble(step, "noData", violations);
+        ValidateCalcNoDataFitsDataType(step, violations, "Float32");
     }
 
     private static void ValidateRasterReclassifySemantics(
@@ -283,7 +285,53 @@ internal static partial class ProcessPlanValidator
         RequireFiniteDouble(step, "defaultValue", violations);
         ValidateCalcDataType(step, violations);
         RequireFiniteDouble(step, "noData", violations);
+        ValidateCalcNoDataFitsDataType(step, violations);
     }
+
+    private static void ValidateCalcNoDataFitsDataType(
+        AnalysisPlanStep step,
+        List<GeoprocessingValidationFailure> violations,
+        string? fixedDataType = null)
+    {
+        var dataType = fixedDataType;
+        if (dataType is null)
+        {
+            if (!step.Inputs.TryGetValue("dataType", out var dataTypeRaw)
+                || string.IsNullOrWhiteSpace(dataTypeRaw))
+            {
+                return;
+            }
+
+            dataType = dataTypeRaw.Trim();
+            if (!RasterCalcDataTypeValues.Contains(dataType))
+            {
+                return;
+            }
+        }
+
+        if (!TryReadOptionalFinite(step, "noData", out var noData)
+            || CanCalcDataTypeHold(dataType, noData))
+        {
+            return;
+        }
+
+        AddRangeViolationIfNew(
+            step,
+            "noData",
+            $"value '{noData.ToString("R", CultureInfo.InvariantCulture)}' cannot be represented by output dataType '{dataType}'",
+            violations);
+    }
+
+    private static bool CanCalcDataTypeHold(string dataType, double value) => dataType.ToUpperInvariant() switch
+    {
+        "BYTE" => double.IsInteger(value) && value >= byte.MinValue && value <= byte.MaxValue,
+        "INT16" => double.IsInteger(value) && value >= short.MinValue && value <= short.MaxValue,
+        "UINT16" => double.IsInteger(value) && value >= ushort.MinValue && value <= ushort.MaxValue,
+        "INT32" => double.IsInteger(value) && value >= int.MinValue && value <= int.MaxValue,
+        "UINT32" => double.IsInteger(value) && value >= uint.MinValue && value <= uint.MaxValue,
+        "FLOAT32" => float.IsFinite((float)value),
+        _ => double.IsFinite(value),
+    };
 
     private static void ValidateCalcDataType(
         AnalysisPlanStep step,

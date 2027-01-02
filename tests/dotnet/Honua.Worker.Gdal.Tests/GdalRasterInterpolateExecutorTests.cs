@@ -96,9 +96,14 @@ public sealed class GdalRasterInterpolateExecutorTests
         var executor = NewExecutor(runner, out var scratch);
         try
         {
+            const string points3D = """
+                {"type":"FeatureCollection","features":[
+                  {"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[0,0,10]}},
+                  {"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[1,1,20]}}]}
+                """;
             var job = GdalJobFactory.Job(
                 GdalRasterInterpolateJobExecutor.IdwProcessId,
-                ("points", Base64("points")),
+                ("points", Base64(points3D)),
                 ("power", "3"),
                 ("smoothing", "0.5"),
                 ("radius", "100"),
@@ -492,6 +497,180 @@ public sealed class GdalRasterInterpolateExecutorTests
         Action overflowGrid = () => KrigingGridInputs.BuildGrid(
             [new KrigingSample(-1e308, 0, 1), new KrigingSample(1e308, 0, 2)], 4, 4);
         overflowGrid.Should().Throw<ArgumentException>();
+    }
+
+    [UnitTest]
+    public void KrigingGridInputs_PointsWithZAndNoZField_TakeTheValueFromZ()
+    {
+        const string points3D = """
+            {"type":"FeatureCollection","features":[
+              {"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[0,0,10]}},
+              {"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[1,1,20]}}]}
+            """;
+
+        KrigingGridInputs.TryReadSamples(Encoding.UTF8.GetBytes(points3D), null, 10, out var samples, out var failure)
+            .Should().BeTrue(failure);
+
+        samples.Should().Equal(new KrigingSample(0, 0, 10), new KrigingSample(1, 1, 20));
+    }
+
+    private const string PointWithZ =
+        """{"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[0,0,10]}}""";
+
+    private const string PointWithoutZ =
+        """{"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[1,1]}}""";
+
+    private const string NoGeometry = """{"type":"Feature","properties":{},"geometry":null}""";
+
+    private const string MultiPointWithZ =
+        """{"type":"Feature","properties":{},"geometry":{"type":"MultiPoint","coordinates":[[0,0,10],[1,1,20]]}}""";
+
+    private static byte[] FeatureCollectionOf(params string[] features)
+        => Encoding.UTF8.GetBytes($$"""{"type":"FeatureCollection","features":[{{string.Join(',', features)}}]}""");
+
+    [UnitTest]
+    public void ValidateIdwPointZ_InputThatGdalGridReads_IsAccepted()
+    {
+        KrigingGridInputs.ValidateIdwPointZ(FeatureCollectionOf(PointWithZ, NoGeometry)).Should().BeNull();
+        KrigingGridInputs.ValidateIdwPointZ(FeatureCollectionOf(MultiPointWithZ)).Should().BeNull();
+        KrigingGridInputs.ValidateIdwPointZ([.. Encoding.UTF8.GetPreamble(), .. FeatureCollectionOf(PointWithZ)]).Should().BeNull();
+    }
+
+    [UnitTest]
+    public void ValidateIdwPointZ_InputWithoutAValueForEveryPoint_IsRefused()
+    {
+        KrigingGridInputs.ValidateIdwPointZ(FeatureCollectionOf(PointWithZ, PointWithoutZ)).Should().Contain("zField");
+        KrigingGridInputs.ValidateIdwPointZ(FeatureCollectionOf(NoGeometry)).Should().Contain("no features with a geometry");
+    }
+
+    [UnitTest]
+    public async Task Idw_TwoDimensionalPointsWithoutZField_ReturnsInvalidInputWithoutRunningGdalGrid()
+    {
+        var runner = FakeGdalCommandRunner.Succeeding(Encoding.UTF8.GetBytes("idw-tif"));
+        var executor = NewExecutor(runner, out var scratch);
+        try
+        {
+            var job = GdalJobFactory.Job(
+                GdalRasterInterpolateJobExecutor.IdwProcessId,
+                ("points", Base64(PointsGeoJson)),
+                ("width", "4"),
+                ("height", "4"));
+
+            var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
+
+            result.Status.Should().Be(ExecutionJobStatus.Failed);
+            result.IsRetryable.Should().BeFalse();
+            result.ErrorMessage.Should().Contain("zField");
+            runner.Invocations.Should().BeEmpty();
+        }
+        finally
+        {
+            CleanupScratch(scratch);
+        }
+    }
+
+    [UnitTest]
+    public async Task Kriging_SingularSystem_ReturnsNonRetryableInvalidInput()
+    {
+        var runner = FakeGdalCommandRunner.Failing(1, "n/a");
+        var executor = NewExecutor(runner, out var scratch);
+        try
+        {
+            const string coincident = """
+                {"type":"FeatureCollection","features":[
+                  {"type":"Feature","properties":{"value":1},"geometry":{"type":"Point","coordinates":[0,0]}},
+                  {"type":"Feature","properties":{"value":9},"geometry":{"type":"Point","coordinates":[0,0]}}]}
+                """;
+            var job = GdalJobFactory.Job(
+                GdalRasterInterpolateJobExecutor.KrigingProcessId,
+                ("points", Base64(coincident)),
+                ("zField", "value"));
+
+            var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
+
+            result.Status.Should().Be(ExecutionJobStatus.Failed);
+            result.IsRetryable.Should().BeFalse();
+            result.ErrorMessage.Should().Contain("share a location");
+            runner.Invocations.Should().BeEmpty();
+        }
+        finally
+        {
+            CleanupScratch(scratch);
+        }
+    }
+
+    [UnitTest]
+    public async Task Kriging_NonFinitePredictionVariance_ReturnsNonRetryableInvalidInput()
+    {
+        var runner = FakeGdalCommandRunner.Failing(1, "n/a");
+        var executor = NewExecutor(runner, out var scratch);
+        try
+        {
+            const string triangle = """
+                {"type":"FeatureCollection","features":[
+                  {"type":"Feature","properties":{"value":0},"geometry":{"type":"Point","coordinates":[0,0]}},
+                  {"type":"Feature","properties":{"value":10},"geometry":{"type":"Point","coordinates":[0,10]}},
+                  {"type":"Feature","properties":{"value":20},"geometry":{"type":"Point","coordinates":[10,0]}}]}
+                """;
+            var job = GdalJobFactory.Job(
+                GdalRasterInterpolateJobExecutor.KrigingProcessId,
+                ("points", Base64(triangle)),
+                ("zField", "value"),
+                ("model", "spherical"),
+                ("range", "1"),
+                ("sill", "1.7e308"),
+                ("nugget", "0"),
+                ("width", "2"),
+                ("height", "2"));
+
+            var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
+
+            result.Status.Should().Be(ExecutionJobStatus.Failed);
+            result.IsRetryable.Should().BeFalse();
+            result.ErrorMessage.Should().Contain("non-finite");
+            runner.Invocations.Should().BeEmpty();
+        }
+        finally
+        {
+            CleanupScratch(scratch);
+        }
+    }
+
+    [UnitTest]
+    public async Task Kriging_PredictionExceedsFloat32Magnitude_ReturnsNonRetryableInvalidInput()
+    {
+        var runner = FakeGdalCommandRunner.Failing(1, "n/a");
+        var executor = NewExecutor(runner, out var scratch);
+        try
+        {
+            var maxVal = ((double)float.MaxValue).ToString("R", CultureInfo.InvariantCulture);
+            var oversizedPoints = $$$"""
+                {"type":"FeatureCollection","features":[
+                  {"type":"Feature","properties":{"value":0},"geometry":{"type":"Point","coordinates":[0,0]}},
+                  {"type":"Feature","properties":{"value":{{{maxVal}}} },"geometry":{"type":"Point","coordinates":[0,1]}},
+                  {"type":"Feature","properties":{"value":{{{maxVal}}} },"geometry":{"type":"Point","coordinates":[1,0]}}]}
+                """;
+            var job = GdalJobFactory.Job(
+                GdalRasterInterpolateJobExecutor.KrigingProcessId,
+                ("points", Base64(oversizedPoints)),
+                ("zField", "value"),
+                ("model", "gaussian"),
+                ("range", "10"),
+                ("sill", "1"),
+                ("width", "2"),
+                ("height", "2"));
+
+            var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
+
+            result.Status.Should().Be(ExecutionJobStatus.Failed);
+            result.IsRetryable.Should().BeFalse();
+            result.ErrorMessage.Should().Contain("magnitude");
+            runner.Invocations.Should().BeEmpty();
+        }
+        finally
+        {
+            CleanupScratch(scratch);
+        }
     }
 
     private const string PointsGeoJson = """

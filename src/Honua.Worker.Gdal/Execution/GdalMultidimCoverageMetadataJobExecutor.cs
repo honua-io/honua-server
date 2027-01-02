@@ -19,6 +19,10 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
 {
     public const string HandledProcessId = "coverage.multidim.metadata";
 
+    private const string RegistrationIdParameter = "honua.coverage.registration_id";
+
+    private const int MaxRegistrationIdLength = 128;
+
     private const string MetadataContentType = "application/json";
 
     private static readonly TimeSpan StatisticsBudget = TimeSpan.FromSeconds(30);
@@ -93,6 +97,12 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
                     ? "Invalid coverage inputs: remote coverage access requires AllowedCoverageBuckets to be configured."
                     : "Invalid coverage inputs: 'bucket' is not in the configured AllowedCoverageBuckets allowlist.");
             }
+        }
+
+        var registrationId = ReadRegistrationId(parameters);
+        if (!registrationId.IsValid)
+        {
+            return InvalidCoverageInput("Invalid coverage inputs: 'honua.coverage.registration_id' failed safety validation.");
         }
 
         var localStorageRoot = provider == CloudStorageProvider.Local
@@ -173,6 +183,7 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
                     Provider = provider,
                     Bucket = bucket,
                     ObjectKey = objectKey,
+                    RegistrationId = registrationId.Value,
                     LocalStorageRoot = localStorageRoot,
                     VsiPath = vsiPath,
                     MdimJson = result.StandardOutput,
@@ -694,7 +705,7 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
         return false;
     }
 
-    internal static string DeriveZarrRootPath(string objectKey)
+    internal static string DeriveZarrRootPath(string objectKey, string? registrationId = null)
     {
         var trimmed = objectKey.TrimStart('/').TrimEnd('/');
         if (trimmed.Length == 0)
@@ -707,10 +718,34 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
             return trimmed;
         }
 
-        var lastSlash = trimmed.LastIndexOf('/');
-        var lastDot = trimmed.LastIndexOf('.');
-        var stem = lastDot > lastSlash ? trimmed[..lastDot] : trimmed;
-        return stem + ".zarr";
+        var suffix = string.IsNullOrWhiteSpace(registrationId)
+            ? ".zarr"
+            : $".honua-reg-{registrationId.Trim()}.zarr";
+        return trimmed + suffix;
+    }
+
+    private static (bool IsValid, string? Value) ReadRegistrationId(IReadOnlyDictionary<string, string> parameters)
+    {
+        if (!parameters.TryGetValue(RegistrationIdParameter, out var raw) || string.IsNullOrWhiteSpace(raw))
+        {
+            return (true, null);
+        }
+
+        var trimmed = raw.Trim();
+        if (trimmed.Length > MaxRegistrationIdLength)
+        {
+            return (false, null);
+        }
+
+        foreach (var ch in trimmed)
+        {
+            if (!char.IsAsciiLetterOrDigit(ch) && ch is not ('-' or '_'))
+            {
+                return (false, null);
+            }
+        }
+
+        return (true, trimmed);
     }
 
     private static partial class Log

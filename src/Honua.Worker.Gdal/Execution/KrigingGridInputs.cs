@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using NetTopologySuite;
 using NetTopologySuite.Features;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
@@ -23,24 +24,10 @@ internal static class KrigingGridInputs
     {
         ArgumentNullException.ThrowIfNull(geoJsonBytes);
         samples = [];
-        failure = "";
-
-        FeatureCollection features;
-        try
+        var (features, readFailure) = ReadFeatureCollection(geoJsonBytes);
+        if (readFailure is not null || features is null)
         {
-            using var reader = new StringReader(Encoding.UTF8.GetString(geoJsonBytes));
-            features = new GeoJsonReader().Read<FeatureCollection>(reader.ReadToEnd())
-                ?? throw new InvalidOperationException("GeoJSON parser returned null.");
-        }
-        catch (Exception ex) when (ex is JsonException or Newtonsoft.Json.JsonException or ArgumentException or InvalidOperationException)
-        {
-            failure = "'points' is not a readable GeoJSON FeatureCollection";
-            return false;
-        }
-
-        if (features.Count == 0)
-        {
-            failure = "'points' contained no features";
+            failure = readFailure ?? "'points' is not a readable GeoJSON FeatureCollection";
             return false;
         }
 
@@ -74,7 +61,70 @@ internal static class KrigingGridInputs
             return false;
         }
 
+        failure = "";
         return true;
+    }
+
+    public static string? ValidateIdwPointZ(byte[] geoJsonBytes)
+    {
+        ArgumentNullException.ThrowIfNull(geoJsonBytes);
+        var (features, readFailure) = ReadFeatureCollection(geoJsonBytes);
+        if (readFailure is not null || features is null)
+        {
+            return readFailure ?? "'points' is not a readable GeoJSON FeatureCollection";
+        }
+
+        // gdal_grid skips features without a geometry.
+        var located = features.Where(static feature => feature.Geometry is { IsEmpty: false }).ToList();
+        return located.Count == 0
+            ? "'points' contained no features with a geometry"
+            : located.Select(ValidateIdwFeatureZ).FirstOrDefault(static error => error is not null);
+    }
+
+    private static string? ValidateIdwFeatureZ(IFeature feature)
+    {
+        if (feature.Geometry is not (Point or MultiPoint))
+        {
+            return "every 'points' feature must carry a Point geometry";
+        }
+
+        foreach (var coord in feature.Geometry.Coordinates)
+        {
+            if (!double.IsFinite(coord.X) || !double.IsFinite(coord.Y))
+            {
+                return "every 'points' feature must carry finite X and Y coordinates";
+            }
+
+            if (!double.IsFinite(coord.Z))
+            {
+                return "features carry no Z ordinate; supply 'zField' to name the attribute to interpolate";
+            }
+        }
+
+        return null;
+    }
+
+    // The library reader defaults to two dimensions and drops the Z ordinate.
+    private static GeoJsonReader CreateReaderWithZ()
+        => new(NtsGeometryServices.Instance.CreateGeometryFactory(), new Newtonsoft.Json.JsonSerializerSettings(), dimension: 3);
+
+    private static (FeatureCollection? Features, string? Failure) ReadFeatureCollection(byte[] geoJsonBytes)
+    {
+        FeatureCollection features;
+        try
+        {
+            using var reader = new StreamReader(new MemoryStream(geoJsonBytes), Encoding.UTF8);
+            features = CreateReaderWithZ().Read<FeatureCollection>(reader.ReadToEnd())
+                ?? throw new InvalidOperationException("GeoJSON parser returned null.");
+        }
+        catch (Exception ex) when (ex is JsonException or Newtonsoft.Json.JsonException or ArgumentException or InvalidOperationException)
+        {
+            return (null, "'points' is not a readable GeoJSON FeatureCollection");
+        }
+
+        return features.Count == 0
+            ? (null, "'points' contained no features")
+            : (features, null);
     }
 
     public static KrigingGrid BuildGrid(IReadOnlyList<KrigingSample> samples, int width, int height)

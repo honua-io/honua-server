@@ -80,17 +80,10 @@ internal sealed partial class GdalRasterMapAlgebraJobExecutor(
             return JobExecutionResult.InvalidInput($"Invalid map-algebra inputs: {expressionError}");
         }
 
-        string? dataType = null;
-        if (GdalJobInputReader.TryGetInput(parameters, "dataType", out var dataTypeRaw)
-            && !string.IsNullOrWhiteSpace(dataTypeRaw)
-            && !GdalCalcInputs.TryNormalizeDataType(dataTypeRaw, out dataType, out var dataTypeError))
+        if (TryReadDataTypeAndNoData(parameters, job.OperationId) is var (dataType, explicitNoData, typeOrNoDataFailure)
+            && typeOrNoDataFailure is not null)
         {
-            return JobExecutionResult.InvalidInput($"Invalid map-algebra inputs: {dataTypeError}");
-        }
-
-        if (!GdalNoData.TryReadExplicitNoData(parameters, out var explicitNoData, out var noDataError))
-        {
-            return JobExecutionResult.InvalidInput($"Invalid map-algebra inputs: {noDataError}");
+            return typeOrNoDataFailure;
         }
 
         var workspace = GdalScratch.CreateWorkspace(opts.ScratchRoot, job.OperationId);
@@ -102,6 +95,7 @@ internal sealed partial class GdalRasterMapAlgebraJobExecutor(
             var sourceNoData = new List<double?>(sources.Count);
             var inputPaths = new List<string>(sources.Count);
             var args = new List<string>(sources.Count * 2 + 8);
+            string? inferredDataType = null;
             for (var i = 0; i < sources.Count; i++)
             {
                 var letter = (char)('A' + i);
@@ -117,8 +111,15 @@ internal sealed partial class GdalRasterMapAlgebraJobExecutor(
 
                 inputPaths.Add(inputPath);
                 sourceNoData.Add(GdalNoData.ParseBandNoData(probe.RawJson ?? string.Empty));
+                inferredDataType = GdalNoData.UnionBandType(inferredDataType, GdalNoData.ReadBandType(probe.RawJson, 1));
                 args.Add($"-{letter}");
                 args.Add(inputPath);
+            }
+
+            var effectiveDataType = dataType ?? inferredDataType;
+            if (ValidateExplicitNoData(explicitNoData, effectiveDataType, job.OperationId) is { } effectiveFailure)
+            {
+                return effectiveFailure;
             }
 
             if (dataType is not null)
@@ -136,7 +137,7 @@ internal sealed partial class GdalRasterMapAlgebraJobExecutor(
             // differences, false comparisons) are not masked out as nodata.
             var inheritedNoData = sourceNoData[0] is { } srcNd && srcNd is not 0d ? srcNd : (double?)null;
             var effectiveNoData = explicitNoData ?? inheritedNoData;
-            if (effectiveNoData is { } nodata && (!double.IsFinite(nodata) || (dataType is not null && !explicitNoData.HasValue && !GdalNoData.CanHold(dataType, nodata))))
+            if (effectiveNoData is { } nodata && (!double.IsFinite(nodata) || (effectiveDataType is not null && !GdalNoData.CanHold(effectiveDataType, nodata))))
             {
                 effectiveNoData = null;
             }
@@ -210,6 +211,37 @@ internal sealed partial class GdalRasterMapAlgebraJobExecutor(
         {
             GdalScratch.TryCleanup(workspace, logger);
         }
+    }
+
+    private (string? DataType, double? ExplicitNoData, JobExecutionResult? Failure) TryReadDataTypeAndNoData(
+        IReadOnlyDictionary<string, string> parameters,
+        string operationId)
+    {
+        string? dataType = null;
+        if (GdalJobInputReader.TryGetInput(parameters, "dataType", out var dataTypeRaw)
+            && !string.IsNullOrWhiteSpace(dataTypeRaw)
+            && !GdalCalcInputs.TryNormalizeDataType(dataTypeRaw, out dataType, out var dataTypeError))
+        {
+            return (null, null, JobExecutionResult.InvalidInput($"Invalid map-algebra inputs: {dataTypeError}"));
+        }
+
+        if (!GdalNoData.TryReadExplicitNoData(parameters, out var explicitNoData, out var noDataError))
+        {
+            return (null, null, JobExecutionResult.InvalidInput($"Invalid map-algebra inputs: {noDataError}"));
+        }
+
+        return (dataType, explicitNoData, ValidateExplicitNoData(explicitNoData, dataType, operationId));
+    }
+
+    private JobExecutionResult? ValidateExplicitNoData(double? explicitNoData, string? effectiveDataType, string operationId)
+    {
+        if (GdalNoData.ValidateExplicitNoDataForType(explicitNoData, effectiveDataType) is not { } error)
+        {
+            return null;
+        }
+
+        Log.InvalidInputs(logger, operationId, error);
+        return JobExecutionResult.InvalidInput($"Invalid map-algebra inputs: {error}");
     }
 
     private static partial class Log

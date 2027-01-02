@@ -4,6 +4,7 @@
 using FluentAssertions;
 using Honua.TestKit.Attributes;
 using Honua.Worker.Gdal.Execution;
+using NetTopologySuite.Geometries;
 using Xunit;
 
 namespace Honua.Worker.Gdal.Tests;
@@ -410,5 +411,58 @@ public sealed class GdalOutputGridGuardTests
         var decision = GdalOutputGridGuard.EvaluateMosaic([tileA, tileB], Options());
 
         decision.IsAdmitted.Should().BeTrue(decision.Error);
+    }
+
+    [UnitTest]
+    public void EvaluateCutlineExtent_UserDefinedGeoKeyCrsWithoutGdalInfo_RequiresProbe()
+    {
+        var userDefinedGeoTiff = TiffHeaderBuilder.ClassicGeoTiff(new TiffHeaderBuilder.GeoTiffHeaderSpec
+        {
+            Width = 100,
+            Height = 100,
+            OriginX = 0,
+            OriginY = 1,
+            ScaleX = 0.0001,
+            ScaleY = 0.0001,
+            EpsgCode = 32767,
+            CrsKind = TiffHeaderBuilder.GeoTiffCrsKind.Geographic,
+        });
+
+        var decision = GdalOutputGridGuard.EvaluateCutlineExtent(new GdalOutputGridGuard.CutlineGridCheck
+        {
+            Source = GdalRasterInput.Inline(userDefinedGeoTiff),
+            CutlineEnvelope = new Envelope(0, 100_000, 0, 100_000),
+            CutlineEpsg = 3857,
+            Options = Options(),
+        });
+
+        decision.IsAdmitted.Should().BeFalse();
+        decision.RequiresProbe.Should().BeTrue();
+    }
+
+    [UnitTest]
+    public void EvaluateReproject_PolarStereographic3031OffsetFromPoleToWebMercator_RequiresProbe()
+    {
+        var polarTiff = TiffHeaderBuilder.ClassicGeoTiff(new TiffHeaderBuilder.GeoTiffHeaderSpec
+        {
+            Width = 15_000,
+            Height = 15_000,
+            OriginX = -500_000,
+            OriginY = -100_000,
+            ScaleX = 1_000_000d / 15_000d,
+            ScaleY = 1_000_000d / 15_000d,
+            EpsgCode = 3031,
+            CrsKind = TiffHeaderBuilder.GeoTiffCrsKind.Projected,
+        });
+
+        var decision = GdalOutputGridGuard.EvaluateReproject(new GdalOutputGridGuard.ReprojectGridCheck
+        {
+            Source = GdalRasterInput.Inline(polarTiff),
+            TargetSrs = "EPSG:3857",
+            Options = Options(),
+        });
+
+        decision.IsAdmitted.Should().BeFalse();
+        decision.RequiresProbe.Should().BeTrue();
     }
 }

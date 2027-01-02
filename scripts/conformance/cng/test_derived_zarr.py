@@ -33,7 +33,7 @@ class DerivedZarrTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.path = Path(self.temp.name)
         (self.path / "canonical.nc").write_bytes(b"original netcdf bytes")
-        self.root = "derived-zarr/42-1/canonical.zarr"
+        self.root = "derived-zarr/42-1/canonical.nc.honua-reg-7.zarr"
         self.coverage = {"id": 7, "layerId": 1000, "provider": "AwsS3", "bucket": "honua-cng-fixtures",
                          "name": "CNG derived 42-1", "objectKey": "derived-zarr/42-1/canonical.nc",
                          "createdAt": "2026-09-25T00:00:05Z"}
@@ -44,7 +44,7 @@ class DerivedZarrTests(unittest.TestCase):
                     "coverage": dict(self.coverage, metadataScannedAt="2026-09-25T00:00:30Z")}
         logs = ("Job execution started: job42, Kind=Geoprocessing\n"
                 "Running GDAL tool gdalmdimtranslate -of Zarr /vsis3/honua-cng-fixtures/derived-zarr/42-1/canonical.nc "
-                "/vsis3/honua-cng-fixtures/derived-zarr/42-1/canonical.zarr\n"
+                "/vsis3/honua-cng-fixtures/derived-zarr/42-1/canonical.nc.honua-reg-7.zarr\n"
                 "Job execution completed: job42, Status=Succeeded\n")
         (self.path / "derived-zarr-worker.log").write_text(logs)
         (self.path / "honua-derived.zarr").mkdir()

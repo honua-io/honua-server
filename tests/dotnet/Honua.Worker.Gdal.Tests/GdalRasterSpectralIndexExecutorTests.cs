@@ -82,6 +82,32 @@ public sealed class GdalRasterSpectralIndexExecutorTests
     }
 
     [UnitTest]
+    public async Task Ndvi_NoDataOutsideTheFloat32Range_FailsBeforeReachingTheCli()
+    {
+        var runner = FakeGdalCommandRunner.Failing(1, "n/a");
+        var executor = NewExecutor(runner, out var scratch);
+        try
+        {
+            var job = GdalJobFactory.Job(
+                GdalRasterSpectralIndexJobExecutor.HandledProcessId,
+                ("index", "NDVI"),
+                ("nir", GdalCli.RasterBase64("nir")),
+                ("red", GdalCli.RasterBase64("red")),
+                ("noData", "1e300"));
+
+            var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
+
+            result.Status.Should().Be(ExecutionJobStatus.Failed);
+            result.ErrorMessage.Should().Contain("noData");
+            runner.Invocations.Should().BeEmpty();
+        }
+        finally
+        {
+            CleanupScratch(scratch);
+        }
+    }
+
+    [UnitTest]
     public async Task Evi_MissingBlueBand_Fails()
     {
         var runner = FakeGdalCommandRunner.Failing(1, "n/a");

@@ -133,6 +133,26 @@ public sealed class GdalNoDataTests
         args.Should().Equal("-dstalpha");
     }
 
+    private const string OpaqueBandInfo = """{"bands":[{"band":1,"type":"Byte"}]}""";
+
+    private const string AlphaBandInfo =
+        """{"bands":[{"band":1,"type":"Byte"},{"band":2,"type":"Byte","colorInterpretation":"Alpha"}]}""";
+
+    [UnitTest]
+    public void AppendMosaicWarpMaskArgs_FirstSourceHasAlpha_DoesNotAddAnAlphaBand()
+        => GdalNoData.AppendMosaicWarpMaskArgs([], [AlphaBandInfo, OpaqueBandInfo]).Should().BeFalse();
+
+    [UnitTest]
+    public void AppendMosaicWarpMaskArgs_OnlyALaterSourceHasAlpha_AddsAnAlphaBand()
+        => GdalNoData.AppendMosaicWarpMaskArgs([], [OpaqueBandInfo, AlphaBandInfo]).Should().BeTrue();
+
+    [UnitTheory]
+    [InlineData("UInt32", "Int32", "Int64")]
+    [InlineData("Int8", "UInt32", "Int64")]
+    [InlineData("UInt64", "Int32", "Float64")]
+    public void UnionBandType_MixedSignIntegers_MatchesTheGdalUnion(string first, string second, string expected)
+        => GdalNoData.UnionBandType(first, second).Should().Be(expected);
+
     private static string BandInfo(string bandType, string noData)
         => $$"""{"bands":[{"band":1,"type":"{{bandType}}","noDataValue":{{noData}}}]}""";
 

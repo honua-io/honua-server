@@ -85,6 +85,11 @@ internal sealed partial class GdalRasterSpectralIndexJobExecutor(
             return JobExecutionResult.InvalidInput($"Invalid spectral-index inputs: {noDataError}");
         }
 
+        if (GdalNoData.ValidateExplicitNoDataForType(explicitNoData, "Float32") is { } noDataRangeError)
+        {
+            return JobExecutionResult.InvalidInput($"Invalid spectral-index inputs: {noDataRangeError}");
+        }
+
         var rasterInputs = new List<GdalRasterInput>(roles.Count);
         for (var i = 0; i < roles.Count; i++)
         {

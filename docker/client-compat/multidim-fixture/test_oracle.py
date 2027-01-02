@@ -41,7 +41,7 @@ class MultidimFixtureOracleTests(unittest.TestCase):
             group.create_dataset("time", data=[0, 24]).attrs["units"] = "hours since 2024-01-01 00:00:00"
             group.create_dataset("latitude", data=[37.70, 37.75, 37.80, 37.85])
             group.create_dataset("longitude", data=[-122.50, -122.45, -122.40, -122.35])
-            prefix = "imageserver/sea-surface-temperature.zarr/"
+            prefix = fixture.derived_prefix(7)
             objects = {prefix + str(path.relative_to(directory)): path.read_bytes()
                        for path in Path(directory).rglob("*") if path.is_file()}
             objects[prefix] = b""
@@ -54,10 +54,10 @@ class MultidimFixtureOracleTests(unittest.TestCase):
                 def download_file(self, bucket, key, target):
                     Path(target).write_bytes(objects[key])
 
-            fixture.verify_zarr(ObjectStore(), set(objects))
+            fixture.verify_zarr(ObjectStore(), set(objects), prefix)
             objects[prefix] = b"unexpected nonempty marker"
             with self.assertRaises(AssertionError):
-                fixture.verify_zarr(ObjectStore(), set(objects))
+                fixture.verify_zarr(ObjectStore(), set(objects), prefix)
             objects[prefix] = b""
             # A valid store with one wrong ordinate must still fail.
             group["latitude"][0] = 37.71
@@ -65,7 +65,7 @@ class MultidimFixtureOracleTests(unittest.TestCase):
                 if path.is_file():
                     objects[prefix + str(path.relative_to(directory))] = path.read_bytes()
             with self.assertRaises(AssertionError):
-                fixture.verify_zarr(ObjectStore(), set(objects))
+                fixture.verify_zarr(ObjectStore(), set(objects), prefix)
 
     def test_exact_values_and_north_up_nodata_pass(self):
         fixture.verify_pixels(self.png(

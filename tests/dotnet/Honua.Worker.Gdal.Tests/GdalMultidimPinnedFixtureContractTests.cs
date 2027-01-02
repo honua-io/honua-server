@@ -88,7 +88,7 @@ public sealed class GdalMultidimPinnedFixtureContractTests
             AssertMappedMetadata(metadata);
 
             var zarrRootPath = envelope.RootElement.GetProperty("zarr").GetProperty("rootPath").GetString()!;
-            zarrRootPath.Should().Be("sea-surface-temperature-groups.zarr");
+            zarrRootPath.Should().Be("sea-surface-temperature-groups.nc.zarr");
             await AssertDerivedZarrSubsetValuesAsync(Path.Join(scratch, zarrRootPath));
         }
         finally

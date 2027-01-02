@@ -242,6 +242,59 @@ public sealed class GdalRasterMosaicExecutorTests
     }
 
     [UnitTest]
+    public async Task Mosaic_SourcesWithoutNoDataOrAlpha_PassesDstAlphaToGdalwarp()
+    {
+        var runner = FakeGdalCommandRunner.Succeeding(Encoding.UTF8.GetBytes("mosaic-tif"));
+        var executor = NewExecutor(runner, out var scratch);
+        try
+        {
+            var job = GdalJobFactory.Job(
+                GdalRasterMosaicJobExecutor.HandledProcessId,
+                ("sources", RasterSources("raster-a", "raster-b")));
+
+            var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
+
+            result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
+            var args = runner.Invocations.Single(i => i.Tool == "gdalwarp").Arguments;
+            args.Should().Contain("-dstalpha");
+        }
+        finally
+        {
+            CleanupScratch(scratch);
+        }
+    }
+
+    [UnitTest]
+    public async Task Mosaic_AddedAlphaBandExceedsDecodedLimit_RejectsBeforeWarp()
+    {
+        var runner = FakeGdalCommandRunner.Succeeding(Encoding.UTF8.GetBytes("mosaic-tif"));
+        var scratch = GdalCli.NewScratch(ScratchSuite);
+        try
+        {
+            var opts = new GdalWorkerOptions
+            {
+                ScratchRoot = scratch,
+                MaxDecodedRasterBytes = 12_000L,
+            };
+            var executor = new GdalRasterMosaicJobExecutor(
+                runner, GdalJobFactory.OptionsMonitor(opts), NullLogger<GdalRasterMosaicJobExecutor>.Instance);
+            var encoded = EncodePair(SquareTile(64, 0, 64), SquareTile(64, 64, 64));
+            var job = GdalJobFactory.Job(GdalRasterMosaicJobExecutor.HandledProcessId, ("sources", encoded));
+
+            var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
+
+            result.Status.Should().Be(ExecutionJobStatus.Failed);
+            result.IsRetryable.Should().BeFalse();
+            result.ErrorMessage.Should().Contain("MaxDecodedRasterBytes");
+            runner.Invocations.Should().NotContain(i => i.Tool == "gdalwarp");
+        }
+        finally
+        {
+            CleanupScratch(scratch);
+        }
+    }
+
+    [UnitTest]
     public async Task Mosaic_AdjacentGeoreferencedTilesWithinCaps_RunsGdalwarp()
     {
         var runner = FakeGdalCommandRunner.Succeeding(Encoding.UTF8.GetBytes("mosaic-tif"));

@@ -139,6 +139,7 @@ internal sealed partial class GdalRasterMosaicJobExecutor(
             // rooted and silently discard workspace.
             var outputPath = Path.Join(workspace, "output.tif");
             var inputPaths = new List<string>(sources.Count);
+            var probeJsons = new List<string?>(sources.Count);
             for (var i = 0; i < sources.Count; i++)
             {
                 // Second segment is a generated relative literal (a loop counter, never
@@ -152,6 +153,7 @@ internal sealed partial class GdalRasterMosaicJobExecutor(
                 }
 
                 inputPaths.Add(inputPath);
+                probeJsons.Add(inputProbe.RawJson);
             }
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -163,24 +165,25 @@ internal sealed partial class GdalRasterMosaicJobExecutor(
                 "-of", "GTiff",
                 "-r", resamplingFlag,
             };
+            var addedAlpha = GdalNoData.AppendMosaicWarpMaskArgs(args, probeJsons);
             args.AddRange(inputPaths);
             args.Add(outputPath);
 
-            if (gridDecision.RequiresProbe)
-            {
-                var probeFailure = await GdalOutputGridProbe.VerifyWarpOutputGridAsync(
-                    runner,
-                    args,
-                    workspace,
-                    opts,
-                    minBytesPerPixel: 1L,
-                    "Invalid mosaic inputs",
-                    cancellationToken).ConfigureAwait(false);
-                if (probeFailure is not null)
+            var gridFailure = await VerifyMosaicOutputGridAsync(
+                new MosaicGridVerificationRequest
                 {
-                    Log.InvalidInputs(logger, job.OperationId, probeFailure.ErrorMessage ?? gridDecision.Error);
-                    return probeFailure;
-                }
+                    Sources = sources,
+                    InitialDecision = gridDecision,
+                    AddedAlpha = addedAlpha,
+                    WarpArgs = args,
+                    Workspace = workspace,
+                    Options = opts,
+                    OperationId = job.OperationId,
+                },
+                cancellationToken).ConfigureAwait(false);
+            if (gridFailure is not null)
+            {
+                return gridFailure;
             }
 
             await GdalCommandLog.LogCommandAsync(context, "gdalwarp", args, workspace, cancellationToken).ConfigureAwait(false);
@@ -238,6 +241,51 @@ internal sealed partial class GdalRasterMosaicJobExecutor(
         {
             GdalScratch.TryCleanup(workspace, logger);
         }
+    }
+
+    private readonly record struct MosaicGridVerificationRequest
+    {
+        public required IReadOnlyList<byte[]> Sources { get; init; }
+        public required GdalOutputGridGuard.GridAdmissionDecision InitialDecision { get; init; }
+        public required bool AddedAlpha { get; init; }
+        public required IReadOnlyList<string> WarpArgs { get; init; }
+        public required string Workspace { get; init; }
+        public required GdalWorkerOptions Options { get; init; }
+        public required string OperationId { get; init; }
+    }
+
+    private async Task<JobExecutionResult?> VerifyMosaicOutputGridAsync(
+        MosaicGridVerificationRequest request,
+        CancellationToken cancellationToken)
+    {
+        var requiresProbe = request.InitialDecision.RequiresProbe;
+        if (!requiresProbe && request.AddedAlpha)
+        {
+            var alphaDecision = GdalOutputGridGuard.EvaluateMosaic(request.Sources, request.Options, extraOutputBands: 1);
+            if (!alphaDecision.IsAdmitted && !alphaDecision.RequiresProbe)
+            {
+                Log.InvalidInputs(logger, request.OperationId, alphaDecision.Error);
+                return JobExecutionResult.InvalidInput($"Invalid mosaic inputs: {alphaDecision.Error}");
+            }
+
+            requiresProbe = alphaDecision.RequiresProbe;
+        }
+
+        if (!requiresProbe)
+        {
+            return null;
+        }
+
+        var probeFailure = await GdalOutputGridProbe.VerifyWarpOutputGridAsync(
+            runner, request.WarpArgs, request.Workspace, request.Options,
+            minBytesPerPixel: request.AddedAlpha ? 2L : 1L, "Invalid mosaic inputs", cancellationToken)
+            .ConfigureAwait(false);
+        if (probeFailure is not null)
+        {
+            Log.InvalidInputs(logger, request.OperationId, probeFailure.ErrorMessage ?? request.InitialDecision.Error);
+        }
+
+        return probeFailure;
     }
 
     private static bool TryDecodeSources(
