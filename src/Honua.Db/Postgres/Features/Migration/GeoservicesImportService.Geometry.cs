@@ -15,6 +15,7 @@ using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Db.Postgres.Features.Migration;
 using Honua.Db.Postgres.Features.FileImport;
+using NetTopologySuite.Geometries;
 
 namespace Honua.Db.Postgres.Features.Migration;
 
@@ -68,7 +69,7 @@ internal sealed partial class GeoservicesImportService
                 // Polygon. Carry the optional Z (coord[2]) through ring extraction,
                 // closing, classification, and orientation so elevation-enabled
                 // GeoServices REST polygons round-trip instead of flattening to 2-D.
-                // The ring math (signed area, point-in-ring, orientation) reads only
+                // The ring math (signed area, containment, orientation) reads only
                 // X/Y (indices 0/1), so longer coordinate arrays pass through intact.
                 // GeoJSON consumers interpret a third ordinate as Z, so retain M only
                 // for the WKT insertion path, which supplies explicit layer dimensions
@@ -436,99 +437,74 @@ internal sealed partial class GeoservicesImportService
 
     private static double[][][][] ClassifyPolygonRings(double[][][] rings)
     {
-        var classified = rings
-            .Select(ring => new GeoServicesPolygonRing(ring, SignedRingArea(ring)))
-            .Where(ring => ring.AbsArea > 0)
-            .ToArray();
-
-        if (classified.Length == 0)
+        var factory = GeometryFactory.Default;
+        var (linearRings, sourceByRing) = CreateLinearRings(rings, factory);
+        if (linearRings.Count == 0)
         {
             return [];
         }
 
-        for (var i = 0; i < classified.Length; i++)
+        var classified = GeoServicesJsonFormatReader.ClassifyPolygonRings(linearRings, factory);
+        var polygons = new double[classified.Count][][][];
+        for (var i = 0; i < classified.Count; i++)
         {
-            var parentIndex = -1;
-            var parentArea = double.PositiveInfinity;
-
-            for (var j = 0; j < classified.Length; j++)
-            {
-                if (i == j || classified[j].AbsArea <= classified[i].AbsArea)
-                {
-                    continue;
-                }
-
-                if (classified[j].AbsArea < parentArea &&
-                    RingContainsPoint(classified[j].Coordinates, classified[i].Coordinates[0]))
-                {
-                    parentIndex = j;
-                    parentArea = classified[j].AbsArea;
-                }
-            }
-
-            classified[i].ParentIndex = parentIndex;
+            polygons[i] = OrientClassifiedPolygon(classified[i].Shell, classified[i].Holes, sourceByRing);
         }
 
-        for (var i = 0; i < classified.Length; i++)
-        {
-            var depth = 0;
-            var parentIndex = classified[i].ParentIndex;
-            while (parentIndex >= 0)
-            {
-                depth++;
-                parentIndex = classified[parentIndex].ParentIndex;
-            }
-
-            classified[i].Depth = depth;
-        }
-
-        var polygons = new List<double[][][]>();
-        var shellIndexes = classified
-            .Select((ring, index) => (Ring: ring, Index: index))
-            .Where(item => item.Ring.Depth % 2 == 0)
-            .OrderBy(item => item.Index)
-            .ToArray();
-
-        foreach (var shell in shellIndexes)
-        {
-            var polygonRings = new List<double[][]>
-            {
-                EnsureCounterClockwise(shell.Ring.Coordinates)
-            };
-
-            for (var i = 0; i < classified.Length; i++)
-            {
-                if (classified[i].Depth % 2 == 0)
-                {
-                    continue;
-                }
-
-                if (FindNearestEvenDepthAncestor(classified, i) == shell.Index)
-                {
-                    polygonRings.Add(EnsureClockwise(classified[i].Coordinates));
-                }
-            }
-
-            polygons.Add(polygonRings.ToArray());
-        }
-
-        return polygons.ToArray();
+        return polygons;
     }
 
-    private static int FindNearestEvenDepthAncestor(GeoServicesPolygonRing[] rings, int ringIndex)
+    private static (List<LinearRing> Rings, Dictionary<LinearRing, double[][]> SourceByRing) CreateLinearRings(
+        double[][][] rings,
+        GeometryFactory factory)
     {
-        var parentIndex = rings[ringIndex].ParentIndex;
-        while (parentIndex >= 0)
+        var linearRings = new List<LinearRing>(rings.Length);
+        var sourceByRing = new Dictionary<LinearRing, double[][]>(ReferenceEqualityComparer.Instance);
+        foreach (var ring in rings)
         {
-            if (rings[parentIndex].Depth % 2 == 0)
+            var area = Math.Abs(SignedRingArea(ring));
+            if (ring.Length < 4 || !(area > 0) || double.IsInfinity(area))
             {
-                return parentIndex;
+                continue;
             }
 
-            parentIndex = rings[parentIndex].ParentIndex;
+            var linearRing = factory.CreateLinearRing(ToClosedCoordinates(ring));
+            linearRings.Add(linearRing);
+            sourceByRing[linearRing] = ring;
         }
 
-        return -1;
+        return (linearRings, sourceByRing);
+    }
+
+    private static Coordinate[] ToClosedCoordinates(double[][] ring)
+    {
+        var coordinates = new Coordinate[ring.Length];
+        for (var i = 0; i < ring.Length; i++)
+        {
+            coordinates[i] = new Coordinate(ring[i][0], ring[i][1]);
+        }
+
+        if (!coordinates[0].Equals2D(coordinates[^1]))
+        {
+            coordinates[^1] = coordinates[0].Copy();
+        }
+
+        return coordinates;
+    }
+
+    private static double[][][] OrientClassifiedPolygon(
+        LinearRing shell,
+        IReadOnlyList<LinearRing> holes,
+        Dictionary<LinearRing, double[][]> sourceByRing)
+    {
+        var polygonRings = new double[1 + holes.Count][][];
+        polygonRings[0] = EnsureCounterClockwise(sourceByRing[shell]);
+        for (var i = 0; i < holes.Count; i++)
+        {
+            polygonRings[i + 1] = EnsureClockwise(sourceByRing[holes[i]]);
+        }
+
+        return polygonRings;
     }
 
     private static double SignedRingArea(double[][] ring)
@@ -540,29 +516,6 @@ internal sealed partial class GeoservicesImportService
         }
 
         return area / 2d;
-    }
-
-    private static bool RingContainsPoint(double[][] ring, double[] point)
-    {
-        var inside = false;
-        var x = point[0];
-        var y = point[1];
-
-        for (int i = 0, j = ring.Length - 1; i < ring.Length; j = i++)
-        {
-            var xi = ring[i][0];
-            var yi = ring[i][1];
-            var xj = ring[j][0];
-            var yj = ring[j][1];
-
-            if ((yi > y) != (yj > y) &&
-                x < ((xj - xi) * (y - yi) / (yj - yi)) + xi)
-            {
-                inside = !inside;
-            }
-        }
-
-        return inside;
     }
 
     private static double[][] EnsureCounterClockwise(double[][] ring)
@@ -577,22 +530,6 @@ internal sealed partial class GeoservicesImportService
         // so polygon orientation fixes don't drop the elevation ordinate.
         var reversed = ring.Reverse().ToArray();
         return EnsureClosedRing(reversed);
-    }
-
-    private sealed class GeoServicesPolygonRing
-    {
-        public GeoServicesPolygonRing(double[][] coordinates, double signedArea)
-        {
-            Coordinates = coordinates;
-            SignedArea = signedArea;
-            AbsArea = Math.Abs(signedArea);
-        }
-
-        public double[][] Coordinates { get; }
-        public double SignedArea { get; }
-        public double AbsArea { get; }
-        public int ParentIndex { get; set; } = -1;
-        public int Depth { get; set; }
     }
 
     private static string BuildMultiPolygonGeoJson(double[][][][] polygons)
