@@ -60,6 +60,11 @@ internal static class GeoServicesSpatialFilterBuilder
             throw new ArgumentException("Distance must be a finite number.");
         }
 
+        if (queryParams.Distance is < 0)
+        {
+            throw new ArgumentException("Distance must be non-negative.");
+        }
+
         var relationPattern = ResolveRelationPattern(relationship, queryParams.RelationParam);
         if (queryParams.Distance is > 0)
         {
