@@ -119,7 +119,7 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
             return $"({left} {op} {right})";
         }
 
-        return $"{left} {op} {right}";
+        return $"{WrapPredicateOperand(binary.Left, left)} {op} {WrapPredicateOperand(binary.Right, right)}";
     }
 
     protected override string TranslateUnary(UnaryExpression unary, FilterTranslationContext context)
@@ -129,8 +129,8 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
         return unary.Operator switch
         {
             UnaryOperator.Not => $"NOT ({operand})",
-            UnaryOperator.IsNull => $"{operand} IS NULL",
-            UnaryOperator.IsNotNull => $"{operand} IS NOT NULL",
+            UnaryOperator.IsNull => $"{WrapPredicateOperand(unary.Operand, operand)} IS NULL",
+            UnaryOperator.IsNotNull => $"{WrapPredicateOperand(unary.Operand, operand)} IS NOT NULL",
             UnaryOperator.Negate => $"-({operand})",
             _ => throw new NotSupportedException($"Unary operator {unary.Operator}")
         };

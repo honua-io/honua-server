@@ -6,6 +6,7 @@ using Honua.Core.Features.Catalog.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
 using Honua.Core.Queries.Filters.GeoServicesSql;
+using Honua.Core.Queries.Filters.OData;
 using Honua.Db.Postgres.Queries.Filters;
 
 namespace Honua.Db.Postgres.Tests.Queries.Filters;
