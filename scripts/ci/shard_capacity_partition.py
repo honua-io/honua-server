@@ -79,27 +79,36 @@ def capacity_split_names(config, name):
     return sorted(children, key=lambda candidate: int(candidate[len(name) + 1:]))
 
 
+def rank_record():
+    return json.loads(MEASURED_RANKS_PATH.read_text())
+
+
 def measured_ranks():
     """The recorded median passing job minutes per shard (gate-model.md, "Measured ranks")."""
-    return json.loads(MEASURED_RANKS_PATH.read_text())["ranks"]
+    return rank_record()["ranks"]
 
 
 def expected_rank(name, inherited, estimates=None):
-    """A split child's dispatch_rank: its measured rank, else its contract estimate, else its parent's."""
-    measured = measured_ranks()
-    stale = sorted(set(estimates or {}) & set(measured))
+    """A split child's dispatch_rank: its measured rank, else its estimate, else its parent's."""
+    record = rank_record()
+    measured = record["ranks"]
+    estimates = {**record["estimates"]["ranks"], **(estimates or {})}
+    stale = sorted(set(estimates) & set(measured))
     assert not stale, f"Estimated rank kept after measurement: {stale}"
     if name in measured:
         return measured[name]
-    return (estimates or {}).get(name, inherited)
+    return estimates.get(name, inherited)
 
 
 def check_measured_ranks(config):
-    """Every recorded measurement names a current shard and equals its dispatch_rank."""
-    measured = measured_ranks()
+    """Every recorded measurement or estimate names a current shard and equals its dispatch_rank."""
+    record = rank_record()
+    estimated = record["estimates"]["ranks"]
+    assert not set(estimated) & set(record["ranks"]), "Estimated rank kept after measurement."
+    measured = {**record["ranks"], **estimated}
     ranks = {shard["name"]: shard["dispatch_rank"] for shard in config["shards"]}
     stale = sorted(name for name in measured if name not in ranks)
-    assert not stale, f"Measured rank for a removed shard: {stale}"
+    assert not stale, f"Recorded rank for a removed shard: {stale}"
     drift = sorted(name for name, rank in measured.items() if ranks[name] != rank)
-    assert not drift, f"dispatch_rank differs from its measurement: {drift}"
-    return len(measured)
+    assert not drift, f"dispatch_rank differs from its record: {drift}"
+    return len(record["ranks"])

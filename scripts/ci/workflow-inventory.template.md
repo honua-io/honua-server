@@ -850,9 +850,10 @@ disjoint method ownership with unchanged source triggers and budgets.
 
 ### Layer publishing shared application fixture
 
-The `Server Features Admin Layer Publishing` shard selects 48 named
-`LayerPublishingIntegrationTests` methods through an exact-name filter, with an
-8-minute test timeout. The class's other methods run in
+The `Server Features Admin Layer Publishing` shard runs the
+`LayerPublishingIntegrationTests` methods whose names start with `Publish` or
+`Replace`, including new ones, and 18 more by exact name, with an 8-minute
+test timeout. The class's other methods run in
 `Server Features Admin Layer Publishing 2`, and `Server Features Admin Runtime
 Operations` owns every other root Admin class through its complementary filter.
 Each shard process builds its own instance of the shared class fixture.
@@ -2786,7 +2787,8 @@ divided by test class: Server Features Miscellaneous 8 and 9, Admin Runtime Oper
 and Admin Layer Publishing 2, Caching File Storage Styling and Infrastructure and its
 second part, Analytics Studio Export and Reporting 3 and 4, Admin Integrations and
 Automation 4 and 5, and Core and Cloud Contracts 3 and 5. Time limits, triggers and
-required check names are unchanged. The first shard of each pair owns new classes.
+required check names are unchanged. The first shard of each pair owns new classes, except
+that Core and Cloud Contracts 4 owns those of its family.
 
 Core and Cloud Contracts 5 still ran past its limit when the host was busy, so it is
 divided again by test method. Core and Cloud Contracts 6 runs the `CanonicalRunner`
