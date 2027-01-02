@@ -397,6 +397,8 @@ public sealed class AuditFixGeoServicesBatch2Tests
         }
 
         // GADV-07: buffer distance unit conversion overflow must return 400 without calling BufferAsync(Infinity)
+        opService.ProjectToBufferPlaneAsync(Arg.Any<byte[]>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(call => new BufferPlane(call.ArgAt<byte[]>(0), 1.0));
         var bufCtx = new DefaultHttpContext { RequestServices = sp };
         bufCtx.Request.Method = "GET";
         bufCtx.Request.Path = "/rest/services/Utilities/Geometry/GeometryServer/buffer";
@@ -405,7 +407,7 @@ public sealed class AuditFixGeoServicesBatch2Tests
             "&inSR=3857&distances=1e308&unit=9036&f=json");
         bufCtx.Response.Body = new MemoryStream();
         var bufResult = await handler.HandleBufferAsync(bufCtx, CancellationToken.None);
-        await bufResult.ExecuteAsync(bufCtx);
+        await GeoServicesErrorAssertions.AssertGeoServicesErrorAsync(bufCtx, bufResult, StatusCodes.Status400BadRequest);
         await opService.DidNotReceive().BufferAsync(Arg.Any<byte[]>(), Arg.Any<int>(), double.PositiveInfinity, Arg.Any<bool>(), Arg.Any<CancellationToken>());
 
         // GADV-08A & 08B: trimExtend reaches separated trim line and handles extreme coords without NaN crash
