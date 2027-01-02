@@ -174,6 +174,45 @@ public sealed class CatalogWmsWmtsCapabilitiesTests
         });
     }
 
+    [IntegrationTest]
+    [Protocol(TestProtocols.Wmts10)]
+    [Operation(Operations.Metadata)]
+    [Endpoint("GET /ogc/wmts")]
+    [InterfaceOperation(TestProtocols.Wmts10, "GetCapabilities")]
+    public async Task CatalogWmts_GetCapabilities_ExcludesNonSpatialTablePublications()
+    {
+        var builder = new TestMetadataV2GraphBuilder();
+        AddServiceLayer(builder, new ServiceLayerSpec { Slug = "alpha", DisplayName = "Alpha Parks", Policy = PublicPolicy, LayerIndex = 0 });
+        builder
+            .AddResource(
+                "res-alpha-notes",
+                "Alpha Notes",
+                MetadataV2ObjectType.Table,
+                accessPolicy: PublicPolicy,
+                fields:
+                [
+                    new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.Integer, Nullable = false },
+                    new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String, Nullable = true }
+                ],
+                spatial: null)
+            .AddStorageBinding("binding-alpha-notes", "res-alpha-notes", "features", storageLayerId: WebAppFixture.TestLayerId)
+            .AddPublication(
+                "pub-alpha-notes",
+                "svc-alpha",
+                "res-alpha-notes",
+                layerIndex: 1,
+                storageBindingId: "binding-alpha-notes",
+                serviceLocalId: "alpha-notes",
+                publicationType: MetadataV2LayerType.WmsLayer);
+
+        await WithProviderAsync(new TestMetadataV2GraphProvider(builder.Build()), async fixture =>
+        {
+            var (_, ids) = await FetchWmtsIdentifiersAsync(fixture.Client, "/ogc/wmts?SERVICE=WMTS&REQUEST=GetCapabilities&VERSION=1.0.0");
+            ids.Should().Contain(AlphaLayerName);
+            ids.Should().NotContain("alpha_svc:Alpha_Notes");
+        });
+    }
+
     [IntegrationTheory]
     [InlineData("/ogc/wms?SERVICE=WMS&REQUEST=GetMap")]
     [InlineData("/ogc/wmts?SERVICE=WMTS&REQUEST=GetTile")]

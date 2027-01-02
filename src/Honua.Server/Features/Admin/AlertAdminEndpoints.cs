@@ -1171,7 +1171,7 @@ internal static class AlertAdminEndpoints
         return new AlertRuleRecentTriggerResponse
         {
             EventId = summary.EventId,
-            TriggerType = summary.TriggerType.ToString().ToLowerInvariant(),
+            TriggerType = summary.TriggerType!.Value.ToString().ToLowerInvariant(),
             Severity = summary.Severity.ToString().ToLowerInvariant(),
             OccurredAt = summary.OccurredAt,
             IncidentStatus = summary.IncidentStatus.ToString().ToLowerInvariant(),

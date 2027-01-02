@@ -114,6 +114,7 @@ internal sealed partial class PostgresClientCertificateTrustStore(
         {
             Revision = stored.Revision,
             Enabled = stored.Enabled && issuerTrust.Enabled,
+            AwaitsConfirmation = stored.AwaitsConfirmation,
             AllowedSanTypes = configured.AllowedSanTypes.Intersect(stored.AllowedSanTypes).ToArray(),
             AllowSubjectFallback = stored.AllowSubjectFallback && configured.AllowSubjectFallback,
             RequireClientAuthenticationEku = stored.RequireClientAuthenticationEku || configured.RequireClientAuthenticationEku,

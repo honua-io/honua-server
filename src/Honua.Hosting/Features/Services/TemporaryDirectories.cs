@@ -12,6 +12,8 @@ internal static partial class TemporaryDirectories
     internal const string TempPathSetting = "TMPDIR";
     internal const string StorageSetting = "TemporaryFiles:StorageDirectory";
 
+    private const int ProbeBytes = 4096;
+
     internal readonly record struct Fault(string Setting, Exception Exception);
 
     // A directory that cannot be used stops only the requests that need it, so the server still starts.
@@ -26,10 +28,21 @@ internal static partial class TemporaryDirectories
     }
 
     public static IReadOnlyList<Fault> Prepare(string tempPath, string storageDirectory)
-        => [.. FaultsOf(TempPathSetting, () => PrivateTempFile.CreateDirectory(tempPath)),
-            .. FaultsOf(StorageSetting, () => PrivateTempFile.CreateOrClaimDirectory(storageDirectory))];
+        => Prepare(tempPath, storageDirectory, WriteProbeFile);
 
-    private static IEnumerable<Fault> FaultsOf(string setting, Func<DirectoryInfo> prepare)
+    internal static IReadOnlyList<Fault> Prepare(string tempPath, string storageDirectory, Action<string> writeProbe)
+        => [.. FaultsOf(TempPathSetting, () => writeProbe(PrivateTempFile.CreateDirectory(tempPath).FullName)),
+            .. FaultsOf(StorageSetting, () => writeProbe(PrivateTempFile.CreateOrClaimDirectory(storageDirectory).FullName))];
+
+    // An existing directory can be read-only or full, which only a write shows.
+    private static void WriteProbeFile(string directory)
+    {
+        using var probe = PrivateTempFile.Create(
+            Path.Join(directory, $"honua-probe-{Guid.NewGuid():N}"), FileOptions.DeleteOnClose, bufferSize: 0);
+        probe.Write(new byte[ProbeBytes]);
+    }
+
+    private static IEnumerable<Fault> FaultsOf(string setting, Action prepare)
     {
         try
         {

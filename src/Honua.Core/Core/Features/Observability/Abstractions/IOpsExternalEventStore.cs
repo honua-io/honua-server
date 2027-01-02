@@ -12,6 +12,9 @@ public interface IOpsExternalEventStore
     // Newest first. A page shorter than the requested size is the last one.
     Task<IReadOnlyList<OpsExternalEvent>> ReadRecentAsync(OpsExternalEventQuery query, CancellationToken cancellationToken = default);
 
+    // Every stored event, whatever its kind, newest first.
+    Task<OpsStoredEventPage> ListStoredAsync(OpsStoredEventQuery query, CancellationToken cancellationToken = default);
+
     // The latest event of each lasting condition whose events are all older than the given time.
     Task<IReadOnlyList<OpsExternalEvent>> ReadUnchangedConditionsAsync(DateTimeOffset unchangedSince, CancellationToken cancellationToken = default);
 }
