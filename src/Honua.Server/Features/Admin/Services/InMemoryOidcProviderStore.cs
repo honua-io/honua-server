@@ -6,6 +6,7 @@ using Honua.Core.Features.Identity.Abstractions;
 using Honua.Core.Features.Identity.Domain;
 using Honua.Server.Features.Infrastructure.Configuration;
 using Honua.Infrastructure.Authentication;
+using Microsoft.Extensions.Logging;
 
 namespace Honua.Server.Features.Admin.Services;
 
@@ -14,13 +15,16 @@ internal sealed class InMemoryOidcProviderStore : IOidcProviderStore
     private readonly ConcurrentDictionary<Guid, OidcProviderConfiguration> _providers = new();
     private readonly IHttpClientFactory? _httpClientFactory;
     private readonly OidcRuntimeProviderRegistry? _registry;
+    private readonly ILogger<InMemoryOidcProviderStore>? _logger;
 
     public InMemoryOidcProviderStore(
         IHttpClientFactory? httpClientFactory = null,
-        OidcRuntimeProviderRegistry? registry = null)
+        OidcRuntimeProviderRegistry? registry = null,
+        ILogger<InMemoryOidcProviderStore>? logger = null)
     {
         _httpClientFactory = httpClientFactory;
         _registry = registry;
+        _logger = logger;
     }
 
     public Task<IReadOnlyList<OidcProviderConfiguration>> ListProvidersAsync(CancellationToken cancellationToken = default)
@@ -75,7 +79,8 @@ internal sealed class InMemoryOidcProviderStore : IOidcProviderStore
     public async Task<OidcProviderTestResult> TestProviderAsync(Guid providerId, CancellationToken cancellationToken = default)
     {
         _providers.TryGetValue(providerId, out var provider);
-        var result = await OidcProviderDiscoveryProbe.TestAsync(provider, _httpClientFactory, cancellationToken).ConfigureAwait(false);
+        var result = await OidcProviderDiscoveryProbe.TestAsync(
+            provider, new OidcDiscoveryProbeContext(_httpClientFactory, _logger), cancellationToken).ConfigureAwait(false);
         RecordTestResult(providerId, result, cancellationToken);
         return result;
     }

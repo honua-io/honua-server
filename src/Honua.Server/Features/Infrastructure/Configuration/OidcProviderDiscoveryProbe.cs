@@ -1,52 +1,92 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Net;
 using System.Text.Json;
 using Honua.Core.Features.Identity.Abstractions;
 using Honua.Core.Features.Identity.Domain;
 using Honua.Core.Features.Infrastructure.Validation;
+using Honua.Infrastructure.Monitoring;
+using Microsoft.Extensions.Logging;
 
 namespace Honua.Server.Features.Infrastructure.Configuration;
 
-internal static class OidcProviderDiscoveryProbe
+internal readonly record struct OidcDiscoveryProbeContext(
+    IHttpClientFactory? HttpClientFactory,
+    ILogger? Logger = null,
+    Func<string, CancellationToken, Task<IPAddress[]>>? HostAddressResolver = null);
+
+internal static partial class OidcProviderDiscoveryProbe
 {
+    internal const int DiscoveryProbeFailedEventId = 9500;
     private const string IdentityTestHttpClient = "IdentityProviderTest";
 
-    public static async Task<OidcProviderTestResult> TestAsync(
+    public static Task<OidcProviderTestResult> TestAsync(
         OidcProviderConfiguration? provider, IHttpClientFactory? httpClientFactory, CancellationToken cancellationToken)
-    {
-        if (provider is null) { return Unreachable("Provider not found"); }
-        if (!provider.Enabled)
-        {
-            return Unreachable("Provider is disabled");
-        }
+        => TestAsync(provider, new OidcDiscoveryProbeContext(httpClientFactory), cancellationToken);
 
-        if (httpClientFactory is null)
+    public static async Task<OidcProviderTestResult> TestAsync(
+        OidcProviderConfiguration? provider, OidcDiscoveryProbeContext context, CancellationToken cancellationToken)
+    {
+        if (ValidateConfiguration(provider, context.HttpClientFactory) is { } invalidResult)
         {
-            return Unreachable("Discovery probe is not configured.");
+            return invalidResult;
         }
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(5));
         try
         {
-            var discoveryUrl = $"{provider.Authority.TrimEnd('/')}/.well-known/openid-configuration";
-            var validation = await OutboundHttpUrlValidator.ValidateAsync(discoveryUrl, timeout.Token).ConfigureAwait(false);
+            var discoveryUrl = $"{provider!.Authority.TrimEnd('/')}/.well-known/openid-configuration";
+            var validation = context.HostAddressResolver is { } resolver
+                ? await OutboundHttpUrlValidator.ValidateAsync(discoveryUrl, resolver, timeout.Token).ConfigureAwait(false)
+                : await OutboundHttpUrlValidator.ValidateAsync(discoveryUrl, timeout.Token).ConfigureAwait(false);
             if (!validation.IsValid)
             {
-                return Unreachable("Authority URL must be a public HTTPS address.");
+                LogDiscoveryFailure(context.Logger, provider.ProviderId, validation.FailureReason.ToString());
+                return Unreachable(validation.IsHostResolutionUnavailable
+                    ? "Identity provider host name could not be resolved."
+                    : "Authority URL must be a public HTTPS address.");
             }
-            return await FetchAsync(provider, httpClientFactory, timeout.Token).ConfigureAwait(false);
+            return await FetchAsync(provider, context.HttpClientFactory!, timeout.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
+        catch (OperationCanceledException)
+        {
+            LogDiscoveryFailure(context.Logger, provider!.ProviderId, "timeout");
+            return Unreachable("Identity provider discovery request failed.");
+        }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            LogDiscoveryFailure(context.Logger, provider!.ProviderId, OpsSelfChecks.DescribeFailure(ex));
             return Unreachable("Identity provider discovery request failed.");
         }
     }
+
+    private static OidcProviderTestResult? ValidateConfiguration(
+        OidcProviderConfiguration? provider, IHttpClientFactory? httpClientFactory)
+    {
+        if (provider is null) { return Unreachable("Provider not found"); }
+        if (!provider.Enabled) { return Unreachable("Provider is disabled"); }
+        if (httpClientFactory is null) { return Unreachable("Discovery probe is not configured."); }
+        return string.IsNullOrWhiteSpace(provider.Authority)
+            ? Unreachable("Authority URL must be a public HTTPS address.")
+            : null;
+    }
+
+    private static void LogDiscoveryFailure(ILogger? logger, Guid providerId, string failureClass)
+    {
+        if (logger is not null)
+        {
+            DiscoveryProbeFailed(logger, providerId, failureClass);
+        }
+    }
+
+    [LoggerMessage(DiscoveryProbeFailedEventId, LogLevel.Warning, "OIDC provider {ProviderId} discovery probe failed ({FailureClass})")]
+    private static partial void DiscoveryProbeFailed(ILogger logger, Guid providerId, string failureClass);
 
     private static async Task<OidcProviderTestResult> FetchAsync(
         OidcProviderConfiguration provider, IHttpClientFactory httpClientFactory, CancellationToken cancellationToken)

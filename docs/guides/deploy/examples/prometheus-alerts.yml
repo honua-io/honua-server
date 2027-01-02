@@ -47,7 +47,12 @@ groups:
 
       # Cache Performance Alerts
       - alert: HonuaCacheHitRatioLow
-        expr: honua_cache_hit_ratio < 0.8
+        expr: >-
+          (
+            (sum by (job, instance) (rate(honua_cache_operation_total{operation="hit"}[10m])) or 0 * sum by (job, instance) (rate(honua_cache_operation_total{operation=~"hit|miss"}[10m])))
+            / sum by (job, instance) (rate(honua_cache_operation_total{operation=~"hit|miss"}[10m]))
+          ) < 0.8
+          and sum by (job, instance) (increase(honua_cache_operation_total{operation=~"hit|miss"}[10m])) >= 200
         for: 10m
         labels:
           severity: warning
@@ -58,7 +63,12 @@ groups:
           runbook_url: "https://honua.io/docs/guides/deploy/scaling-and-performance/#caching-layers"
 
       - alert: HonuaCacheHitRatioCritical
-        expr: honua_cache_hit_ratio < 0.5
+        expr: >-
+          (
+            (sum by (job, instance) (rate(honua_cache_operation_total{operation="hit"}[10m])) or 0 * sum by (job, instance) (rate(honua_cache_operation_total{operation=~"hit|miss"}[10m])))
+            / sum by (job, instance) (rate(honua_cache_operation_total{operation=~"hit|miss"}[10m]))
+          ) < 0.5
+          and sum by (job, instance) (increase(honua_cache_operation_total{operation=~"hit|miss"}[10m])) >= 200
         for: 5m
         labels:
           severity: critical
@@ -169,27 +179,27 @@ groups:
           description: "{{ $value }} rate limit violations in the last 5 minutes"
           runbook_url: "https://honua.io/docs/guides/deploy/troubleshooting/#rate-limiting"
 
-      # File Upload Queue Alerts
-      - alert: HonuaUploadQueueDepthHigh
-        expr: honua_upload_queue_depth > 15
+      # Staged Upload Alerts
+      - alert: HonuaStagedUploadLimitRejectionsHigh
+        expr: sum by (job, instance, limit) (increase(honua_staged_upload_limit_rejections_total[5m])) > 0
         for: 5m
         labels:
           severity: warning
           component: uploads
         annotations:
-          summary: "Upload queue depth is high"
-          description: "Upload queue depth is {{ $value }} for more than 5 minutes"
+          summary: "Staged upload requests are being rejected by limits"
+          description: "Upload sessions rejected due to {{ $labels.limit }} limit in the last 5 minutes"
           runbook_url: "https://honua.io/docs/guides/deploy/troubleshooting/#imports"
 
-      - alert: HonuaUploadQueueFull
-        expr: honua_upload_queue_depth >= 20  # Assuming max queue depth is 20
-        for: 1m
+      - alert: HonuaStagedUploadFailuresHigh
+        expr: sum by (job, instance) (increase(honua_staged_upload_completion_duration_ms_count{outcome="failed"}[5m])) > 0
+        for: 5m
         labels:
           severity: critical
           component: uploads
         annotations:
-          summary: "Upload queue is full"
-          description: "Upload queue is at maximum capacity - uploads will be rejected"
+          summary: "Staged upload completions are failing"
+          description: "Staged upload completions failed in the last 5 minutes"
           runbook_url: "https://honua.io/docs/guides/deploy/troubleshooting/#imports"
 
       # Service Health Alert

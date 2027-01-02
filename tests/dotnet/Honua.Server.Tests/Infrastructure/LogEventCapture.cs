@@ -8,6 +8,8 @@ namespace Honua.Server.Tests.Infrastructure;
 
 internal sealed record CapturedLogEvent(LogLevel Level, string Category, Exception? Exception)
 {
+    internal EventId EventId { get; init; }
+
     internal required IReadOnlyDictionary<string, object?> Properties { get; init; }
 }
 
@@ -36,7 +38,11 @@ internal sealed class LogEventCapture : ILoggerProvider
                 properties[name] = value;
             }
 
-            events.Enqueue(new CapturedLogEvent(logLevel, category, exception) { Properties = properties });
+            events.Enqueue(new CapturedLogEvent(logLevel, category, exception)
+            {
+                EventId = eventId,
+                Properties = properties,
+            });
         }
     }
 }

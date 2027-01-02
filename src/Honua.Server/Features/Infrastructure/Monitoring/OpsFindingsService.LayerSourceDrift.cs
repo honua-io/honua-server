@@ -32,15 +32,12 @@ internal sealed partial class OpsFindingsService
         try
         {
             scan = await _layerSourceDriftProbe.ScanAsync(cancellationToken).ConfigureAwait(false);
+            _collectionLedger.RecordNoFailure(LayerSourceDriftSourceId);
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
         {
-            return new(EvidencePostureFactory.Unavailable(
-                LayerSourceDriftSourceId,
-                EvidencePostureVocabulary.BackendKinds.DurableStore,
-                LayerSourceDriftBackendId,
-                EvidencePostureVocabulary.ReasonCodes.SourceUnavailable,
-                maximumAge: SignalValidity), new HashSet<string>());
+            _collectionLedger.RecordFailure(LayerSourceDriftSourceId, OpsFindingsReadFailure.From("layer-source-drift-scan", ex), now);
+            return new(UnavailableSource(LayerSourceDriftSourceId, LayerSourceDriftBackendId), new HashSet<string>());
         }
 
         foreach (var drift in scan.DriftedLayers)
@@ -95,10 +92,10 @@ internal sealed partial class OpsFindingsService
             evidence.Add($"column:{column}");
         }
 
-        var explanation = drift.SourceMissing
-            ? $"Published layer '{drift.LayerName}' (storage layer {drift.StorageLayerId}) cannot read its source table"
+        var explanation = drift.SourceMissing || drift.ChangedColumns.Count == 0
+            ? $"Published layer '{drift.LayerName}' (storage layer {drift.StorageLayerId}) cannot read its source"
                 + (drift.QualifiedTableName is null ? "." : $" '{drift.QualifiedTableName}'.")
-                + " Restore the source table or remove the layer."
+                + " Restore the source or update the layer."
             : $"Published layer '{drift.LayerName}' (storage layer {drift.StorageLayerId}) no longer matches its source table"
                 + (drift.QualifiedTableName is null ? "" : $" '{drift.QualifiedTableName}'")
                 + $": missing or changed column(s): {string.Join(", ", drift.ChangedColumns)}."

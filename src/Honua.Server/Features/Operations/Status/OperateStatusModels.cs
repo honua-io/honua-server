@@ -169,6 +169,9 @@ public sealed class OperateMigrationsView
     [JsonPropertyName("source")]
     public required string Source { get; init; }
 
+    [JsonPropertyName("available")]
+    public bool Available { get; init; } = true;
+
     [JsonPropertyName("pending")]
     public required int Pending { get; init; }
 

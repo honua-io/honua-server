@@ -7,12 +7,14 @@ using FluentAssertions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Server.Features.Admin.Models;
+using Honua.Server.Tests.Infrastructure;
 using Honua.Infrastructure.Models;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
 using Honua.TestKit.Infrastructure;
+using Microsoft.Extensions.Logging;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Admin;
@@ -342,6 +344,132 @@ public sealed class LayerValidationEndpointsTests : IAsyncLifetime
         result.Resource!.IsValid.Should().BeFalse();
         result.Resource.Checks.Should().Contain(check => check.Code == "storage-connection" && check.Severity == "error");
         await serverConnections.DidNotReceiveWithAnyArgs().OpenConnectionAsync(default);
+    }
+
+    [UnitTest]
+    public async Task ValidateLayerAsync_WithNonPostgresExternalConnectionString_LogsWarningWithoutSecrets()
+    {
+        var connectionId = Guid.NewGuid();
+        var logger = new MockLogger<Honua.Server.Features.Admin.Services.LayerValidationService>();
+        var resolver = Substitute.For<Honua.Core.Features.Security.Abstractions.ISecureConnectionResolver>();
+        resolver.ResolveConnectionStringAsync(connectionId, Arg.Any<CancellationToken>())
+            .Returns("Data Source=sql.example.test;Initial Catalog=gis;User ID=reader;Password=super-secret-value;Encrypt=True;");
+        var service = CreateExternalValidationService(new() { LayerId = 9004, ConnectionId = connectionId, Resolver = resolver, Logger = logger });
+
+        var result = await service.ValidateLayerAsync(9004, CancellationToken.None);
+
+        result.Resource!.Checks.Should().Contain(check =>
+            check.Code == "storage-connection" &&
+            check.Message == "Mapped external storage connection is not a supported PostgreSQL connection.");
+        var warning = logger.LogCalls.Should().ContainSingle(call => call.LogLevel == LogLevel.Warning).Subject;
+        warning.Message.Should().Contain("9004").And.Contain(connectionId.ToString("D")).And.NotContain("super-secret-value");
+    }
+
+    [UnitTest]
+    public async Task ValidateLayerAsync_WhenExternalConnectionResolutionFails_PreservesGenericErrorAndLogsWarning()
+    {
+        var connectionId = Guid.NewGuid();
+        var logger = new MockLogger<Honua.Server.Features.Admin.Services.LayerValidationService>();
+        var failure = new UnauthorizedAccessException("vault access denied");
+        var resolver = Substitute.For<Honua.Core.Features.Security.Abstractions.ISecureConnectionResolver>();
+        SubstituteExtensions.Returns(
+            resolver.ResolveConnectionStringAsync(connectionId, Arg.Any<CancellationToken>()),
+            _ => Task.FromException<string>(failure));
+        var service = CreateExternalValidationService(new() { LayerId = 9005, ConnectionId = connectionId, Resolver = resolver, Logger = logger });
+
+        var result = await service.ValidateLayerAsync(9005, CancellationToken.None);
+
+        result.Resource!.Checks.Should().Contain(check =>
+            check.Code == "storage-connection" &&
+            check.Message == "Mapped external storage connection could not be resolved.");
+        var warning = logger.LogCalls.Should().ContainSingle(call => call.LogLevel == LogLevel.Warning).Subject;
+        warning.Exception.Should().BeSameAs(failure);
+        warning.Message.Should().Contain("9005").And.Contain(connectionId.ToString("D"));
+    }
+
+    [UnitTest]
+    public async Task ValidateLayerAsync_WhenExternalConnectionOpenFails_PreservesGenericErrorAndLogsWarning()
+    {
+        var connectionId = Guid.NewGuid();
+        var logger = new MockLogger<Honua.Server.Features.Admin.Services.LayerValidationService>();
+        var resolver = Substitute.For<Honua.Core.Features.Security.Abstractions.ISecureConnectionResolver>();
+        resolver.ResolveConnectionStringAsync(connectionId, Arg.Any<CancellationToken>())
+            .Returns("Host=127.0.0.1;Port=1;Database=missing;Username=reader;Password=super-secret-open;Timeout=1");
+        var service = CreateExternalValidationService(new() { LayerId = 9006, ConnectionId = connectionId, Resolver = resolver, Logger = logger });
+
+        var result = await service.ValidateLayerAsync(9006, CancellationToken.None);
+
+        result.Resource!.Checks.Should().Contain(check =>
+            check.Code == "storage-connection" &&
+            check.Message == "Mapped external storage connection could not be opened.");
+        var warning = logger.LogCalls.Should().ContainSingle(call => call.LogLevel == LogLevel.Warning).Subject;
+        warning.Exception.Should().BeAssignableTo<System.Data.Common.DbException>();
+        warning.Message.Should().Contain("9006").And.Contain(connectionId.ToString("D")).And.NotContain("super-secret-open");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Metadata)]
+    [Endpoint("GET /api/v1/admin/metadata/layers/{storageLayerId}/validation")]
+    public async Task ValidateLayerAsync_WhenExternalTableReadFails_PreservesGenericErrorAndLogsWarning()
+    {
+        var connectionId = Guid.NewGuid();
+        var logger = new MockLogger<Honua.Server.Features.Admin.Services.LayerValidationService>();
+        var timeout = new TimeoutException("external catalog read timed out");
+        var discovery = Substitute.For<Honua.Core.Features.Admin.Abstractions.ITableDiscoveryService>();
+        SubstituteExtensions.Returns(
+            discovery.DiscoverTableAsync(
+                Arg.Any<System.Data.Common.DbConnection>(),
+                Arg.Any<Honua.Core.Features.Admin.Domain.TableDiscoveryLookup>(),
+                Arg.Any<CancellationToken>()),
+            _ => Task.FromException<Honua.Core.Features.Admin.Domain.TableInfo?>(timeout));
+        var resolver = Substitute.For<Honua.Core.Features.Security.Abstractions.ISecureConnectionResolver>();
+        resolver.ResolveConnectionStringAsync(connectionId, Arg.Any<CancellationToken>())
+            .Returns(_fixture.Postgres.ConnectionString);
+        var service = CreateExternalValidationService(new() { LayerId = 9007, ConnectionId = connectionId, Resolver = resolver, Logger = logger, Discovery = discovery });
+
+        var result = await service.ValidateLayerAsync(9007, CancellationToken.None);
+
+        result.Resource!.Checks.Should().Contain(check =>
+            check.Code == "storage-table-discovery" &&
+            check.Message == "Tables on the mapped external storage connection could not be read.");
+        var warning = logger.LogCalls.Should().ContainSingle(call => call.LogLevel == LogLevel.Warning).Subject;
+        warning.Exception.Should().BeSameAs(timeout);
+        warning.Message.Should().Contain("9007").And.Contain(connectionId.ToString("D"));
+    }
+
+    private sealed record ExternalValidationSetup
+    {
+        public required int LayerId { get; init; }
+        public required Guid ConnectionId { get; init; }
+        public required Honua.Core.Features.Security.Abstractions.ISecureConnectionResolver Resolver { get; init; }
+        public required ILogger<Honua.Server.Features.Admin.Services.LayerValidationService> Logger { get; init; }
+        public Honua.Core.Features.Admin.Abstractions.ITableDiscoveryService? Discovery { get; init; }
+    }
+
+    private static Honua.Server.Features.Admin.Services.LayerValidationService CreateExternalValidationService(
+        ExternalValidationSetup setup)
+    {
+        var graph = BuildValidationGraph(new ValidationLayerSpec
+        {
+            LayerId = setup.LayerId,
+            Name = $"External {setup.LayerId}",
+            Locator = "public.ext_table",
+            Srid = 4326,
+            GeometryField = "geom",
+            Fields = [Field("id", MetadataV2FieldType.Integer, "id.primary"), Field("geom", MetadataV2FieldType.Geometry, "geometry.primary")],
+            Options = [],
+            ConnectionId = setup.ConnectionId.ToString("D")
+        });
+        return new Honua.Server.Features.Admin.Services.LayerValidationService(
+            new Honua.Server.Features.Admin.Services.LayerValidationDependencies(
+                setup.Discovery ?? Substitute.For<Honua.Core.Features.Admin.Abstractions.ITableDiscoveryService>(),
+                Substitute.For<Honua.Core.Features.Infrastructure.Abstractions.IAdoNetDatabaseConnectionProvider>(),
+                setup.Resolver)
+            {
+                Logger = setup.Logger,
+            },
+            Substitute.For<Honua.Core.Queries.Filters.IFilterExpressionService>(),
+            new TestMetadataV2GraphProvider(graph));
     }
 
     private sealed record ValidationLayerSpec

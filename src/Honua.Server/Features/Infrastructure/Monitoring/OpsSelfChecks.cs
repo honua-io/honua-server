@@ -65,14 +65,14 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
     internal const string AlertSinkUnhealthyRule = "alert-sink-unhealthy";
     private const string SourceIdPrefix = "honua_ops_findings.self-check.";
     private const string AlertSubscriptionComponent = "alert-subscription";
-    private const string SignInProvidersComponent = "sign-in-providers";
+    internal const string SignInProvidersComponent = "sign-in-providers";
     private const string ReleaseFeedComponent = "public-release-feed";
-    private const string KeyRingComponent = "key-ring";
+    internal const string KeyRingComponent = "key-ring";
     private const string SignInFailuresComponent = "sign-in-failures";
-    private const string ObjectStorageComponent = "object-storage";
+    internal const string ObjectStorageComponent = "object-storage";
     private const string TemporaryStorageComponent = "temporary-storage";
     private const string AlertDeliveryHealthComponent = "alert-delivery-health";
-    private const string AlertDeliverySinksComponent = "alert-delivery-sinks";
+    internal const string AlertDeliverySinksComponent = "alert-delivery-sinks";
 
     internal static readonly FrozenDictionary<string, string> SourceIdByRule = new Dictionary<string, string>(StringComparer.Ordinal)
     {
@@ -252,6 +252,7 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
 
     internal static string DescribeFailure(Exception exception) => exception switch
     {
+        TimeoutException => "timeout",
         HttpRequestException { InnerException: TimeoutException } => "timeout",
         HttpRequestException { StatusCode: { } status } => $"HTTP {(int)status}",
         HttpRequestException http => $"{nameof(HttpRequestException)}:{http.HttpRequestError}",
@@ -259,7 +260,7 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
     };
 
     [LoggerMessage(9499, LogLevel.Warning, "Scheduled health check {Component} could not finish ({FailureClass})")]
-    private static partial void SelfCheckFailed(ILogger logger, string component, string failureClass);
+    internal static partial void SelfCheckFailed(ILogger logger, string component, string failureClass);
 
     private async Task<IReadOnlyList<OpsFinding>> ReadManagedKeyAsync(DateTimeOffset now, CancellationToken cancellationToken)
     {

@@ -114,6 +114,9 @@ internal static class McpOpsObservabilitySchemas
             "pageSize": {
               "type": "integer",
               "minimum": 1
+            },
+            "cursor": {
+              "type": "string"
             }
           },
           "additionalProperties": false
@@ -287,6 +290,9 @@ internal static class McpOpsObservabilitySchemas
             },
             "partialResult": {
               "type": "boolean"
+            },
+            "nextCursor": {
+              "type": "string"
             },
             "sourceErrors": {
               "type": "object",

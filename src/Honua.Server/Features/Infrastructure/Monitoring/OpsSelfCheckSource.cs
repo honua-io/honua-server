@@ -32,11 +32,15 @@ internal sealed record OpsSelfCheckEnvironment(ManagedKeyRingProtection? Ring, s
 
     public IReadOnlyList<IAlertDeliverySelfCheck>? AlertDeliverySelfChecks { get; init; }
 
+    public ILogger<OpsSelfCheckSource>? Logger { get; init; }
+
+    public TimeSpan? RequestTimeout { get; init; }
+
     public static string ReadVersion() => typeof(OpsSelfCheckSource).Assembly
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
 }
 
-internal sealed class OpsSelfCheckSource(
+internal sealed partial class OpsSelfCheckSource(
     IHttpClientFactory clients,
     Func<CancellationToken, Task<IReadOnlyList<OidcProviderRegistration>>> providers,
     OpsSelfCheckEnvironment environment) : IOpsSelfCheckSource
@@ -46,21 +50,37 @@ internal sealed class OpsSelfCheckSource(
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(5);
     internal const string ReleasesEndpoint = "https://api.github.com/repos/honua-io/honua-server/releases/latest";
 
+    private TimeSpan EffectiveTimeout => environment.RequestTimeout ?? RequestTimeout;
+
     public bool HasManagedKey => environment.Ring is not null;
 
     public async Task<bool> ReadManagedKeyHealthAsync(CancellationToken cancellationToken)
     {
         var ring = environment.Ring ?? throw new InvalidOperationException("Key-ring protection is not configured.");
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        budget.CancelAfter(RequestTimeout);
+        budget.CancelAfter(EffectiveTimeout);
         try
         {
             await ring.VerifyKeyAsync(budget.Token).ConfigureAwait(false);
             return true;
         }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            LogSelfCheckFailure(OpsSelfChecks.KeyRingComponent, "timeout");
+            return false;
+        }
         catch (Exception ex) when (ex is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
         {
+            LogSelfCheckFailure(OpsSelfChecks.KeyRingComponent, OpsSelfChecks.DescribeFailure(ex));
             return false;
+        }
+    }
+
+    private void LogSelfCheckFailure(string component, string failureClass)
+    {
+        if (environment.Logger is { } logger)
+        {
+            OpsSelfChecks.SelfCheckFailed(logger, component, failureClass);
         }
     }
 
@@ -100,7 +120,7 @@ internal sealed class OpsSelfCheckSource(
         foreach (var check in checks)
         {
             using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            budget.CancelAfter(RequestTimeout);
+            budget.CancelAfter(EffectiveTimeout);
             try
             {
                 results.Add(await check.CheckAsync(budget.Token).ConfigureAwait(false));
@@ -109,8 +129,17 @@ internal sealed class OpsSelfCheckSource(
             {
                 throw;
             }
+            catch (OperationCanceledException)
+            {
+                LogSelfCheckFailure(OpsSelfChecks.AlertDeliverySinksComponent, "timeout");
+                results.Add(new AlertSinkSelfCheckResult(
+                    check.ChannelType,
+                    AlertSinkCheckStatus.Unreachable,
+                    $"Alert sink {check.ChannelType} self-check failed."));
+            }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
+                LogSelfCheckFailure(OpsSelfChecks.AlertDeliverySinksComponent, OpsSelfChecks.DescribeFailure(ex));
                 results.Add(new AlertSinkSelfCheckResult(
                     check.ChannelType,
                     AlertSinkCheckStatus.Unreachable,
@@ -130,7 +159,7 @@ internal sealed class OpsSelfCheckSource(
         }
 
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        budget.CancelAfter(RequestTimeout);
+        budget.CancelAfter(EffectiveTimeout);
         var sharedRefusals = await ledger.ReadRefusalsAsync(budget.Token).ConfigureAwait(false);
         return Math.Max(localCount, sharedRefusals.Count);
     }
@@ -139,7 +168,7 @@ internal sealed class OpsSelfCheckSource(
     {
         var check = environment.ObjectStorage ?? throw new InvalidOperationException("Object storage is not configured.");
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        budget.CancelAfter(RequestTimeout);
+        budget.CancelAfter(EffectiveTimeout);
         try
         {
             var result = await check.CheckHealthAsync(new HealthCheckContext(), budget.Token).ConfigureAwait(false);
@@ -147,6 +176,7 @@ internal sealed class OpsSelfCheckSource(
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
+            LogSelfCheckFailure(OpsSelfChecks.ObjectStorageComponent, "timeout");
             return false;
         }
     }
@@ -160,36 +190,39 @@ internal sealed class OpsSelfCheckSource(
             new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = cancellationToken }, async (index, token) =>
             {
                 var provider = registrations[index];
-                var healthy = await ProbeProviderAsync(provider, token).ConfigureAwait(false);
                 var id = Guid.TryParse(provider.Key, out var parsed) ? parsed
                     : new Guid(SHA256.HashData(Encoding.UTF8.GetBytes(provider.Key)).AsSpan(0, 16));
+                var healthy = await ProbeProviderAsync(provider, id, token).ConfigureAwait(false);
                 results[index] = new(id, healthy);
             }).ConfigureAwait(false);
         return results;
     }
 
-    private async Task<bool> ProbeProviderAsync(OidcProviderRegistration provider, CancellationToken cancellationToken)
+    private async Task<bool> ProbeProviderAsync(OidcProviderRegistration provider, Guid providerId, CancellationToken cancellationToken)
     {
         if (!provider.IsValid || string.IsNullOrEmpty(provider.Authority))
         {
+            LogSelfCheckFailure(OpsSelfChecks.SignInProvidersComponent, "invalid-configuration");
             return false;
         }
         var configuration = new OidcProviderConfiguration
         {
+            ProviderId = providerId,
             Name = provider.DisplayName,
             ProviderType = provider.Type,
             Authority = provider.Authority,
             ClientId = provider.ClientId ?? string.Empty,
             Enabled = provider.Enabled
         };
-        var result = await OidcProviderDiscoveryProbe.TestAsync(configuration, clients, cancellationToken).ConfigureAwait(false);
+        var result = await OidcProviderDiscoveryProbe.TestAsync(
+            configuration, new OidcDiscoveryProbeContext(clients, environment.Logger), cancellationToken).ConfigureAwait(false);
         return result.IsReachable;
     }
 
     public async Task<OpsPublishedRelease?> ReadLatestReleaseAsync(CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(RequestTimeout);
+        timeout.CancelAfter(EffectiveTimeout);
         try
         {
             using var document = await ReadDocumentAsync(new Uri(ReleasesEndpoint), timeout.Token).ConfigureAwait(false);

@@ -166,7 +166,7 @@ internal sealed class OperateEventsTool(ILogger<OperateEventsTool> logger) : IMc
         Title = "Operate events",
         Description =
             "Read-only deterministic fused Operate timeline query. Mirrors the admin operate-events GET "
-            + "surface; detailsJson of an alert is its honua_alert_events item. Supports bounded pageSize plus kind, correlationId, operationId, releaseId, "
+            + "surface; detailsJson of an alert is its honua_alert_events item. Supports bounded pageSize, cursor, plus kind, correlationId, operationId, releaseId, "
             + "and time-range filters.",
         InputSchema = McpOpsObservabilitySchemas.OperateEventsInputSchema,
         OutputSchema = McpOpsObservabilitySchemas.OperateEventsOutputSchema,

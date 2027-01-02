@@ -4,9 +4,11 @@
 using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Observability.Abstractions;
 using Honua.Core.Features.Observability.Domain;
 using Honua.Infrastructure.Monitoring;
 using Honua.TestKit.Attributes;
+using Microsoft.Extensions.Logging;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Monitoring;
@@ -128,5 +130,111 @@ public sealed partial class OpsFindingsServiceTests
             evaluation.Posture.Sources,
             item => item.SourceId == OpsFindingsService.LayerSourceDriftSourceId);
         Assert.Equal(cachedAt, source.ObservedAt);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Evaluate_IsolatedReadFailures_EmitRateLimitedWarningsNamingSourceAndFailureClass()
+    {
+        var logger = Substitute.For<ILogger<OpsFindingsCollectionLedger>>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        var jobStore = Substitute.For<IExecutionJobStore>();
+        jobStore.ListActiveAsync(Arg.Any<ExecutionJobKind?>(), Arg.Any<int?>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromException<IReadOnlyList<ExecutionJobRecord>>(new InvalidOperationException("secret-queue")));
+        var driftProbe = Substitute.For<ILayerSourceDriftProbe>();
+        driftProbe.ScanAsync(Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromException<LayerSourceDriftScanResult>(new InvalidOperationException("secret-drift")));
+        var rollupStore = Substitute.For<IOpsHealthRollupStore>();
+        rollupStore.ReadLatencyAsync(Arg.Any<OpsHealthRollupTier>(), Arg.Any<DateTimeOffset>(), Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromException<IReadOnlyList<OpsHealthLatencyRow>>(new InvalidOperationException("secret-rollup")));
+        var service = new OpsFindingsService(
+            new StaticOptionsMonitor<OpsFindingsOptions>(new OpsFindingsOptions()),
+            new StaticOptionsMonitor<ControlPlaneOptions>(new ControlPlaneOptions()),
+            new FakeAlertDispatchHealth(),
+            new FakeDeployPreflightProbe(BuildDeploySnapshot()),
+            jobStore: jobStore,
+            extendedSignals: new OpsFindingsExtendedSignals
+            {
+                LayerSourceDriftProbe = driftProbe,
+                RollupStore = rollupStore,
+                CollectionLedger = new OpsFindingsCollectionLedger(logger),
+            });
+
+        await service.EvaluateWithEvidenceAsync();
+        await service.EvaluateWithEvidenceAsync();
+
+        var messages = logger.ReceivedCalls()
+            .Where(c => c.GetMethodInfo().Name == nameof(ILogger.Log))
+            .Select(c => c.GetArguments()[2]?.ToString() ?? string.Empty).ToArray();
+        Assert.Equal(3, messages.Length);
+        Assert.Contains(messages, m => m.Contains(EvidencePostureVocabulary.SourceIds.FindingsGpQueue, StringComparison.Ordinal) && m.Contains(nameof(InvalidOperationException), StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains(OpsFindingsService.LayerSourceDriftSourceId, StringComparison.Ordinal) && m.Contains(nameof(InvalidOperationException), StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains(EvidencePostureVocabulary.SourceIds.FindingsServingLatencyRollup, StringComparison.Ordinal) && m.Contains(nameof(InvalidOperationException), StringComparison.Ordinal));
+        Assert.DoesNotContain(messages, m => m.Contains("secret-", StringComparison.Ordinal));
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Evaluate_IsolatedReadTimeout_EmitsRateLimitedWarningNamingSourceAndTimeoutClass()
+    {
+        var logger = Substitute.For<ILogger<OpsFindingsCollectionLedger>>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        var jobStore = Substitute.For<IExecutionJobStore>();
+        jobStore.ListActiveAsync(Arg.Any<ExecutionJobKind?>(), Arg.Any<int?>(), Arg.Any<CancellationToken>())
+            .Returns(async call =>
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, call.Arg<CancellationToken>());
+                return (IReadOnlyList<ExecutionJobRecord>)[];
+            });
+
+        var service = new OpsFindingsService(
+            new StaticOptionsMonitor<OpsFindingsOptions>(new OpsFindingsOptions { SourceReadTimeoutSeconds = 1 }),
+            new StaticOptionsMonitor<ControlPlaneOptions>(new ControlPlaneOptions()),
+            new FakeAlertDispatchHealth(),
+            new FakeDeployPreflightProbe(BuildDeploySnapshot()),
+            jobStore: jobStore,
+            extendedSignals: new OpsFindingsExtendedSignals
+            {
+                CollectionLedger = new OpsFindingsCollectionLedger(logger),
+            });
+
+        await service.EvaluateWithEvidenceAsync();
+        await service.EvaluateWithEvidenceAsync();
+
+        var call = Assert.Single(logger.ReceivedCalls(), c => c.GetMethodInfo().Name == nameof(ILogger.Log));
+        var message = call.GetArguments()[2]?.ToString() ?? string.Empty;
+        Assert.Contains(EvidencePostureVocabulary.SourceIds.FindingsGpQueue, message, StringComparison.Ordinal);
+        Assert.Contains(nameof(TimeoutException), message, StringComparison.Ordinal);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Evaluate_ExternalEventsStoreFailure_PreservesFiveMinuteWarningRateLimit()
+    {
+        var logger = Substitute.For<ILogger<OpsFindingsCollectionLedger>>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        var externalEventStore = Substitute.For<IOpsExternalEventStore>();
+        externalEventStore.ReadRecentAsync(Arg.Any<OpsExternalEventQuery>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromException<IReadOnlyList<OpsExternalEvent>>(new InvalidOperationException("secret-external-error")));
+
+        var service = new OpsFindingsService(
+            new StaticOptionsMonitor<OpsFindingsOptions>(new OpsFindingsOptions()),
+            new StaticOptionsMonitor<ControlPlaneOptions>(new ControlPlaneOptions()),
+            new FakeAlertDispatchHealth(),
+            new FakeDeployPreflightProbe(BuildDeploySnapshot()),
+            extendedSignals: new OpsFindingsExtendedSignals
+            {
+                ExternalEventStore = externalEventStore,
+                CollectionLedger = new OpsFindingsCollectionLedger(logger),
+            });
+
+        await service.EvaluateWithEvidenceAsync();
+        await service.EvaluateWithEvidenceAsync();
+
+        var call = Assert.Single(logger.ReceivedCalls(), c => c.GetMethodInfo().Name == nameof(ILogger.Log));
+        var message = call.GetArguments()[2]?.ToString() ?? string.Empty;
+        Assert.Contains(EvidencePostureVocabulary.SourceIds.FindingsExternalEvents, message, StringComparison.Ordinal);
+        Assert.Contains(nameof(InvalidOperationException), message, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret-external-error", message, StringComparison.Ordinal);
     }
 }

@@ -4,6 +4,7 @@
 using System.Diagnostics.Metrics;
 using System.Text.Json.Serialization;
 using Honua.Core.Features.Infrastructure.Monitoring;
+using Honua.Infrastructure.RateLimiting;
 using Honua.ServiceDefaults;
 using Microsoft.Extensions.Options;
 
@@ -48,7 +49,7 @@ internal sealed class ProductionMetricsCollector : IDisposable
 
         _cacheHitRatio = _meter.CreateObservableGauge<double>(
             "honua_cache_hit_ratio",
-            () => CalculateCacheHitRatio(_cacheMetricsSnapshotProvider.GetCacheMetricsSnapshot()),
+            ObserveCacheHitRatio,
             description: "Cache hit ratio (0.0-1.0)");
 
         _uploadQueueDepth = _meter.CreateObservableGauge<int>(
@@ -86,13 +87,22 @@ internal sealed class ProductionMetricsCollector : IDisposable
             ActiveConnections = _connectionTracker.GetActiveCount(),
             ConnectionAcquisitionTimeouts = _connectionPoolMetrics.GetTotalTimeouts(),
             ConnectionAcquisitionFailures = _connectionPoolMetrics.GetTotalFailures(),
-            RateLimitViolations = 0,
+            RateLimitViolations = RateLimitingMiddleware.TotalRateLimitRejections,
             Timestamp = DateTimeOffset.UtcNow
         };
     }
 
     private OpsFindingsOptions FindingsOptions()
         => _serviceProvider.GetService<IOptionsMonitor<OpsFindingsOptions>>()?.CurrentValue ?? new OpsFindingsOptions();
+
+    private IEnumerable<Measurement<double>> ObserveCacheHitRatio()
+    {
+        var snapshot = _cacheMetricsSnapshotProvider.GetCacheMetricsSnapshot();
+        var total = snapshot.TotalHits + snapshot.TotalMisses;
+        return total >= FindingsOptions().CacheHitRatioMinLookups
+            ? [new Measurement<double>((double)snapshot.TotalHits / total)]
+            : [];
+    }
 
     private static double CalculateCacheHitRatio(CacheMetricsSnapshot snapshot)
     {
@@ -236,5 +246,32 @@ public sealed class ProductionHealthMetrics
         }
 
         return alerts;
+    }
+}
+
+internal sealed class Gen0CollectionTracker
+{
+    private readonly Lock _gate = new();
+    private int _lastCount = -1;
+    private DateTimeOffset? _lastTransitionTime;
+
+    public DateTimeOffset? Observe(int currentCount, DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            if (_lastCount < 0)
+            {
+                _lastCount = currentCount;
+                return null;
+            }
+
+            if (currentCount > _lastCount)
+            {
+                _lastCount = currentCount;
+                _lastTransitionTime = now;
+            }
+
+            return _lastTransitionTime;
+        }
     }
 }

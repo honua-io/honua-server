@@ -423,6 +423,15 @@ public sealed class LayerPublishingException : Exception
         LayerId = layerId;
     }
 
+    public LayerPublishingException(
+        LayerPublishingErrorKind errorKind,
+        string message,
+        Exception innerException)
+        : base(message, innerException)
+    {
+        ErrorKind = errorKind;
+    }
+
     // One source table backs one layer, so publishing it again points the caller at the layer that already reads it.
     public static LayerPublishingException ForPublishedSourceTable(string qualifiedTable, int? existingLayerId)
         => new(

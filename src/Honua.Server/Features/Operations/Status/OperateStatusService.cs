@@ -208,6 +208,19 @@ internal sealed class OperateStatusService
     private static OperateMigrationsView BuildMigrationsView(OpsHealthSnapshotResponse snapshot)
     {
         var deploy = snapshot.Deploy;
+        if (!deploy.MigrationPlanAvailable)
+        {
+            return new OperateMigrationsView
+            {
+                Source = "GET /api/v1/admin/observability/migrations",
+                Available = false,
+                Pending = 0,
+                PendingContract = 0,
+                UpgradeRequired = false,
+                Classification = "unknown",
+            };
+        }
+
         var pending = deploy.PendingMigrationsCount;
         var pendingContract = deploy.PendingContractScriptsCount;
 
@@ -218,6 +231,7 @@ internal sealed class OperateStatusService
         return new OperateMigrationsView
         {
             Source = "GET /api/v1/admin/observability/migrations",
+            Available = true,
             Pending = pending,
             PendingContract = pendingContract,
             UpgradeRequired = pending > 0 || pendingContract > 0,

@@ -55,7 +55,7 @@ guess:
 > Call `GET /api/v1/operate/status`; Console/Operate routes are not exposed by the OpenAPI explorer. Honua Console's **Operate → Health** view shows the operational snapshot from `GET /api/v1/admin/observability/ops-health`.
 
 `GET /api/v1/operate/status` returns one `healthy`, `degraded`, or `unhealthy`
-verdict plus rollups for deploys, jobs, alerts, migrations, findings, telemetry
+verdict plus rollups for deploys, jobs, alerts, migrations (`available: false` and `classification: "unknown"` when migration planning fails), findings, telemetry
 backends, agent usage, an explicitly sourced platform-SLO posture, and a separately named node-local retained-tail
 diagnostic. An `ops:read` key can read
 this and the read-only observability surfaces without gaining rollback or
@@ -220,7 +220,9 @@ warning and is retried after five minutes, then 10, 20 and 40 minutes and hourly
 after that; a successful retry clears it. Each
 failed scheduled check writes a warning log, event ID 9499, naming the check and
 the failure class (for example `HTTP 503` or a DNS or connection error) without
-the exception message. A failed findings store read (workflow operations,
+the exception message. OIDC discovery probe failures (from both scheduled checks
+and admin provider tests) write a warning log, event ID 9500, naming the provider
+ID and sanitized failure class without credentials or response bodies. A failed findings store read (workflow operations,
 external events) logs one warning (event 7463) naming the source, the read and
 its failure class, never the error text; an unchanged failure is logged at most
 every five minutes. Review release notes before approving an

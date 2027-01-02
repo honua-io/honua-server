@@ -11,6 +11,10 @@ public interface ILayerSourceChangeLog
 
     Task<LayerSourceChange?> FindAsync(int storageLayerId, CancellationToken cancellationToken);
 
+    Task<IReadOnlyList<LayerSourceChange>> ListAsync(
+        IReadOnlyCollection<int> storageLayerIds,
+        CancellationToken cancellationToken);
+
     Task ClearAsync(int storageLayerId, CancellationToken cancellationToken);
 }
 

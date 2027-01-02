@@ -133,6 +133,9 @@ internal sealed class McpOperateEventsArgument
 
     [JsonPropertyName("pageSize")]
     public int? PageSize { get; set; }
+
+    [JsonPropertyName("cursor")]
+    public string? Cursor { get; set; }
 }
 
 internal sealed class McpOpsEventsArgument

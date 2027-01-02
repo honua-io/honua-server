@@ -21,6 +21,7 @@ internal sealed record SqlQueryIntrospectionRequest(
 {
     public string? SearchPath { get; init; }
     public int TimeoutMs { get; init; } = MetadataV2SqlQueryBinding.DefaultIntrospectionTimeoutMs;
+    public bool SchemaOnly { get; init; }
 }
 
 internal sealed record SqlQueryIntrospectionResult
@@ -50,7 +51,7 @@ internal static class PostgreSqlSqlQueryIntrospectionService
             .ConfigureAwait(false);
     }
 
-    private static (CompiledSqlQuery Compiled, ResolvedSqlQueryParameters Resolved) CompileAndValidateDefaults(
+    internal static (CompiledSqlQuery Compiled, ResolvedSqlQueryParameters Resolved) CompileAndValidateDefaults(
         MetadataV2SqlQueryBinding sqlQuery)
     {
         var validationErrors = SqlQueryTemplateCompiler.Validate(sqlQuery);
@@ -97,7 +98,8 @@ internal static class PostgreSqlSqlQueryIntrospectionService
         {
             throw new LayerPublishingException(
                 LayerPublishingErrorKind.Validation,
-                $"SQL query introspection failed ({ex.SqlState}): {ex.MessageText}");
+                $"SQL query introspection failed ({ex.SqlState}): {ex.MessageText}",
+                ex);
         }
         finally
         {
@@ -110,8 +112,7 @@ internal static class PostgreSqlSqlQueryIntrospectionService
         (CompiledSqlQuery Compiled, ResolvedSqlQueryParameters Resolved, SqlQueryIntrospectionRequest Request) input,
         CancellationToken cancellationToken)
     {
-        var columns = await ReadSchemaColumnsAsync(
-            transaction, (input.Compiled, input.Resolved), cancellationToken).ConfigureAwait(false);
+        var columns = await ReadSchemaColumnsAsync(transaction, input, cancellationToken).ConfigureAwait(false);
         if (columns.Count == 0)
         {
             throw new LayerPublishingException(
@@ -121,7 +122,7 @@ internal static class PostgreSqlSqlQueryIntrospectionService
 
         var primaryKey = ResolveIntegerPrimaryKey(columns, input.Request.RequestedPrimaryKey);
         var (geometryColumn, isGeography) = ResolveGeometryColumn(columns, input.Request.RequestedGeometryColumn);
-        var geometrySrid = geometryColumn is null
+        var geometrySrid = geometryColumn is null || input.Request.SchemaOnly
             ? (int?)null
             : await ReadGeometrySridAsync(
                 transaction,
@@ -140,14 +141,18 @@ internal static class PostgreSqlSqlQueryIntrospectionService
 
     private static async Task<List<ColumnInfo>> ReadSchemaColumnsAsync(
         NpgsqlTransaction transaction,
-        (CompiledSqlQuery Compiled, ResolvedSqlQueryParameters Resolved) query,
+        (CompiledSqlQuery Compiled, ResolvedSqlQueryParameters Resolved, SqlQueryIntrospectionRequest Request) input,
         CancellationToken cancellationToken)
     {
-        await using var command = BuildIntrospectionCommand(transaction, query.Compiled, query.Resolved);
-        await using var reader = await command.ExecuteReaderAsync(
-            CommandBehavior.SingleRow, cancellationToken).ConfigureAwait(false);
+        await using var command = BuildIntrospectionCommand(transaction, input.Compiled, input.Resolved);
+        var behavior = input.Request.SchemaOnly ? CommandBehavior.SchemaOnly : CommandBehavior.SingleRow;
+        await using var reader = await command.ExecuteReaderAsync(behavior, cancellationToken).ConfigureAwait(false);
         var schema = await reader.GetColumnSchemaAsync(cancellationToken).ConfigureAwait(false);
-        _ = await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+        if (!input.Request.SchemaOnly)
+        {
+            _ = await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+        }
+
         return MapColumns(schema);
     }
 

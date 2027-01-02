@@ -7,6 +7,7 @@ using Honua.Infrastructure.Configuration;
 using Honua.Server.Features.Admin.Services;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Honua.Server.Features.Admin;
 
@@ -55,7 +56,13 @@ public static class AdminServiceCollectionExtensions
 
     private static void AddLayerValidation(this IServiceCollection services)
     {
-        services.TryAddScoped<LayerValidationDependencies>();
+        services.TryAddScoped(sp => new LayerValidationDependencies(
+            sp.GetRequiredService<Honua.Core.Features.Admin.Abstractions.ITableDiscoveryService>(),
+            sp.GetRequiredService<Honua.Core.Features.Infrastructure.Abstractions.IAdoNetDatabaseConnectionProvider>(),
+            sp.GetService<Honua.Core.Features.Security.Abstractions.ISecureConnectionResolver>())
+        {
+            Logger = sp.GetService<ILogger<LayerValidationService>>(),
+        });
         services.TryAddScoped<LayerValidationService>();
     }
 
