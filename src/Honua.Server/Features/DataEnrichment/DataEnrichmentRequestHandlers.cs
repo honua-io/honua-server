@@ -678,9 +678,12 @@ internal static class DataEnrichmentRequestHandlers
         var visibleDataset = await CallerVisibleSchema
             .HideMaskedFieldsAsync(context, selection.DatasetResource, cancellationToken)
             .ConfigureAwait(false);
+        var aggregateFields = selection.OutStatistics is { IsDefaultOrEmpty: false } statistics
+            ? statistics.Select(static statistic => statistic.OnStatisticField)
+            : null;
         var error = ValidateVisibleFields(context, visibleDataset, ("outputFields", selection.Request.OutputFields))
             ?? ValidateVisibleFields(context, visibleDataset, ("attributes", selection.Request.Attributes))
-            ?? ValidateVisibleStatistics(context, visibleDataset, selection.OutStatistics);
+            ?? ValidateVisibleFields(context, visibleDataset, ("aggregates", aggregateFields));
         if (error is not null)
         {
             return (null, error);
@@ -691,7 +694,7 @@ internal static class DataEnrichmentRequestHandlers
             : selection.Request.Attributes is { Length: > 0 }
                 ? selection.Request.Attributes
                 : selection.Dataset.Attributes
-                    .Where(field => !visibleDataset.IsHiddenSchemaField(field))
+                    .Where(field => IsAllowedEnrichmentField(visibleDataset, field))
                     .ToArray();
         return (selected.Length > 0 ? [.. selected] : null, null);
     }
@@ -699,16 +702,16 @@ internal static class DataEnrichmentRequestHandlers
     private static IResult? ValidateVisibleFields(
         HttpContext context,
         MetadataV2Object visibleResource,
-        (string ParameterName, string[]? Fields) check)
+        (string ParameterName, IEnumerable<string>? Fields) check)
     {
-        if (check.Fields is not { Length: > 0 })
+        if (check.Fields is null)
         {
             return null;
         }
 
         foreach (var field in check.Fields)
         {
-            if (visibleResource.IsHiddenSchemaField(field))
+            if (!IsAllowedEnrichmentField(visibleResource, field))
             {
                 return StandardErrorHelpers.CreateBadRequest(
                     context,
@@ -720,28 +723,21 @@ internal static class DataEnrichmentRequestHandlers
         return null;
     }
 
-    private static IResult? ValidateVisibleStatistics(
-        HttpContext context,
-        MetadataV2Object visibleResource,
-        ImmutableArray<StatisticDefinition>? outStatistics)
+    private static bool IsAllowedEnrichmentField(MetadataV2Object visibleResource, string? fieldName)
     {
-        if (!outStatistics.HasValue || outStatistics.Value.IsDefaultOrEmpty)
+        if (string.IsNullOrWhiteSpace(fieldName) || visibleResource.IsHiddenSchemaField(fieldName))
         {
-            return null;
+            return false;
         }
 
-        foreach (var statistic in outStatistics.Value)
+        if (string.Equals(fieldName, FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(fieldName, visibleResource.FindPrimaryIdField()?.Name, StringComparison.OrdinalIgnoreCase))
         {
-            if (visibleResource.IsHiddenSchemaField(statistic.OnStatisticField))
-            {
-                return StandardErrorHelpers.CreateBadRequest(
-                    context,
-                    "Invalid aggregates",
-                    [$"Unknown field '{statistic.OnStatisticField}' in aggregates."]);
-            }
+            return true;
         }
 
-        return null;
+        return visibleResource.SchemaFields.Count == 0
+            || visibleResource.FindVisibleSchemaField(fieldName) is not null;
     }
 
     private sealed record EnrichmentFieldSelection

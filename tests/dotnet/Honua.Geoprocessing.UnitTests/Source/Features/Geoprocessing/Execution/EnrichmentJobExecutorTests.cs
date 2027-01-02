@@ -27,7 +27,7 @@ using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Geoprocessing.Execution;
 
-public sealed class EnrichmentJobExecutorTests
+public sealed partial class EnrichmentJobExecutorTests
 {
     private const string DataUriPrefix = "data:application/geo+json;base64,";
     private const string HonuaLayerSourceId = "source.honua-layer";
