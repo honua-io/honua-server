@@ -173,12 +173,18 @@ public static class MetadataV2GraphSnapshotExtensions
                 && MetadataV2TenantVisibility.IsVisibleToTenant(
                     publication, snapshot.ResolveResource(publication), service, request.TenantId))
             .GroupBy(static publication => publication.LayerIndex)
-            .Select(sameLayer => sameLayer
+            .Select(sameLayer => PrimaryWhenAnyIs(sameLayer, sameLayer
                 .OrderByDescending(publication => ServiceProtocols.IsPreferredPublicationType(request.Protocol, publication.PublicationType))
                 .ThenByDescending(static publication => ServiceProtocols.IsPreferredPublicationType(ServiceProtocols.FeatureServer, publication.PublicationType))
                 .ThenBy(static publication => publication.Metadata.Id, StringComparer.Ordinal)
-                .First());
+                .First()));
     }
+
+    // The primary flag belongs to the layer, whichever of its publications carries it.
+    private static MetadataV2Layer PrimaryWhenAnyIs(IEnumerable<MetadataV2Layer> sameLayer, MetadataV2Layer served)
+        => !served.IsPrimary && sameLayer.Any(publication => publication.IsPrimary && publication.ResourceId == served.ResourceId)
+            ? served with { IsPrimary = true }
+            : served;
 
     public static MetadataV2Object? ResolveResource(
         this MetadataV2GraphSnapshot snapshot, MetadataV2Layer publication)

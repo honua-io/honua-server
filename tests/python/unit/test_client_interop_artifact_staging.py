@@ -81,6 +81,7 @@ class ClientInteropArtifactStagingTests(unittest.TestCase):
             passing = {"client_lane": "cli", "protocol": "wfs", "results": [{"test_case_id": "query", "status": "pass"}]}
             for path, envelope in (
                 ("tests/baselines/client-compat/gdal/receipt.cert.json", passing),
+                ("tests/baselines/client-compat/expected-pairs.json", {"expected_pairs": [{"client_lane": "cli", "protocol": "wfs"}]}),
                 ("artifacts/client-interop/gdal/receipt.cert.json", passing),
                 ("artifacts/client-compat/smoke/receipt.cert.json", passing | {"results": [{"test_case_id": "query", "status": "fail"}]}),
             ):

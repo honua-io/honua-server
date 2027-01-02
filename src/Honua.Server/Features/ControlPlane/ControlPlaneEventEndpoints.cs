@@ -15,8 +15,6 @@ internal static class ControlPlaneEventEndpoints
 {
     internal const string TokenHeader = "X-Honua-ControlPlane-Token";
 
-    internal sealed class ControlPlaneEventEndpointsLog;
-
     // The routes are not mapped unless trigger mode is Event, so poll deployments never expose them.
     public static void MapControlPlaneEventEndpoints(this IEndpointRouteBuilder endpoints)
     {

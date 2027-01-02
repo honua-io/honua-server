@@ -58,6 +58,9 @@ internal static class NAServerMetadata
     public static bool IsKnownLayer(string? layerName)
         => layerName is not null && Layers.Any(l => l.Name.Equals(layerName, StringComparison.OrdinalIgnoreCase));
 
+    public static bool IsSupportedLayer(string layerName, RoutingProviderCapabilities capabilities)
+        => Layers.Any(layer => layer.Name.Equals(layerName, StringComparison.OrdinalIgnoreCase) && layer.IsSupported(capabilities));
+
     public static string Serialize(JsonNode document, bool pretty)
         => document.ToJsonString(pretty ? PrettyJson : CompactJson);
 

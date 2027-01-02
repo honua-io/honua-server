@@ -47,8 +47,8 @@ generation-stamped catalog scope, and invalidated on register/update/deregister.
 the configuration catalog key for back-compat), maps the enrichment `method`
 vocabulary (`intersects`, `point-in-polygon`, `within`, `within-distance`; `nearest-neighbor` returns `501` and points to the async `enrichment.enrich` job) to the canonical
 spatial predicates, supports `outputFields` (or legacy `attributes`) and per-match `aggregates`
-(`{ statisticType, onField, outName }` with `count`/`sum`/`avg`/`min`/`max`), echoes the dataset attribution in the
-`X-Honua-Data-Attribution` response header, and returns `413` (pointing to the
+(`{ statisticType, onField, outName }` with `count`/`sum`/`avg`/`min`/`max`), emits the dataset attribution in the
+`X-Honua-Data-Attribution` response header (with literal `%` escaped as `%25`, non-ASCII characters percent-encoded as UTF-8 for standard percent-decoding, and control characters in already-stored rows collapsed to a single space), and returns `413` (pointing to the
 async batch path) when the source selection exceeds the synchronous input cap.
 
 ## Async batch enrichment jobs (`enrichment.enrich`)

@@ -75,6 +75,7 @@ public sealed class UpdateEchoesTests
             [
                 new MetadataV2Field { Name = "inspected_at", Type = MetadataV2FieldType.DateTime, Editable = false },
                 new MetadataV2Field { Name = "inspected_day", Type = MetadataV2FieldType.Date, Editable = false },
+                new MetadataV2Field { Name = "inspected_time", Type = MetadataV2FieldType.Time, Editable = false },
                 new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String },
             ],
         };
@@ -82,21 +83,24 @@ public sealed class UpdateEchoesTests
         {
             ["inspected_at"] = "2024-10-27T03:33:20Z",
             ["inspected_day"] = "2024-10-27",
+            ["inspected_time"] = "12:30:00",
             ["name"] = "north",
         };
         var unchanged = new Dictionary<string, object?>
         {
             ["inspected_at"] = 1_730_000_000_000L,
             ["inspected_day"] = 1_730_000_000_000L,
+            ["inspected_time"] = "12:30",
             ["name"] = "south",
         };
         var changed = new Dictionary<string, object?>
         {
             ["inspected_at"] = 1_730_000_001_000L,
             ["inspected_day"] = "2024-10-28",
+            ["inspected_time"] = "12:31",
         };
 
         UpdateEchoes.Omit(resource, unchanged, stored).Keys.Should().Equal("name");
-        UpdateEchoes.Omit(resource, changed, stored).Keys.Should().BeEquivalentTo(["inspected_at", "inspected_day"]);
+        UpdateEchoes.Omit(resource, changed, stored).Keys.Should().BeEquivalentTo(["inspected_at", "inspected_day", "inspected_time"]);
     }
 }

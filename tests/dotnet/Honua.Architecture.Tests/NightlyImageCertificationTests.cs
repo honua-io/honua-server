@@ -81,12 +81,13 @@ public sealed partial class NightlyImageCertificationTests
         nightly.Should().Contain("uses: actions/checkout@", Exactly.Times(10),
             "only the selector itself checks out the workflow revision; every build, including the Compose executor, and the candidate certification tests check out the candidate");
         nightly.Should().Contain($"ref: {CandidateSha}", Exactly.Times(9),
-            "five builds, the three manifest jobs' sparse checkout of the immutable-tag guard and the candidate certification tests");
+            "five builds, the three manifest jobs' sparse checkout of their scripts and the candidate certification tests");
         foreach (var manifest in new[] { "manifest-aot", "manifest-lambda-aot", "manifest-jit" })
         {
             var block = Job(nightly, manifest);
             block.Should().Contain($"ref: {CandidateSha}", manifest);
-            block.Should().Contain("sparse-checkout: scripts/ci/immutable-container-tags.py", manifest);
+            block.Should().Contain(
+                "sparse-checkout: |\n            scripts/ci/immutable-container-tags.py\n            scripts/ci/lib/retry-registry.sh\n", manifest);
             block.Should().NotContain("${{ github.sha }}", manifest);
         }
 

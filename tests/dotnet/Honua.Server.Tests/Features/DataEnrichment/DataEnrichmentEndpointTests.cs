@@ -367,6 +367,139 @@ public sealed class DataEnrichmentEndpointTests : IAsyncLifetime
         }
     }
 
+    [IntegrationTheory]
+    [InlineData("attr-ctrl-lf", "Line 1\nLine 2")]
+    [InlineData("attr-ctrl-crlf", "Line 1\r\nX-Injected: true")]
+    [InlineData("attr-ctrl-nul", "Null\0Byte")]
+    [InlineData("attr-ctrl-tab", "Tab\tValue")]
+    [InlineData("attr-ctrl-del", "Del\u007fValue")]
+    [Operation(Operations.RegisterEnrichmentDataset)]
+    [Endpoint("POST /api/enrich/datasets")]
+    public async Task Register_AttributionWithControlCharacters_ReturnsBadRequest(string datasetId, string attribution)
+    {
+        using var admin = _fixture.CreateAdminClient();
+        try
+        {
+            using var body = BuildDatasetRegistrationBody(datasetId, attribution);
+            using var response = await admin.PostAsync("/api/enrich/datasets", body);
+
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        }
+        finally
+        {
+            await DeleteDatasetAsync(admin, datasetId);
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.UpdateEnrichmentDataset)]
+    [Endpoint("PUT /api/enrich/datasets/{id}")]
+    public async Task Update_AttributionWithControlCharacters_ReturnsBadRequest()
+    {
+        const string datasetId = "attr-update-ctrl";
+        using var admin = _fixture.CreateAdminClient();
+        try
+        {
+            using var createBody = BuildDatasetRegistrationBody(datasetId, "Valid Attribution");
+            using var created = await admin.PostAsync("/api/enrich/datasets", createBody);
+            created.StatusCode.Should().Be(HttpStatusCode.Created);
+
+            using var updateBody = new StringContent(
+                JsonSerializer.Serialize(new { attribution = "Line 1\r\nX-Injected: true" }),
+                Encoding.UTF8,
+                "application/json");
+            using var response = await admin.PutAsync($"/api/enrich/datasets/{datasetId}", updateBody);
+
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        }
+        finally
+        {
+            await DeleteDatasetAsync(admin, datasetId);
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Enrich)]
+    [Endpoint("POST /api/enrich")]
+    public async Task Enrich_NonAsciiAndLegacyControlAttribution_EmitsAsciiSafeHeader()
+    {
+        const string unicodeDatasetId = "attr-non-ascii";
+        const string legacyDatasetId = "attr-legacy-ctrl";
+        using var admin = _fixture.CreateAdminClient();
+        try
+        {
+            using var unicodeBody = BuildDatasetRegistrationBody(unicodeDatasetId, "© 2026 Honua — Natural Earth");
+            using var unicodeCreated = await admin.PostAsync("/api/enrich/datasets", unicodeBody);
+            unicodeCreated.StatusCode.Should().Be(HttpStatusCode.Created);
+
+            var unicodeHeader = await EnrichAndReadAttributionHeaderAsync(unicodeDatasetId);
+            AssertPrintableAsciiHeader(unicodeHeader);
+            Uri.UnescapeDataString(unicodeHeader).Should().Be("© 2026 Honua — Natural Earth");
+
+            using var legacyBody = BuildDatasetRegistrationBody(legacyDatasetId, "Clean Attribution");
+            using var legacyCreated = await admin.PostAsync("/api/enrich/datasets", legacyBody);
+            legacyCreated.StatusCode.Should().Be(HttpStatusCode.Created);
+
+            await _fixture.Postgres.ExecuteAsync(
+                $"UPDATE honua.enrichment_datasets SET attribution = E'Legacy\\r\\nInjected ©' WHERE id = '{legacyDatasetId}';",
+                _fixture.CurrentSchema);
+
+            var legacyHeader = await EnrichAndReadAttributionHeaderAsync(legacyDatasetId);
+            AssertPrintableAsciiHeader(legacyHeader);
+            legacyHeader.Should().Contain("Legacy");
+            legacyHeader.Should().Contain("Injected");
+        }
+        finally
+        {
+            await DeleteDatasetAsync(admin, unicodeDatasetId);
+            await DeleteDatasetAsync(admin, legacyDatasetId);
+        }
+    }
+
+    private static async Task DeleteDatasetAsync(HttpClient admin, string datasetId)
+    {
+        using var response = await admin.DeleteAsync($"/api/enrich/datasets/{datasetId}");
+    }
+
+    private async Task<string> EnrichAndReadAttributionHeaderAsync(string datasetId)
+    {
+        using var requestContent = new StringContent(
+            JsonSerializer.Serialize(new
+            {
+                datasetId,
+                sourceLayerId = WebAppFixture.TestLayerId,
+                predicate = "intersects",
+            }),
+            Encoding.UTF8,
+            "application/json");
+        using var response = await _fixture.Client.PostAsync("/api/enrich", requestContent);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Headers.TryGetValues("X-Honua-Data-Attribution", out var values).Should().BeTrue();
+        return values!.Single();
+    }
+
+    private static void AssertPrintableAsciiHeader(string headerValue)
+    {
+        headerValue.Should().NotBeNullOrWhiteSpace();
+        headerValue.All(static c => c is >= ' ' and <= '~').Should().BeTrue(
+            $"X-Honua-Data-Attribution must contain only printable ASCII characters, but was '{headerValue}'");
+    }
+
+    private static StringContent BuildDatasetRegistrationBody(string datasetId, string attribution)
+        => new(
+            JsonSerializer.Serialize(new
+            {
+                id = datasetId,
+                title = $"Dataset {datasetId}",
+                category = "boundary",
+                layerId = 1,
+                defaultPredicate = "intersects",
+                attribution,
+                minimumEdition = "Pro",
+            }),
+            Encoding.UTF8,
+            "application/json");
+
     private static string BuildHiddenFieldPayload(string surface)
         => surface switch
         {

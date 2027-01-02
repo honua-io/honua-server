@@ -29,6 +29,11 @@ internal static partial class PgRoutingProviderLog
 
     [LoggerMessage(
         Level = LogLevel.Warning,
+        Message = "The routing network of dataset {DatasetId} cannot be read at the moment; the request is answered as retryable.")]
+    public static partial void NetworkReadFailed(this ILogger logger, string datasetId, Exception exception);
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
         Message = "No geography index on table {NetworkTable} of network dataset {DatasetId}; nearest-vertex and nearest-edge searches scan the whole table.")]
     public static partial void NetworkGeographyIndexNotCreated(this ILogger logger, string networkTable, string datasetId, Exception exception);
 }

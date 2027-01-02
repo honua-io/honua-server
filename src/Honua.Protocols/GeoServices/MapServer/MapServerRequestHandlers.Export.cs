@@ -1171,48 +1171,29 @@ internal static partial class MapServerEndpoints
             }
 
             var spec = layersParam.Trim();
-            var (visibility, requestedStaticLayerIds) = ParseLayerVisibilitySpec(spec);
-            if (IsAllLayersHiddenSentinel(visibility, requestedStaticLayerIds))
+            var selection = ParseLayerVisibilitySpec(spec);
+            if (selection.IsAllLayersHidden)
             {
                 return (Array.Empty<ExportRenderLayer>(), null);
             }
 
             // An empty show list is malformed. An empty include or exclude list is the
             // default-visible set (include nothing extra, exclude nothing), not a 400.
-            if (requestedStaticLayerIds.Count == 0 && visibility == ExportLayerVisibility.Show)
+            if (selection.RequestedIds.Count == 0 && selection.Visibility == ExportLayerVisibility.Show)
             {
                 return (Array.Empty<ExportRenderLayer>(), CreateExportBadRequest(context, responseFormat, "Invalid layers parameter."));
             }
 
             var accessibleLayerIds = accessibleLayers.Select(static layer => layer.PublicLayerId).ToHashSet();
-            if (requestedStaticLayerIds.Any(id => !accessibleLayerIds.Contains(id)))
+            if (selection.RequestedIds.Any(id => !accessibleLayerIds.Contains(id)))
             {
                 return (Array.Empty<ExportRenderLayer>(), CreateExportBadRequest(
                     context, responseFormat,
                     "layers parameter references an invalid or inaccessible layer."));
             }
 
-            // Apply GeoServices visibility semantics:
-            //   show / (bare list) -> only the requested layers
-            //   hide               -> all accessible layers except the requested ones
-            //   include            -> default-visible layers plus the requested ones
-            //   exclude            -> default-visible layers minus the requested ones
-            bool LayerSelected(MapServerMetadataLayerDescriptor layer)
-            {
-                var requested = requestedStaticLayerIds.Contains(layer.PublicLayerId);
-                var defaultVisible = layer.Resource.Display?.DefaultVisibility ?? true;
-                return visibility switch
-                {
-                    ExportLayerVisibility.Show => requested,
-                    ExportLayerVisibility.Hide => !requested,
-                    ExportLayerVisibility.Include => defaultVisible || requested,
-                    ExportLayerVisibility.Exclude => defaultVisible && !requested,
-                    _ => requested,
-                };
-            }
-
             return (accessibleLayers
-                .Where(LayerSelected)
+                .Where(layer => selection.Matches(layer.Resource, layer.PublicLayerId))
                 .Select(static layer => new ExportRenderLayer(layer, layer.PublicLayerId, null, null))
                 .ToArray(), null);
         }
@@ -1224,24 +1205,15 @@ internal static partial class MapServerEndpoints
         if (!string.IsNullOrWhiteSpace(layersParam))
         {
             var spec = layersParam.Trim();
-            var (visibility, ids) = ParseLayerVisibilitySpec(spec);
-            if (IsAllLayersHiddenSentinel(visibility, ids))
+            var selection = ParseLayerVisibilitySpec(spec);
+            if (selection.IsAllLayersHidden)
             {
                 return (Array.Empty<ExportRenderLayer>(), null);
             }
 
-            requestedIds = ids;
-            selected = visibility switch
-            {
-                ExportLayerVisibility.Hide => dynamicLayers.Where(layer => !ids.Contains(layer.Id)),
-                ExportLayerVisibility.Include => dynamicLayers.Where(layer =>
-                    layerLookup.TryGetValue(layer.MapLayerId, out var mapLayer) &&
-                    ((mapLayer.Resource.Display?.DefaultVisibility ?? true) || ids.Contains(layer.Id))),
-                ExportLayerVisibility.Exclude => dynamicLayers.Where(layer =>
-                    layerLookup.TryGetValue(layer.MapLayerId, out var mapLayer) &&
-                    (mapLayer.Resource.Display?.DefaultVisibility ?? true) && !ids.Contains(layer.Id)),
-                _ => dynamicLayers.Where(layer => ids.Contains(layer.Id)),
-            };
+            requestedIds = selection.RequestedIds;
+            var resourceByLayerId = publishedLayers.ToDictionary(static layer => layer.PublicLayerId, static layer => layer.Resource);
+            selected = FilterDynamicLayers(dynamicLayers, selection, resourceByLayerId);
 
             if (requestedIds is { Count: > 0 })
             {
@@ -1307,12 +1279,18 @@ internal static partial class MapServerEndpoints
         return (renderLayers.ToArray(), null);
     }
 
-    private static bool IsAllLayersHiddenSentinel(
-        ExportLayerVisibility visibility,
-        HashSet<int> layerIds)
-        => visibility == ExportLayerVisibility.Show &&
-           layerIds.Count == 1 &&
-           layerIds.Contains(-1);
+    private static IEnumerable<DynamicLayerDefinition> FilterDynamicLayers(
+        IReadOnlyList<DynamicLayerDefinition> dynamicLayers,
+        LayerVisibilitySelection selection,
+        Dictionary<int, MetadataV2Object> resourceByLayerId)
+        => selection.Visibility switch
+        {
+            ExportLayerVisibility.Hide => dynamicLayers.Where(layer => !selection.RequestedIds.Contains(layer.Id)),
+            ExportLayerVisibility.Include or ExportLayerVisibility.Exclude => dynamicLayers.Where(layer =>
+                resourceByLayerId.TryGetValue(layer.MapLayerId, out var resource) &&
+                selection.Matches(resource, layer.Id)),
+            _ => dynamicLayers.Where(layer => selection.RequestedIds.Contains(layer.Id)),
+        };
 
     private static bool TryConvertDynamicLayerDrawingInfo(
         int dynamicLayerId,
@@ -1513,29 +1491,53 @@ internal static partial class MapServerEndpoints
         Exclude,
     }
 
-    private static (ExportLayerVisibility Visibility, HashSet<int> Ids) ParseLayerVisibilitySpec(string spec)
+    private readonly record struct LayerVisibilitySelection(
+        ExportLayerVisibility Visibility,
+        HashSet<int> RequestedIds)
+    {
+        public bool IsAllLayersHidden =>
+            Visibility == ExportLayerVisibility.Show &&
+            RequestedIds.Count == 1 &&
+            RequestedIds.Contains(-1);
+
+        public bool Matches(MetadataV2Object resource, int layerId)
+        {
+            var requested = RequestedIds.Contains(layerId);
+            var defaultVisible = resource.Display?.DefaultVisibility ?? true;
+            return Visibility switch
+            {
+                ExportLayerVisibility.Show => requested,
+                ExportLayerVisibility.Hide => !requested,
+                ExportLayerVisibility.Include => defaultVisible || requested,
+                ExportLayerVisibility.Exclude => defaultVisible && !requested,
+                _ => requested,
+            };
+        }
+    }
+
+    private static LayerVisibilitySelection ParseLayerVisibilitySpec(string spec)
     {
         if (spec.StartsWith("show:", StringComparison.OrdinalIgnoreCase))
         {
-            return (ExportLayerVisibility.Show, ParseLayerIds(spec["show:".Length..]));
+            return new LayerVisibilitySelection(ExportLayerVisibility.Show, ParseLayerIds(spec["show:".Length..]));
         }
 
         if (spec.StartsWith("hide:", StringComparison.OrdinalIgnoreCase))
         {
-            return (ExportLayerVisibility.Hide, ParseLayerIds(spec["hide:".Length..]));
+            return new LayerVisibilitySelection(ExportLayerVisibility.Hide, ParseLayerIds(spec["hide:".Length..]));
         }
 
         if (spec.StartsWith("include:", StringComparison.OrdinalIgnoreCase))
         {
-            return (ExportLayerVisibility.Include, ParseLayerIds(spec["include:".Length..]));
+            return new LayerVisibilitySelection(ExportLayerVisibility.Include, ParseLayerIds(spec["include:".Length..]));
         }
 
         if (spec.StartsWith("exclude:", StringComparison.OrdinalIgnoreCase))
         {
-            return (ExportLayerVisibility.Exclude, ParseLayerIds(spec["exclude:".Length..]));
+            return new LayerVisibilitySelection(ExportLayerVisibility.Exclude, ParseLayerIds(spec["exclude:".Length..]));
         }
 
-        return (ExportLayerVisibility.Show, ParseLayerIds(spec));
+        return new LayerVisibilitySelection(ExportLayerVisibility.Show, ParseLayerIds(spec));
     }
 
     // An empty layers=show: is QGIS asking for no restriction and takes the default-visible path; empty include, exclude, and hide keep their prefixes, and an empty id inside a longer list stays a 400.

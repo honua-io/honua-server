@@ -92,17 +92,32 @@ internal static class McpOperatorReadSchemas
               "type": "array",
               "items": {
                 "type": "object",
-                "required": ["jobId", "status", "createdAt", "updatedAt"],
+                "required": ["status", "createdAt", "updatedAt"],
                 "properties": {
-                  "jobId": { "type": "string" },
+                  "jobId": { "type": ["string", "null"], "description": "The background job of the import. Null when it ran during its request or inside a processing job, and when the job record has expired." },
+                  "reportId": { "type": ["string", "null"], "description": "Pass it to honua_get_import_report. Null when no report was saved." },
+                  "dataset": {
+                    "type": ["object", "null"],
+                    "properties": {
+                      "schema": { "type": ["string", "null"] },
+                      "table": { "type": "string" }
+                    }
+                  },
+                  "sourceName": { "type": ["string", "null"], "description": "The imported file." },
                   "status": { "type": "string" },
+                  "outcome": {
+                    "type": ["string", "null"],
+                    "description": "running, succeeded, succeeded-with-issues, failed or cancelled. An import with rejected or repaired rows is succeeded-with-issues."
+                  },
+                  "rowsStored": { "type": ["integer", "null"] },
+                  "rowsRejected": { "type": ["integer", "null"] },
+                  "rowsRepaired": { "type": ["integer", "null"] },
                   "phase": { "type": ["string", "null"] },
                   "errorCode": { "type": ["string", "null"] },
                   "errorMessage": { "type": ["string", "null"] },
                   "correlationId": { "type": ["string", "null"] },
                   "definitionId": { "type": ["string", "null"] },
                   "requestedBy": { "type": ["string", "null"] },
-                  "reportId": { "type": "string" },
                   "createdAt": { "type": "string" },
                   "updatedAt": { "type": "string" },
                   "completedAt": { "type": ["string", "null"] }
@@ -123,7 +138,7 @@ internal static class McpOperatorReadSchemas
             "reportId": {
               "type": "string",
               "minLength": 1,
-              "description": "Import report or file import job identifier from honua_list_imports."
+              "description": "The reportId of an import from honua_list_imports."
             },
             "action": {
               "type": "string",
@@ -149,9 +164,16 @@ internal static class McpOperatorReadSchemas
         """
         {
           "type": "object",
-          "required": ["reportId", "outcome", "rowsStored", "rowsRejected", "rowsRepaired", "rows", "offset", "limit", "totalRows"],
+          "required": ["reportId", "outcome", "rowsStored", "rowsRejected", "rowsRepaired", "categories", "warnings", "rows", "offset", "limit", "totalRows"],
           "properties": {
             "reportId": { "type": "string" },
+            "dataset": {
+              "type": "object",
+              "properties": {
+                "schema": { "type": ["string", "null"] },
+                "table": { "type": "string" }
+              }
+            },
             "sourceName": { "type": "string" },
             "sourceFormat": { "type": ["string", "null"] },
             "outcome": { "type": "string" },
@@ -161,6 +183,12 @@ internal static class McpOperatorReadSchemas
             "rowsStored": { "type": "integer" },
             "rowsRejected": { "type": "integer" },
             "rowsRepaired": { "type": "integer" },
+            "categories": {
+              "type": "object",
+              "additionalProperties": { "type": "integer" },
+              "description": "The number of rejected and repaired rows for each cause."
+            },
+            "warnings": { "type": "array", "items": { "type": "string" } },
             "rowListTruncated": { "type": "boolean" },
             "rejectedRowsTruncated": { "type": "boolean" },
             "offset": { "type": "integer" },

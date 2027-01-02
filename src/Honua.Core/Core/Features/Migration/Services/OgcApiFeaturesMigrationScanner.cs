@@ -143,7 +143,8 @@ public sealed partial class OgcApiFeaturesMigrationScanner : IOgcApiFeaturesMigr
             CrsDeclarations = ReadCrsDeclarations(landing, "source").ToArray(),
             VendorExtensions = ReadVendorExtensions(landing),
             ScanWarnings = issues.Warnings.ToArray(),
-            MissingArtifacts = issues.MissingArtifacts.ToArray()
+            MissingArtifacts = issues.MissingArtifacts.ToArray(),
+            LeftOutCollections = issues.LeftOutCollections
         };
     }
 

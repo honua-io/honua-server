@@ -227,9 +227,9 @@ to executable native cases, not additional test passes or a new denominator.
 ### Historical operation totals
 | Lane | Client build | Recorded passes | Excluded | Open |
 |---|---|---|---|---|
-| `qgis-ui` | QGIS 3.44.14 LTR | 50 | 31 | 13 |
-| `pyqgis` | QGIS 3.44.14 LTR | 65 | 29 | 0 |
-**115 recorded passes, 60 exclusions, 13 open cells (188 historical cells).**
+| `qgis-ui` | QGIS 3.44.14 LTR | 50 | 29 | 15 |
+| `pyqgis` | QGIS 3.44.14 LTR | 61 | 5 | 28 |
+**111 recorded passes, 34 exclusions, 43 open cells (188 historical cells).**
 ### Cells
 Historical `closed` totals include `pass`, `n/a-no-client` and `n/a-superseded`.
 Exclusions are not passes; historical passes are not fresh shipping acceptance.
@@ -260,9 +260,9 @@ in `docs/gis/data/client-certification-checklist.v1.json`.
 | DescribeFeatureType | pass | pass |
 | GetFeature | pass | pass |
 | GetPropertyValue | blocked | pass |
-| Transaction-Insert | blocked | pass |
-| Transaction-Update | blocked | pass |
-| Transaction-Delete | blocked | pass |
+| Transaction-Insert | blocked | blocked |
+| Transaction-Update | blocked | blocked |
+| Transaction-Delete | blocked | blocked |
 | ListStoredQueries | blocked | pass |
 
 #### wcs 1.0.0
@@ -319,7 +319,7 @@ in `docs/gis/data/client-certification-checklist.v1.json`.
 | layer-metadata | pass | pass |
 | query | pass | pass |
 | identify | pass | pass |
-| applyEdits | blocked | pass |
+| applyEdits | blocked | blocked |
 | attachments | n/a-no-client | n/a-no-client |
 | relatedRecords | n/a-no-client | n/a-no-client |
 | statistics | blocked | pass |
@@ -351,61 +351,61 @@ in `docs/gis/data/client-certification-checklist.v1.json`.
 #### gpserver GeoServices REST
 | Operation | `qgis-ui` | `pyqgis` |
 |---|---|---|
-| service-info | n/a-no-client | n/a-no-client |
-| task-info | n/a-no-client | n/a-no-client |
-| submitJob | n/a-no-client | n/a-no-client |
-| job-status | n/a-no-client | n/a-no-client |
-| results | n/a-no-client | n/a-no-client |
-| cancel | n/a-no-client | n/a-no-client |
+| service-info | n/a-no-client | blocked |
+| task-info | n/a-no-client | blocked |
+| submitJob | n/a-no-client | blocked |
+| job-status | n/a-no-client | blocked |
+| results | n/a-no-client | blocked |
+| cancel | n/a-no-client | blocked |
 
 #### geocodeserver GeoServices REST
 | Operation | `qgis-ui` | `pyqgis` |
 |---|---|---|
-| findAddressCandidates | n/a-no-client | n/a-no-client |
-| suggest | n/a-no-client | n/a-no-client |
-| reverseGeocode | n/a-no-client | n/a-no-client |
-| geocodeAddresses | n/a-no-client | n/a-no-client |
+| findAddressCandidates | n/a-no-client | blocked |
+| suggest | n/a-no-client | blocked |
+| reverseGeocode | n/a-no-client | blocked |
+| geocodeAddresses | n/a-no-client | blocked |
 
 #### geometryserver GeoServices REST
 | Operation | `qgis-ui` | `pyqgis` |
 |---|---|---|
-| project | n/a-no-client | n/a-no-client |
-| buffer | n/a-no-client | n/a-no-client |
-| areasAndLengths | n/a-no-client | n/a-no-client |
-| relation | n/a-no-client | n/a-no-client |
+| project | n/a-no-client | blocked |
+| buffer | n/a-no-client | blocked |
+| areasAndLengths | n/a-no-client | blocked |
+| relation | n/a-no-client | blocked |
 
 #### naserver GeoServices REST
 | Operation | `qgis-ui` | `pyqgis` |
 |---|---|---|
-| route-solve | n/a-no-client | n/a-no-client |
-| service-area | n/a-no-client | n/a-no-client |
+| route-solve | n/a-no-client | blocked |
+| service-area | n/a-no-client | blocked |
 
 #### versionmanagementserver GeoServices REST
 | Operation | `qgis-ui` | `pyqgis` |
 |---|---|---|
-| create-version | n/a-no-client | n/a-no-client |
-| reconcile-post | n/a-no-client | n/a-no-client |
+| create-version | n/a-no-client | blocked |
+| reconcile-post | n/a-no-client | blocked |
 
 #### geoservices-soap GeoServices SOAP
 | Operation | `qgis-ui` | `pyqgis` |
 |---|---|---|
-| catalog-discovery | n/a-no-client | n/a-no-client |
+| catalog-discovery | n/a-no-client | blocked |
 
 #### odata v4
 | Operation | `qgis-ui` | `pyqgis` |
 |---|---|---|
-| metadata | n/a-no-client | n/a-no-client |
-| entity-query | n/a-no-client | n/a-no-client |
+| metadata | n/a-no-client | blocked |
+| entity-query | n/a-no-client | blocked |
 
 #### ogc-api-maps 1.0
 | Operation | `qgis-ui` | `pyqgis` |
 |---|---|---|
-| map | n/a-no-client | pass |
+| map | blocked | pass |
 
 #### ogc-api-coverages 1.0
 | Operation | `qgis-ui` | `pyqgis` |
 |---|---|---|
-| coverage | n/a-no-client | pass |
+| coverage | blocked | pass |
 
 #### ogc-api-records 1.0
 | Operation | `qgis-ui` | `pyqgis` |
@@ -415,7 +415,7 @@ in `docs/gis/data/client-certification-checklist.v1.json`.
 #### ogc-api-processes 1.0
 | Operation | `qgis-ui` | `pyqgis` |
 |---|---|---|
-| processes-execute | n/a-no-client | n/a-no-client |
+| processes-execute | n/a-no-client | blocked |
 
 #### ogc-api-styles 1.0
 | Operation | `qgis-ui` | `pyqgis` |
@@ -425,7 +425,7 @@ in `docs/gis/data/client-certification-checklist.v1.json`.
 #### ogc-api-edr 1.0
 | Operation | `qgis-ui` | `pyqgis` |
 |---|---|---|
-| edr-query | n/a-no-client | n/a-no-client |
+| edr-query | n/a-no-client | blocked |
 
 #### pmtiles 3
 | Operation | `qgis-ui` | `pyqgis` |
@@ -445,7 +445,7 @@ in `docs/gis/data/client-certification-checklist.v1.json`.
 #### i3s-sceneserver 1.x
 | Operation | `qgis-ui` | `pyqgis` |
 |---|---|---|
-| scene-layer | n/a-no-client | n/a-no-client |
+| scene-layer | n/a-no-client | blocked |
 
 #### 3d-tiles 1.0
 | Operation | `qgis-ui` | `pyqgis` |

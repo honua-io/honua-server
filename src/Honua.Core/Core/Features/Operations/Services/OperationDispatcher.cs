@@ -72,13 +72,26 @@ public sealed partial class OperationDispatcher : IOperationInvoker, IOperationP
         OperationRequest request,
         OperationPolicyContext context,
         CancellationToken cancellationToken = default)
-        => SubmitCoreAsync(request, context, proposalOnly: false, cancellationToken);
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(context);
+        return SubmitOnceWhileOpenAsync(
+            new(request, context, bound => SubmitCoreAsync(request, bound, proposalOnly: false, cancellationToken)),
+            cancellationToken);
+    }
 
     public Task<OperationHandle> ProposeAsync(
         OperationRequest request,
         OperationPolicyContext context,
         CancellationToken cancellationToken = default)
-        => SubmitCoreAsync(request, context, proposalOnly: true, cancellationToken);
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(context);
+        return SubmitOnceWhileOpenAsync(
+            // The proposal path binds the request hash itself, from the caller's own context.
+            new(request, context, _ => SubmitCoreAsync(request, context, proposalOnly: true, cancellationToken)),
+            cancellationToken);
+    }
 
     private async Task<OperationHandle> SubmitCoreAsync(
         OperationRequest request,
@@ -818,7 +831,7 @@ public sealed partial class OperationDispatcher : IOperationInvoker, IOperationP
                     EvidenceRefs = [.. envelope.EvidenceRefs, NonDurableDirectOperationInstanceStore.NonDurableEvidenceRef],
                 };
 
-    private static OperationPolicyContext BindProposalSubmissionIdentity(OperationRequest request, OperationPolicyContext context)
+    private static string HashRequest(OperationRequest request, OperationPolicyContext context)
     {
         var buffer = new ArrayBufferWriter<byte>();
         using (var writer = new Utf8JsonWriter(buffer))
@@ -838,10 +851,23 @@ public sealed partial class OperationDispatcher : IOperationInvoker, IOperationP
                 writer.WriteStartArray(pair.Key); writer.WriteStringValue(pair.Value.Name);
                 writer.WriteStringValue(pair.Value.ReferenceId); writer.WriteEndArray();
             }
-            writer.WriteEndObject(); writer.WriteEndObject();
+            writer.WriteEndObject();
+            if (request.GatewayRequest is { } gateway)
+            {
+                writer.WriteStartArray("gateway"); writer.WriteStringValue(gateway.Kind.ToString());
+                writer.WriteStringValue(gateway.OperationId); writer.WriteStringValue(gateway.ActionDiscriminator);
+                writer.WriteStringValue(gateway.Reason); writer.WriteStringValue(gateway.ExecutionPayload);
+                writer.WriteEndArray();
+            }
+            writer.WriteEndObject();
         }
-        var requestHash = Convert.ToHexStringLower(SHA256.HashData(buffer.WrittenSpan));
-        buffer = new ArrayBufferWriter<byte>();
+        return Convert.ToHexStringLower(SHA256.HashData(buffer.WrittenSpan));
+    }
+
+    private static OperationPolicyContext BindProposalSubmissionIdentity(OperationRequest request, OperationPolicyContext context)
+    {
+        var requestHash = HashRequest(request, context);
+        var buffer = new ArrayBufferWriter<byte>();
         using (var writer = new Utf8JsonWriter(buffer))
         {
             writer.WriteStartArray(); writer.WriteStringValue("operator-proposal-v1");

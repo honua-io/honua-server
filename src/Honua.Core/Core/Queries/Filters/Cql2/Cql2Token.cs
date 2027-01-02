@@ -101,7 +101,6 @@ public enum Cql2TokenType
     Div,               // DIV
 
     // Functions
-    Function,          // UPPER, LOWER, etc.
     Casei,             // CASEI
     Accenti,           // ACCENTI
     Date,              // DATE
@@ -125,6 +124,5 @@ public enum Cql2TokenType
 
     // Special
     EndOfInput,
-    Unknown
 }
 #pragma warning restore CA1707

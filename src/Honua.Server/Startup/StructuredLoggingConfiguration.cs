@@ -56,21 +56,39 @@ internal static class StructuredLoggingConfiguration
     // For work that runs before the host's logger exists. Its lines go to the same output as the server log.
     internal static ILoggerFactory CreateBootstrapLoggerFactory()
     {
-        var config = new LoggerConfiguration()
-            .Enrich.WithProperty("Application", "Honua")
-            .Enrich.WithProperty("Version", ApplicationVersion);
+        var config = HostlessConfiguration();
         WriteToConsole(config, ProcessErrorLog.CurrentFormat);
         return LoggerFactory.Create(logging => logging.AddSerilog(config.CreateLogger(), dispose: true));
     }
 
-    private static void WriteToConsole(LoggerConfiguration config, ProcessErrorLog.Format format)
+    private static LoggerConfiguration HostlessConfiguration()
+        => new LoggerConfiguration()
+            .Enrich.WithProperty("Application", "Honua")
+            .Enrich.WithProperty("Version", ApplicationVersion);
+
+    // For a run that reports its result on standard output, which its log must leave alone.
+    internal static IServiceCollection AddCommandLogging(this IServiceCollection services, IConfiguration configuration)
+    {
+        var config = HostlessConfiguration();
+        ConfigureLogLevels(configuration, config);
+        WriteToConsole(config, ProcessErrorLog.CurrentFormat, standardErrorFromLevel: LogEventLevel.Verbose);
+        return services.AddLogging(logging =>
+        {
+            // Serilog applies the configured levels.
+            logging.SetMinimumLevel(LogLevel.Trace);
+            logging.AddSerilog(config.CreateLogger(), dispose: true);
+        });
+    }
+
+    private static void WriteToConsole(
+        LoggerConfiguration config, ProcessErrorLog.Format format, LogEventLevel? standardErrorFromLevel = null)
     {
         Serilog.Formatting.ITextFormatter formatter = format == ProcessErrorLog.Format.Json
             ? new Serilog.Formatting.Compact.CompactJsonFormatter()
             : new Serilog.Formatting.Display.MessageTemplateTextFormatter(
                 "[{Timestamp:HH:mm:ss} {Level:u3}] {Message:lj} {Properties:j}{NewLine}{Exception}",
                 System.Globalization.CultureInfo.InvariantCulture);
-        config.WriteTo.Console(formatter: RequestLogRedaction.CreateRedactingFormatter(formatter));
+        config.WriteTo.Console(formatter: RequestLogRedaction.CreateRedactingFormatter(formatter), standardErrorFromLevel: standardErrorFromLevel);
     }
 
     internal static void ConfigureLogLevels(IConfiguration configuration, LoggerConfiguration config)

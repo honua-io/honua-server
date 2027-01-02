@@ -4,7 +4,6 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
-using Honua.Core.Exceptions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Routing.Features.Routing.Abstractions;
 using Honua.Routing.Features.Routing.Domain;
@@ -119,12 +118,8 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
         }
     }
 
-    private async Task<NetworkDataset> ResolveDatasetAsync(CancellationToken cancellationToken)
-    {
-        var dataset = await _datasetResolver.ResolveAsync(_networkDatasetId, cancellationToken).ConfigureAwait(false);
-        return dataset ?? throw new ServiceUnavailableException(
-            $"Network dataset '{_networkDatasetId}' is not registered or not active.");
-    }
+    private Task<NetworkDataset> ResolveDatasetAsync(CancellationToken cancellationToken)
+        => _datasetResolver.ResolveActiveAsync(_networkDatasetId, cancellationToken);
 
     // Edges-SQL builders for outbound traversal (cost from source to target) and for
     // the reversed graph (source/target swapped) so service-area "to facility"
