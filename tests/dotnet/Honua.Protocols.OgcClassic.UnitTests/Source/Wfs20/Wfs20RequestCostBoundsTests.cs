@@ -20,7 +20,7 @@ public sealed class Wfs20RequestCostBoundsTests
     public void BindList_LongServiceNamespacePrefix_ThrowsArgumentException()
     {
         var longUri = WfsTypeNameBinding.ServiceNamespaceUriPrefix + new string('a', 1_000);
-        var act = () => WfsTypeNameBinding.BindList("a:b", prefix => prefix == "a" ? longUri : null);
+        var act = () => WfsTypeNameBinding.BindList("a:b", prefix => prefix == "a" ? longUri : null, new WfsTypeNameBudget());
 
         act.Should().Throw<ArgumentException>();
     }
@@ -29,7 +29,7 @@ public sealed class Wfs20RequestCostBoundsTests
     public void BindList_ExceedingMaxTokenCount_ThrowsArgumentException()
     {
         var list = string.Join(' ', Enumerable.Repeat("a:b", 257));
-        var act = () => WfsTypeNameBinding.BindList(list, static _ => null);
+        var act = () => WfsTypeNameBinding.BindList(list, static _ => null, new WfsTypeNameBudget());
 
         act.Should().Throw<ArgumentException>();
     }
@@ -149,6 +149,50 @@ public sealed class Wfs20RequestCostBoundsTests
         status.Should().Be(StatusCodes.Status400BadRequest, body);
         body.Should().Contain("exceptionCode=\"InvalidParameterValue\"");
     }
+
+    [UnitTheory]
+    [InlineData(257, 1)]
+    [InlineData(80, 250)]
+    [Operation(Operations.ErrorHandling)]
+    [InterfaceOperation(TestProtocols.Wfs20, "DescribeFeatureType")]
+    [Endpoint("POST /wfs")]
+    public async Task HandleWfsRequest_XmlTypeNameElementsExceedRequestBudget_ReturnsBadRequestInvalidParameterValue(
+        int elementCount, int servicePrefixLength)
+    {
+        var typeNames = string.Concat(Enumerable.Repeat("<wfs:TypeName>p:cities</wfs:TypeName>", elementCount));
+
+        var (status, body) = await DispatchPostXmlAsync(
+            WrapInRequest("DescribeFeatureType", servicePrefixLength, typeNames));
+
+        status.Should().Be(StatusCodes.Status400BadRequest, body);
+        body.Should().Contain("exceptionCode=\"InvalidParameterValue\"").And.Contain("exceeds the maximum allowed");
+    }
+
+    [UnitTheory]
+    [InlineData(257, 1)]
+    [InlineData(80, 250)]
+    [Operation(Operations.ErrorHandling)]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    [Endpoint("POST /wfs")]
+    public async Task HandleWfsRequest_XmlQueriesTogetherExceedRequestBudget_ReturnsBadRequestInvalidParameterValue(
+        int queryCount, int servicePrefixLength)
+    {
+        var queries = string.Concat(Enumerable.Repeat("""<wfs:Query typeNames="p:cities" />""", queryCount));
+
+        var (status, body) = await DispatchPostXmlAsync(WrapInRequest("GetFeature", servicePrefixLength, queries));
+
+        status.Should().Be(StatusCodes.Status400BadRequest, body);
+        body.Should().Contain("exceptionCode=\"InvalidParameterValue\"").And.Contain("exceeds the maximum allowed");
+    }
+
+    private static string WrapInRequest(string operation, int servicePrefixLength, string content)
+        => $"""
+            <wfs:{operation} service="WFS" version="2.0.0"
+                xmlns:wfs="http://www.opengis.net/wfs/2.0"
+                xmlns:p="{WfsTypeNameBinding.ServiceNamespaceUriPrefix}{new string('a', servicePrefixLength)}">
+              {content}
+            </wfs:{operation}>
+            """;
 
     private static async Task<(int Status, string Body)> DispatchGetAsync(string queryString)
     {

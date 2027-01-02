@@ -22,8 +22,6 @@ internal static partial class WfsTypeNameBinding
     private const string NamespacesParameter = "NAMESPACES";
     private const string LegacyNamespaceParameter = "NAMESPACE";
     private const int MaxServicePrefixLength = 256;
-    private const int MaxTypeNameTokens = 256;
-    private const int MaxBoundTypeNameListLength = 16_384;
 
     public static bool HasNamespaceParameters(IQueryCollection query)
         => query.ContainsKey(NamespacesParameter) || query.ContainsKey(LegacyNamespaceParameter);
@@ -95,43 +93,32 @@ internal static partial class WfsTypeNameBinding
             : null;
     }
 
-    // Separators and join parentheses are kept as written.
-    public static string? BindList(string? typeNames, Func<string, string?> namespaceOfPrefix)
+    // Separators and join parentheses are kept as written. Lists of one request share its budget.
+    public static string? BindList(string? typeNames, Func<string, string?> namespaceOfPrefix, WfsTypeNameBudget budget)
     {
         if (string.IsNullOrWhiteSpace(typeNames))
         {
             return typeNames;
         }
 
-        var builder = new System.Text.StringBuilder(Math.Min(typeNames.Length, MaxBoundTypeNameListLength));
+        var builder = new System.Text.StringBuilder(Math.Min(typeNames.Length, WfsTypeNameBudget.MaxBoundLength));
         var position = 0;
-        var tokenCount = 0;
         foreach (var match in TypeNameToken().EnumerateMatches(typeNames))
         {
-            if (++tokenCount > MaxTypeNameTokens)
-            {
-                throw new ArgumentException(
-                    $"WFS typeNames list exceeds the maximum allowed count of {MaxTypeNameTokens} entries.");
-            }
-
-            AppendBounded(builder, typeNames.AsSpan(position, match.Index - position));
-            AppendBounded(builder, Bind(typeNames.Substring(match.Index, match.Length), namespaceOfPrefix));
+            budget.ChargeName();
+            Append(typeNames.AsSpan(position, match.Index - position));
+            Append(Bind(typeNames.Substring(match.Index, match.Length), namespaceOfPrefix));
             position = match.Index + match.Length;
         }
 
-        AppendBounded(builder, typeNames.AsSpan(position));
+        Append(typeNames.AsSpan(position));
         return builder.ToString();
-    }
 
-    private static void AppendBounded(System.Text.StringBuilder builder, ReadOnlySpan<char> value)
-    {
-        if (builder.Length + value.Length > MaxBoundTypeNameListLength)
+        void Append(ReadOnlySpan<char> value)
         {
-            throw new ArgumentException(
-                $"Bound WFS typeNames list exceeds the maximum allowed length of {MaxBoundTypeNameListLength} characters.");
+            budget.ChargeLength(value.Length);
+            builder.Append(value);
         }
-
-        builder.Append(value);
     }
 
     [GeneratedRegex(@"[^\s,()]+")]

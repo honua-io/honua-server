@@ -54,13 +54,16 @@ internal sealed partial class Wfs20Handler
         activity?.SetTag(HonuaTelemetry.Tags.Protocol, IsWfs10(version) ? "WFS-1.0.0" : "WFS-1.1.0");
         activity?.SetTag(HonuaTelemetry.Tags.Operation, Wfs20Utilities.Operations.GetCapabilities);
 
+        var snapshot = await _metadataV2GraphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var descriptors = await WithoutRefusedTypesAsync(context, SelectAdvertisedFeatureTypes(
-            await GetPublishedFeatureTypesAsync(context, cancellationToken).ConfigureAwait(false)), cancellationToken).ConfigureAwait(false);
+            await GetPublishedFeatureTypesFromSnapshotAsync(
+                context,
+                new PublishedFeatureTypeQuery(snapshot, FeatureTypeAccessMode.Enforce),
+                cancellationToken).ConfigureAwait(false)), cancellationToken).ConfigureAwait(false);
         var omissionRecorder = CreateOmissionRecorder(context);
         var featureTypes = await BuildFeatureTypesAsync(descriptors, omissionRecorder, cancellationToken).ConfigureAwait(false);
         var wfsUrl = BaseUrlResolver.PreserveToken(context.Request, $"{baseUrl.TrimEnd('/')}/wfs");
 
-        var snapshot = await _metadataV2GraphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var metadata = PublishedMetadataProjection.ForCapabilities(snapshot.Graph, service: null);
         var legacyMetadata = new LegacyCapabilitiesMetadata(metadata, Wfs20Utilities.FormatUpdateSequence(snapshot.Revision));
         var capabilities = IsWfs10(version)
@@ -286,9 +289,6 @@ internal sealed partial class Wfs20Handler
     }
 
     private readonly record struct LegacyCapabilitiesMetadata(MetadataV2ObjectMetadata Metadata, string UpdateSequence);
-
-    internal string BuildWfs11Capabilities(string wfsUrl, IReadOnlyList<FeatureType> featureTypes, MetadataV2ObjectMetadata metadata) =>
-        BuildWfs11Capabilities(wfsUrl, featureTypes, new LegacyCapabilitiesMetadata(metadata, Wfs20Utilities.FormatUpdateSequence(0)));
 
     private string BuildWfs11Capabilities(string wfsUrl, IReadOnlyList<FeatureType> featureTypes, LegacyCapabilitiesMetadata input)
     {

@@ -39,10 +39,13 @@ namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20;
 public sealed class WfsLegacyEndpointsTests
 {
     [UnitTheory]
-    [InlineData("DuckDB")]
-    [InlineData("MySQL")]
-    [InlineData("MariaDB")]
-    public void Wfs11_GetCapabilities_ReadOnlyProvider_AdvertisesQueryOnly(string provider)
+    [InlineData("1.0.0", "DuckDB")]
+    [InlineData("1.0.0", "MySQL")]
+    [InlineData("1.0.0", "MariaDB")]
+    [InlineData("1.1.0", "DuckDB")]
+    [InlineData("1.1.0", "MySQL")]
+    [InlineData("1.1.0", "MariaDB")]
+    public async Task GetCapabilities_ReadOnlyProvider_AdvertisesQueryOnly(string version, string provider)
     {
         // These are the exact capability contracts returned by the shipping
         // DuckDB and MySQL/MariaDB feature readers registered in the WFS runtime.
@@ -51,72 +54,26 @@ public sealed class WfsLegacyEndpointsTests
             : FeatureProviderCapabilities.ReadOnlyMySql;
         var reader = Substitute.For<IFeatureReader, IFeatureDataProvider>();
         ((IFeatureDataProvider)reader).Capabilities.Returns(capabilities);
-        var content = Wfs20HandlerTestFactory.Create(reader, Substitute.For<IFeatureWriter>()).BuildWfs11Capabilities(
-            "https://owned.example/wfs", Array.Empty<FeatureType>(), new MetadataV2ObjectMetadata());
-        XNamespace wfs = "http://www.opengis.net/wfs";
-        var featureTypeList = XElement.Parse(content).Element(wfs + "FeatureTypeList")!;
-        var operations = featureTypeList.Element(wfs + "Operations")!;
-        operations.Elements(wfs + "Operation").Select(element => element.Value)
-            .Should().Equal("Query");
-    }
 
-    [UnitTest]
-    public void Wfs11_GetCapabilities_UnknownReader_DoesNotAssumeWriteSupport()
-    {
-        var reader = Substitute.For<IFeatureReader>();
-        var content = Wfs20HandlerTestFactory.Create(reader, Substitute.For<IFeatureWriter>()).BuildWfs11Capabilities(
-            "https://owned.example/wfs", Array.Empty<FeatureType>(), new MetadataV2ObjectMetadata());
-        XNamespace wfs = "http://www.opengis.net/wfs";
-        XElement.Parse(content).Element(wfs + "FeatureTypeList")!
-            .Element(wfs + "Operations")!.Elements(wfs + "Operation").Select(element => element.Value)
-            .Should().Equal("Query");
-    }
+        var content = await CreateCapabilitiesAsync(version, reader);
 
-    [UnitTest]
-    public void Wfs11_GetCapabilities_UpdateOnlyProvider_DoesNotAdvertiseInsertOrDelete()
-    {
-        var reader = Substitute.For<IFeatureReader, IFeatureDataProvider>();
-        ((IFeatureDataProvider)reader).Capabilities.Returns(new FeatureProviderCapabilities
-        {
-            Edits = new FeatureProviderEditCapabilities { SupportsUpdate = true }
-        });
-        var content = Wfs20HandlerTestFactory.Create(reader, Substitute.For<IFeatureWriter>()).BuildWfs11Capabilities(
-            "https://owned.example/wfs", Array.Empty<FeatureType>(), new MetadataV2ObjectMetadata());
-        XNamespace wfs = "http://www.opengis.net/wfs";
-        XElement.Parse(content).Element(wfs + "FeatureTypeList")!
-            .Element(wfs + "Operations")!.Elements(wfs + "Operation").Select(element => element.Value)
-            .Should().Equal("Query", "Update");
+        ReadOperationNames(version, content).Should().Equal("Query");
     }
 
     [UnitTheory]
-    [InlineData("DuckDB")]
-    [InlineData("MySQL")]
-    [InlineData("MariaDB")]
-    public async Task Wfs10_GetCapabilities_ReadOnlyProvider_AdvertisesQueryOnly(string provider)
+    [InlineData("1.0.0")]
+    [InlineData("1.1.0")]
+    public async Task GetCapabilities_UnknownReader_DoesNotAssumeWriteSupport(string version)
     {
-        var capabilities = provider == "DuckDB"
-            ? FeatureProviderCapabilities.ReadOnlyAnalytical
-            : FeatureProviderCapabilities.ReadOnlyMySql;
-        var reader = Substitute.For<IFeatureReader, IFeatureDataProvider>();
-        ((IFeatureDataProvider)reader).Capabilities.Returns(capabilities);
+        var content = await CreateCapabilitiesAsync(version, Substitute.For<IFeatureReader>());
 
-        var content = await CreateWfs10CapabilitiesAsync(reader);
-
-        ReadWfs10OperationNames(content).Should().Equal("Query");
+        ReadOperationNames(version, content).Should().Equal("Query");
     }
 
-    [UnitTest]
-    public async Task Wfs10_GetCapabilities_UnknownReader_DoesNotAssumeWriteSupport()
-    {
-        var reader = Substitute.For<IFeatureReader>();
-
-        var content = await CreateWfs10CapabilitiesAsync(reader);
-
-        ReadWfs10OperationNames(content).Should().Equal("Query");
-    }
-
-    [UnitTest]
-    public async Task Wfs10_GetCapabilities_UpdateOnlyProvider_DoesNotAdvertiseInsertOrDelete()
+    [UnitTheory]
+    [InlineData("1.0.0")]
+    [InlineData("1.1.0")]
+    public async Task GetCapabilities_UpdateOnlyProvider_DoesNotAdvertiseInsertOrDelete(string version)
     {
         var reader = Substitute.For<IFeatureReader, IFeatureDataProvider>();
         ((IFeatureDataProvider)reader).Capabilities.Returns(new FeatureProviderCapabilities
@@ -124,9 +81,19 @@ public sealed class WfsLegacyEndpointsTests
             Edits = new FeatureProviderEditCapabilities { SupportsUpdate = true }
         });
 
-        var content = await CreateWfs10CapabilitiesAsync(reader);
+        var content = await CreateCapabilitiesAsync(version, reader);
 
-        ReadWfs10OperationNames(content).Should().Equal("Query", "Update");
+        ReadOperationNames(version, content).Should().Equal("Query", "Update");
+    }
+
+    [UnitTheory]
+    [InlineData("1.0.0")]
+    [InlineData("1.1.0")]
+    public async Task GetCapabilities_PublishedCatalog_ReportsItsRevisionAsUpdateSequence(string version)
+    {
+        var content = await CreateCapabilitiesAsync(version, Substitute.For<IFeatureReader>(), revision: 42);
+
+        XElement.Parse(content).Attribute("updateSequence")!.Value.Should().Be("42");
     }
 
     [UnitTheory]
@@ -425,19 +392,19 @@ public sealed class WfsLegacyEndpointsTests
         return (resource, binding, publication);
     }
 
-    private static string[] ReadWfs10OperationNames(string xml)
+    private static string[] ReadOperationNames(string version, string xml)
     {
         XNamespace wfs = "http://www.opengis.net/wfs";
         return XElement.Parse(xml).Element(wfs + "FeatureTypeList")!
             .Element(wfs + "Operations")!.Elements()
-            .Select(element => element.Name.LocalName)
+            .Select(element => version == "1.0.0" ? element.Name.LocalName : element.Value)
             .ToArray();
     }
 
-    private static async Task<string> CreateWfs10CapabilitiesAsync(IFeatureReader reader)
+    private static async Task<string> CreateCapabilitiesAsync(string version, IFeatureReader reader, long revision = 1)
     {
         var graphProvider = new StaticGraphProvider(
-            new MetadataV2GraphSnapshot(new MetadataV2Graph(), "\"test\"", DateTimeOffset.UtcNow));
+            new MetadataV2GraphSnapshot(new MetadataV2Graph { Revision = revision }, "\"test\"", DateTimeOffset.UtcNow));
         var queryServices = new Wfs20QueryServices(
             reader,
             graphProvider,
@@ -447,7 +414,7 @@ public sealed class WfsLegacyEndpointsTests
             Options.Create(new Wfs20Options()),
             Substitute.For<IConfiguration>());
         var handler = Wfs20HandlerTestFactory.Create(queryServices, Substitute.For<IFeatureWriter>());
-        return await handler.HandleLegacyGetCapabilitiesAsync(new DefaultHttpContext(), "1.0.0", "https://owned.example/wfs");
+        return await handler.HandleLegacyGetCapabilitiesAsync(new DefaultHttpContext(), version, "https://owned.example/wfs");
     }
 
     private sealed class StaticGraphProvider(MetadataV2GraphSnapshot snapshot) : IMetadataV2GraphProvider
