@@ -33,7 +33,7 @@ using Honua.TestKit.Helpers;
 namespace Honua.Server.Tests.Features.Protocols.OData.Services;
 
 [Protocol(TestProtocols.ODataV4)]
-public sealed class ODataBatchOperationHandlerTests
+public sealed partial class ODataBatchOperationHandlerTests
 {
     [UnitTest]
     [Operation(Operations.ODataBatch)]
@@ -119,6 +119,44 @@ public sealed class ODataBatchOperationHandlerTests
         await InvokeInvalidateCacheAsync(sut, context, request, response);
 
         await outputCacheStore.Received().EvictByTagAsync("layer:1", Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    [Operation(Operations.ODataBatch)]
+    public async Task InvalidateCacheForBatchAsync_WhenStorageLayerIdDiffersFromPublicLayerId_EvictsStorageLayerTag()
+    {
+        var (sut, context, outputCacheStore, _, _) = CreateSut();
+        var request = new ODataBatchRequest
+        {
+            Requests =
+            [
+                new ODataBatchRequestItem
+                {
+                    Id = "write-1",
+                    Method = "POST",
+                    Url = "Layers(1)/Features",
+                    AtomicityGroup = "group-1",
+                    Body = new Dictionary<string, object?> { ["name"] = "Created" }
+                }
+            ]
+        };
+        var response = new ODataBatchResponse
+        {
+            Responses =
+            [
+                new ODataBatchResponseItem
+                {
+                    Id = "write-1",
+                    Status = 201,
+                    StorageLayerId = 99
+                }
+            ]
+        };
+
+        await InvokeInvalidateCacheAsync(sut, context, request, response);
+
+        await outputCacheStore.Received().EvictByTagAsync("layer:99", Arg.Any<CancellationToken>());
+        await outputCacheStore.DidNotReceive().EvictByTagAsync("layer:1", Arg.Any<CancellationToken>());
     }
 
     [UnitTest]
@@ -268,7 +306,7 @@ public sealed class ODataBatchOperationHandlerTests
             "InvalidateCacheForBatchAsync",
             BindingFlags.Instance | BindingFlags.NonPublic);
 
-        var task = (Task)method!.Invoke(sut, [context, batchRequest, response, CancellationToken.None])!;
+        var task = (Task)method!.Invoke(sut, [context, PairWithRequests(batchRequest, response), CancellationToken.None])!;
         await task;
     }
 
@@ -282,9 +320,17 @@ public sealed class ODataBatchOperationHandlerTests
             "PublishBatchFeatureEventsAsync",
             BindingFlags.Instance | BindingFlags.NonPublic);
 
-        var task = (Task)method!.Invoke(sut, [context, batchRequest, response, CancellationToken.None])!;
+        var task = (Task)method!.Invoke(sut, [context, PairWithRequests(batchRequest, response), CancellationToken.None])!;
         await task;
     }
+
+    private static ODataBatchResponse PairWithRequests(ODataBatchRequest batchRequest, ODataBatchResponse response)
+        => new()
+        {
+            Responses = [.. response.Responses.Zip(
+                batchRequest.Requests,
+                static (item, request) => item with { ResolvedRequest = request })]
+        };
 
     private static (
         ODataBatchOperationHandler Sut,
