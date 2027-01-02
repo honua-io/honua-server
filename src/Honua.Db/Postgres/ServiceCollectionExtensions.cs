@@ -831,7 +831,11 @@ internal static partial class ServiceCollectionExtensions
             new PostgresServerJobArtifactImportLedger(
                 serviceProvider.GetRequiredService<NpgsqlDataSource>(),
                 serviceProvider.GetRequiredService<PostgresSchemaConfiguration>(),
-                serviceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<PostgresSessionLockConnections>>()));
+                serviceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<PostgresSessionLockConnections>>())
+            {
+                Logger = serviceProvider.GetService<ILogger<PostgresServerJobArtifactImportLedger>>()
+                    ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<PostgresServerJobArtifactImportLedger>.Instance,
+            });
 
         // Register universal import job service using unified progress store
         // This replaces the in-memory job service with one that uses centralized progress tracking

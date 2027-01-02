@@ -8,11 +8,13 @@ using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.Infrastructure;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.FileImport;
 
-internal sealed class PostgresServerJobArtifactImportLedger : IServerJobArtifactImportLedger
+internal sealed partial class PostgresServerJobArtifactImportLedger : IServerJobArtifactImportLedger
 {
     private const string Reserved = "reserved";
     private const string Committed = "committed";
@@ -24,6 +26,9 @@ internal sealed class PostgresServerJobArtifactImportLedger : IServerJobArtifact
     private readonly string _storageBindingsIdxTable;
     private readonly string _metadataV2CurrentTable;
     private readonly PostgresSessionLockConnections _sessionLockConnections;
+
+    internal ILogger<PostgresServerJobArtifactImportLedger> Logger { get; init; } =
+        NullLogger<PostgresServerJobArtifactImportLedger>.Instance;
 
     internal PostgresServerJobArtifactImportLedger(
         NpgsqlDataSource dataSource,
@@ -451,8 +456,18 @@ internal sealed class PostgresServerJobArtifactImportLedger : IServerJobArtifact
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
+            Log.CommittedReceiptRecoveryReadFailed(Logger, scope.IntentId, exception);
             return null;
         }
+    }
+
+    private static partial class Log
+    {
+        [LoggerMessage(
+            EventId = 7440,
+            Level = LogLevel.Warning,
+            Message = "Job artifact import recovery read failed for intent {IntentId}")]
+        public static partial void CommittedReceiptRecoveryReadFailed(ILogger logger, string intentId, Exception exception);
     }
 
     private async Task InsertReservedAsync(
