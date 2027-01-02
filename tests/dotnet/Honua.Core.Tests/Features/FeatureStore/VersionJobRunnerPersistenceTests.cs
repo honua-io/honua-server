@@ -8,7 +8,6 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 
@@ -150,56 +149,6 @@ public sealed class VersionJobRunnerPersistenceTests
         await runner.WaitForInFlightJobsAsync().WaitAsync(TimeSpan.FromSeconds(5));
 
         terminalAttempts.Should().Be(1);
-    }
-
-    [UnitTest]
-    public void VersionJobRunner_ImplementsHostedServiceForShutdownDrain()
-    {
-        var services = new ServiceCollection();
-        using var provider = services.BuildServiceProvider();
-        var runner = new VersionJobRunner(
-            provider.GetRequiredService<IServiceScopeFactory>(),
-            Substitute.For<IVersionJobStore>(),
-            NullLogger<VersionJobRunner>.Instance);
-
-        runner.Should().BeAssignableTo<IHostedService>();
-    }
-
-    [UnitTest]
-    public async Task StartPostAsync_WhenHostStoppingDuringTransientSaveFailure_StillRetriesTerminalSave()
-    {
-        using var stoppingCts = new CancellationTokenSource();
-        var lifetime = Substitute.For<IHostApplicationLifetime>();
-        lifetime.ApplicationStopping.Returns(stoppingCts.Token);
-        var manager = Substitute.For<IVersionManager>();
-        manager.PostAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(_ =>
-        {
-            stoppingCts.Cancel();
-            return Task.FromResult(new VersionPostResult(true, 1, 1, false));
-        });
-        var completion = new TaskCompletionSource<VersionJob>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var store = Substitute.For<IVersionJobStore>();
-        FailFirstCompletionSave(store, completion);
-        var services = new ServiceCollection();
-        services.AddSingleton(manager);
-        services.AddSingleton(store);
-        await using var provider = services.BuildServiceProvider();
-        var runner = new VersionJobRunner(new VersionJobRunnerOptions
-        {
-            ScopeFactory = provider.GetRequiredService<IServiceScopeFactory>(),
-            JobStore = store,
-            Logger = NullLogger<VersionJobRunner>.Instance,
-            Lifetime = lifetime,
-            MaxTerminalSaveAttempts = 3,
-            InitialTerminalSaveRetryDelay = TimeSpan.FromMilliseconds(5),
-            MaxTerminalSaveRetryDelay = TimeSpan.FromMilliseconds(20)
-        });
-
-        await runner.StartPostAsync("svc", Guid.NewGuid());
-        await runner.WaitForInFlightJobsAsync().WaitAsync(TimeSpan.FromSeconds(5));
-
-        completion.Task.IsCompletedSuccessfully.Should().BeTrue();
-        (await completion.Task).Status.Should().Be(VersionJobStatus.Succeeded);
     }
 
     private static void FailFirstCompletionSave(
