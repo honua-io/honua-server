@@ -163,14 +163,12 @@ internal static partial class SpatialAnalyticsRequestHandlers
         var properties = new Dictionary<string, object?>(row);
         SpatialAnalyticsGeometry? geometry = null;
 
-        // Cluster-hull mode → clusterGeometry, buffer mode → bufferGeometry,
-        // density mode → cellGeometry, per-feature cluster / spatial-join → geometry.
-        if (TryExtractGeoJsonGeometry(properties, "geometry", out var extracted) ||
-            TryExtractGeoJsonGeometry(properties, "clusterGeometry", out extracted) ||
-            TryExtractGeoJsonGeometry(properties, "bufferGeometry", out extracted) ||
-            TryExtractGeoJsonGeometry(properties, "cellGeometry", out extracted))
+        foreach (var outputName in GeometryOutputNames)
         {
-            geometry = extracted;
+            if (TryExtractGeoJsonGeometry(properties, outputName, out geometry))
+            {
+                break;
+            }
         }
 
         return new SpatialAnalyticsFeature

@@ -206,19 +206,20 @@ internal static partial class SpatialAnalyticsRequestHandlers
                 .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             if (parsed.Length > 0)
             {
-                var fieldError = ValidateFieldNameList(context, "carryFields", parsed)
-                    ?? ValidateFieldsVisible(context, new FieldVisibilityCheck
-                    {
-                        ParameterName = "carryFields",
-                        Fields = parsed,
-                        Resource = joinLayerValidation.Resource!
-                    });
+                var fieldError = ValidateSchemaFields(context, new SchemaFieldListValidation
+                {
+                    ParameterName = "carryFields",
+                    Fields = parsed,
+                    Resource = joinLayerValidation.Resource!,
+                    ReservedOutputNames = ReservedSpatialJoinOutputNames,
+                    OperationName = SpatialJoinOperation,
+                });
                 if (fieldError != null)
                 {
                     return fieldError;
                 }
 
-                carryFields = [.. parsed];
+                carryFields = BindToSchemaFields(joinLayerValidation.Resource!, parsed);
             }
         }
 
@@ -228,13 +229,19 @@ internal static partial class SpatialAnalyticsRequestHandlers
             return outStatsError!;
         }
 
-        var outStatsVisibilityError = ValidateOutStatisticsVisible(context, outStatistics, joinLayerValidation.Resource!);
-        if (outStatsVisibilityError != null)
+        var outStatsValidationError = ValidateOutStatistics(context, outStatistics, new OutStatisticsValidation
         {
-            return outStatsVisibilityError;
+            Resource = joinLayerValidation.Resource!,
+            ReservedOutputNames = ReservedSpatialJoinOutputNames,
+            OperationName = SpatialJoinOperation,
+            ConflictingOutputNames = carryFields,
+        });
+        if (outStatsValidationError != null)
+        {
+            return outStatsValidationError;
         }
 
-        outStatistics = AnalyticsFeatureQueryFactory.ApplyStatisticFieldTypes(outStatistics, joinLayerValidation.Resource!);
+        outStatistics = BindToSchemaFields(joinLayerValidation.Resource!, outStatistics);
 
         // Feature query for the target layer (where + SQL filter + objectIds + spatial + temporal).
         var (featureQuery, filterError) = await AnalyticsFeatureQueryFactory.TryBuildAsync(
@@ -326,13 +333,6 @@ internal static partial class SpatialAnalyticsRequestHandlers
         return WriteAnalyticsResponse(response);
     }
 
-    private sealed class FieldVisibilityCheck
-    {
-        public required string ParameterName { get; init; }
-        public required string[] Fields { get; init; }
-        public required MetadataV2Object Resource { get; init; }
-    }
-
     private static (SpatialJoinPredicate Predicate, double? DistanceMeters, IResult? Error) ParseSpatialJoinPredicateAndDistance(
         HttpContext context,
         IReadOnlyDictionary<string, StringValues> values,
@@ -398,45 +398,5 @@ internal static partial class SpatialAnalyticsRequestHandlers
         }
 
         return (distanceValue, null);
-    }
-
-    private static IResult? ValidateFieldsVisible(HttpContext context, FieldVisibilityCheck check)
-    {
-        for (var i = 0; i < check.Fields.Length; i++)
-        {
-            if (check.Resource.IsHiddenSchemaField(check.Fields[i]))
-            {
-                return StandardErrorHelpers.CreateBadRequest(
-                    context,
-                    $"Invalid {check.ParameterName}",
-                    [$"Unknown field '{check.Fields[i]}' in {check.ParameterName}."]);
-            }
-        }
-
-        return null;
-    }
-
-    private static IResult? ValidateOutStatisticsVisible(
-        HttpContext context,
-        ImmutableArray<StatisticDefinition>? outStatistics,
-        MetadataV2Object resource)
-    {
-        if (!outStatistics.HasValue || outStatistics.Value.IsDefaultOrEmpty)
-        {
-            return null;
-        }
-
-        foreach (var statistic in outStatistics.Value)
-        {
-            if (resource.IsHiddenSchemaField(statistic.OnStatisticField))
-            {
-                return StandardErrorHelpers.CreateBadRequest(
-                    context,
-                    "Invalid outStatistics",
-                    [$"Unknown field '{statistic.OnStatisticField}' in outStatistics."]);
-            }
-        }
-
-        return null;
     }
 }

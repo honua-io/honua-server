@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Frozen;
 using System.Collections.Immutable;
 using System.Globalization;
 using Honua.Core.Configuration;
@@ -202,23 +203,12 @@ internal static partial class SpatialAnalyticsRequestHandlers
         }
 
         // groupByFields (optional comma-separated list).
-        ImmutableArray<string>? groupByFields = null;
-        var groupByStr = GetValueString(values, SpatialAnalyticsParameters.GroupByFields);
-        if (!string.IsNullOrWhiteSpace(groupByStr))
+        var reservedGroupByNames = dissolve ? ReservedBufferDissolveOutputNames : ReservedBufferPerFeatureOutputNames;
+        var (groupByFields, groupByError) = ParseBufferGroupByFields(
+            context, new BufferGroupByParseRequest(values, resource, reservedGroupByNames));
+        if (groupByError != null)
         {
-            var parsed = groupByStr
-                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            if (parsed.Length > 0)
-            {
-                var fieldError = ValidateFieldNameList(context, "groupByFields", parsed)
-                    ?? ValidateFieldsVisible(context, new FieldVisibilityCheck { ParameterName = "groupByFields", Fields = parsed, Resource = resource });
-                if (fieldError != null)
-                {
-                    return fieldError;
-                }
-
-                groupByFields = [.. parsed];
-            }
+            return groupByError;
         }
 
         // outStatistics (optional).
@@ -237,13 +227,19 @@ internal static partial class SpatialAnalyticsRequestHandlers
                 ["outStatistics requires dissolve=true; per-feature buffers cannot carry aggregate statistics."]);
         }
 
-        var outStatsVisibilityError = ValidateOutStatisticsVisible(context, outStatistics, resource);
-        if (outStatsVisibilityError != null)
+        var outStatsValidationError = ValidateOutStatistics(context, outStatistics, new OutStatisticsValidation
         {
-            return outStatsVisibilityError;
+            Resource = resource,
+            ReservedOutputNames = ReservedBufferDissolveOutputNames,
+            OperationName = BufferAggregateOperation,
+            ConflictingOutputNames = groupByFields,
+        });
+        if (outStatsValidationError != null)
+        {
+            return outStatsValidationError;
         }
 
-        outStatistics = AnalyticsFeatureQueryFactory.ApplyStatisticFieldTypes(outStatistics, resource);
+        outStatistics = BindToSchemaFields(resource, outStatistics);
 
         // Feature query (where + SQL filter + objectIds + spatial + temporal).
         var (featureQuery, filterError) = await AnalyticsFeatureQueryFactory.TryBuildAsync(
@@ -333,6 +329,38 @@ internal static partial class SpatialAnalyticsRequestHandlers
         };
 
         return WriteAnalyticsResponse(response);
+    }
+
+    private readonly record struct BufferGroupByParseRequest(
+        IReadOnlyDictionary<string, StringValues> Values,
+        MetadataV2Object Resource,
+        FrozenSet<string> ReservedOutputNames);
+
+    private static (ImmutableArray<string>? Fields, IResult? Error) ParseBufferGroupByFields(
+        HttpContext context,
+        BufferGroupByParseRequest request)
+    {
+        var groupByStr = GetValueString(request.Values, SpatialAnalyticsParameters.GroupByFields);
+        if (string.IsNullOrWhiteSpace(groupByStr))
+        {
+            return (null, null);
+        }
+
+        var parsed = groupByStr.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (parsed.Length == 0)
+        {
+            return (null, null);
+        }
+
+        var error = ValidateSchemaFields(context, new SchemaFieldListValidation
+        {
+            ParameterName = "groupByFields",
+            Fields = parsed,
+            Resource = request.Resource,
+            ReservedOutputNames = request.ReservedOutputNames,
+            OperationName = BufferAggregateOperation,
+        });
+        return error is not null ? (null, error) : (BindToSchemaFields(request.Resource, parsed), null);
     }
 
     private static double ConvertDistanceToMeters(double distance, DistanceUnit unit) =>

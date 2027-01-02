@@ -6,6 +6,7 @@ using System.Globalization;
 using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Figures;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.SpatialAnalytics.Abstractions;
@@ -182,19 +183,9 @@ internal static partial class SpatialAnalyticsRequestHandlers
         {
             weightField = null;
         }
-        else if (!IsValidAnalyticsFieldName(weightField))
+        else if (ValidateWeightField(context, weightField, resource) is { } weightError)
         {
-            return StandardErrorHelpers.CreateBadRequest(
-                context,
-                "Invalid weightField",
-                ["weightField must be a valid field identifier."]);
-        }
-        else if (resource.IsHiddenSchemaField(weightField))
-        {
-            return StandardErrorHelpers.CreateBadRequest(
-                context,
-                "Invalid weightField",
-                [$"Unknown field '{weightField}' in weightField."]);
+            return weightError;
         }
 
         // Feature query (where + SQL filter + objectIds + spatial + temporal).
@@ -209,7 +200,7 @@ internal static partial class SpatialAnalyticsRequestHandlers
         {
             Mode = mode,
             CellSizeMeters = cellSize,
-            WeightField = weightField,
+            WeightField = weightField is null ? null : BindToSchemaField(resource, weightField),
             MaxCells = analyticsLimits.MaxDensityCells,
             MaxInputFeatures = analyticsLimits.MaxInputFeatures
         };
@@ -288,5 +279,35 @@ internal static partial class SpatialAnalyticsRequestHandlers
         };
 
         return WriteAnalyticsResponse(response);
+    }
+
+    private static IResult? ValidateWeightField(HttpContext context, string weightField, MetadataV2Object resource)
+    {
+        if (!IsValidAnalyticsFieldName(weightField))
+        {
+            return StandardErrorHelpers.CreateBadRequest(
+                context,
+                "Invalid weightField",
+                ["weightField must be a valid field identifier."]);
+        }
+
+        if (!IsAllowedAnalyticsField(resource, weightField))
+        {
+            return StandardErrorHelpers.CreateBadRequest(
+                context,
+                "Invalid weightField",
+                [$"Unknown field '{weightField}' in weightField."]);
+        }
+
+        var schemaField = resource.FindVisibleSchemaField(weightField);
+        if (schemaField is not null && !FeatureFigureRules.IsNumeric(schemaField.Type))
+        {
+            return StandardErrorHelpers.CreateBadRequest(
+                context,
+                "Invalid weightField",
+                [$"Field '{weightField}' in weightField must have a numeric type."]);
+        }
+
+        return null;
     }
 }
