@@ -250,6 +250,11 @@ internal sealed partial class Wfs20Handler
                 "Query");
         }
 
+        if (ValidateSupportedStoredQueryExpression(context, (document.Root, definitionElement, queryExpressionText)) is { } unsupportedError)
+        {
+            return unsupportedError;
+        }
+
         var parameters = definitionElement.Elements()
             .Where(element => string.Equals(element.Name.LocalName, "Parameter", StringComparison.OrdinalIgnoreCase))
             .Select(element => new StoredQueryParameter(
@@ -275,14 +280,12 @@ internal sealed partial class Wfs20Handler
             .FirstOrDefault(attribute => string.Equals(attribute.Name.LocalName, "returnFeatureTypes", StringComparison.OrdinalIgnoreCase))
             ?.Value
             .Trim() ?? string.Empty;
-        var queryTypeNames = WfsTypeNameBinding.BindList(
-            query.Attributes()
-                .FirstOrDefault(attribute =>
-                    string.Equals(attribute.Name.LocalName, "typeNames", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(attribute.Name.LocalName, "typeName", StringComparison.OrdinalIgnoreCase))
-                ?.Value
-                .Trim(),
-            WfsTypeNameBinding.InScopeOf(query));
+        var (queryTypeNames, typeNamesError) = BindStoredQueryTypeNames(query);
+        if (typeNamesError is not null)
+        {
+            return Wfs20ErrorResults.CreateBadRequest(context, "InvalidParameterValue", typeNamesError, "typeNames");
+        }
+
         var filterElement = query.Elements()
             .FirstOrDefault(element => string.Equals(element.Name.LocalName, "Filter", StringComparison.OrdinalIgnoreCase));
         var filterXml = filterElement is null ? null : XmlDocumentSerializer.Serialize(filterElement);
@@ -468,9 +471,10 @@ internal sealed partial class Wfs20Handler
         FeatureQuery query;
         try
         {
-            using var cqlScope = WfsCqlFilterHelper.BeginScope(
-                WfsCqlFilterHelper.ResolveSingleTypeFilter(WfsCqlFilterHelper.GetRequestCqlFilter(context), null));
-            query = await BuildStoredFeatureQueryAsync(descriptor, featureId, cancellationToken).ConfigureAwait(false);
+            var requestFilters = WfsCqlFilterHelper.ReadRequestFilters(context);
+            var singleCql = WfsCqlFilterHelper.ResolveSingleTypeFilter(requestFilters.CqlFilter, null);
+            query = await BuildStoredFeatureQueryAsync(
+                descriptor, (featureId, requestFilters with { CqlFilter = singleCql }), cancellationToken).ConfigureAwait(false);
         }
         catch (WfsQueryException ex)
         {
@@ -540,14 +544,15 @@ internal sealed partial class Wfs20Handler
 
     private async ValueTask<FeatureQuery> BuildStoredFeatureQueryAsync(
         WfsFeatureTypeDescriptor descriptor,
-        string featureId,
+        (string FeatureId, WfsRequestFilters Filters) input,
         CancellationToken cancellationToken)
     {
         return (await BuildFeatureQueryWithProjectionAsync(
             new WfsFeatureQueryRequest
             {
                 Descriptor = descriptor,
-                ResourceId = featureId,
+                ResourceId = input.FeatureId,
+                RequestFilters = input.Filters,
                 ResourceIdMode = ResourceIdMatchingMode.SingleType
             },
             cancellationToken).ConfigureAwait(false)).Query;
@@ -581,7 +586,7 @@ internal sealed partial class Wfs20Handler
         var (resolvedFilter, filterError) = TryResolveManagedStoredQueryFilter(definition, context);
         if (filterError is not null)
         {
-            return Wfs20ErrorResults.CreateBadRequest(context, "InvalidParameterValue", filterError, "filter");
+            return filterError;
         }
         if (RejectCqlOnFilteredStoredQuery(context, definition.Id, resolvedFilter) is { } cqlConflict)
         {
@@ -609,7 +614,7 @@ internal sealed partial class Wfs20Handler
     private static IResult? RejectCqlOnFilteredStoredQuery(HttpContext context, string storedQueryId, string? storedQueryFilter)
     {
         if (string.IsNullOrWhiteSpace(storedQueryFilter) ||
-            string.IsNullOrWhiteSpace(WfsCqlFilterHelper.GetRequestCqlFilter(context)))
+            string.IsNullOrWhiteSpace(WfsCqlFilterHelper.ReadRequestFilters(context).CqlFilter))
         {
             return null;
         }
@@ -637,7 +642,7 @@ internal sealed partial class Wfs20Handler
     }
 
 
-    private static (string? Filter, string? Error) TryResolveManagedStoredQueryFilter(
+    private static (string? Filter, IResult? Error) TryResolveManagedStoredQueryFilter(
         StoredQueryDefinition definition, HttpContext context)
     {
         if (string.IsNullOrWhiteSpace(definition.FilterXml))
@@ -646,6 +651,15 @@ internal sealed partial class Wfs20Handler
         }
 
         var values = CollectStoredQueryParameterValues(definition, context);
+        if (FindFirstMissingPlaceholderParameter(definition.FilterXml, definition.Parameters, values) is { } missing)
+        {
+            return (null, Wfs20ErrorResults.CreateBadRequest(
+                context,
+                "MissingParameterValue",
+                $"Missing required stored query parameter '{missing}'.",
+                missing));
+        }
+
         if (values.Count == 0)
         {
             return (definition.FilterXml, null);
@@ -653,7 +667,11 @@ internal sealed partial class Wfs20Handler
 
         return TryReplacePlaceholdersSinglePass(definition.FilterXml, values) is { } expanded
             ? (expanded, null)
-            : (null, $"Expanded stored query filter exceeds the maximum length of {MaxExpandedStoredQueryFilterLength} characters.");
+            : (null, Wfs20ErrorResults.CreateBadRequest(
+                context,
+                "InvalidParameterValue",
+                $"Expanded stored query filter exceeds the maximum length of {MaxExpandedStoredQueryFilterLength} characters.",
+                "filter"));
     }
 
     private static Dictionary<string, string> CollectStoredQueryParameterValues(
