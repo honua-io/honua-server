@@ -13,6 +13,7 @@ using Honua.Core.Features.SpatialAnalytics.Abstractions;
 using Honua.Core.Features.SpatialAnalytics.Domain;
 using Honua.Protocols.GeoServices;
 using Honua.Infrastructure.Analytics;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Protocols.SpatialAnalytics.Models;
 using Honua.ServiceDefaults;
@@ -178,12 +179,13 @@ internal static partial class SpatialAnalyticsRequestHandlers
         activity?.SetTag("density.cellSize", cellSize);
 
         // weightField (optional).
+        var visibleResource = await CallerVisibleSchema.HideMaskedFieldsAsync(context, resource, cancellationToken);
         var weightField = GetValueString(values, SpatialAnalyticsParameters.WeightField);
         if (string.IsNullOrWhiteSpace(weightField))
         {
             weightField = null;
         }
-        else if (ValidateWeightField(context, weightField, resource) is { } weightError)
+        else if (ValidateWeightField(context, weightField, visibleResource) is { } weightError)
         {
             return weightError;
         }
@@ -200,7 +202,7 @@ internal static partial class SpatialAnalyticsRequestHandlers
         {
             Mode = mode,
             CellSizeMeters = cellSize,
-            WeightField = weightField is null ? null : BindToSchemaField(resource, weightField),
+            WeightField = weightField is null ? null : BindToSchemaField(visibleResource, weightField),
             MaxCells = analyticsLimits.MaxDensityCells,
             MaxInputFeatures = analyticsLimits.MaxInputFeatures
         };

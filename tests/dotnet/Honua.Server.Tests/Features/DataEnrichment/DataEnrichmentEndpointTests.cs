@@ -594,13 +594,12 @@ public sealed class DataEnrichmentEndpointTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.Enrich)]
     [Endpoint("POST /api/enrich")]
-    public async Task Enrich_ObjectIdField_RemainsAllowedInOutputFieldsAndAggregates()
+    public async Task Enrich_ObjectIdField_IsAllowedInAggregates()
     {
         var payload = JsonSerializer.Serialize(new
         {
             datasetKey = DatasetKey,
             sourceLayerId = WebAppFixture.TestLayerId,
-            outputFields = new[] { "objectid" },
             aggregates = new[] { new { statisticType = "count", onField = "objectid", outName = "cnt_oid" } },
         });
 
@@ -608,6 +607,20 @@ public sealed class DataEnrichmentEndpointTests : IAsyncLifetime
         using var response = await _fixture.Client.PostAsync("/api/enrich", requestContent);
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [IntegrationTheory]
+    [InlineData("outputFields")]
+    [InlineData("attributes")]
+    [Operation(Operations.Enrich)]
+    [Endpoint("POST /api/enrich")]
+    public async Task Enrich_ObjectIdCarriedFromDataset_IsRefusedInsteadOfReplacingTheSourceObjectId(string surface)
+    {
+        var (statusCode, title, detail) = await PostEnrichErrorAsync(surface, "objectid");
+
+        statusCode.Should().Be(HttpStatusCode.BadRequest);
+        title.Should().Contain(surface);
+        detail.Should().Contain("collides with the source feature's 'objectId'");
     }
 
     private async Task<(HttpStatusCode StatusCode, string Title, string Detail)> PostEnrichErrorAsync(

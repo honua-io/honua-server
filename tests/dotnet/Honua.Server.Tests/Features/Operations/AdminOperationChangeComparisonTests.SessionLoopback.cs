@@ -46,6 +46,30 @@ public sealed partial class AdminOperationChangeComparisonTests
     }
 
     [UnitTheory]
+    [InlineData("Imported data")]
+    [InlineData("Straße")]
+    public async Task EnrichDiffAsync_WhenServiceNameNeedsEscaping_GrantsThePathTheServerReceives(string serviceName)
+    {
+        var apiKeyStore = new InMemoryAdminApiKeyStore();
+        using var handler = new AuthenticatedLoopbackHandler(
+            apiKeyStore, "{\"success\":true,\"data\":{\"description\":\"Before\"}}");
+        await using var harness = CreateSessionLoopbackHarness(handler, apiKeyStore);
+
+        var result = await AdminOperationCurrentSettingsReader.EnrichDiffAsync(
+            CreateProposal("admin.metadata.service-discovery.set", new Dictionary<string, string?>(StringComparer.Ordinal)
+            {
+                ["serviceName"] = serviceName,
+                ["description"] = "After",
+            }),
+            DisplayStoredDiff,
+            harness.Context);
+
+        result.Should().Contain("\"description\": current \"Before\" -> new \"After\"");
+        (await apiKeyStore.ListAsync(CancellationToken.None)).Should().ContainSingle().Which.Permissions.Should().Contain(
+            AdminApiKeyPermission.CreateApprovedOperationGrant("GET", $"/api/v1/admin/services/{serviceName}/discovery"));
+    }
+
+    [UnitTheory]
     [InlineData("{\"success\":false,\"data\":null,\"message\":\"failed\",\"timestamp\":\"2026-12-30T00:00:00Z\"}")]
     [InlineData("{\"success\":true,\"data\":null,\"message\":null,\"timestamp\":\"2026-12-30T00:00:00Z\"}")]
     [InlineData("{\"success\":true,\"data\":\"not-an-object\"}")]
@@ -294,12 +318,15 @@ public sealed partial class AdminOperationChangeComparisonTests
             "session"));
 
     private static OperationProposal CreateDescriptionProposal(string description)
-    {
-        var payload = new AdminApiOperationApprovalPayload
+        => CreateProposal("admin.metadata.layer-discovery.set", new Dictionary<string, string?>(StringComparer.Ordinal)
         {
-            OperationId = "admin.metadata.layer-discovery.set",
-            Parameters = new Dictionary<string, string?>(StringComparer.Ordinal) { ["storageLayerId"] = "15", ["description"] = description },
-        };
+            ["storageLayerId"] = "15",
+            ["description"] = description,
+        });
+
+    private static OperationProposal CreateProposal(string operationId, Dictionary<string, string?> parameters)
+    {
+        var payload = new AdminApiOperationApprovalPayload { OperationId = operationId, Parameters = parameters };
         return CreateDisplaySetProposal() with
         {
             OperationId = payload.OperationId,

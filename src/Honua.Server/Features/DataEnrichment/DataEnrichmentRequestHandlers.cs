@@ -681,7 +681,9 @@ internal static class DataEnrichmentRequestHandlers
         var aggregateFields = selection.OutStatistics is { IsDefaultOrEmpty: false } statistics
             ? statistics.Select(static statistic => statistic.OnStatisticField)
             : null;
-        var error = ValidateVisibleFields(context, visibleDataset, ("outputFields", selection.Request.OutputFields))
+        var error = ValidateCarriedFieldNames(context, ("outputFields", selection.Request.OutputFields))
+            ?? ValidateCarriedFieldNames(context, ("attributes", selection.Request.Attributes))
+            ?? ValidateVisibleFields(context, visibleDataset, ("outputFields", selection.Request.OutputFields))
             ?? ValidateVisibleFields(context, visibleDataset, ("attributes", selection.Request.Attributes))
             ?? ValidateVisibleFields(context, visibleDataset, ("aggregates", aggregateFields));
         if (error is not null)
@@ -694,10 +696,23 @@ internal static class DataEnrichmentRequestHandlers
             : selection.Request.Attributes is { Length: > 0 }
                 ? selection.Request.Attributes
                 : selection.Dataset.Attributes
-                    .Where(field => IsAllowedEnrichmentField(visibleDataset, field))
+                    .Where(field => !IsSourceObjectIdOutput(field) && IsAllowedEnrichmentField(visibleDataset, field))
                     .ToArray();
         return (selected.Length > 0 ? [.. selected] : null, null);
     }
+
+    private static IResult? ValidateCarriedFieldNames(
+        HttpContext context,
+        (string ParameterName, IEnumerable<string>? Fields) check)
+        => check.Fields?.FirstOrDefault(IsSourceObjectIdOutput) is { } field
+            ? StandardErrorHelpers.CreateBadRequest(
+                context,
+                $"Invalid {check.ParameterName}",
+                [$"{check.ParameterName} entry '{field}' collides with the source feature's 'objectId'."])
+            : null;
+
+    private static bool IsSourceObjectIdOutput(string? fieldName)
+        => string.Equals(fieldName, FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase);
 
     private static IResult? ValidateVisibleFields(
         HttpContext context,

@@ -14,6 +14,7 @@ using Honua.Core.Features.SpatialAnalytics.Abstractions;
 using Honua.Core.Features.SpatialAnalytics.Domain;
 using Honua.Protocols.GeoServices;
 using Honua.Infrastructure.Analytics;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Protocols.SpatialAnalytics.Models;
 using Honua.ServiceDefaults;
@@ -203,9 +204,10 @@ internal static partial class SpatialAnalyticsRequestHandlers
         }
 
         // groupByFields (optional comma-separated list).
+        var visibleResource = await CallerVisibleSchema.HideMaskedFieldsAsync(context, resource, cancellationToken);
         var reservedGroupByNames = dissolve ? ReservedBufferDissolveOutputNames : ReservedBufferPerFeatureOutputNames;
         var (groupByFields, groupByError) = ParseBufferGroupByFields(
-            context, new BufferGroupByParseRequest(values, resource, reservedGroupByNames));
+            context, new BufferGroupByParseRequest(values, visibleResource, reservedGroupByNames));
         if (groupByError != null)
         {
             return groupByError;
@@ -229,7 +231,7 @@ internal static partial class SpatialAnalyticsRequestHandlers
 
         var outStatsValidationError = ValidateOutStatistics(context, outStatistics, new OutStatisticsValidation
         {
-            Resource = resource,
+            Resource = visibleResource,
             ReservedOutputNames = ReservedBufferDissolveOutputNames,
             OperationName = BufferAggregateOperation,
             ConflictingOutputNames = groupByFields,
@@ -239,7 +241,7 @@ internal static partial class SpatialAnalyticsRequestHandlers
             return outStatsValidationError;
         }
 
-        outStatistics = BindToSchemaFields(resource, outStatistics);
+        outStatistics = BindToSchemaFields(visibleResource, outStatistics);
 
         // Feature query (where + SQL filter + objectIds + spatial + temporal).
         var (featureQuery, filterError) = await AnalyticsFeatureQueryFactory.TryBuildAsync(

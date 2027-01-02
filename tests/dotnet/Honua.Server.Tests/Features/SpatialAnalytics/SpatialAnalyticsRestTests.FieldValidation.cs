@@ -5,6 +5,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Server.Tests.Features.Admin;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -372,11 +373,50 @@ public sealed partial class SpatialAnalyticsRestTests
         body.Should().Contain("CATEGORY").And.Contain("collides");
     }
 
-    private async Task<string> PostRestAnalyticsExpectingBadRequestAsync(string operation, object requestBody)
+    [IntegrationTest]
+    [Operation(Operations.QueryDensity)]
+    [Operation(Operations.QueryClusters)]
+    [Operation(Operations.QueryBufferAggregate)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/queryDensity")]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/queryClusters")]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/queryBufferAggregate")]
+    public async Task Analytics_MaskedField_IsRefusedLikeAnUnknownField()
+    {
+        const string averageOfMaskedField =
+            "[{\"statisticType\":\"avg\",\"onStatisticField\":\"name\",\"outStatisticFieldName\":\"average\"}]";
+        (string Operation, object Body)[] requests =
+        [
+            ("queryDensity", new { mode = "hex", cellSize = 50000, weightField = "name", f = "json" }),
+            ("queryClusters", new
+            {
+                algorithm = "dbscan", eps = 50000, minPoints = 1, returnHullPerCluster = true, outStatistics = averageOfMaskedField, f = "json"
+            }),
+            ("queryBufferAggregate", new
+            {
+                distance = 500, unit = "meters", dissolve = true, outStatistics = averageOfMaskedField, f = "json"
+            }),
+        ];
+        var fixture = await StartSeededFixtureAsync();
+        var layer = fixture.GetCurrentV2GraphSnapshot().Index.ResourcesByStorageLayerId[WebAppFixture.TestLayerId];
+
+        await using var mask = await CallerReadPolicy.RestrictAsync(
+            fixture.Services, layer.Metadata.Name, ReadRestriction.FieldMask);
+
+        foreach (var (operation, body) in requests)
+        {
+            (await PostRestAnalyticsExpectingBadRequestAsync(fixture.Client, operation, body))
+                .Should().Contain("Unknown field").And.NotContain("numeric", operation);
+        }
+    }
+
+    private Task<string> PostRestAnalyticsExpectingBadRequestAsync(string operation, object requestBody)
+        => PostRestAnalyticsExpectingBadRequestAsync(_client, operation, requestBody);
+
+    private static async Task<string> PostRestAnalyticsExpectingBadRequestAsync(HttpClient client, string operation, object requestBody)
     {
         var payload = JsonSerializer.Serialize(requestBody);
         using var content = new StringContent(payload, Encoding.UTF8, "application/json");
-        var response = await _client.PostAsync(
+        var response = await client.PostAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/{operation}",
             content);
 

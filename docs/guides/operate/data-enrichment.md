@@ -187,7 +187,9 @@ requested field in `outputFields` (or legacy `attributes`) and `aggregates`
 must be a visible field of the dataset layer or the object id; unknown, hidden
 or masked field names return HTTP 400 (and fail the async `enrichment.enrich`
 job as invalid input). The check needs the layer's declared schema: a layer
-without one accepts any name. Registered default attributes that the caller
+without one accepts any name. `/api/enrich` refuses `objectid` in `outputFields`
+and `attributes` with HTTP 400, because `objectId` holds the source row's id;
+count or summarize it through `aggregates` instead. Registered default attributes that the caller
 cannot see are left out of the result.
 
 ## MVP scope and deferrals

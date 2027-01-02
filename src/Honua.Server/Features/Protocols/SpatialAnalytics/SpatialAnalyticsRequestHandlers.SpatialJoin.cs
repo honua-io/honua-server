@@ -14,6 +14,7 @@ using Honua.Core.Features.SpatialAnalytics.Abstractions;
 using Honua.Core.Features.SpatialAnalytics.Domain;
 using Honua.Protocols.GeoServices;
 using Honua.Infrastructure.Analytics;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Validation;
 using Honua.Server.Features.Protocols.SpatialAnalytics.Models;
@@ -197,6 +198,9 @@ internal static partial class SpatialAnalyticsRequestHandlers
 
         activity?.SetTag("spatialJoin.predicate", predicate.ToString());
 
+        var visibleJoinResource = await CallerVisibleSchema.HideMaskedFieldsAsync(
+            context, joinLayerValidation.Resource!, cancellationToken);
+
         // carryFields (optional comma-separated list).
         ImmutableArray<string>? carryFields = null;
         var carryStr = GetValueString(values, SpatialAnalyticsParameters.CarryFields);
@@ -210,7 +214,7 @@ internal static partial class SpatialAnalyticsRequestHandlers
                 {
                     ParameterName = "carryFields",
                     Fields = parsed,
-                    Resource = joinLayerValidation.Resource!,
+                    Resource = visibleJoinResource,
                     ReservedOutputNames = ReservedSpatialJoinOutputNames,
                     OperationName = SpatialJoinOperation,
                 });
@@ -219,7 +223,7 @@ internal static partial class SpatialAnalyticsRequestHandlers
                     return fieldError;
                 }
 
-                carryFields = BindToSchemaFields(joinLayerValidation.Resource!, parsed);
+                carryFields = BindToSchemaFields(visibleJoinResource, parsed);
             }
         }
 
@@ -231,7 +235,7 @@ internal static partial class SpatialAnalyticsRequestHandlers
 
         var outStatsValidationError = ValidateOutStatistics(context, outStatistics, new OutStatisticsValidation
         {
-            Resource = joinLayerValidation.Resource!,
+            Resource = visibleJoinResource,
             ReservedOutputNames = ReservedSpatialJoinOutputNames,
             OperationName = SpatialJoinOperation,
             ConflictingOutputNames = carryFields,
@@ -241,7 +245,7 @@ internal static partial class SpatialAnalyticsRequestHandlers
             return outStatsValidationError;
         }
 
-        outStatistics = BindToSchemaFields(joinLayerValidation.Resource!, outStatistics);
+        outStatistics = BindToSchemaFields(visibleJoinResource, outStatistics);
 
         // Feature query for the target layer (where + SQL filter + objectIds + spatial + temporal).
         var (featureQuery, filterError) = await AnalyticsFeatureQueryFactory.TryBuildAsync(

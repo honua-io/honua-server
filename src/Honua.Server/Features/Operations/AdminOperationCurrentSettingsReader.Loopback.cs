@@ -91,7 +91,8 @@ internal static partial class AdminOperationCurrentSettingsReader
         CurrentSettingsFetch fetch,
         CancellationToken cancellationToken)
     {
-        if (!AdminApiKeyPermission.IsAuthorized(fetch.Context.User, HttpMethod.Get.Method, message.RequestUri!.AbsolutePath)
+        var receivedPath = AdminApiKeyPermission.ReceivedPath(message.RequestUri!.AbsolutePath);
+        if (!AdminApiKeyPermission.IsAuthorized(fetch.Context.User, HttpMethod.Get.Method, receivedPath)
             || fetch.Context.RequestServices.GetService<IAdminApiKeyStore>() is not { } apiKeyStore)
         {
             return null;
@@ -106,7 +107,7 @@ internal static partial class AdminOperationCurrentSettingsReader
         {
             issued = await apiKeyStore.CreateAsync(
                 $"proposal-review:{fetch.Proposal.ProposalId}",
-                AdminApiKeyPermission.CreateApprovedOperationGrants(HttpMethod.Get.Method, message.RequestUri.AbsolutePath, tenantId),
+                AdminApiKeyPermission.CreateApprovedOperationGrants(HttpMethod.Get.Method, receivedPath, tenantId),
                 clock.GetUtcNow().Add(SessionLoopbackCredentialLifetime),
                 createdBy,
                 cancellationToken).ConfigureAwait(false);
