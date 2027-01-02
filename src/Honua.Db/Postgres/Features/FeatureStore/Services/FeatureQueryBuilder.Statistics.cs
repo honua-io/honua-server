@@ -279,13 +279,27 @@ internal sealed partial class FeatureQueryBuilder
             return;
         }
 
+        var orderedExpressions = new HashSet<string>(StringComparer.Ordinal);
         var first = true;
         foreach (var clause in query.OrderBy.Value)
         {
             var expression = ResolveStatisticsOrderByExpression(clause.Field, query);
+            orderedExpressions.Add(expression);
             sql.Append(first ? " ORDER BY " : ", ");
             sql.Append(CultureInfo.InvariantCulture, $"{expression} {(clause.Ascending ? "ASC" : "DESC")}");
             first = false;
+        }
+
+        if (RelationalFeatureStoreHelpers.IsPaged(query)
+            && groupByFields is { IsDefaultOrEmpty: false } groups)
+        {
+            var missingGroups = groups
+                .Select(field => GetGroupByFieldExpression(field, query.GroupByFieldTypes))
+                .Where(orderedExpressions.Add);
+            foreach (var expression in missingGroups)
+            {
+                sql.Append(CultureInfo.InvariantCulture, $", {expression} ASC");
+            }
         }
     }
 

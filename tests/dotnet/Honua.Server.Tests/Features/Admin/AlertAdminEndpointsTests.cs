@@ -24,7 +24,7 @@ namespace Honua.Server.Tests.Features.Admin;
 [Collection("Database")]
 [Protocol(TestProtocols.Admin)]
 [Operation(Operations.Configuration)]
-public sealed class AlertAdminEndpointsTests(AlertAdminEndpointsTests.WebhookHost host)
+public sealed partial class AlertAdminEndpointsTests(AlertAdminEndpointsTests.WebhookHost host)
     : IClassFixture<AlertAdminEndpointsTests.WebhookHost>
 {
     private readonly HttpClient _client = host.Fixture.CreateAdminClient();
@@ -965,13 +965,18 @@ public sealed class AlertAdminEndpointsTests(AlertAdminEndpointsTests.WebhookHos
 
         public Dictionary<long, AlertRuleDefinition> Rules { get; } = new();
 
+        public Dictionary<long, AlertZoneDefinition> Zones { get; } = new();
+
         public AlertRuleHealthSnapshot? Health { get; set; }
 
         public Task<IReadOnlyList<AlertZoneDefinition>> ListZonesAsync(string? serviceId, CancellationToken cancellationToken = default)
-            => Task.FromResult<IReadOnlyList<AlertZoneDefinition>>(Array.Empty<AlertZoneDefinition>());
+            => Task.FromResult<IReadOnlyList<AlertZoneDefinition>>(Zones.Values.ToArray());
 
         public Task<AlertZoneDefinition?> GetZoneAsync(long zoneId, CancellationToken cancellationToken = default)
-            => Task.FromResult<AlertZoneDefinition?>(null);
+        {
+            Zones.TryGetValue(zoneId, out var zone);
+            return Task.FromResult(zone);
+        }
 
         public Task<AlertZoneDefinition> CreateZoneAsync(AlertZoneDefinition zone, CancellationToken cancellationToken = default)
             => Task.FromResult(zone with { ZoneId = zone.ZoneId == 0 ? 1 : zone.ZoneId });

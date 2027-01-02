@@ -170,22 +170,66 @@ internal sealed partial class FeatureDataAccess
         return message.Length <= 160 ? message : message[..160];
     }
 
+    internal readonly record struct EditOperationFailureContext(string Operation, int? LayerId = null, long? ObjectId = null);
+
+    private EditOperationResult CreateLoggedFailedOperationResult(
+        Exception exception,
+        EditOperationFailureContext context)
+        => CreateFailedOperationResult(exception, context, _logger);
+
     internal static EditOperationResult CreateFailedOperationResult(
         Exception exception,
         string operation,
         long? objectId = null)
+        => CreateFailedOperationResult(exception, new EditOperationFailureContext(operation, ObjectId: objectId));
+
+    internal static EditOperationResult CreateFailedOperationResult(
+        Exception exception,
+        EditOperationFailureContext context,
+        Microsoft.Extensions.Logging.ILogger? logger = null)
     {
-        var errorMessage = GetSafeEditOperationError(exception, operation);
+        LogEditOperationFailure(logger, exception, context);
+        var errorMessage = GetSafeEditOperationError(exception, context.Operation);
         if (exception is RowSecurityWriteCheckFailedException)
         {
             // The row was rolled back before this was raised; never report it as possibly committed.
-            return EditOperationResult.Failure(errorMessage, EditOperationResult.NotPermittedErrorCode, objectId);
+            return EditOperationResult.Failure(errorMessage, EditOperationResult.NotPermittedErrorCode, context.ObjectId);
         }
 
         return IsKnownNonCommitFailure(exception)
-            ? EditOperationResult.Failure(errorMessage, objectId: objectId)
-            : EditOperationResult.FailureWithUnknownCommitOutcome(errorMessage, objectId: objectId);
+            ? EditOperationResult.Failure(errorMessage, objectId: context.ObjectId)
+            : EditOperationResult.FailureWithUnknownCommitOutcome(errorMessage, objectId: context.ObjectId);
     }
+
+    private static void LogEditOperationFailure(
+        Microsoft.Extensions.Logging.ILogger? logger,
+        Exception exception,
+        EditOperationFailureContext context)
+    {
+        if (logger is null)
+        {
+            return;
+        }
+
+        if (IsExpectedClientEditOutcome(exception))
+        {
+            Log.EditRowOperationRejected(logger, context.Operation, context.LayerId, context.ObjectId, exception);
+            return;
+        }
+
+        var sqlState = (exception as PostgresException)?.SqlState ?? "none";
+        Log.EditRowOperationFailed(logger, context.Operation, context.LayerId, context.ObjectId, sqlState, exception);
+    }
+
+    private static bool IsExpectedClientEditOutcome(Exception exception)
+        => exception is ResourceNotFoundException
+            or FeatureEditPreconditionFailedException
+            or ResourceConflictException
+            or RowSecurityWriteCheckFailedException
+            or GeometryRequiredForCreateException
+            or GeometryRequiredForUpdateException
+            or ValidationException
+            or ArgumentException;
 
     private static bool IsKnownNonCommitFailure(Exception exception)
         => (exception is PostgresException postgresException && IsConfirmedCommitRejection(postgresException))

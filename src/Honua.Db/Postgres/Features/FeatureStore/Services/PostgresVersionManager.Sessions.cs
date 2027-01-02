@@ -84,6 +84,7 @@ internal sealed partial class PostgresVersionManager
     {
         var owner = NormalizeOwner(request.Owner);
         var lease = ResolveSessionLease(request.LeaseDuration);
+        await CatchUpPrefixAsync(cancellationToken).ConfigureAwait(false);
 
         var (txConnection, dbTransaction) = await _connectionProvider
             .OpenTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken)
@@ -116,6 +117,12 @@ internal sealed partial class PostgresVersionManager
 
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         return session;
+    }
+
+    private async Task CatchUpPrefixAsync(CancellationToken cancellationToken)
+    {
+        await using var publisher = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        _ = await FeatureChangePrefix.CatchUpAsync(publisher, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<bool> StopSessionAsync(
@@ -389,6 +396,18 @@ internal sealed partial class PostgresVersionManager
     }
 
     private static async Task<(VersionState State, long BranchGeneration)> LockActiveVersionAsync(
+        SessionTx ctx,
+        CancellationToken cancellationToken)
+    {
+        var (state, storedGeneration) = await LockVersionRowAsync(ctx, cancellationToken).ConfigureAwait(false);
+        var branchGeneration = await ResolveEffectiveBranchGenerationAsync(
+            new VersionCommandScope(ctx.Connection, ctx.Transaction),
+            (ctx.VersionId, storedGeneration),
+            cancellationToken).ConfigureAwait(false);
+        return (state, branchGeneration);
+    }
+
+    private static async Task<(VersionState State, long StoredBranchGeneration)> LockVersionRowAsync(
         SessionTx ctx,
         CancellationToken cancellationToken)
     {

@@ -9,6 +9,7 @@ using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Domain;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
 using Microsoft.Extensions.ObjectPool;
+using Npgsql;
 using NSubstitute;
 
 namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
@@ -139,14 +140,48 @@ public sealed partial class PostgresStorageMappedFeatureReaderVersionCapabilityT
         await resolve.Should().ThrowAsync<OperationCanceledException>();
     }
 
+    [Fact]
+    public async Task SupportsBranchVersioningAsync_WhenRelationLookupThrowsNpgsqlException_PropagatesException()
+    {
+        var (reader, provider) = CreateReader(ManagedMapping with { SchemaName = null });
+        provider.OpenConnectionAsync(Arg.Any<CancellationToken>())
+            .Returns<Task<System.Data.Common.DbConnection>>(_ => Task.FromException<System.Data.Common.DbConnection>(
+                new NpgsqlException("connection timeout")));
+
+        var act = () => reader.SupportsBranchVersioningAsync();
+
+        await act.Should().ThrowAsync<NpgsqlException>();
+    }
+
+    [Fact]
+    public async Task SupportsManagedWritesAsync_WhenGlobalIdIndexLookupThrowsNpgsqlException_PropagatesException()
+    {
+        var resource = new MetadataV2Object
+        {
+            Metadata = new() { Id = "gid-layer", Name = "gid-layer" },
+            Type = MetadataV2ObjectType.FeatureDataset,
+            SchemaFields = [new() { Name = "globalid", Type = MetadataV2FieldType.Uuid }],
+            Editing = new() { GlobalIdField = "globalid" }
+        };
+        var (reader, provider) = CreateReader(ManagedMapping, resource: resource);
+        provider.OpenConnectionAsync(Arg.Any<CancellationToken>())
+            .Returns<Task<System.Data.Common.DbConnection>>(_ => Task.FromException<System.Data.Common.DbConnection>(
+                new NpgsqlException("failover")));
+
+        var act = () => reader.SupportsManagedWritesAsync(7);
+
+        await act.Should().ThrowAsync<NpgsqlException>();
+    }
+
     private static (PostgresStorageMappedFeatureReader Reader, IAdoNetDatabaseConnectionProvider ConnectionProvider) CreateReader(
-        FeatureStorageMapping mapping, DataConnection? connection = null, IConnectionEncryptionService? encryption = null)
+        FeatureStorageMapping mapping, DataConnection? connection = null, IConnectionEncryptionService? encryption = null,
+        MetadataV2Object? resource = null)
     {
         var provider = Substitute.For<IAdoNetDatabaseConnectionProvider>();
         provider.GetConnectionString().Returns(ManagedConnection);
         var pool = new DefaultObjectPoolProvider().Create(
             new Honua.Core.Features.Infrastructure.ServiceRegistration.DictionaryPooledObjectPolicy());
-        return (new PostgresStorageMappedFeatureReader(provider, pool, new MetadataV2Object(), mapping,
+        return (new PostgresStorageMappedFeatureReader(provider, pool, resource ?? new MetadataV2Object(), mapping,
             connection, encryption, readSecurity: new(null, null, null, null), managedFeatureSchema: "honua"), provider);
     }
 

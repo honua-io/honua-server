@@ -116,6 +116,29 @@ internal sealed partial class FeatureDataAccess : IFeatureDataAccess
             Level = LogLevel.Debug,
             Message = "Failed to roll back or release edit savepoint {Savepoint}; preserving original mutation error.")]
         public static partial void SavepointRollbackFailed(ILogger logger, string savepoint, Exception exception);
+
+        [LoggerMessage(
+            EventId = 6123,
+            Level = LogLevel.Warning,
+            Message = "Edit row {Operation} failed for layer {LayerId} object {ObjectId} (SQLSTATE {SqlState}).")]
+        public static partial void EditRowOperationFailed(
+            ILogger logger,
+            string operation,
+            int? layerId,
+            long? objectId,
+            string sqlState,
+            Exception exception);
+
+        [LoggerMessage(
+            EventId = 6124,
+            Level = LogLevel.Debug,
+            Message = "Edit row {Operation} rejected for layer {LayerId} object {ObjectId}.")]
+        public static partial void EditRowOperationRejected(
+            ILogger logger,
+            string operation,
+            int? layerId,
+            long? objectId,
+            Exception exception);
     }
 
     private void LogSlowQuery(string queryType, long elapsedMs, int layerId, int? rowCount)

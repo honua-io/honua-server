@@ -9,14 +9,21 @@ using System.Text;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Security.Admission;
 using Honua.Db.Postgres.Features.Infrastructure;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using NpgsqlTypes;
 
 namespace Honua.Db.Postgres.Features.Security.Admission;
 
-internal sealed partial class PostgresAiExecutionAdmissionStore(IAdoNetDatabaseConnectionProvider connections, string? schemaName = null)
+internal sealed partial class PostgresAiExecutionAdmissionStore(
+    IAdoNetDatabaseConnectionProvider connections,
+    string? schemaName = null,
+    ILogger<PostgresAiExecutionAdmissionStore>? logger = null)
     : IAiExecutionAdmissionStore
 {
+    private readonly ILogger<PostgresAiExecutionAdmissionStore> _logger =
+        logger ?? NullLogger<PostgresAiExecutionAdmissionStore>.Instance;
     private readonly string _policies = SchemaSearchPath.QualifyTable("ai_execution_policies", schemaName);
     private readonly string _attempts = SchemaSearchPath.QualifyTable("ai_execution_attempts", schemaName);
     private readonly string _events = SchemaSearchPath.QualifyTable("ai_execution_control_events", schemaName);
@@ -135,12 +142,14 @@ internal sealed partial class PostgresAiExecutionAdmissionStore(IAdoNetDatabaseC
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException or OverflowException)
         {
+            Log.AcquirePolicyInvalid(_logger, context.DeploymentId, attemptId, exception);
             return new("invalid_policy");
         }
         catch (Exception exception) when (exception is DbException or TimeoutException)
         {
             // An ambiguous commit may already have charged the attempt. Never retry or mint
             // another attempt here; fail closed and let its conservative reservation expire.
+            Log.AcquireDatabaseUnavailable(_logger, context.DeploymentId, attemptId, exception);
             return new("unavailable");
         }
     }
@@ -175,8 +184,30 @@ internal sealed partial class PostgresAiExecutionAdmissionStore(IAdoNetDatabaseC
         }
         catch (Exception exception) when (exception is DbException or TimeoutException or InvalidOperationException or JsonException)
         {
+            Log.CurrentCheckFailed(_logger, reservation.DeploymentId, reservation.AttemptId, exception);
             return false;
         }
+    }
+
+    private static partial class Log
+    {
+        [LoggerMessage(
+            Level = LogLevel.Warning,
+            Message = "AI execution admission policy is invalid for deployment '{DeploymentId}' attempt '{AttemptId}'")]
+        public static partial void AcquirePolicyInvalid(
+            ILogger logger, string deploymentId, Guid attemptId, Exception exception);
+
+        [LoggerMessage(
+            Level = LogLevel.Error,
+            Message = "AI execution admission store is unavailable for deployment '{DeploymentId}' attempt '{AttemptId}'")]
+        public static partial void AcquireDatabaseUnavailable(
+            ILogger logger, string deploymentId, Guid attemptId, Exception exception);
+
+        [LoggerMessage(
+            Level = LogLevel.Warning,
+            Message = "AI execution admission current-check failed for deployment '{DeploymentId}' attempt '{AttemptId}'")]
+        public static partial void CurrentCheckFailed(
+            ILogger logger, string deploymentId, Guid attemptId, Exception exception);
     }
 
     public async Task ReleaseAsync(AiAdmissionReservation reservation, CancellationToken cancellationToken)

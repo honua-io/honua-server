@@ -409,11 +409,18 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         }
 
         var terms = new List<string>();
+        var orderedExpressions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var clause in request.Query.OrderBy.Value)
         {
             var expression = ResolveStatisticsOrderByExpression(clause.Field, request.Statistics, request.GroupByFields);
+            orderedExpressions.Add(expression);
             var nullOrdering = GetNullOrderingSuffix(clause.NullOrdering);
             terms.Add($"{expression} {(clause.Ascending ? "ASC" : "DESC")}{nullOrdering}");
+        }
+
+        if (RelationalFeatureStoreHelpers.IsPaged(request.Query))
+        {
+            terms.AddRange(request.GroupByColumns.Where(orderedExpressions.Add).Select(static column => $"{column} ASC"));
         }
 
         sb.Append(CultureInfo.InvariantCulture, $" ORDER BY {string.Join(", ", terms)}");

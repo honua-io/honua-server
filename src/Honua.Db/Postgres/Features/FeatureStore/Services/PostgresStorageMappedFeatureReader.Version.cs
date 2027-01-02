@@ -52,7 +52,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IBranchVersio
         {
             return await GetUnsupportedManagedStorageReasonAsync(cancellationToken).ConfigureAwait(false) is null;
         }
-        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or CryptographicException or NpgsqlException)
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or CryptographicException)
         {
             // Metadata must not advertise a distinct connection whose credentials cannot
             // be resolved. Actual reads preserve the existing diagnostic exception below.

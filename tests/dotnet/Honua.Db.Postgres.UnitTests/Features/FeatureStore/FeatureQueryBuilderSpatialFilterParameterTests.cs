@@ -478,6 +478,40 @@ public sealed class FeatureQueryBuilderSpatialFilterParameterTests
     }
 
     [Fact]
+    public void BuildMvtTileQuery_WithCustomGridsetOverProjectedLayer_DensifiesFineEnvelopeAndFiltersCoarseInTileCrs()
+    {
+        var queryBuilder = new FeatureQueryBuilder(
+            new DefaultObjectPoolProvider().Create(new FeatureStoreStringBuilderPooledObjectPolicy()),
+            new GeometryProcessor());
+        var gridGeometry = new GridGeometry
+        {
+            Id = "CustomWorldMercator",
+            Srid = 3857,
+            IsGeographic = false,
+            TopLeftX = -20_037_508.342789244,
+            TopLeftY = 20_037_508.342789244,
+            TileWidth = 256,
+            TileHeight = 256,
+            Levels =
+            [
+                new GridLevel(0, ScaleDenominator: 559_082_264.0287178, CellSize: 156_543.03392804097, MatrixWidth: 1, MatrixHeight: 1),
+                new GridLevel(10, ScaleDenominator: 545_978.7734655447, CellSize: 152.8740565703525, MatrixWidth: 1024, MatrixHeight: 1024)
+            ]
+        };
+        var query = new FeatureQuery { SpatialReferenceSrid = 27700 };
+        var tileOptions = new TileOptions { SimplifyZoom = 0, TileBuffer = 0, TileExtent = 4096 };
+        var tileLimits = new TileLimits { MaxFeaturesPerTile = 0 };
+
+        var fineResult = queryBuilder.BuildMvtTileQuery(1, 512, 340, 10, query, tileOptions, tileLimits, gridGeometry: gridGeometry);
+        fineResult.Sql.Should().Contain("ST_Transform(ST_Segmentize(");
+
+        var coarseResult = queryBuilder.BuildMvtTileQuery(1, 0, 0, 0, query, tileOptions, tileLimits, gridGeometry: gridGeometry);
+        coarseResult.Sql.Should().NotContain("ST_Transform(ST_Expand(");
+        coarseResult.Sql.Should().NotContain("ST_Transform(ST_Segmentize(");
+        coarseResult.Sql.Should().Contain("ST_Intersects(ST_Transform(f.geometry, 3857), ST_Expand(");
+    }
+
+    [Fact]
     public void BuildMvtTileQuery_WithNullGridGeometry_KeepsBuiltInWebMercatorPath()
     {
         // Guard the byte-identical built-in path: a null gridGeometry must still emit the

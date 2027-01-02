@@ -5,10 +5,14 @@ using System.Collections.Immutable;
 using System.Data;
 using System.Data.Common;
 using FluentAssertions;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
 using Honua.TestKit;
+using Honua.TestKit.Helpers;
+using Microsoft.Extensions.Logging;
+using Npgsql;
 
 namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
@@ -125,6 +129,57 @@ public sealed class FeatureDataAccessEditReceiptTests
         PostgresGrpcApplyEditsReceipt.MaxReceiptBytes.Should().Be(16 * 1024 * 1024);
         PostgresGrpcApplyEditsReceipt.MaxScopeLength.Should().Be(128);
     }
+
+    [Fact]
+    public void CreateFailedOperationResult_UnexpectedDatabaseException_LogsWarningWithContext_WhileExpectedOutcomesDoNot()
+    {
+        var logger = new RecordingLogger();
+        var unexpected = CreateSerializationFailureException();
+
+        var failed = FeatureDataAccess.CreateFailedOperationResult(
+            unexpected, new FeatureDataAccess.EditOperationFailureContext("Update", LayerId: 17, ObjectId: 42), logger);
+
+        failed.IsSuccess.Should().BeFalse();
+        logger.Entries.Should().ContainSingle(entry =>
+            entry.Level >= LogLevel.Warning
+            && entry.Exception == unexpected
+            && entry.Message.Contains("layer 17", StringComparison.Ordinal)
+            && entry.Message.Contains("42", StringComparison.Ordinal)
+            && entry.Message.Contains("Update", StringComparison.Ordinal)
+            && entry.Message.Contains(PostgresErrorCodes.SerializationFailure, StringComparison.Ordinal));
+
+        logger.Clear();
+
+        FeatureDataAccess.CreateFailedOperationResult(
+            new ResourceNotFoundException("missing"), new FeatureDataAccess.EditOperationFailureContext("Delete", LayerId: 17, ObjectId: 99), logger);
+        FeatureDataAccess.CreateFailedOperationResult(
+            new ResourceConflictException("conflict"), new FeatureDataAccess.EditOperationFailureContext("Update", LayerId: 17, ObjectId: 99), logger);
+        FeatureDataAccess.CreateFailedOperationResult(
+            new RowSecurityWriteCheckFailedException(99), new FeatureDataAccess.EditOperationFailureContext("Update", LayerId: 17, ObjectId: 99), logger);
+
+        logger.Entries.Should().NotContain(entry => entry.Level >= LogLevel.Warning);
+    }
+
+    private static PostgresException CreateSerializationFailureException()
+        => new(
+            messageText: "could not serialize access due to concurrent update",
+            severity: "ERROR",
+            invariantSeverity: "ERROR",
+            sqlState: PostgresErrorCodes.SerializationFailure,
+            detail: null,
+            hint: null,
+            position: 0,
+            internalPosition: 0,
+            internalQuery: null,
+            where: null,
+            schemaName: null,
+            tableName: null,
+            columnName: null,
+            dataTypeName: null,
+            constraintName: null,
+            file: null,
+            line: null,
+            routine: null);
 
     private static FeatureEditIdempotencyReceipt Receipt(Func<FeatureEditResult, ReadOnlyMemory<byte>> payload)
         => new()

@@ -125,7 +125,7 @@ internal static partial class RelationalFeatureStoreHelpers
         }
     }
 
-    private static bool IsPaged(FeatureQuery query)
+    public static bool IsPaged(FeatureQuery query)
         => query.Limit.HasValue || query.Offset is > 0 || query.AfterFeatureId.HasValue;
 
     // Rows have no defined order without ORDER BY, so a page with no caller sort is ordered by

@@ -591,7 +591,13 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
     public Task QueryStatisticsAsync_PagedJsonAttributeGroupsWithoutOrderBy_OrdersDeterministicallyAcrossPages()
         => AssertPagedGroupsOrderedAcrossPagesAsync(attributesColumn: "attributes");
 
-    private async Task AssertPagedGroupsOrderedAcrossPagesAsync(string? attributesColumn)
+    [Theory]
+    [InlineData(null)]
+    [InlineData("attributes")]
+    public Task QueryStatisticsAsync_PagedGroupsTiedOnOrderBy_OrdersDeterministicallyAcrossPages(string? attributesColumn)
+        => AssertPagedGroupsOrderedAcrossPagesAsync(attributesColumn, new OrderByClause("feature_count", ascending: false));
+
+    private async Task AssertPagedGroupsOrderedAcrossPagesAsync(string? attributesColumn, params OrderByClause[] orderBy)
     {
         await _fixture.ExecuteAsync($"""
             INSERT INTO {_schema}.cities (objectid, name, population) VALUES
@@ -612,6 +618,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
                     OnStatisticField = "objectid",
                     OutStatisticFieldName = "feature_count"
                 }],
+                OrderBy = [.. orderBy],
                 Limit = 2,
                 Offset = offset
             }, CancellationToken.None);

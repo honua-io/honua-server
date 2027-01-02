@@ -225,13 +225,14 @@ internal sealed partial class FeatureDataAccess
         }
         catch (RowSecurityWriteCheckFailedException ex)
         {
-            session.CreateResults.Add(CreateFailedOperationResult(ex, "Create"));
+            session.CreateResults.Add(CreateLoggedFailedOperationResult(ex, new("Create", session.LayerId)));
             return false;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             // Intentionally broad: a per-operation failure in a versioned batch must be sanitized
             // via GetSafeEditOperationError and let the rest of the batch continue.
+            LogEditOperationFailure(_logger, ex, new("Create", session.LayerId));
             session.CreateResults.Add(EditOperationResult.Failure(GetSafeEditOperationError(ex, "Create")));
             return false;
         }
@@ -270,7 +271,7 @@ internal sealed partial class FeatureDataAccess
         }
         catch (RowSecurityWriteCheckFailedException ex)
         {
-            session.UpdateResults.Add(CreateFailedOperationResult(ex, "Update", feature.Id));
+            session.UpdateResults.Add(CreateLoggedFailedOperationResult(ex, new("Update", session.LayerId, feature.Id)));
             return false;
         }
         catch (ResourceNotFoundException)
@@ -282,6 +283,7 @@ internal sealed partial class FeatureDataAccess
         {
             // Intentionally broad: a per-operation failure in a versioned batch must be sanitized
             // via GetSafeEditOperationError and let the rest of the batch continue.
+            LogEditOperationFailure(_logger, ex, new("Update", session.LayerId, feature.Id));
             session.UpdateResults.Add(EditOperationResult.Failure(GetSafeEditOperationError(ex, "Update"), objectId: feature.Id));
             return false;
         }
@@ -353,7 +355,7 @@ internal sealed partial class FeatureDataAccess
         }
         catch (RowSecurityWriteCheckFailedException ex)
         {
-            session.DeleteResults.Add(CreateFailedOperationResult(ex, "Delete", objectId));
+            session.DeleteResults.Add(CreateLoggedFailedOperationResult(ex, new("Delete", session.LayerId, objectId)));
             return false;
         }
         catch (ResourceNotFoundException)
@@ -365,6 +367,7 @@ internal sealed partial class FeatureDataAccess
         {
             // Intentionally broad: a per-operation failure in a versioned batch must be sanitized
             // via GetSafeEditOperationError and let the rest of the batch continue.
+            LogEditOperationFailure(_logger, ex, new("Delete", session.LayerId, objectId));
             session.DeleteResults.Add(EditOperationResult.Failure(GetSafeEditOperationError(ex, "Delete"), objectId: objectId));
             return false;
         }

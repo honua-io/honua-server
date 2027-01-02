@@ -52,6 +52,7 @@ internal sealed partial class PostgresVersionManager
         ValidateDifferencesRequest(request);
 
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        _ = await FeatureChangePrefix.CatchUpAsync(connection, cancellationToken).ConfigureAwait(false);
         await using var transaction = await BeginReadOnlySnapshotAsync(connection, cancellationToken).ConfigureAwait(false);
 
         var scope = new VersionCommandScope(connection, transaction);
@@ -62,7 +63,8 @@ internal sealed partial class PostgresVersionManager
         }
 
         var fromMoment = request.FromMoment ?? version.Value.CommonAncestorGeneration;
-        var toMoment = version.Value.BranchGeneration;
+        var toMoment = await ResolveEffectiveBranchGenerationAsync(
+            scope, (request.VersionId, version.Value.BranchGeneration), cancellationToken).ConfigureAwait(false);
         var operations = ExpandDifferenceOperations(request.DifferenceTypes);
         if (operations.Length == 0 || request.LayerIds is { Count: 0 })
         {
@@ -81,6 +83,27 @@ internal sealed partial class PostgresVersionManager
         var result = await QueryDifferencesPageAsync(transaction, new DifferencesPageContext(filter, fromMoment, toMoment), cancellationToken)
             .ConfigureAwait(false);
         return (result, "ok");
+    }
+
+    // Edits can commit out of generation order. A moment past the read horizon could cover an edit
+    // that is still open, and a client that continues from that moment would never receive it.
+    private static async Task<long> ResolveEffectiveBranchGenerationAsync(
+        VersionCommandScope scope,
+        (Guid VersionId, long StoredBranchGeneration) version,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand("""
+            SELECT GREATEST(
+                @branch_gen,
+                LEAST(
+                    honua.feature_change_read_horizon(),
+                    GREATEST(
+                        COALESCE((SELECT MAX(branch_gen) FROM honua.version_edits WHERE version_id = @version), 0),
+                        COALESCE((SELECT MAX(generation) FROM honua.feature_changes WHERE version_id = @version), 0))))
+            """, scope.Connection, scope.Transaction);
+        command.Parameters.AddWithValue("branch_gen", version.StoredBranchGeneration);
+        command.Parameters.AddWithValue("version", version.VersionId);
+        return (long)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
     }
 
     private void TagAndRecordDifferences(

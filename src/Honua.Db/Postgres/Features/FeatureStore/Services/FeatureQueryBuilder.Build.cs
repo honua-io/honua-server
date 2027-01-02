@@ -855,15 +855,11 @@ internal sealed partial class FeatureQueryBuilder : IFeatureQueryBuilder
             var wrapAntimeridian = false;
             if (query.HasValue && query.Value.SpatialReferenceSrid is { } layerSrid && layerSrid != targetTileSrid)
             {
-                filterGeometryOperand = geometryOperand;
                 wrapAntimeridian = MvtTileFilterSql.WrapsAntimeridian(layerSrid, targetTileSrid);
-                tileEnvelopeForFilter = selection is null
-                    ? $"ST_Transform({tileEnvelopeWithBuffer}, {layerSrid})"
-                    : DatumTransformSql.BuildTransformExpression(
-                        tileEnvelopeWithBuffer,
-                        layerSrid,
-                        DatumOutputSelection.Inverse(selection),
-                        targetTileSrid);
+                (filterGeometryOperand, tileEnvelopeForFilter) = MvtTileFilterSql.ResolveTileFilter(
+                    new MvtTileFilterContext { LayerSrid = layerSrid, TargetTileSrid = targetTileSrid, IsGeographicTile = isGeographicGrid, Zoom = z, IsCustomGrid = true },
+                    new MvtTileEnvelopeTransform { BufferedEnvelope = tileEnvelopeWithBuffer, TileWidth = tileSpanX, LayerSrid = layerSrid, TargetTileSrid = targetTileSrid, Selection = selection },
+                    (geometryOperand, geometryForTile));
             }
             else if (query.HasValue && query.Value.SpatialReferenceSrid is { } sameSrid && sameSrid == targetTileSrid)
             {

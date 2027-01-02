@@ -386,6 +386,48 @@ public sealed class FeatureQueryBuilderStatisticsTests
         act.Should().Throw<ArgumentException>();
     }
 
+    [Fact]
+    public void BuildStatisticsQuery_WithOrderByAndOffsetAndGroupBy_AppendsMissingGroupByTieBreakers()
+    {
+        var queryBuilder = CreateQueryBuilder();
+        var query = new FeatureQuery
+        {
+            OutStatistics = ImmutableArray.Create(
+                new StatisticDefinition
+                {
+                    StatisticType = StatisticType.Count,
+                    OnStatisticField = "objectid",
+                    OutStatisticFieldName = "feature_count"
+                }),
+            GroupByFields = ImmutableArray.Create("category", "status"),
+            OrderBy = ImmutableArray.Create(
+                new OrderByClause("feature_count", ascending: false),
+                new OrderByClause("status", ascending: false)),
+            Limit = 25,
+            Offset = 10
+        };
+
+        var result = queryBuilder.BuildStatisticsQuery(layerId: 1, query);
+
+        result.Sql.Should().EndWith(
+            "ORDER BY COUNT(objectid) DESC, attributes->>'status' DESC, attributes->>'category' ASC LIMIT $2 OFFSET $3");
+    }
+
+    [Fact]
+    public void BuildStatisticsQuery_PagedOrderByStatisticWithNumericGroupKey_BreaksTiesByTheGroupedExpression()
+    {
+        var query = CountByPopulation(MetadataV2FieldType.Integer) with
+        {
+            OrderBy = ImmutableArray.Create(new OrderByClause("feature_count", ascending: false))
+        };
+
+        var sql = CreateQueryBuilder().BuildStatisticsQuery(1, query).Sql;
+
+        var groupedExpression = sql.Split(" GROUP BY ")[1].Split(" ORDER BY ")[0];
+        groupedExpression.Should().EndWith("::bigint");
+        sql.Should().Contain($" ORDER BY COUNT(objectid) DESC, {groupedExpression} ASC");
+    }
+
     [Theory]
     [InlineData(MetadataV2FieldType.Integer, "bigint")]
     [InlineData(MetadataV2FieldType.BigInteger, "bigint")]
