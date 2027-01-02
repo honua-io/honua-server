@@ -9,7 +9,7 @@
   "summary": {
     "operationCount": 576,
     "unresolvedCount": 0,
-    "capabilityCount": 25,
+    "capabilityCount": 30,
     "perSpec": {
       "admin-api": 502,
       "ogc-api-coverages": 8,
@@ -20,10 +20,14 @@
       "stac-api": 10
     },
     "perCapability": {
-      "admin.control-plane": 326,
+      "admin.control-plane": 323,
       "admin.multi-tenancy": 7,
       "alerts.evaluation": 18,
+      "analytics.buffer-aggregate": 1,
+      "analytics.clustering": 1,
+      "analytics.density": 1,
       "analytics.h3": 1,
+      "analytics.spatial-join": 1,
       "fieldops.forms": 18,
       "fieldops.offline-sync": 5,
       "geocoding.forward": 4,
@@ -41,10 +45,11 @@
       "scene.pointcloud-ingest": 1,
       "serve.3d-tiles-scene": 9,
       "serve.ogc-api-coverages": 8,
-      "serve.ogc-api-features": 21,
+      "serve.ogc-api-features": 17,
       "serve.ogc-api-maps": 10,
       "serve.ogc-api-tiles": 13,
-      "serve.stac": 10
+      "serve.stac": 10,
+      "streaming.feature-subscriptions": 3
     }
   },
   "operations": [
@@ -4733,9 +4738,9 @@
       "method": "POST",
       "path": "/api/v1/admin/streaming/conformance/reset",
       "operationId": "resetFeatureStreamConformanceSource",
-      "capability": "admin.control-plane",
+      "capability": "streaming.feature-subscriptions",
       "family": "Admin API",
-      "maturity": "implemented",
+      "maturity": "experimental",
       "catalogEntryId": "post-api-v1-admin-streaming-conformance-reset"
     },
     {
@@ -4743,7 +4748,7 @@
       "method": "GET",
       "path": "/api/v1/admin/streaming/features/sessions",
       "operationId": "listFeatureStreamSessions",
-      "capability": "admin.control-plane",
+      "capability": "streaming.feature-subscriptions",
       "family": "Admin API",
       "maturity": "experimental",
       "catalogEntryId": "get-api-v1-admin-streaming-features-sessions"
@@ -4753,7 +4758,7 @@
       "method": "DELETE",
       "path": "/api/v1/admin/streaming/features/sessions/{sessionId}",
       "operationId": "disconnectFeatureStreamSession",
-      "capability": "admin.control-plane",
+      "capability": "streaming.feature-subscriptions",
       "family": "Admin API",
       "maturity": "experimental",
       "catalogEntryId": "delete-api-v1-admin-streaming-features-sessions-sessionid"
@@ -5213,7 +5218,7 @@
       "method": "POST",
       "path": "/ogc/features/collections/{collectionId}/buffer-aggregate",
       "operationId": null,
-      "capability": "serve.ogc-api-features",
+      "capability": "analytics.buffer-aggregate",
       "family": "OGC API Features",
       "maturity": "implemented",
       "catalogEntryId": "post-ogc-features-collections-collectionid-buffer-aggregate"
@@ -5223,7 +5228,7 @@
       "method": "POST",
       "path": "/ogc/features/collections/{collectionId}/clusters",
       "operationId": null,
-      "capability": "serve.ogc-api-features",
+      "capability": "analytics.clustering",
       "family": "OGC API Features",
       "maturity": "implemented",
       "catalogEntryId": "post-ogc-features-collections-collectionid-clusters"
@@ -5233,7 +5238,7 @@
       "method": "POST",
       "path": "/ogc/features/collections/{collectionId}/density",
       "operationId": null,
-      "capability": "serve.ogc-api-features",
+      "capability": "analytics.density",
       "family": "OGC API Features",
       "maturity": "implemented",
       "catalogEntryId": "post-ogc-features-collections-collectionid-density"
@@ -5333,7 +5338,7 @@
       "method": "POST",
       "path": "/ogc/features/collections/{collectionId}/spatial-join",
       "operationId": null,
-      "capability": "serve.ogc-api-features",
+      "capability": "analytics.spatial-join",
       "family": "OGC API Features",
       "maturity": "implemented",
       "catalogEntryId": "post-ogc-features-collections-collectionid-spatial-join"
