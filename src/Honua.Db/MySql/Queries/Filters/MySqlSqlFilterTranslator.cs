@@ -102,23 +102,24 @@ internal sealed class MySqlSqlFilterTranslator : SqlFilterExpressionVisitorBase,
 
     protected override string TranslateSpatial(SpatialPredicate spatial, FilterTranslationContext context)
     {
-        var left = TranslateGeometryExpression(spatial.Left, context);
-        var right = TranslateGeometryExpression(spatial.Right, context);
+        var left = TranslateSpatialOperand(spatial.Left, spatial.Operator, context);
+        var right = TranslateSpatialOperand(spatial.Right, spatial.Operator, context);
+        var usePlanar = left.ComparisonMode == MySqlSpatialComparisonMode.Planar
+            || right.ComparisonMode == MySqlSpatialComparisonMode.Planar;
+        var exactLeft = usePlanar ? MySqlSpatialSql.ToPlanar(left.Sql) : left.Sql;
+        var exactRight = usePlanar ? MySqlSpatialSql.ToPlanar(right.Sql) : right.Sql;
 
         return spatial.Operator switch
         {
-            // Refer to MySqlFeatureQueryBuilder.Spatial for the same predicate→function mapping
-            // applied to FeatureQuery.SpatialFilter; both paths use identical MySQL functions.
-            // Wrap the conjunction so outer comparisons or negations (e.g. `= FALSE`) bind to
-            // the whole spatial predicate rather than only ST_Intersects.
-            SpatialOperator.Intersects => $"(MBRIntersects({left}, {right}) AND ST_Intersects({left}, {right}))",
-            SpatialOperator.Contains => $"ST_Contains({left}, {right})",
-            SpatialOperator.Within => $"ST_Within({left}, {right})",
-            SpatialOperator.Crosses => $"ST_Crosses({left}, {right})",
-            SpatialOperator.Touches => $"ST_Touches({left}, {right})",
-            SpatialOperator.Overlaps => $"ST_Overlaps({left}, {right})",
-            SpatialOperator.Disjoint => $"ST_Disjoint({left}, {right})",
-            SpatialOperator.Equals => $"ST_Equals({left}, {right})",
+            // Wrap the conjunction so outer comparisons or negations bind to the whole predicate.
+            SpatialOperator.Intersects => $"(MBRIntersects({left.Sql}, {right.Sql}) AND ST_Intersects({exactLeft}, {exactRight}))",
+            SpatialOperator.Contains => $"ST_Contains({exactLeft}, {exactRight})",
+            SpatialOperator.Within => $"ST_Within({exactLeft}, {exactRight})",
+            SpatialOperator.Crosses => $"ST_Crosses({exactLeft}, {exactRight})",
+            SpatialOperator.Touches => $"ST_Touches({exactLeft}, {exactRight})",
+            SpatialOperator.Overlaps => $"ST_Overlaps({exactLeft}, {exactRight})",
+            SpatialOperator.Disjoint => $"ST_Disjoint({exactLeft}, {exactRight})",
+            SpatialOperator.Equals => $"ST_Equals({exactLeft}, {exactRight})",
             _ => throw MySqlUnsupportedFeature.Create(
                 $"Spatial operator '{spatial.Operator}' is not supported by the MySQL/MariaDB provider.")
         };
@@ -126,31 +127,7 @@ internal sealed class MySqlSqlFilterTranslator : SqlFilterExpressionVisitorBase,
 
     protected override string TranslateSpatialDistance(SpatialDistancePredicate spatial, FilterTranslationContext context)
     {
-        // ST_Distance_Sphere expects WGS84 point geometries; on polygons or lines it would
-        // silently degrade to centroid math. The MySqlFeatureQueryBuilder distance path
-        // applies the same point-only guard against FeatureQuery.SpatialFilter — the
-        // CQL2 translator must enforce the same contract so OGC API Features / OData
-        // distance predicates against non-point layers fail loudly instead of returning
-        // misleading results.
-        if (context.GeometryType is not GeometryType.Point and not GeometryType.MultiPoint)
-        {
-            throw MySqlUnsupportedFeature.Create(
-                $"Distance spatial filters are only supported for point layers in the MySQL/MariaDB provider " +
-                $"(layer geometry is {context.GeometryType}). ST_Distance_Sphere expects point geometries.");
-        }
-
-        // Mirror the MySqlFeatureQueryBuilder.Spatial SRID guard: ST_Distance_Sphere is
-        // documented for EPSG:4326 / SRID 0 only. Projected SRSes raise
-        // ER_INVALID_GIS_DATA at the engine; other geographic SRSes use a different
-        // mean radius. Reject up front so the CQL2 / OGC API Features filter path fails
-        // with the same descriptive contract as the FeatureQuery.SpatialFilter path.
-        if (!MySqlSpatialSql.IsDistanceSphereCompatibleSrid(context.Wkid))
-        {
-            throw MySqlUnsupportedFeature.Create(
-                $"Distance spatial filters require the layer SRID to be EPSG:4326 or SRID 0 in the MySQL/MariaDB provider " +
-                $"(layer SRID is {context.Wkid}). ST_Distance_Sphere is documented as a WGS84 spherical approximation; " +
-                $"pre-project the layer to EPSG:4326 before issuing distance filters.");
-        }
+        EnsureDistanceOperandsSupported(spatial, context);
 
         var left = TranslateGeometryExpression(spatial.Left, context);
         var right = TranslateGeometryExpression(spatial.Right, context);
@@ -166,28 +143,61 @@ internal sealed class MySqlSqlFilterTranslator : SqlFilterExpressionVisitorBase,
         };
     }
 
+    private void EnsureDistanceOperandsSupported(SpatialDistancePredicate spatial, FilterTranslationContext context)
+    {
+        if (context.GeometryType is not GeometryType.Point and not GeometryType.MultiPoint)
+        {
+            throw MySqlUnsupportedFeature.Create(
+                $"Distance spatial filters are only supported for point layers in the MySQL/MariaDB provider " +
+                $"(layer geometry is {context.GeometryType}). ST_Distance_Sphere expects point geometries.");
+        }
+
+        if (!MySqlSpatialSql.IsDistanceSphereCompatibleSrid(context.Wkid))
+        {
+            throw MySqlUnsupportedFeature.Create(
+                $"Distance spatial filters require the layer SRID to be EPSG:4326 or SRID 0 in the MySQL/MariaDB provider " +
+                $"(layer SRID is {context.Wkid}). ST_Distance_Sphere is documented as a WGS84 spherical approximation; " +
+                $"pre-project the layer to EPSG:4326 before issuing distance filters.");
+        }
+
+        if (spatial.Left is GeometryLiteral leftLiteral)
+        {
+            MySqlSpatialSql.EnsureDistanceFilterGeometrySupported(leftLiteral.Wkb, context.Wkid, _engineFlavor);
+        }
+
+        if (spatial.Right is GeometryLiteral rightLiteral)
+        {
+            MySqlSpatialSql.EnsureDistanceFilterGeometrySupported(rightLiteral.Wkb, context.Wkid, _engineFlavor);
+        }
+    }
+
+    private readonly record struct TranslatedSpatialOperand(string Sql, MySqlSpatialComparisonMode ComparisonMode);
+
+    private TranslatedSpatialOperand TranslateSpatialOperand(
+        FilterExpression expression,
+        SpatialOperator spatialOperator,
+        FilterTranslationContext context)
+    {
+        if (expression is GeometryLiteral geometry)
+        {
+            ValidateGeometryLiteral(geometry, context);
+            var prepared = MySqlGeographicEnvelope.PrepareWkb(geometry.Wkb, context.Wkid, _engineFlavor);
+            var wkbParam = AddParameter(spatialOperator == SpatialOperator.Intersects ? prepared.GeographicWkb : prepared.Wkb);
+            return new TranslatedSpatialOperand(
+                MySqlSpatialSql.GeomFromWkb(wkbParam, context.Wkid, _engineFlavor),
+                prepared.ComparisonMode);
+        }
+
+        return new TranslatedSpatialOperand(TranslateGeometryExpression(expression, context), MySqlSpatialComparisonMode.Native);
+    }
+
     private string TranslateGeometryExpression(FilterExpression expression, FilterTranslationContext context)
     {
         switch (expression)
         {
             case GeometryLiteral geometry:
                 {
-                    if (geometry.Srid != 0 && geometry.Srid != context.Wkid)
-                    {
-                        throw MySqlUnsupportedFeature.Create(
-                            $"Cross-SRID geometry literals are not supported by the MySQL/MariaDB provider " +
-                            $"(layer SRID is {context.Wkid}, literal SRID is {geometry.Srid}). " +
-                            $"Pre-project geometries to the layer SRID before filtering.");
-                    }
-
-                    if (WkbSridNormalizer.HasZOrMOrdinates(geometry.Wkb))
-                    {
-                        throw MySqlUnsupportedFeature.Create(
-                            "Z/M-dimensioned spatial filter geometries are not supported by the MySQL/MariaDB " +
-                            "provider. MySQL/MariaDB GIS types are 2D-only; pre-flatten the filter geometry to " +
-                            "X/Y before querying.");
-                    }
-
+                    ValidateGeometryLiteral(geometry, context);
                     var wkbParam = AddParameter(WkbSridNormalizer.RemoveEmbeddedSrid(geometry.Wkb));
                     return MySqlSpatialSql.GeomFromWkb(wkbParam, context.Wkid, _engineFlavor);
                 }
@@ -215,6 +225,25 @@ internal sealed class MySqlSqlFilterTranslator : SqlFilterExpressionVisitorBase,
             default:
                 throw MySqlUnsupportedFeature.Create(
                     $"Geometry expression '{expression.GetType().Name}' is not supported by the MySQL/MariaDB provider.");
+        }
+    }
+
+    private static void ValidateGeometryLiteral(GeometryLiteral geometry, FilterTranslationContext context)
+    {
+        if (geometry.Srid != 0 && geometry.Srid != context.Wkid)
+        {
+            throw MySqlUnsupportedFeature.Create(
+                $"Cross-SRID geometry literals are not supported by the MySQL/MariaDB provider " +
+                $"(layer SRID is {context.Wkid}, literal SRID is {geometry.Srid}). " +
+                $"Pre-project geometries to the layer SRID before filtering.");
+        }
+
+        if (WkbSridNormalizer.HasZOrMOrdinates(geometry.Wkb))
+        {
+            throw MySqlUnsupportedFeature.Create(
+                "Z/M-dimensioned spatial filter geometries are not supported by the MySQL/MariaDB " +
+                "provider. MySQL/MariaDB GIS types are 2D-only; pre-flatten the filter geometry to " +
+                "X/Y before querying.");
         }
     }
 

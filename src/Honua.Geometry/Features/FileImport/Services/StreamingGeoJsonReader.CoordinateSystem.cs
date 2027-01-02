@@ -2,7 +2,9 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Honua.Core.Features.Import.Domain;
+using Honua.Core.Features.Shared.Models;
 
 namespace Honua.Core.Features.FileImport.Services;
 
@@ -13,7 +15,7 @@ internal sealed partial class StreamingGeoJsonReader
     {
         var buffer = new byte[16384];
         var buffered = 0;
-        var state = new JsonReaderState(new JsonReaderOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+        var state = new JsonReaderState(_lenientJson);
         var scan = new CrsMetadataScan();
         var firstChunk = true;
         try
@@ -104,10 +106,7 @@ internal sealed partial class StreamingGeoJsonReader
             }
             if (scan.Declared && reader.TokenType == JsonTokenType.String)
             {
-                var value = reader.GetString()!;
-                var match = System.Text.RegularExpressions.Regex.Match(value, @"EPSG[:\s]*(\d+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-                if (match.Success && int.TryParse(match.Groups[1].Value, out var srid)) scan.Srid = srid;
-                else if (value.Contains("CRS84", StringComparison.OrdinalIgnoreCase)) scan.Srid = 4326;
+                scan.Srid = ReadNamedSrid(reader.GetString()!) ?? scan.Srid;
                 if (reader.CurrentDepth == scan.ValueDepth) scan.Complete = true;
             }
             if ((reader.TokenType is JsonTokenType.EndObject or JsonTokenType.EndArray) &&
@@ -120,4 +119,22 @@ internal sealed partial class StreamingGeoJsonReader
         return checked((int)reader.BytesConsumed);
     }
 
+    // Every string in the "crs" member is tried, so a bare number (a version, for example) must not pass for a code.
+    private static int? ReadNamedSrid(string name)
+    {
+        if (CrsIdentifier.IsCrs84h(name))
+        {
+            return CrsIdentifier.Wgs84EpsgCode;
+        }
+
+        var identifier = LooseEpsgPattern().Replace(name.Trim(), "EPSG:${code}");
+        var isBareNumber = identifier.All(char.IsAsciiDigit);
+        return !isBareNumber && CrsIdentifier.TryParseEpsgCode(identifier, out var srid) ? srid : null;
+    }
+
+    // Spellings found in files that CrsIdentifier refuses: "EPSG 4326" and a URN without its version segment.
+    [GeneratedRegex(
+        @"^(?:urn:(?:x-)?ogc:def:crs:)?EPSG[:\s]*(?<code>[1-9][0-9]*)$",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex LooseEpsgPattern();
 }

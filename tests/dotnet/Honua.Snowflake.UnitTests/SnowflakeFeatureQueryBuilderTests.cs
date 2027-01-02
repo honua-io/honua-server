@@ -388,10 +388,17 @@ public partial class SnowflakeFeatureQueryBuilderTests
         Assert.Contains("ST_ASWKB(\"SHAPE\")", result.Sql, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void BuildSelectQuery_EnvelopeIntersects_MapsToIntersects()
+    [Theory]
+    [InlineData("geography", "TO_GEOGRAPHY(?, TRUE)")]
+    [InlineData("geometry", "TO_GEOMETRY(?, 4326, TRUE)")]
+    public void BuildSelectQuery_EnvelopeIntersects_EmitsBoundingBoxOverlapPredicate(
+        string geometryType,
+        string expectedFilterExpr)
     {
-        var mapping = BuildMapping();
+        var columnType = geometryType == "geometry"
+            ? SnowflakeGeometryColumnType.Geometry
+            : SnowflakeGeometryColumnType.Geography;
+        var mapping = BuildMapping(columnType: columnType);
         var query = new FeatureQuery
         {
             SpatialFilter = SpatialFilter.Create([0x01], SpatialRelationship.EnvelopeIntersects, srid: 4326)
@@ -399,7 +406,12 @@ public partial class SnowflakeFeatureQueryBuilderTests
 
         var result = SnowflakeFeatureQueryBuilder.BuildSelectQuery(mapping, query, _attributeColumns);
 
-        Assert.Contains("ST_INTERSECTS(\"SHAPE\"", result.Sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("ST_INTERSECTS(", result.Sql, StringComparison.Ordinal);
+        Assert.Contains(
+            $"(ST_XMAX(\"SHAPE\") >= ST_XMIN({expectedFilterExpr}) AND ST_XMIN(\"SHAPE\") <= ST_XMAX({expectedFilterExpr}) AND ST_YMAX(\"SHAPE\") >= ST_YMIN({expectedFilterExpr}) AND ST_YMIN(\"SHAPE\") <= ST_YMAX({expectedFilterExpr}))",
+            result.Sql,
+            StringComparison.Ordinal);
+        Assert.Equal(4, result.WhereParameters.Count);
     }
 
     [Fact]
@@ -802,6 +814,40 @@ public partial class SnowflakeFeatureQueryBuilderTests
 
         var ex = Assert.Throws<ArgumentException>(() => SnowflakeFeatureQueryBuilder.BuildStatistics(BuildMapping(), query));
         Assert.Contains("order-by", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void BuildSelectQuery_PagedWithCallerOrderBy_AppendsPrimaryKeyTieBreaker()
+    {
+        var query = new FeatureQuery
+        {
+            OrderBy = ImmutableArray.Create(OrderByClause.Desc("NAME")),
+            Limit = 100,
+            Offset = 100
+        };
+
+        var select = SnowflakeFeatureQueryBuilder.BuildSelectQuery(BuildMapping(), query, _attributeColumns);
+        var objectIds = SnowflakeFeatureQueryBuilder.BuildObjectIdsQuery(BuildMapping(), query, _attributeColumns);
+
+        Assert.Contains("ORDER BY \"NAME\" DESC, \"OBJECTID\" ASC LIMIT 100 OFFSET 100", select.Sql, StringComparison.Ordinal);
+        Assert.Contains("ORDER BY \"NAME\" DESC, \"OBJECTID\" ASC LIMIT 100 OFFSET 100", objectIds.Sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BuildSelectQuery_UnpagedOrPrimaryKeyOrdered_OmitsExtraTieBreaker()
+    {
+        var unpaged = SnowflakeFeatureQueryBuilder.BuildSelectQuery(
+            BuildMapping(),
+            new FeatureQuery { OrderBy = ImmutableArray.Create(OrderByClause.Asc("NAME")) },
+            _attributeColumns);
+        var keyOrdered = SnowflakeFeatureQueryBuilder.BuildSelectQuery(
+            BuildMapping(),
+            new FeatureQuery { OrderBy = ImmutableArray.Create(OrderByClause.Desc("objectid")), Limit = 10 },
+            _attributeColumns);
+
+        Assert.EndsWith("ORDER BY \"NAME\" ASC", unpaged.Sql, StringComparison.Ordinal);
+        Assert.Contains("ORDER BY \"OBJECTID\" DESC LIMIT 10", keyOrdered.Sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"OBJECTID\" DESC, \"OBJECTID\" ASC", keyOrdered.Sql, StringComparison.Ordinal);
     }
 
     private static string FilterTail(string sql)

@@ -145,7 +145,7 @@ internal static partial class SnowflakeFeatureQueryBuilder
         sb.Append(" WHERE ").Append(geomCol).Append(" IS NOT NULL");
         AppendWhereClause(context);
         AppendObjectIdsFilter(sb, mapping, context.Query, context.Parameters);
-        AppendSpatialFilter(sb, mapping, context.Query, context.Parameters);
+        AppendSpatialFilter(context);
         sb.Append(") _src");
 
         if (state.PolyfillCteLength > 0)

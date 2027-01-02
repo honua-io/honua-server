@@ -20,4 +20,12 @@ public sealed record OperatorSignature(
         Inputs.FirstOrDefault(input => string.Equals(input.Name, name, StringComparison.Ordinal));
 }
 
-public sealed record OperatorPort(string Name, TypeRef Type, bool Required = true);
+public sealed record OperatorPort(string Name, TypeRef Type, bool Required = true)
+{
+    internal TypeRef? AlternativeType { get; init; }
+
+    internal string ExpectedTypes => AlternativeType is null ? $"{Type}" : $"{Type} or {AlternativeType}";
+
+    internal bool Accepts(TypeRef type)
+        => type.IsAssignableTo(Type) || (AlternativeType is not null && type.IsAssignableTo(AlternativeType));
+}

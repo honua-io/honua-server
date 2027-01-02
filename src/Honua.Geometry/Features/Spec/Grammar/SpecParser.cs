@@ -42,7 +42,7 @@ public sealed class SpecParser : ISpecParser
         var outputs = ImmutableArray.CreateBuilder<OutputBinding>();
 
         var docStart = state.Peek().Span;
-        var sectionOrder = new List<string>();
+        var sectionOrder = new List<(string Section, int Offset)>();
 
         while (state.Peek().Type != SpecTokenType.EndOfInput)
         {
@@ -80,7 +80,7 @@ public sealed class SpecParser : ISpecParser
                             state.Peek().Span));
                     }
 
-                    sectionOrder.Add("grammar");
+                    sectionOrder.Add(("grammar", token.Span.Offset));
                     break;
 
                 case "kind":
@@ -98,7 +98,7 @@ public sealed class SpecParser : ISpecParser
                             state.Peek().Span));
                     }
 
-                    sectionOrder.Add("kind");
+                    sectionOrder.Add(("kind", token.Span.Offset));
                     break;
 
                 case "title":
@@ -116,7 +116,7 @@ public sealed class SpecParser : ISpecParser
                             state.Peek().Span));
                     }
 
-                    sectionOrder.Add("title");
+                    sectionOrder.Add(("title", token.Span.Offset));
                     break;
 
                 case "source":
@@ -125,7 +125,7 @@ public sealed class SpecParser : ISpecParser
                         if (source is not null)
                         {
                             sources.Add(source);
-                            sectionOrder.Add($"source:{source.Id}");
+                            sectionOrder.Add(($"source:{source.Id}", token.Span.Offset));
                         }
                     }
 
@@ -137,7 +137,7 @@ public sealed class SpecParser : ISpecParser
                         if (scope is not null)
                         {
                             scopes.Add(scope);
-                            sectionOrder.Add("scope");
+                            sectionOrder.Add(("scope", token.Span.Offset));
                         }
                     }
 
@@ -149,7 +149,7 @@ public sealed class SpecParser : ISpecParser
                         if (step is not null)
                         {
                             compute.Add(step);
-                            sectionOrder.Add($"compute:{step.Id}");
+                            sectionOrder.Add(($"compute:{step.Id}", token.Span.Offset));
                         }
                     }
 
@@ -161,7 +161,7 @@ public sealed class SpecParser : ISpecParser
                         if (parsedMap is not null)
                         {
                             map = parsedMap;
-                            sectionOrder.Add("map");
+                            sectionOrder.Add(("map", token.Span.Offset));
                         }
                     }
 
@@ -173,7 +173,7 @@ public sealed class SpecParser : ISpecParser
                         if (output is not null)
                         {
                             outputs.Add(output);
-                            sectionOrder.Add($"output:{output.Id}");
+                            sectionOrder.Add(($"output:{output.Id}", token.Span.Offset));
                         }
                     }
 
@@ -316,7 +316,7 @@ public sealed class SpecParser : ISpecParser
             return null;
         }
 
-        var obj = ParseObject(state);
+        var obj = ParseObject(state, barewordFieldKey: "op");
         if (obj is null)
         {
             return null;
@@ -535,7 +535,7 @@ public sealed class SpecParser : ISpecParser
         return new OutputBinding(SpanFrom(startSpan, obj.Span), idToken!.Text, expression);
     }
 
-    private static ObjectExpression? ParseObject(ParserState state)
+    private static ObjectExpression? ParseObject(ParserState state, string? barewordFieldKey = null)
     {
         var openSpan = state.Peek().Span;
         if (state.Peek().Type != SpecTokenType.LeftBrace)
@@ -567,7 +567,7 @@ public sealed class SpecParser : ISpecParser
                     return null;
                 }
 
-                var field = ParseObjectField(state);
+                var field = ParseObjectField(state, barewordFieldKey);
                 if (field is null)
                 {
                     if (state.DepthLimitExceeded)
@@ -617,7 +617,7 @@ public sealed class SpecParser : ISpecParser
         }
     }
 
-    private static ObjectField? ParseObjectField(ParserState state)
+    private static ObjectField? ParseObjectField(ParserState state, string? barewordFieldKey)
     {
         var keyToken = state.Peek();
         if (keyToken.Type != SpecTokenType.Identifier && keyToken.Type != SpecTokenType.String)
@@ -640,7 +640,11 @@ public sealed class SpecParser : ISpecParser
         }
 
         state.Advance(); // consume =
-        var value = ParseExpression(state);
+        var barewordMode = barewordFieldKey is not null
+            && string.Equals(keyToken.Text, barewordFieldKey, StringComparison.Ordinal)
+            ? BarewordMode.Allow
+            : BarewordMode.Disallow;
+        var value = ParseExpression(state, barewordMode);
         if (value is null)
         {
             return null;
@@ -649,7 +653,7 @@ public sealed class SpecParser : ISpecParser
         return new ObjectField(SpanFrom(keyToken.Span, value.Span), keyToken.Span, keyToken.Text, value);
     }
 
-    private static SpecExpression? ParseExpression(ParserState state)
+    private static SpecExpression? ParseExpression(ParserState state, BarewordMode barewordMode = BarewordMode.Disallow)
     {
         var token = state.Peek();
         switch (token.Type)
@@ -682,7 +686,7 @@ public sealed class SpecParser : ISpecParser
                 return ParseReference(state);
 
             case SpecTokenType.Identifier:
-                return ParseIdentifierOrCall(state);
+                return ParseIdentifierOrCall(state, barewordMode);
 
             default:
                 state.Diagnostics.Add(SpecDiagnostic.Error(
@@ -875,7 +879,7 @@ public sealed class SpecParser : ISpecParser
         return new ReferenceNode(span, root, segments.ToImmutable(), call);
     }
 
-    private static SpecExpression? ParseIdentifierOrCall(ParserState state)
+    private static SpecExpression? ParseIdentifierOrCall(ParserState state, BarewordMode barewordMode)
     {
         var token = state.Peek();
         state.Advance();
@@ -917,9 +921,16 @@ public sealed class SpecParser : ISpecParser
             return ParseWellKnownGeometry(state, token);
         }
 
-        // Bareword identifiers (e.g. operator names used as values) become
-        // ReferenceLikeIdentifier so the parent clause can consume them.
-        return new ReferenceLikeIdentifier(token.Span, token.Text);
+        if (barewordMode == BarewordMode.Allow)
+        {
+            return new ReferenceLikeIdentifier(token.Span, token.Text);
+        }
+
+        state.Diagnostics.Add(SpecDiagnostic.Error(
+            SpecDiagnosticCode.ParseError,
+            $"Unexpected bareword identifier '{token.Text}'. Quote string values or prefix references with '@'.",
+            token.Span));
+        return null;
     }
 
     private static GeometryLiteral? ParseWellKnownGeometry(ParserState state, SpecToken head)
@@ -927,6 +938,7 @@ public sealed class SpecParser : ISpecParser
         var startSpan = head.Span;
         state.Advance(); // consume (
         var depth = 1;
+        var hasUnexpectedToken = false;
         var buffer = new System.Text.StringBuilder(head.Text);
         buffer.Append('(');
 
@@ -948,42 +960,21 @@ public sealed class SpecParser : ISpecParser
                 state.Advance();
                 if (depth == 0)
                 {
-                    var wkt = buffer.ToString();
-                    try
-                    {
-                        var geometry = Honua.Core.Queries.Filters.FilterParserGeometryGuard.ParseWktGeometry(wkt, "Spec WKT geometry");
-                        return new GeometryLiteral(
-                            SpanFrom(startSpan, token.Span),
-                            geometry,
-                            wkt);
-                    }
-                    catch (Exception ex) when (ex is ParseException or ArgumentException)
-                    {
-                        state.Diagnostics.Add(SpecDiagnostic.Error(
-                            SpecDiagnosticCode.SyntaxError,
-                            $"Invalid WKT literal: {ex.Message}",
-                            SpanFrom(startSpan, token.Span)));
-                        return null;
-                    }
+                    return hasUnexpectedToken
+                        ? null
+                        : ParseCollectedWkt(state, buffer.ToString(), SpanFrom(startSpan, token.Span));
                 }
 
                 continue;
             }
 
-            switch (token.Type)
+            if (!TryAppendWktToken(buffer, token))
             {
-                case SpecTokenType.Identifier:
-                case SpecTokenType.Number:
-                    buffer.Append(' ').Append(token.Text);
-                    break;
-                case SpecTokenType.Comma:
-                    buffer.Append(',');
-                    break;
-                case SpecTokenType.Dot:
-                    buffer.Append('.');
-                    break;
-                default:
-                    break;
+                hasUnexpectedToken = true;
+                state.Diagnostics.Add(SpecDiagnostic.Error(
+                    SpecDiagnosticCode.SyntaxError,
+                    $"Unexpected token '{token.Text}' in WKT geometry literal.",
+                    token.Span));
             }
 
             state.Advance();
@@ -994,6 +985,41 @@ public sealed class SpecParser : ISpecParser
             "Unterminated WKT geometry literal.",
             startSpan));
         return null;
+    }
+
+    private static bool TryAppendWktToken(System.Text.StringBuilder buffer, SpecToken token)
+    {
+        var appended = token.Type switch
+        {
+            SpecTokenType.Identifier or SpecTokenType.Number => $" {token.Text}",
+            SpecTokenType.Comma => ",",
+            SpecTokenType.Dot => ".",
+            _ => null
+        };
+        if (appended is null)
+        {
+            return false;
+        }
+
+        buffer.Append(appended);
+        return true;
+    }
+
+    private static GeometryLiteral? ParseCollectedWkt(ParserState state, string wkt, SourceSpan span)
+    {
+        try
+        {
+            var geometry = Honua.Core.Queries.Filters.FilterParserGeometryGuard.ParseWktGeometry(wkt, "Spec WKT geometry");
+            return new GeometryLiteral(span, geometry, wkt);
+        }
+        catch (Exception ex) when (ex is ParseException or ArgumentException)
+        {
+            state.Diagnostics.Add(SpecDiagnostic.Error(
+                SpecDiagnosticCode.SyntaxError,
+                $"Invalid WKT literal: {ex.Message}",
+                span));
+            return null;
+        }
     }
 
     private static bool LooksLikeGeometryKeyword(string text)
@@ -1052,28 +1078,44 @@ public sealed class SpecParser : ISpecParser
 
     private static ImmutableDictionary<string, string> BuildCommentSidecar(
         IReadOnlyList<(string LocationKey, string Text)> comments,
-        IReadOnlyList<string> sectionOrder)
+        IReadOnlyList<(string Section, int Offset)> sectionOrder)
     {
         if (comments.Count == 0)
         {
             return ImmutableDictionary<string, string>.Empty;
         }
 
+        var sectionPointers = BuildSectionPointers(sectionOrder);
         var builder = ImmutableDictionary.CreateBuilder<string, string>(StringComparer.Ordinal);
-        var commentIndex = 0;
-        var attached = new bool[comments.Count];
+
+        var sectionIndex = 0;
+        for (var i = 0; i < comments.Count; i++)
+        {
+            var commentOffset = ParseCommentOffset(comments[i].LocationKey);
+            while (sectionIndex < sectionPointers.Count && sectionPointers[sectionIndex].Offset <= commentOffset)
+            {
+                sectionIndex++;
+            }
+
+            var targetPointer = commentOffset is not null && sectionIndex < sectionPointers.Count
+                ? sectionPointers[sectionIndex].Pointer
+                : null;
+            builder[targetPointer is not null ? $"{targetPointer}#{i}" : $"/meta/comments/trailing#{i}"] = comments[i].Text;
+        }
+
+        return builder.ToImmutable();
+    }
+
+    private static List<(string Pointer, int Offset)> BuildSectionPointers(
+        IReadOnlyList<(string Section, int Offset)> sectionOrder)
+    {
+        var pointers = new List<(string Pointer, int Offset)>(sectionOrder.Count);
         var sourceIndex = 0;
         var scopeIndex = 0;
         var computeIndex = 0;
         var outputIndex = 0;
-
-        foreach (var section in sectionOrder)
+        foreach (var (section, offset) in sectionOrder)
         {
-            if (commentIndex >= comments.Count)
-            {
-                break;
-            }
-
             var path = section switch
             {
                 _ when section.StartsWith("source:", StringComparison.Ordinal) => $"/sources/{sourceIndex++}",
@@ -1082,38 +1124,21 @@ public sealed class SpecParser : ISpecParser
                 _ when section.StartsWith("output:", StringComparison.Ordinal) => $"/outputs/{outputIndex++}",
                 _ => SectionToJsonPointer(section)
             };
-
-            if (path is null)
+            if (path is not null)
             {
-                continue;
-            }
-
-            // Attach the first unattached comment preceding this section.
-            for (var i = 0; i < comments.Count; i++)
-            {
-                if (attached[i])
-                {
-                    continue;
-                }
-
-                var key = $"{path}#{i}";
-                builder[key] = comments[i].Text;
-                attached[i] = true;
-                break;
-            }
-
-            commentIndex++;
-        }
-
-        for (var i = 0; i < comments.Count; i++)
-        {
-            if (!attached[i])
-            {
-                builder[$"/meta/comments/trailing#{i}"] = comments[i].Text;
+                pointers.Add((path, offset));
             }
         }
 
-        return builder.ToImmutable();
+        return pointers;
+    }
+
+    private static int? ParseCommentOffset(string locationKey)
+    {
+        var sep = locationKey.LastIndexOf(':');
+        return sep >= 0 && int.TryParse(locationKey.AsSpan(sep + 1), NumberStyles.None, CultureInfo.InvariantCulture, out var offset)
+            ? offset
+            : null;
     }
 
     private static string? SectionToJsonPointer(string section)
@@ -1201,6 +1226,8 @@ public sealed class SpecParser : ISpecParser
             }
         }
     }
+
+    private enum BarewordMode { Disallow, Allow }
 
     internal sealed record ReferenceLikeIdentifier(SourceSpan Span, string Name) : SpecExpression(Span);
 }
