@@ -30,11 +30,15 @@ internal sealed record ProbeLayerOptions
 {
     public bool AddRejectConstraint { get; init; }
     public bool EnableAttachments { get; init; }
+    public string SeedWkt { get; init; } = "POINT (1 2)";
+
+    public string GeometryType => SeedWkt.StartsWith("LINESTRING", StringComparison.Ordinal) ? "LineString" : "Point";
 }
 
 internal sealed record ProbePublishSpec(string TableName, string ServiceName, string[] Capabilities)
 {
     public bool EnableAttachments { get; init; }
+    public required string GeometryType { get; init; }
 }
 
 internal sealed record ProbeMaskScope(AsyncServiceScope Scope, Guid PolicyId) : IAsyncDisposable
@@ -60,12 +64,13 @@ internal sealed class ProbeLayerHarness(ProtocolParityFixture fixture)
         var runId = Guid.NewGuid().ToString("N")[..8];
         var tableName = $"probe_write_{runId}";
         var serviceName = $"probe_write_{runId}";
-        await CreateSeedTableAsync(tableName);
+        await CreateSeedTableAsync(tableName, opts);
         var connectionId = await fixture.Host.GetTestSecureConnectionIdAsync()
             ?? throw new InvalidOperationException("No test secure connection.");
         var summary = await PublishLayerAsync(connectionId, new ProbePublishSpec(tableName, serviceName, capabilities)
         {
-            EnableAttachments = opts.EnableAttachments
+            EnableAttachments = opts.EnableAttachments,
+            GeometryType = opts.GeometryType
         });
         var serviceLayerIndex = summary.ServiceLayerIndex ?? 0;
         if (opts.AddRejectConstraint)
@@ -117,6 +122,23 @@ internal sealed class ProbeLayerHarness(ProtocolParityFixture fixture)
         return (long)(await cmd.ExecuteScalarAsync())!;
     }
 
+    public async Task<IReadOnlyDictionary<long, string>> ReadStoredShapesAsync(ProbeLayer layer)
+    {
+        await using var conn = new NpgsqlConnection(fixture.Host.Postgres.ConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = $"SELECT objectid, ST_AsText(geometry) FROM {FeaturesTable} WHERE layer_id = @layerId";
+        cmd.Parameters.AddWithValue("layerId", layer.StorageLayerId);
+        await using var reader = await cmd.ExecuteReaderAsync();
+        var shapes = new Dictionary<long, string>();
+        while (await reader.ReadAsync())
+        {
+            shapes.Add(reader.GetInt64(0), reader.GetString(1));
+        }
+
+        return shapes;
+    }
+
     public async Task<string?> ReadStoredSecretAsync(ProbeLayer layer, long objectId)
     {
         await using var conn = new NpgsqlConnection(fixture.Host.Postgres.ConnectionString);
@@ -144,7 +166,7 @@ internal sealed class ProbeLayerHarness(ProtocolParityFixture fixture)
         return new ProbeMaskScope(scope, policyId);
     }
 
-    private async Task CreateSeedTableAsync(string tableName)
+    private async Task CreateSeedTableAsync(string tableName, ProbeLayerOptions options)
     {
         await fixture.Host.Postgres.ExecuteDdlUnderLockAsync($"""
             CREATE EXTENSION IF NOT EXISTS postgis;
@@ -154,10 +176,10 @@ internal sealed class ProbeLayerHarness(ProtocolParityFixture fixture)
                 secret_code text,
                 owner text,
                 note text,
-                geom geometry(Point, 4326) NOT NULL
+                geom geometry({options.GeometryType}, 4326) NOT NULL
             );
             INSERT INTO public.{tableName} (id, name, secret_code, owner, note, geom)
-            VALUES (1, 'seed-initial', '{SecretValue}', 'alice', 'ok', ST_SetSRID(ST_MakePoint(1.0, 2.0), 4326));
+            VALUES (1, 'seed-initial', '{SecretValue}', 'alice', 'ok', ST_GeomFromText('{options.SeedWkt}', 4326));
             """);
     }
 
@@ -169,7 +191,7 @@ internal sealed class ProbeLayerHarness(ProtocolParityFixture fixture)
             Table = spec.TableName,
             LayerName = $"Probe {spec.TableName}",
             GeometryColumn = "geom",
-            GeometryType = "Point",
+            GeometryType = spec.GeometryType,
             Srid = 4326,
             PrimaryKey = "id",
             Fields = ["id", "name", "secret_code", "owner", "note"],

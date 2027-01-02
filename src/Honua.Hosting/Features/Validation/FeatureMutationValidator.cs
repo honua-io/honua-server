@@ -10,7 +10,6 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Validation;
 using Honua.Core.Geometries;
-using NetTopologySuite.IO;
 
 namespace Honua.Infrastructure.Validation;
 
@@ -48,13 +47,10 @@ internal sealed class FeatureMutationValidator
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(resource);
-        var layerSrid = resource.ReadSrid();
-        // Restrict degree bounds and antimeridian cutting to known degree-based geographic SRIDs
-        // so non-degree geographic CRSs (such as grad-based EPSG:4807) are not misjudged as degrees.
         return ValidateGeometryAsync(
             geometry,
             ResolveLayerGeometryType(resource),
-            layerSrid is int srid && GeographicSridClassifier.IsGeographicSrid(srid) ? srid : null,
+            resource.ReadSrid(),
             cancellationToken);
     }
 
@@ -63,12 +59,12 @@ internal sealed class FeatureMutationValidator
         byte[]? geometry,
         MetadataV2GeometryType layerGeometryType,
         CancellationToken cancellationToken)
-        => ValidateGeometryAsync(geometry, layerGeometryType, geographicSrid: null, cancellationToken);
+        => ValidateGeometryAsync(geometry, layerGeometryType, layerSrid: null, cancellationToken);
 
     private async Task<GeometryMutationResult> ValidateGeometryAsync(
         byte[]? geometry,
         MetadataV2GeometryType layerGeometryType,
-        int? geographicSrid,
+        int? layerSrid,
         CancellationToken cancellationToken)
     {
         if (geometry == null || geometry.Length == 0)
@@ -76,17 +72,10 @@ internal sealed class FeatureMutationValidator
             return GeometryMutationResult.Success(geometry);
         }
 
-        var closedGeometry = RingClosure.CloseWkbRings(geometry);
-        var finalGeometry = closedGeometry;
-        if (geographicSrid is int layerSrid && finalGeometry is { Length: > 0 })
+        var finalGeometry = RingClosure.CloseWkbRings(geometry);
+        if (layerSrid is int srid && FindLongitudeError(finalGeometry, srid) is { } longitudeError)
         {
-            var geographicResult = PrepareGeographicGeometry(finalGeometry, layerSrid);
-            if (!geographicResult.IsValid)
-            {
-                return geographicResult;
-            }
-
-            finalGeometry = geographicResult.Geometry!;
+            return GeometryMutationResult.Failure(longitudeError);
         }
 
         var validationResult = await _geometryValidator.ValidateCompleteAsync(finalGeometry, cancellationToken);
@@ -98,33 +87,22 @@ internal sealed class FeatureMutationValidator
         return GeometryTypeEnforcement.Enforce(finalGeometry, layerGeometryType);
     }
 
-    private GeometryMutationResult PrepareGeographicGeometry(byte[] wkb, int layerSrid)
+    private string? FindLongitudeError(byte[] wkb, int srid)
     {
-        // Validate WKB structure, finiteness, and size limits before parsing or cutting.
-        if (_geometryValidator.ValidateWkb(wkb) is { IsValid: false } preCutResult)
+        if (!LongitudeSpanValidator.AppliesTo(srid))
         {
-            return GeometryMutationResult.Failure(FormatErrors(preCutResult));
+            return null;
         }
 
-        if (GeographicBoundsValidator.Validate(wkb, layerSrid) is { } boundsError)
+        // Structure, finiteness and size limits come first: the longitude checks parse the whole shape.
+        if (_geometryValidator.ValidateWkb(wkb) is { IsValid: false } structure)
         {
-            return GeometryMutationResult.Failure(boundsError);
+            return FormatErrors(structure);
         }
 
-        var cut = CutAntimeridian(wkb, layerSrid);
-        if (ReferenceEquals(cut, wkb))
-        {
-            return GeometryMutationResult.Success(wkb);
-        }
-
-        // The cut adds vertices and can split one ring into several polygons;
-        // enforce WKB size limits before running topology validation on the cut shape.
-        if (_geometryValidator.ValidateWkb(cut) is { IsValid: false } limitResult)
-        {
-            return GeometryMutationResult.Failure(FormatErrors(limitResult));
-        }
-
-        return GeometryMutationResult.Success(cut);
+        // Only known degree-based SRIDs have degree bounds, so grad-based systems such as EPSG:4807 are not misjudged.
+        var boundsError = GeographicSridClassifier.IsGeographicSrid(srid) ? GeographicBoundsValidator.Validate(wkb, srid) : null;
+        return boundsError ?? LongitudeSpanValidator.Validate(wkb, srid);
     }
 
     private static string FormatErrors(GeometryValidationResult validationResult)
@@ -132,42 +110,6 @@ internal sealed class FeatureMutationValidator
 
     public static MetadataV2GeometryType ResolveLayerGeometryType(MetadataV2Object resource)
         => resource.Spatial?.GeometryType ?? MetadataV2GeometryType.None;
-
-    private static byte[] CutAntimeridian(byte[] wkb, int layerSrid)
-    {
-        NetTopologySuite.Geometries.Geometry geometry;
-        try
-        {
-            geometry = new WKBReader().Read(wkb);
-        }
-        catch (Exception ex) when (ex is ArgumentException or ParseException
-            or IOException or InvalidOperationException or IndexOutOfRangeException)
-        {
-            return wkb;
-        }
-
-        if (geometry.SRID <= 0)
-        {
-            geometry.SRID = layerSrid;
-        }
-
-        NetTopologySuite.Geometries.Geometry cut;
-        try
-        {
-            cut = AntimeridianCutter.Cut(geometry);
-        }
-        catch (NetTopologySuite.Geometries.TopologyException)
-        {
-            return wkb;
-        }
-
-        if (ReferenceEquals(cut, geometry))
-        {
-            return wkb;
-        }
-
-        return GeometryTypeEnforcement.WriteWkb(cut, wkb);
-    }
 }
 
 internal static class GeometryTypeEnforcement
