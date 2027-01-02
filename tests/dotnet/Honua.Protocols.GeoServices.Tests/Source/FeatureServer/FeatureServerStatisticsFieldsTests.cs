@@ -268,6 +268,84 @@ public sealed class FeatureServerStatisticsFieldsTests(FeatureServerStatisticsFi
         }
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
+    public Task Statistics_DifferentlyCasedFields_BindsToSchemaCasingForAggregatesGroupByAndHaving()
+        => AssertDifferentlyCasedStatisticsAsync(Path(false), doc => doc.RootElement);
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/query")]
+    public Task Statistics_ServiceQuery_DifferentlyCasedFields_BindsToSchemaCasing()
+        => AssertDifferentlyCasedStatisticsAsync(Path(true), doc => doc.RootElement.GetProperty("layers")[0], "0");
+
+    private async Task AssertDifferentlyCasedStatisticsAsync(
+        string endpointPath,
+        Func<JsonDocument, JsonElement> selectPayload,
+        string? layers = null)
+    {
+        var groupedParameters = BuildCasingParameters(layers);
+        using var groupedResult = await PostStatisticsFormAsync(endpointPath, groupedParameters);
+        var groupedPayload = selectPayload(groupedResult);
+        AssertFields(
+            groupedPayload,
+            ("category", "esriFieldTypeString"),
+            ("TOTAL_POP", "esriFieldTypeDouble"),
+            ("POP_COUNT", "esriFieldTypeInteger"));
+        ReadGroupedPopulationRows(groupedPayload).Should().Equal(
+            ("alpha", 35d, 2L),
+            ("beta", 40d, 1L),
+            ("gamma", 5d, 1L));
+
+        var havingParameters = BuildCasingParameters(layers);
+        havingParameters["having"] = "SUM(POPULATION) > 20";
+        using var havingResult = await PostStatisticsFormAsync(endpointPath, havingParameters);
+        ReadGroupedPopulationRows(selectPayload(havingResult)).Should().Equal(
+            ("alpha", 35d, 2L),
+            ("beta", 40d, 1L));
+    }
+
+    private static Dictionary<string, string> BuildCasingParameters(string? layers)
+    {
+        var parameters = new Dictionary<string, string>
+        {
+            ["f"] = "json",
+            ["where"] = "name LIKE 'statistics-casing-%'",
+            ["outStatistics"] = """
+                [{"statisticType":"sum","onStatisticField":"POPULATION","outStatisticFieldName":"TOTAL_POP"},
+                 {"statisticType":"count","onStatisticField":"POPULATION","outStatisticFieldName":"POP_COUNT"}]
+                """,
+            ["groupByFieldsForStatistics"] = "CATEGORY",
+            ["orderByFields"] = "CATEGORY ASC",
+            ["returnGeometry"] = "false"
+        };
+        if (layers != null)
+        {
+            parameters["layers"] = layers;
+        }
+
+        return parameters;
+    }
+
+    private async Task<JsonDocument> PostStatisticsFormAsync(string endpointPath, Dictionary<string, string> parameters)
+    {
+        using var form = new FormUrlEncodedContent(parameters);
+        using var response = await _fixture.Client.PostAsync(endpointPath, form);
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        return JsonDocument.Parse(body);
+    }
+
+    private static (string? Category, double TotalPop, long PopCount)[] ReadGroupedPopulationRows(JsonElement payload)
+        => payload.GetProperty("features").EnumerateArray()
+            .Select(feature => feature.GetProperty("attributes"))
+            .Select(attributes => (
+                Category: attributes.GetProperty("category").GetString(),
+                TotalPop: attributes.GetProperty("TOTAL_POP").GetDouble(),
+                PopCount: attributes.GetProperty("POP_COUNT").GetInt64()))
+            .ToArray();
+
     private async Task<JsonDocument> QueryAsync(bool serviceQuery, string statistics, string where, string? group = null)
     {
         using var form = Form(statistics, where, group, serviceQuery);
@@ -499,7 +577,11 @@ public sealed class FeatureServerStatisticsFieldsFixture : IAsyncLifetime
               (0, NULL, '{"name":"statistics-big-sum-2","big_amount":1}'),
               (0, NULL, '{"name":"statistics-bool-true","active":true}'),
               (0, NULL, '{"name":"statistics-bool-false","active":false}'),
-              (0, NULL, '{"name":"statistics-bool-null","active":null}');
+              (0, NULL, '{"name":"statistics-bool-null","active":null}'),
+              (0, NULL, '{"name":"statistics-casing-a1","category":"alpha","population":10}'),
+              (0, NULL, '{"name":"statistics-casing-a2","category":"alpha","population":25}'),
+              (0, NULL, '{"name":"statistics-casing-b1","category":"beta","population":40}'),
+              (0, NULL, '{"name":"statistics-casing-c1","category":"gamma","population":5}');
             """;
         await command.ExecuteNonQueryAsync();
     }
