@@ -180,24 +180,7 @@ internal static partial class RelationalFeatureStoreHelpers
     {
         if (request.Query.OrderBy is { IsDefaultOrEmpty: false } orderBy)
         {
-            var terms = new List<string>(orderBy.Length);
-            var orderedExpressions = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var clause in orderBy)
-            {
-                var expression = ResolveStatisticsOrderBy(clause.Field, request);
-                orderedExpressions.Add(expression);
-                terms.Add($"{expression} {(clause.Ascending ? "ASC" : "DESC")}");
-            }
-
-            if (IsPaged(request.Query))
-            {
-                terms.AddRange(request.ResolvedGroupByColumns
-                    .Select(request.QuoteAttribute)
-                    .Where(orderedExpressions.Add)
-                    .Select(static column => $"{column} ASC"));
-            }
-
-            request.Sql.Append(" ORDER BY ").Append(string.Join(", ", terms));
+            request.Sql.Append(" ORDER BY ").Append(string.Join(", ", BuildRequestedStatisticsOrder(orderBy, request)));
             return;
         }
 
@@ -216,6 +199,29 @@ internal static partial class RelationalFeatureStoreHelpers
             request.Sql.Append(" ORDER BY ")
                 .Append(request.QuoteAttribute(request.Statistics[0].OutStatisticFieldName));
         }
+    }
+
+    private static List<string> BuildRequestedStatisticsOrder(
+        ImmutableArray<OrderByClause> orderBy, StatisticsOrderByRequest request)
+    {
+        var terms = new List<string>(orderBy.Length);
+        var orderedExpressions = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var clause in orderBy)
+        {
+            var expression = ResolveStatisticsOrderBy(clause.Field, request);
+            orderedExpressions.Add(expression);
+            terms.Add($"{expression} {(clause.Ascending ? "ASC" : "DESC")}");
+        }
+
+        if (IsPaged(request.Query))
+        {
+            terms.AddRange(request.ResolvedGroupByColumns
+                .Select(request.QuoteAttribute)
+                .Where(orderedExpressions.Add)
+                .Select(static column => $"{column} ASC"));
+        }
+
+        return terms;
     }
 
     private static Activity? StartQueryActivity<TConnection, TCommand, TResult>(
