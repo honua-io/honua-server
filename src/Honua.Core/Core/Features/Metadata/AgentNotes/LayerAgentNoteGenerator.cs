@@ -20,6 +20,8 @@ public sealed record LayerAgentNoteInput
     public required MetadataV2Object VisibleResource { get; init; }
 
     public bool HasCallerFieldMasks { get; init; }
+
+    public string? AdvertisedCollectionId { get; init; }
 }
 
 public static class LayerAgentNoteGenerator
@@ -155,12 +157,8 @@ public static class LayerAgentNoteGenerator
         string metadataPath;
         if (enabledProtocols.Contains(ServiceProtocols.OgcFeatures, StringComparer.Ordinal))
         {
-            var collectionSlug = AgentNoteUntrustedTextSanitizer.SanitizeUriPathSegment(
-                input.Publication.Metadata.Name is { Length: > 0 } pubName
-                    ? pubName
-                    : input.VisibleResource.Metadata.Name,
-                160);
-            metadataPath = $"/ogc/features/collections/{collectionSlug}/agents";
+            var collectionSegment = ResolveEscapedOgcCollectionId(input);
+            metadataPath = $"/ogc/features/collections/{collectionSegment}/agents";
         }
         else if (input.Publication.LayerIndex is { } layerIndex
             && enabledProtocols.Contains(ServiceProtocols.FeatureServer, StringComparer.Ordinal))
@@ -236,15 +234,41 @@ public static class LayerAgentNoteGenerator
         List<string> enabledProtocols)
     {
         if (!enabledProtocols.Contains(ServiceProtocols.OgcFeatures, StringComparer.Ordinal)) return;
-        var collection = AgentNoteUntrustedTextSanitizer.SanitizeUriPathSegment(
-            input.Publication.Metadata.Name is { Length: > 0 } pubName ? pubName : input.VisibleResource.Metadata.Name,
-            128);
+        var collection = ResolveEscapedOgcCollectionId(input);
         patterns.Add(new AgentNoteQueryPattern
         {
             Protocol = "ogc-api-features",
             Description = "Read features through the Honua SDK OGC API Features client.",
             Command = $"honua.ogcFeatures.items(\"{collection}\", {{ limit: 50 }})",
         });
+    }
+
+    private static string ResolveEscapedOgcCollectionId(LayerAgentNoteInput input)
+    {
+        var raw = FirstNonEmpty(
+            input.AdvertisedCollectionId,
+            input.Publication.ServiceLocalId,
+            input.Publication.Path,
+            input.Publication.Metadata.Name,
+            input.VisibleResource.Metadata.Name,
+            input.VisibleResource.Metadata.Id);
+        var cleaned = AgentNoteUntrustedTextSanitizer.SanitizeSingleLine(raw, 160);
+        return cleaned.Length == 0 || cleaned is "." or ".."
+            ? "layer"
+            : Uri.EscapeDataString(cleaned);
+    }
+
+    private static string? FirstNonEmpty(params ReadOnlySpan<string?> candidates)
+    {
+        foreach (var candidate in candidates)
+        {
+            if (!string.IsNullOrWhiteSpace(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
     }
 
     private static List<string> BuildCaveats(
