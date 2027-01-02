@@ -85,6 +85,22 @@ public partial class DuckDBFeatureStoreIntegrationTests
     }
 
     [Fact]
+    public async Task QueryBinsAsync_OpenOuterBins_CountsValuesBeyondTheBoundaries()
+    {
+        var bin = new BinDefinition
+        {
+            Type = BinType.FixedBoundaries,
+            Field = "area",
+            Boundaries = ImmutableArray.Create(250d, 300d, 350d),
+            OuterBinsAreOpen = true
+        };
+
+        var rows = await _store.QueryBinsAsync(LayerId, new FeatureQuery(), bin);
+
+        Assert.Equal([2L, 8L], rows.Select(row => Convert.ToInt64(row["count"], CultureInfo.InvariantCulture)));
+    }
+
+    [Fact]
     public async Task QueryBinsAsync_FixedIntervalWithEnd_ExcludesValuesPastEnd()
     {
         var bin = new BinDefinition

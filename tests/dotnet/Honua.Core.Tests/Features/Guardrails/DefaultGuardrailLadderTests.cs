@@ -212,6 +212,22 @@ public class DefaultGuardrailLadderTests
     [Theory]
     [Trait("Category", "Unit")]
     [Trait("Tier", "Fast")]
+    [InlineData("1")]
+    [InlineData(" Deploy ")]
+    [InlineData("")]
+    public void GuardrailLadderOptionsValidator_RejectsKeysTheLadderWouldNotLookUp(string key)
+    {
+        var result = new GuardrailLadderOptionsValidator().Validate(null, new GuardrailLadderOptions
+        {
+            Overrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [key] = "Blocked" }
+        });
+
+        Assert.True(result.Failed);
+    }
+
+    [Theory]
+    [Trait("Category", "Unit")]
+    [Trait("Tier", "Fast")]
     [InlineData(HonuaEdition.Community, "Blokced")]
     [InlineData(HonuaEdition.Pro, "Deny")]
     [InlineData(HonuaEdition.Community, "   ")]

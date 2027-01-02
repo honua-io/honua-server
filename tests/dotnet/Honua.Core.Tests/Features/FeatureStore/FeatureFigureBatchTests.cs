@@ -277,6 +277,7 @@ public sealed class FeatureFigureBatchTests
         outcomes[0].Should().BeOfType<HistogramFigureOutcome>();
         captured.Should().NotBeNull();
         var boundaries = captured!.Value.Boundaries!.Value;
+        captured.Value.OuterBinsAreOpen.Should().BeFalse();
         boundaries.Length.Should().BeGreaterThanOrEqualTo(2);
         boundaries[0].Should().Be(min);
         boundaries[^1].Should().Be(max);
@@ -314,7 +315,7 @@ public sealed class FeatureFigureBatchTests
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public async Task RunAsync_HistogramWithoutBoundsAbove2Pow53_WidensBoundsOutwardToIncludeAllRows()
+    public async Task RunAsync_HistogramWithoutBoundsAbove2Pow53_LeavesTheOuterBinsOpen()
     {
         BinDefinition? captured = null;
         var reader = Substitute.For<IFeatureReader>();
@@ -338,36 +339,33 @@ public sealed class FeatureFigureBatchTests
         captured.Should().NotBeNull();
         var boundaries = captured!.Value.Boundaries!.Value;
         boundaries[0].Should().Be(1d);
-        boundaries[^1].Should().Be(Math.BitIncrement(9_007_199_254_740_992d));
+        boundaries[^1].Should().Be(9_007_199_254_740_992d);
+        captured.Value.OuterBinsAreOpen.Should().BeTrue();
     }
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public async Task RunAsync_HistogramWithoutBoundsWithRoundedUpLowerBound_WidensLowerBoundDownward()
+    public async Task RunAsync_StatementTimeout_IsReportedAsRetryableUnavailability()
     {
-        BinDefinition? captured = null;
+        var timeout = new TransientStoreDbException("canceling statement due to statement timeout", "57014");
         var reader = Substitute.For<IFeatureReader>();
         reader.QueryStatisticsAsync(LayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Rows(new Dictionary<string, object?>
-            {
-                ["figure_min"] = 9_007_199_254_740_995L,
-                ["figure_max"] = 9_007_199_254_741_001L,
-                ["figure_count"] = 2L,
-            }));
-        reader.QueryBinsAsync(LayerId, Arg.Any<FeatureQuery>(), Arg.Do<BinDefinition>(bin => captured = bin), Arg.Any<CancellationToken>())
-            .Returns(Rows(new Dictionary<string, object?> { ["bin_idx"] = 0, ["count"] = 2L }));
+            .Returns<ImmutableArray<IReadOnlyDictionary<string, object?>>>(_ => throw timeout);
 
-        await RunAsync(reader,
-            new FeatureFigureRequest("ids", FeatureFigureKind.Histogram) { Field = "objectid", Bins = 2 });
+        var act = () => RunAsync(reader,
+            new FeatureFigureRequest("parcels", FeatureFigureKind.Count),
+            new FeatureFigureRequest("assessed", FeatureFigureKind.Sum) { Field = "assessed" });
 
-        captured.Should().NotBeNull();
-        var boundaries = captured!.Value.Boundaries!.Value;
-        boundaries[0].Should().Be(Math.BitDecrement(9_007_199_254_740_996d));
-        boundaries[^1].Should().Be(Math.BitIncrement(9_007_199_254_741_000d));
+        var thrown = (await act.Should().ThrowAsync<ServiceUnavailableException>()).Which;
+        thrown.RetryAfterSeconds.Should().BePositive();
+        thrown.InnerException.Should().BeSameAs(timeout);
+        await reader.Received(1).QueryStatisticsAsync(LayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>());
     }
 
-    private sealed class TransientStoreDbException(string message) : DbException(message)
+    private sealed class TransientStoreDbException(string message, string? sqlState = null) : DbException(message)
     {
+        public override string? SqlState => sqlState;
+
         public override bool IsTransient => true;
     }
 

@@ -185,9 +185,7 @@ public sealed class GuardrailLadderOptionsValidator : IValidateOptions<Guardrail
 
     private static void ValidateOverrideEntry(string key, string? value, List<string> failures)
     {
-        if (string.IsNullOrWhiteSpace(key) ||
-            !Enum.TryParse<OperationClass>(key.Trim(), ignoreCase: true, out var operationClass) ||
-            !Enum.IsDefined(operationClass))
+        if (!Enum.GetNames<OperationClass>().Contains(key, StringComparer.OrdinalIgnoreCase))
         {
             failures.Add($"Guardrails:Overrides key '{key}' is not a valid OperationClass.");
         }

@@ -150,8 +150,11 @@ internal sealed partial class DuckDBFeatureQueryBuilder
         for (var i = 0; i < boundaries.Length - 1; i++)
         {
             var upperComparison = i == boundaries.Length - 2 ? "<=" : "<";
-            cases.Append(CultureInfo.InvariantCulture,
-                $" WHEN {valueExpr} >= {SqlNumber(boundaries[i])} AND {valueExpr} {upperComparison} {SqlNumber(boundaries[i + 1])} THEN {i}");
+            var lowerLimit = i == 0 && bin.OuterBinsAreOpen ? string.Empty : $" AND {valueExpr} >= {SqlNumber(boundaries[i])}";
+            var upperLimit = i == boundaries.Length - 2 && bin.OuterBinsAreOpen
+                ? string.Empty
+                : $" AND {valueExpr} {upperComparison} {SqlNumber(boundaries[i + 1])}";
+            cases.Append(CultureInfo.InvariantCulture, $" WHEN TRUE{lowerLimit}{upperLimit} THEN {i}");
         }
 
         cases.Append(" END");
@@ -162,7 +165,9 @@ internal sealed partial class DuckDBFeatureQueryBuilder
             RowBinIndex = cases.ToString(),
             LowerBoundary = $"{boundaryList}[{RowBinIndexColumn} + 1]",
             UpperBoundary = $"{boundaryList}[{RowBinIndexColumn} + 2]",
-            RangePredicate = $" AND {valueExpr} >= {SqlNumber(boundaries[0])} AND {valueExpr} <= {SqlNumber(boundaries[^1])}",
+            RangePredicate = bin.OuterBinsAreOpen
+                ? $" AND isfinite({valueExpr})"
+                : $" AND {valueExpr} >= {SqlNumber(boundaries[0])} AND {valueExpr} <= {SqlNumber(boundaries[^1])}",
             ProjectsBinIndex = true,
         };
     }

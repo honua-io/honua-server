@@ -207,6 +207,11 @@ being ignored. Existing `Alerts:Enabled` / `Alerts__Enabled` behavior is unchang
 this correction applies to the nested evaluation, dispatch, delivery-channel, and
 operations settings.
 
+`Guardrails:Overrides` is checked at startup too. A key that is not an operation class,
+or a value that is not `DirectExecute`, `RequiresApproval` or `Blocked`, stops startup.
+Remove `Guardrails__Overrides__StudioDraftMutation`: that operation class no longer
+exists.
+
 ### Single-tenant deployments are the default
 
 `MultiTenancy:Enabled` now defaults to `false` for request resolution and Studio

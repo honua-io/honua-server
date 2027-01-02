@@ -11,11 +11,10 @@ namespace Honua.Core.Features.FeatureStore.Figures;
 
 public sealed partial class FeatureFigureBatch
 {
-    private const double TwoToThe63 = 9223372036854775808.0;
-    private const double TwoToThe64 = 18446744073709551616.0;
-    private const double TwoToThe96 = 79228162514264337593543950336.0;
-
-    private sealed record HistogramRange(double Min, double Max, long? Count);
+    private sealed record HistogramRange(double Min, double Max, long? Count)
+    {
+        public bool CoversEveryValue => Count is not null;
+    }
 
     private async Task<FeatureFigureOutcome> RunHistogramAsync(
         FeatureFigureRequest figure,
@@ -41,7 +40,13 @@ public sealed partial class FeatureFigureBatch
         }
 
         var boundaries = Boundaries(range, FeatureFigureRules.HistogramBins(figure));
-        var bin = new BinDefinition { Type = BinType.FixedBoundaries, Field = field.Name, Boundaries = boundaries };
+        var bin = new BinDefinition
+        {
+            Type = BinType.FixedBoundaries,
+            Field = field.Name,
+            Boundaries = boundaries,
+            OuterBinsAreOpen = range.CoversEveryValue,
+        };
         var rows = await _source.Reader.QueryBinsAsync(_source.LayerId, _source.Query, bin, cancellationToken).ConfigureAwait(false);
         return new HistogramFigureOutcome(figure.Name, CountIntoBins(boundaries, rows));
     }
@@ -60,61 +65,14 @@ public sealed partial class FeatureFigureBatch
         var row = await ReadSingleRowAsync(query, cancellationToken).ConfigureAwait(false);
         return row?.GetValueOrDefault(RangeMinAlias) is { } min && row.GetValueOrDefault(RangeMaxAlias) is { } max
             ? new HistogramRange(
-                ToLowerBoundDouble(min),
-                ToUpperBoundDouble(max),
+                ToBoundary(min),
+                ToBoundary(max),
                 Convert.ToInt64(row.GetValueOrDefault(GroupCountAlias) ?? 0L, CultureInfo.InvariantCulture))
             : null;
     }
 
-    private static double ToLowerBoundDouble(object value) => value switch
-    {
-        long number => CompareToDouble(number, (double)number) < 0 ? Math.BitDecrement((double)number) : (double)number,
-        ulong number => CompareToDouble(number, (double)number) < 0 ? Math.BitDecrement((double)number) : (double)number,
-        decimal number => CompareToDouble(number, (double)number) < 0 ? Math.BitDecrement((double)number) : (double)number,
-        BigInteger number => CompareToDouble(number, (double)number) < 0 ? Math.BitDecrement((double)number) : (double)number,
-        string text when decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed)
-            => ToLowerBoundDouble(parsed),
-        string text when BigInteger.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
-            => ToLowerBoundDouble(parsed),
-        _ => Convert.ToDouble(value, CultureInfo.InvariantCulture),
-    };
-
-    private static double ToUpperBoundDouble(object value) => value switch
-    {
-        long number => CompareToDouble(number, (double)number) > 0 ? Math.BitIncrement((double)number) : (double)number,
-        ulong number => CompareToDouble(number, (double)number) > 0 ? Math.BitIncrement((double)number) : (double)number,
-        decimal number => CompareToDouble(number, (double)number) > 0 ? Math.BitIncrement((double)number) : (double)number,
-        BigInteger number => CompareToDouble(number, (double)number) > 0 ? Math.BitIncrement((double)number) : (double)number,
-        string text when decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed)
-            => ToUpperBoundDouble(parsed),
-        string text when BigInteger.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
-            => ToUpperBoundDouble(parsed),
-        _ => Convert.ToDouble(value, CultureInfo.InvariantCulture),
-    };
-
-    private static int CompareToDouble(long value, double rounded)
-        => rounded >= TwoToThe63 ? -1 : value.CompareTo((long)rounded);
-
-    private static int CompareToDouble(ulong value, double rounded)
-        => rounded >= TwoToThe64 ? -1 : value.CompareTo((ulong)rounded);
-
-    private static int CompareToDouble(decimal value, double rounded)
-    {
-        if (rounded >= TwoToThe96)
-        {
-            return -1;
-        }
-
-        if (rounded <= -TwoToThe96)
-        {
-            return 1;
-        }
-
-        return value.CompareTo((decimal)rounded);
-    }
-
-    private static int CompareToDouble(BigInteger value, double rounded)
-        => double.IsFinite(rounded) ? value.CompareTo(new BigInteger(rounded)) : (rounded > 0 ? -1 : 1);
+    private static double ToBoundary(object value)
+        => value is BigInteger number ? (double)number : Convert.ToDouble(value, CultureInfo.InvariantCulture);
 
     private static ImmutableArray<double> Boundaries(HistogramRange range, int bins)
     {

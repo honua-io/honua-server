@@ -696,9 +696,8 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
     }
 
     // Rule (b): platform-release skew (config-pin divergence). Informational, L1 guidance ONLY: a plane
-    // element here explicitly pins an artifact that differs from the release, so the skew is
-    // config-derived, not something a runtime action can clear — a redeploy would just be overridden by
-    // the pin again. See RulePlatformReleaseRuntimeDivergence for the sibling rule that DOES offer a
+    // element here pins an artifact that differs from the release, or runs a profile the release has no
+    // worker for, so the skew is config-derived and a runtime action cannot clear it. See RulePlatformReleaseRuntimeDivergence for the sibling rule that DOES offer a
     // runtime action, for targets that pin nothing and have simply not converged yet.
     private void EvaluatePlatformReleaseSkew(DateTimeOffset now, List<OpsFinding> findings)
     {
@@ -719,7 +718,7 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
             Rule = RulePlatformReleaseSkew,
             Severity = OpsFindingSeverity.Warning,
             Title = "Platform release is not co-versioned",
-            Explanation = $"Declared platform release '{skew.ReleaseVersion}' is not co-versioned: {skew.SkewedIds.Count} plane(s) explicitly pin an artifact that diverges from the release ({string.Join(", ", skew.SkewedIds)}). This is L1 guidance only: a runtime action cannot clear config-derived skew, since the pinned configuration would simply re-assert itself on the next reconcile. Remove or update the explicit pin, then redeploy the plane to the release revision to restore co-versioning.",
+            Explanation = $"Declared platform release '{skew.ReleaseVersion}' is not co-versioned: {skew.SkewedIds.Count} plane(s) either pin an artifact that differs from the release or run an execution profile that the release declares no worker for ({string.Join(", ", skew.SkewedIds)}). This is L1 guidance only: the skew comes from configuration, so a runtime action cannot clear it. Remove or update the explicit pin, or declare a release worker for the profile, then redeploy the plane to the release revision to restore co-versioning.",
             DetectedAt = now,
             Subject = subject,
             EvidenceRefs = evidence,

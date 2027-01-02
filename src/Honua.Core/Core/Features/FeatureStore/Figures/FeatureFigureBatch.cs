@@ -27,6 +27,8 @@ public sealed partial class FeatureFigureBatch(FeatureFigureSource source, Metad
     private const string RangeMaxAlias = "figure_max";
     private const string BinIndexColumn = "bin_idx";
     private const string BinCountColumn = "count";
+    private const string StatementCanceledSqlState = "57014";
+    private const int StatementTimeoutRetryAfterSeconds = 5;
 
     private readonly FeatureFigureSource _source = source with { Query = WithoutPaging(source.Query) };
 
@@ -37,6 +39,23 @@ public sealed partial class FeatureFigureBatch(FeatureFigureSource source, Metad
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(figures);
+        try
+        {
+            return await RunFiguresAsync(figures, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException && IsStatementTimeout(exception))
+        {
+            throw new ServiceUnavailableException(
+                "The figures exceeded the database statement time limit. Narrow the request or retry later.",
+                StatementTimeoutRetryAfterSeconds,
+                exception);
+        }
+    }
+
+    private async Task<IReadOnlyList<FeatureFigureOutcome>> RunFiguresAsync(
+        IReadOnlyList<FeatureFigureRequest> figures,
+        CancellationToken cancellationToken)
+    {
         var outcomes = new FeatureFigureOutcome?[figures.Count];
         var scalars = new List<ScalarFigure>();
         for (var index = 0; index < figures.Count; index++)
@@ -320,8 +339,21 @@ public sealed partial class FeatureFigureBatch(FeatureFigureSource source, Metad
 
     private static bool IsTransientDbFailure(DbException exception)
         => exception.IsTransient
-            || string.Equals(exception.SqlState, "57014", StringComparison.Ordinal)
+            || exception.SqlState == StatementCanceledSqlState
             || StartupDatabaseResilience.IsTransientSqlState(exception.SqlState);
+
+    private static bool IsStatementTimeout(Exception exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is DbException { SqlState: StatementCanceledSqlState })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private static FailedFigureOutcome Failure(FeatureFigureRequest figure, Exception exception) => exception switch
     {

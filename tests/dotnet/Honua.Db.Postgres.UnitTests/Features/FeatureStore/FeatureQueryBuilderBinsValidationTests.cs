@@ -229,6 +229,18 @@ public sealed class FeatureQueryBuilderBinsValidationTests
         Assert.Throws<ArgumentException>(() => builder.BuildBinsQuery(1, new FeatureQuery(), FixedBoundaries([10.0, 5.0])));
     }
 
+    [UnitTest]
+    public void BuildBinsQuery_OpenOuterBins_LeavesTheOuterBoundariesOutOfTheFilter()
+    {
+        var bin = FixedBoundaries([10.0, 20.0, 30.0]) with { OuterBinsAreOpen = true };
+
+        var sql = CreateBuilder().BuildBinsQuery(1, new FeatureQuery(), bin).Sql;
+
+        sql.Should().Contain("< 20 THEN 0").And.Contain(">= 20 THEN 1");
+        sql.Should().NotContain(">= 10").And.NotContain("<= 30");
+        sql.Should().Contain("NOT IN ('NaN', 'Infinity', '-Infinity')");
+    }
+
     private static BinDefinition FixedBoundaries(double[]? boundaries) => new()
     {
         Type = BinType.FixedBoundaries,

@@ -187,7 +187,8 @@ public sealed class MetadataCompatibilityPrevalidationService(
         var report = MetadataCompatibilityAnalyzer.CreateDisallowedTargetReport(
             package,
             targetEnvironment,
-            (_timeProvider.GetUtcNow(), scriptCount));
+            _timeProvider.GetUtcNow(),
+            scriptCount);
         MetadataCompatibilityPrevalidationLog.Completed(
             logger,
             package.PackageId,
