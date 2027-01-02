@@ -198,6 +198,82 @@ public sealed class McpAuditWave13Tests
         mapped.Message.Should().Contain("stac.example.test").And.Contain(expectedReason);
     }
 
+    [UnitTheory]
+    [InlineData("""{"bbox":[-1,-1,1,1],"datetime":"2026-01-01T00:00:00Z","limit":0}""")]
+    [InlineData("""{"bbox":[-1,-1,1,1],"datetime":"2026-01-01T00:00:00Z","limit":21}""")]
+    [InlineData("""{"bbox":[-1,-1,1,1],"datetime":"2026-01-01T00:00:00Z","collections":["c1","c2","c3","c4","c5","c6","c7","c8","c9","c10","c11"]}""")]
+    public async Task SearchStacCatalogTool_OutOfRangeLimitOrCollections_ThrowsValidationException(string argumentsJson)
+    {
+        var calls = 0;
+        var tool = CreateStacTool(_ =>
+        {
+            calls++;
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"features":[]}""", Encoding.UTF8, "application/json")
+            };
+        });
+        var context = McpTestFactory.AuthenticatedHttpContext();
+        using var args = JsonDocument.Parse(argumentsJson);
+
+        var act = () => tool.InvokeAsync(context, args.RootElement.Clone(), CancellationToken.None);
+
+        await act.Should().ThrowAsync<GeoprocessingValidationException>();
+        calls.Should().Be(0);
+    }
+
+    [UnitTest]
+    public async Task SearchStacCatalogTool_StalledResponseBody_TimesOutAsTransientError()
+    {
+        var tool = CreateStacTool(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StalledHttpContent()
+        });
+        var context = McpTestFactory.AuthenticatedHttpContext();
+        using var args = JsonDocument.Parse("""{"bbox":[-1,-1,1,1],"datetime":"2026-01-01T00:00:00Z"}""");
+
+        var ex = await Assert.ThrowsAsync<StacCatalogRequestException>(() =>
+            tool.InvokeAsync(context, args.RootElement.Clone(), CancellationToken.None)
+                .WaitAsync(TimeSpan.FromSeconds(17)));
+
+        ex.Retryable.Should().BeTrue();
+        ex.Message.Should().Contain("timed out");
+    }
+
+    private sealed class StalledHttpContent : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) => Task.CompletedTask;
+
+        protected override Task<Stream> CreateContentReadStreamAsync(CancellationToken cancellationToken)
+            => Task.FromResult<Stream>(new StalledReadStream());
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
+    private sealed class StalledReadStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => 0; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false);
+            return 0;
+        }
+    }
+
     private static SearchStacCatalogTool CreateStacTool(string responseJson)
         => CreateStacTool(_ => new HttpResponseMessage(HttpStatusCode.OK)
         {

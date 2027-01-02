@@ -151,7 +151,19 @@ internal sealed partial class SearchStacCatalogTool : IMcpTool
             throw new GeoprocessingValidationException("maxCloudCover must be between 0 and 100.");
         }
 
-        var limit = Math.Clamp(args.Limit ?? 10, 1, MaxLimit);
+        if (args.Limit is < 1 or > MaxLimit)
+        {
+            throw new GeoprocessingValidationException(
+                $"limit must be between 1 and {MaxLimit.ToString(CultureInfo.InvariantCulture)}.");
+        }
+
+        if (args.Collections is { Length: > MaxCollections })
+        {
+            throw new GeoprocessingValidationException(
+                $"collections must contain at most {MaxCollections.ToString(CultureInfo.InvariantCulture)} entries.");
+        }
+
+        var limit = args.Limit ?? 10;
         var allowedHosts = options.AllowedStacHosts;
         if (allowedHosts is null || allowedHosts.Length == 0)
         {
@@ -168,7 +180,7 @@ internal sealed partial class SearchStacCatalogTool : IMcpTool
         PackAdmissionValidator.ValidateAllowedStacUrl(searchUrl, "stac_search_url", normalizedAllowedHosts);
 
         using var client = _httpClientFactory.CreateClient(HttpClientName);
-        client.Timeout = TimeSpan.FromSeconds(15);
+        client.Timeout = Timeout.InfiniteTimeSpan;
 
         using var payloadStream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(payloadStream))
@@ -184,7 +196,7 @@ internal sealed partial class SearchStacCatalogTool : IMcpTool
             {
                 writer.WritePropertyName("collections");
                 writer.WriteStartArray();
-                foreach (var col in args.Collections.Take(10)) writer.WriteStringValue(col);
+                foreach (var col in args.Collections) writer.WriteStringValue(col);
                 writer.WriteEndArray();
             }
 
@@ -209,10 +221,8 @@ internal sealed partial class SearchStacCatalogTool : IMcpTool
         };
         request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
 
-        using var response = await SendSearchRequestAsync(new StacSearchCall(client, request, selectedHost), cancellationToken)
-            .ConfigureAwait(false);
-        var responseBytes = await ReadBoundedResponseBytesAsync(response, selectedHost, cancellationToken)
-            .ConfigureAwait(false);
+        var responseBytes = await ExecuteSearchHttpAsync(
+            new StacSearchCall(client, request, selectedHost), cancellationToken).ConfigureAwait(false);
         using var doc = ParseStacResponse(responseBytes, selectedHost);
 
         var items = ParseStacItems(doc.RootElement, new StacItemFilter(limit, args.MaxCloudCover, normalizedAllowedHosts));
@@ -275,7 +285,30 @@ internal sealed partial class SearchStacCatalogTool : IMcpTool
     [GeneratedRegex(@"^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})$", RegexOptions.CultureInvariant)]
     private static partial Regex Rfc3339Regex();
 
+    private const int MaxCollections = 10;
+
+    private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(15);
+
     private sealed record StacSearchCall(HttpClient Client, HttpRequestMessage Request, string SelectedHost);
+
+    private static async Task<byte[]> ExecuteSearchHttpAsync(
+        StacSearchCall call,
+        CancellationToken callerCancellationToken)
+    {
+        using var deadlineCts = CancellationTokenSource.CreateLinkedTokenSource(callerCancellationToken);
+        deadlineCts.CancelAfter(RequestTimeout);
+        try
+        {
+            using var response = await SendSearchRequestAsync(call, deadlineCts.Token).ConfigureAwait(false);
+            return await ReadBoundedResponseBytesAsync(response, call.SelectedHost, deadlineCts.Token)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException ex) when (!callerCancellationToken.IsCancellationRequested)
+        {
+            throw StacCatalogRequestException.Transient(
+                $"Allowlisted STAC endpoint '{call.SelectedHost}' timed out.", ex);
+        }
+    }
 
     private static async Task<HttpResponseMessage> SendSearchRequestAsync(
         StacSearchCall call,
@@ -287,11 +320,6 @@ internal sealed partial class SearchStacCatalogTool : IMcpTool
             response = await call.Client
                 .SendAsync(call.Request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
                 .ConfigureAwait(false);
-        }
-        catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
-        {
-            throw StacCatalogRequestException.Transient(
-                $"Allowlisted STAC endpoint '{call.SelectedHost}' timed out.", ex);
         }
         catch (HttpRequestException ex)
         {
