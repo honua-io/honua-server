@@ -43,6 +43,12 @@ internal static partial class MigrationScannerEndpoints
             .WithRouteAgentRule("Reads a source service and changes nothing.");
     }
 
+    private static string? FindLimitOutOfRange(MigrationInventoryScanRequest request)
+        => MigrationTimeoutValidation.Validate(request.TimeoutSeconds, "TimeoutSeconds")
+            ?? (request.MaxCollections is < 1 or > OgcApiFeaturesScanRequest.LargestMaxCollections
+                ? $"MaxCollections must be between 1 and {OgcApiFeaturesScanRequest.LargestMaxCollections}."
+                : null);
+
     private static async Task HandleScanSource(HttpContext context)
     {
         var cancellationToken = context.RequestAborted;
@@ -88,9 +94,9 @@ internal static partial class MigrationScannerEndpoints
             return;
         }
 
-        if (MigrationTimeoutValidation.Validate(request.TimeoutSeconds, "TimeoutSeconds") is { } timeoutError)
+        if (FindLimitOutOfRange(request) is { } limitError)
         {
-            await AdminResponseWriter.WriteErrorAsync(context, timeoutError, StatusCodes.Status400BadRequest);
+            await AdminResponseWriter.WriteErrorAsync(context, limitError, StatusCodes.Status400BadRequest);
             return;
         }
 
@@ -190,6 +196,7 @@ internal static partial class MigrationScannerEndpoints
                             {
                                 ServiceUrl = request.SourceUrl,
                                 TimeoutSeconds = request.TimeoutSeconds ?? 60,
+                                MaxCollections = request.MaxCollections ?? OgcApiFeaturesScanRequest.DefaultMaxCollections,
                                 AllowUnsafeLocalUrls = allowUnsafeLocalUrls,
                                 AllowedServiceHostSuffixes = allowedHostSuffixes
                             },
@@ -518,6 +525,8 @@ internal sealed record MigrationInventoryScanRequest
     public GeoservicesCredentialDescriptor? Credentials { get; init; }
 
     public int? TimeoutSeconds { get; init; }
+
+    public int? MaxCollections { get; init; }
 
     public bool? IncludeStyleContent { get; init; }
 

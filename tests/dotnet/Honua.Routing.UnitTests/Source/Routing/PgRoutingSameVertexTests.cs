@@ -2,11 +2,14 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Data;
+using System.Data.Common;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Routing.Features.Routing.Abstractions;
 using Honua.Routing.Features.Routing.Domain;
 using Honua.Routing.Features.Routing.Providers;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Tests.Routing;
 
@@ -147,6 +150,58 @@ public sealed class PgRoutingSameVertexTests
         var missingProvider = CreateProvider(missingSession);
         Assert.False(await missingProvider.IsNetworkAvailableAsync(CancellationToken.None));
         Assert.DoesNotContain(missingSession.Sql, sql => sql.Contains("EXISTS (SELECT 1 FROM public.ways)", StringComparison.Ordinal));
+    }
+
+    public static TheoryData<Exception> PassingReadFailures => new()
+    {
+        new ServiceUnavailableException("Database connection failed."),
+        new TimeoutException(),
+        new ConnectionLostException(),
+    };
+
+    [Theory]
+    [MemberData(nameof(PassingReadFailures))]
+    public async Task IsNetworkAvailableAsync_ListOfNetworksCannotBeReadForAMoment_IsRetryable(Exception failure)
+    {
+        var refusal = await Assert.ThrowsAsync<ServiceUnavailableException>(
+            () => ProviderReading(failure).IsNetworkAvailableAsync(CancellationToken.None));
+
+        Assert.NotNull(refusal.RetryAfterSeconds);
+    }
+
+    [Fact]
+    public async Task IsNetworkAvailableAsync_InvalidRegistration_HasNoNetwork()
+        => Assert.False(await ProviderReading(new InvalidOperationException("invalid profile"))
+            .IsNetworkAvailableAsync(CancellationToken.None));
+
+    [Fact]
+    public async Task GetCapabilitiesAsync_RegisteredNetworkHasNoRoadTables_IsUnavailable()
+    {
+        var unusable = new InvalidOperationException("Network dataset requires a fully backed 'driving' travel profile.");
+
+        var refusal = await Assert.ThrowsAsync<ServiceUnavailableException>(
+            () => ProviderReading(unusable).GetCapabilitiesAsync(CancellationToken.None));
+
+        Assert.Same(unusable, refusal.InnerException);
+    }
+
+    private static PgRoutingProvider ProviderReading(Exception failure)
+        => new(
+            new SingleSessionFactory(new NetworkAvailabilitySession(NetworkTableState.Populated)),
+            NullLogger<PgRoutingProvider>.Instance,
+            new FailingDatasetResolver(failure),
+            Options.Create(new RoutingConfiguration()),
+            new RoutingSolveCapacityLimiter());
+
+    private sealed class ConnectionLostException : DbException
+    {
+        public override bool IsTransient => true;
+    }
+
+    private sealed class FailingDatasetResolver(Exception failure) : INetworkDatasetResolver
+    {
+        public Task<NetworkDataset?> ResolveAsync(string datasetId, CancellationToken cancellationToken = default)
+            => Task.FromException<NetworkDataset?>(failure);
     }
 
     [Fact]

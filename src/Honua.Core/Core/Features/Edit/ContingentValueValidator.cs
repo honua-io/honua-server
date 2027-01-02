@@ -162,8 +162,7 @@ public static class ContingentValueValidator
             && FeatureAttributeValidator.TryCanonicalizeTemporalValue(
                 fieldType.Value, value, AttributeValidationProfile.GeoServices) is { } canonicalValue
             && FeatureAttributeValidator.TryCanonicalizeTemporalValue(
-                fieldType.Value, JsonElementConverter.ConvertToScalar(code), AttributeValidationProfile.GeoServices) is { } canonicalCode
-            && string.Equals(canonicalValue, canonicalCode, StringComparison.Ordinal);
+                fieldType.Value, JsonElementConverter.ConvertToScalar(code), AttributeValidationProfile.GeoServices) == canonicalValue;
     }
 
     internal static bool JsonElementMatches(object? value, JsonElement element)
