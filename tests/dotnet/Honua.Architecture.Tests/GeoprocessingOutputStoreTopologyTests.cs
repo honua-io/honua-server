@@ -588,7 +588,11 @@ public sealed class GeoprocessingOutputStoreTopologyTests : IDisposable
             {
                 var key = settingMatch.Groups[1].Value;
                 var value = settingMatch.Groups[2].Value;
-                ValidateEnabledSetting(file, service, key, value);
+                if (string.Equals(key, "Enabled", StringComparison.OrdinalIgnoreCase))
+                {
+                    ValidateEnabledSetting(file, service, value);
+                }
+
                 current[key] = value;
                 parsedSettingCount++;
             }
@@ -611,13 +615,8 @@ public sealed class GeoprocessingOutputStoreTopologyTests : IDisposable
             + "teach this gate the new topology shape rather than silently dropping entries");
     }
 
-    private static void ValidateEnabledSetting(string file, string service, string key, string value)
+    private static void ValidateEnabledSetting(string file, string service, string value)
     {
-        if (!string.Equals(key, "Enabled", StringComparison.OrdinalIgnoreCase))
-        {
-            return;
-        }
-
         var isBooleanLiteral = string.Equals(value, "true", StringComparison.OrdinalIgnoreCase)
             || string.Equals(value, "false", StringComparison.OrdinalIgnoreCase);
         isBooleanLiteral.Should().BeTrue(
