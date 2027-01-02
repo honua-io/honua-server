@@ -514,6 +514,35 @@ public sealed class GdalRasterInterpolateExecutorTests
         samples.Should().Equal(new KrigingSample(0, 0, 10), new KrigingSample(1, 1, 20));
     }
 
+    private const string PointWithZ =
+        """{"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[0,0,10]}}""";
+
+    private const string PointWithoutZ =
+        """{"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[1,1]}}""";
+
+    private const string NoGeometry = """{"type":"Feature","properties":{},"geometry":null}""";
+
+    private const string MultiPointWithZ =
+        """{"type":"Feature","properties":{},"geometry":{"type":"MultiPoint","coordinates":[[0,0,10],[1,1,20]]}}""";
+
+    private static byte[] FeatureCollectionOf(params string[] features)
+        => Encoding.UTF8.GetBytes($$"""{"type":"FeatureCollection","features":[{{string.Join(',', features)}}]}""");
+
+    [UnitTest]
+    public void ValidateIdwPointZ_InputThatGdalGridReads_IsAccepted()
+    {
+        KrigingGridInputs.ValidateIdwPointZ(FeatureCollectionOf(PointWithZ, NoGeometry)).Should().BeNull();
+        KrigingGridInputs.ValidateIdwPointZ(FeatureCollectionOf(MultiPointWithZ)).Should().BeNull();
+        KrigingGridInputs.ValidateIdwPointZ([.. Encoding.UTF8.GetPreamble(), .. FeatureCollectionOf(PointWithZ)]).Should().BeNull();
+    }
+
+    [UnitTest]
+    public void ValidateIdwPointZ_InputWithoutAValueForEveryPoint_IsRefused()
+    {
+        KrigingGridInputs.ValidateIdwPointZ(FeatureCollectionOf(PointWithZ, PointWithoutZ)).Should().Contain("zField");
+        KrigingGridInputs.ValidateIdwPointZ(FeatureCollectionOf(NoGeometry)).Should().Contain("no features with a geometry");
+    }
+
     [UnitTest]
     public async Task Idw_TwoDimensionalPointsWithoutZField_ReturnsInvalidInputWithoutRunningGdalGrid()
     {

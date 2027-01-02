@@ -74,22 +74,18 @@ internal static class KrigingGridInputs
             return readFailure ?? "'points' is not a readable GeoJSON FeatureCollection";
         }
 
-        foreach (var feature in features)
-        {
-            if (ValidateIdwFeatureZ(feature) is { } error)
-            {
-                return error;
-            }
-        }
-
-        return null;
+        // gdal_grid skips features without a geometry.
+        var located = features.Where(static feature => feature.Geometry is { IsEmpty: false }).ToList();
+        return located.Count == 0
+            ? "'points' contained no features with a geometry"
+            : located.Select(ValidateIdwFeatureZ).FirstOrDefault(static error => error is not null);
     }
 
     private static string? ValidateIdwFeatureZ(IFeature feature)
     {
-        if (feature.Geometry is not (Point or MultiPoint) || feature.Geometry.IsEmpty)
+        if (feature.Geometry is not (Point or MultiPoint))
         {
-            return "every 'points' feature must carry a non-empty Point geometry";
+            return "every 'points' feature must carry a Point geometry";
         }
 
         foreach (var coord in feature.Geometry.Coordinates)
@@ -117,7 +113,7 @@ internal static class KrigingGridInputs
         FeatureCollection features;
         try
         {
-            using var reader = new StringReader(Encoding.UTF8.GetString(geoJsonBytes));
+            using var reader = new StreamReader(new MemoryStream(geoJsonBytes), Encoding.UTF8);
             features = CreateReaderWithZ().Read<FeatureCollection>(reader.ReadToEnd())
                 ?? throw new InvalidOperationException("GeoJSON parser returned null.");
         }
