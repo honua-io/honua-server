@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Frozen;
 using System.Globalization;
 using System.Xml;
 using Honua.Core.Features.Infrastructure.Crs;
@@ -126,7 +127,12 @@ internal static partial class GmlFormatReader
     private static void EnsureRoomForPositions(XmlFeatureBudget budget, string text)
         => budget.EnsureRoomForVertices(BoundedXmlCoordinateTextReader.CountTokens(text) / MaxPositionOrdinates);
 
-    private static Coordinate[] ParsePosList(string text, int? srsDimension = null)
+    private static readonly FrozenSet<int> _known3DSrids = FrozenSet.ToFrozenSet(
+    [
+        4327, 4937, 4957, 4959, 4965, 4978, 4979, 5498, 6319, 6667, 7405, 7843, 7912, 9989
+    ]);
+
+    private static Coordinate[] ParsePosList(string text, int? srsDimension = null, int? srid = null)
     {
         var trimmed = text.Trim();
         if (string.IsNullOrEmpty(trimmed))
@@ -141,7 +147,7 @@ internal static partial class GmlFormatReader
         }
 
         // GML 3 posList: flat space-separated ordinates
-        return ParseGml3PosList(trimmed, srsDimension);
+        return ParseGml3PosList(trimmed, srsDimension, srid);
     }
 
     private static Coordinate[] EnsureClosedRing(Coordinate[] coordinates)
@@ -202,17 +208,10 @@ internal static partial class GmlFormatReader
             ? value
             : throw new UnreadableGeometryException("the posList holds a value that is not a finite number");
 
-    private static Coordinate[] ParseGml3PosList(string text, int? srsDimension = null)
+    private static Coordinate[] ParseGml3PosList(string text, int? srsDimension = null, int? srid = null)
     {
         var parts = text.Split(_coordinateSeparators, StringSplitOptions.RemoveEmptyEntries);
-        var is3D = srsDimension switch
-        {
-            3 => parts.Length >= 3,
-            2 => false,
-            _ => parts.Length >= 3 && parts.Length % 3 == 0 && parts.Length % 2 != 0
-        };
-
-        var stride = is3D ? 3 : 2;
+        var stride = ResolvePosListStride(parts.Length, srsDimension, srid);
         if (parts.Length % stride != 0)
         {
             throw new UnreadableGeometryException($"the posList has {parts.Length} values, not a whole number of {stride}-value positions");
@@ -222,10 +221,49 @@ internal static partial class GmlFormatReader
         for (var i = 0; i < parts.Length; i += stride)
         {
             var ordinates = parts.AsSpan(i, stride).ToArray().Select(ParseOrdinate).ToArray();
-            coords.Add(is3D ? new CoordinateZ(ordinates[0], ordinates[1], ordinates[2]) : new Coordinate(ordinates[0], ordinates[1]));
+            coords.Add(stride == 3 ? new CoordinateZ(ordinates[0], ordinates[1], ordinates[2]) : new Coordinate(ordinates[0], ordinates[1]));
         }
 
         return coords.ToArray();
+    }
+
+    private static int ResolvePosListStride(int ordinateCount, int? srsDimension, int? srid)
+    {
+        if (srsDimension is 2 or 3)
+        {
+            return srsDimension.Value;
+        }
+
+        if (ordinateCount >= 6 && ordinateCount % 6 == 0)
+        {
+            return ResolveCrsDimension(srid)
+                ?? throw new UnreadableGeometryException(
+                    $"the posList has {ordinateCount} values without srsDimension or a CRS whose dimension is known");
+        }
+
+        return ordinateCount >= 3 && ordinateCount % 3 == 0 && ordinateCount % 2 != 0 ? 3 : 2;
+    }
+
+    private static int? ResolveCrsDimension(int? srid)
+    {
+        if (srid is null)
+        {
+            return null;
+        }
+
+        if (_known3DSrids.Contains(srid.Value))
+        {
+            return 3;
+        }
+
+        if (GeoParquetProjJsonCatalog.IsSupported(srid.Value)
+            || EpsgAxisOrderCatalog.ResolveOfficialEpsgAxisOrder(srid.Value) is not null
+            || EpsgLinearUnitCatalog.GetLinearUnitToMeters(srid.Value) is not null)
+        {
+            return 2;
+        }
+
+        return null;
     }
 
     // -----------------------------------------------------------------------

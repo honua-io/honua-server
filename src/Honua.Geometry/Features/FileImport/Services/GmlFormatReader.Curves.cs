@@ -102,7 +102,7 @@ internal static partial class GmlFormatReader
             }
             else
             {
-                _coordinates.AddRange(ParsePosList(text, dimension));
+                _coordinates.AddRange(ParsePosList(text, dimension, srs.Srid));
             }
 
             context.Budget.EnsureRoomForVertices(_coordinates.Count);
