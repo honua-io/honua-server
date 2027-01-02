@@ -11,10 +11,23 @@ namespace Honua.Infrastructure.Services;
 
 public static partial class GeoParquetFeatureWriter
 {
-    public static async Task<(Stream response, string contentType)> FormatAsGeoParquetStreamAsync(
+    public static Task<(Stream response, string contentType)> FormatAsGeoParquetStreamAsync(
         IAsyncEnumerable<Feature> features,
         MetadataV2Object resource,
         GeoParquetStreamEncodingOptions options,
+        CancellationToken cancellationToken = default)
+        => FormatAsGeoParquetStreamAsync(
+            features,
+            resource,
+            options,
+            static maxBytes => new BoundedParquetStream(maxBytes),
+            cancellationToken);
+
+    internal static async Task<(Stream response, string contentType)> FormatAsGeoParquetStreamAsync(
+        IAsyncEnumerable<Feature> features,
+        MetadataV2Object resource,
+        GeoParquetStreamEncodingOptions options,
+        Func<int, BoundedParquetStream> spoolFactory,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(features);
@@ -36,7 +49,8 @@ public static partial class GeoParquetFeatureWriter
             Options = options,
             Limits = limits,
             IncludeGeometry = includeGeometry,
-            Srid = srid
+            Srid = srid,
+            SpoolFactory = spoolFactory
         };
 
         using var ordering = limits.OrderByBboxHilbert && includeGeometry
@@ -73,6 +87,7 @@ public static partial class GeoParquetFeatureWriter
         public required bool IncludeGeometry { get; init; }
         public required int Srid { get; init; }
         public ScratchBudget? Scratch { get; init; }
+        public Func<int, BoundedParquetStream> SpoolFactory { get; init; } = static maxBytes => new BoundedParquetStream(maxBytes);
     }
 
     private readonly record struct GeneratedColumns(string? Geometry, string? Bbox);

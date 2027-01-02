@@ -322,7 +322,7 @@ public static partial class GeoParquetFeatureWriter
             try
             {
                 return encoding.Scratch is null
-                    ? new BoundedParquetStream(checked((int)OutputByteCap(encoding.Limits)))
+                    ? encoding.SpoolFactory(checked((int)OutputByteCap(encoding.Limits)))
                     : new BoundedParquetStream(checked((int)OutputByteCap(encoding.Limits)), encoding.Scratch.Create());
             }
             catch (IOException ex) when (IsStorageFull(ex))
