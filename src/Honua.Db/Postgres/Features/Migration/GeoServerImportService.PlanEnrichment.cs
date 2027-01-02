@@ -6,6 +6,7 @@ using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Migration.Domain;
 using Honua.Core.Features.Migration.Services;
+using Honua.Core.Features.Shared.Models;
 
 namespace Honua.Db.Postgres.Features.Migration;
 
@@ -157,7 +158,9 @@ internal sealed partial class GeoServerImportService
             Table = ctx.Table,
             LayerName = ctx.Step.TargetResourceName ?? ctx.Layer.Name,
             Description = ctx.Layer.Abstract,
-            Srid = ctx.Request.TargetSrid ?? ResolveSrid(ctx.Layer.SRS) ?? ResolveSrid(ctx.Layer.NativeBoundingBox?.CRS),
+            Srid = ctx.Request.TargetSrid is { } targetSrid
+                ? SpatialReferenceExtensions.NormalizeWebMercatorSrid(targetSrid)
+                : ResolveSrid(ctx.Layer.SRS) ?? ResolveSrid(ctx.Layer.NativeBoundingBox?.CRS),
             TemporalColumn = temporalInfo?.StartTimeField,
             Temporal = temporalInfo,
             AccessPolicy = security.AccessPolicy,

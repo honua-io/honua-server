@@ -16,6 +16,7 @@ using Honua.Core.Queries.Filters;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Db.Postgres.Features.FileImport;
 using Honua.Db.Postgres.Features.Geometry;
+using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -23,23 +24,12 @@ namespace Honua.Db.Postgres.Features.Admin;
 
 internal sealed partial class PostgreSqlLayerPublishingService
 {
-    private async Task AcquireLayerPublishLockAsync(
-        NpgsqlConnection connection,
+    private Task AcquireLayerPublishLockAsync(
         NpgsqlTransaction transaction,
         string schema,
         string table,
         CancellationToken cancellationToken)
-    {
-        var sql = $"""
-            SELECT pg_advisory_xact_lock(
-                hashtextextended('{LayersTable}:' || lower(@schema) || '.' || lower(@table), 0));
-            """;
-
-        await using var command = new NpgsqlCommand(sql, connection, transaction);
-        command.Parameters.AddWithValue("@schema", schema);
-        command.Parameters.AddWithValue("@table", table);
-        _ = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-    }
+        => new LayerPublishLock(LayersTable, schema, table).AcquireAsync(transaction, cancellationToken);
 
     // One source-backed layer per source table, where a table is named by its schema and name within its database.
     private sealed record SourceTableKey(Guid? SourceConnectionId, string Schema, string Table)

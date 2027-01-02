@@ -46,8 +46,9 @@ internal sealed partial class GeoServerImportService
                 conflict,
                 $"Catalog layer {existingLayerId} already exists, but it could not be linked to the target service: {refused.Message}");
         }
-        catch (LayerPublishingException)
+        catch (LayerPublishingException ex)
         {
+            Log.ApplyStepFailed(_logger, $"conflict-recovery:{ex.ErrorKind}", conflict.Step.SourceId, ex);
             return CreateExecutionStepResult(
                 conflict.Step,
                 "failed",

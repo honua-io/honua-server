@@ -193,7 +193,7 @@ public sealed partial class GeoServerImportServiceDataSourceApplyTests
     }
 
     [Collection("Database")]
-    public sealed class DatabaseIntegration(PostgresFixture fixture)
+    public sealed partial class DatabaseIntegration(PostgresFixture fixture)
     {
         [IntegrationTest]
         public async Task ImportConfigurationAsync_WithRealPostGis_AppliesDataSourceAndCopiesFeatureClass()
@@ -325,6 +325,12 @@ public sealed partial class GeoServerImportServiceDataSourceApplyTests
             HttpMessageHandler handler,
             string connectionString,
             string schemaOverride)
+            => CreateServiceForFixture(handler, connectionString, new SchemaRedirectingLayerPublisher(schemaOverride));
+
+        private static GeoServerImportService CreateServiceForFixture(
+            HttpMessageHandler handler,
+            string connectionString,
+            ILayerPublishingService publisher)
         {
             var httpClient = new HttpClient(handler);
             var restClient = new GeoServerRestClient(
@@ -354,7 +360,7 @@ public sealed partial class GeoServerImportServiceDataSourceApplyTests
                 connectionProvider.Object,
                 crsRegistry.Object,
                 NullLogger<GeoServerImportService>.Instance,
-                layerPublishingService: new SchemaRedirectingLayerPublisher(schemaOverride),
+                layerPublishingService: publisher,
                 catalogWriter: catalogWriter);
         }
     }

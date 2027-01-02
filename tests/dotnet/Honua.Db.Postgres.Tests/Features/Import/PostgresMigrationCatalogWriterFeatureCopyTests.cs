@@ -3,6 +3,7 @@
 
 using FluentAssertions;
 using Honua.Core.Features.Migration.Abstractions;
+using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Db.Postgres.Features.Migration;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -180,6 +181,59 @@ public sealed class PostgresMigrationCatalogWriterFeatureCopyTests(PostgresFixtu
         finally
         {
             await DropAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task DiscardFeatureCopyAsync_LayerCommitsWhileTheDiscardWaits_KeepsTheTableAndItsProvenance()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync("CopyDiscardLive");
+        try
+        {
+            await ExecuteAsync(schemaName, $"CREATE TABLE {schemaName}.us_roads (gid SERIAL PRIMARY KEY, road_name TEXT); INSERT INTO {schemaName}.us_roads (road_name) VALUES ('Route 66');");
+            await CopyAsync(schemaName, "us_roads", "roads");
+            await using var publisher = await fixture.DataSource.OpenConnectionAsync();
+            await using var publish = await publisher.BeginTransactionAsync();
+            await PublishUnderThePublishLockAsync(publish, schemaName, "roads");
+
+            var discard = _writer.DiscardFeatureCopyAsync(fixture.ConnectionString, CopyRequest(schemaName, "us_roads", "roads"));
+            await WaitUntilBlockedByAsync(publisher.ProcessID);
+            await publish.CommitAsync();
+            await discard;
+
+            (await ScalarAsync(schemaName, $"SELECT road_name FROM {schemaName}.roads;")).Should().Be("Route 66");
+            (await CopyAsync(schemaName, "us_roads", "roads")).Status.Should().Be(MigrationFeatureCopyStatus.AlreadyApplied);
+        }
+        finally
+        {
+            await fixture.ApplyGlobalSeedSqlAsync($"DELETE FROM honua.layers WHERE table_schema = '{schemaName}';");
+            await DropAsync(schemaName);
+        }
+    }
+
+    private static async Task PublishUnderThePublishLockAsync(NpgsqlTransaction transaction, string schemaName, string table)
+    {
+        await new LayerPublishLock(SchemaSearchPath.QualifyTable("layers"), schemaName, table)
+            .AcquireAsync(transaction, CancellationToken.None);
+        await using var insert = new NpgsqlCommand(
+            $"""
+            INSERT INTO honua.layers (layer_id, layer_name, table_schema, table_name, geometry_type, srid, storage_srid, primary_key_column)
+            SELECT COALESCE(max(layer_id), 0) + 100000, '{table}', '{schemaName}', '{table}', 'Geometry', 4326, 4326, 'gid' FROM honua.layers;
+            """,
+            transaction.Connection,
+            transaction);
+        await insert.ExecuteNonQueryAsync();
+    }
+
+    private async Task WaitUntilBlockedByAsync(int processId)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await using var blocked = fixture.DataSource.CreateCommand(
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE @publisher = ANY (pg_blocking_pids(pid)))");
+        blocked.Parameters.AddWithValue("publisher", processId);
+        while (await blocked.ExecuteScalarAsync(timeout.Token) is not true)
+        {
+            await Task.Delay(50, timeout.Token);
         }
     }
 

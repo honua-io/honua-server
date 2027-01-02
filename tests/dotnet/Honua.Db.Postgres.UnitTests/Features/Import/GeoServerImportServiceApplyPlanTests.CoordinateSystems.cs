@@ -25,4 +25,20 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
 
         publisher.Requests.Should().ContainSingle().Which.Srid.Should().Be(expected);
     }
+
+    [Theory]
+    [InlineData(102100, 3857)]
+    [InlineData(900913, 3857)]
+    [InlineData(3857, 3857)]
+    [InlineData(4326, 4326)]
+    public async Task ImportConfigurationAsync_TargetSridWebMercatorAlias_IsNormalizedToStandardCode(int targetSrid, int expected)
+    {
+        var fixture = LoadFixture("CatalogApplySlice");
+        var publisher = new RecordingLayerPublishingService();
+
+        await CreateService(new FixtureHttpHandler(fixture.Responses), publisher, new RecordingMigrationCatalogWriter())
+            .ImportConfigurationAsync(OpsApplyRequest(fixture) with { TargetSrid = targetSrid });
+
+        publisher.Requests.Should().ContainSingle().Which.Srid.Should().Be(expected);
+    }
 }
