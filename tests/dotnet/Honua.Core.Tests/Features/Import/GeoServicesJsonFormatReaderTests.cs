@@ -344,4 +344,81 @@ public sealed class GeoServicesJsonFormatReaderTests
 
         await act.Should().ThrowAsync<InvalidDataException>();
     }
+
+    [UnitTest]
+    public async Task ReadStreamingAsync_HighPrecisionAndOutOfRangeNumbers_PreservedAsExactText()
+    {
+        const string json = """
+            {"geometryType":"esriGeometryPoint","spatialReference":{"wkid":4326},"features":[
+            {"attributes":{"huge":1e400,"big_id":12345678901234567890,"precise":0.1234567890123456789,"int64_max_plus":9007199254740993,"exact_double":12.5},"geometry":{"x":1,"y":2}}]}
+            """;
+
+        var features = await ReadAsync(json);
+
+        var attributes = features.Should().ContainSingle().Subject.Attributes;
+        attributes["huge"].Should().Be("1e400");
+        attributes["big_id"].Should().Be("12345678901234567890");
+        attributes["precise"].Should().Be("0.1234567890123456789");
+        attributes["int64_max_plus"].Should().Be(9007199254740993L);
+        attributes["exact_double"].Should().Be(12.5d);
+    }
+
+    [UnitTest]
+    public async Task ReadStreamingAsync_NonObjectFeatureElement_ReportsOnlyThatRowUnreadable()
+    {
+        const string json = """
+            {"geometryType":"esriGeometryPoint","spatialReference":{"wkid":4326},"features":[
+            {"attributes":{"id":1},"geometry":{"x":1,"y":2}},
+            null,
+            42,
+            {"attributes":{"id":4},"geometry":{"x":3,"y":4}}]}
+            """;
+
+        var features = await ReadAsync(json);
+
+        features.Should().HaveCount(4);
+        features[0].Geometry.Should().BeOfType<Point>();
+        features[1].Should().BeOfType<UnreadableSourceFeature>().Which.FeatureIndex.Should().Be(1);
+        features[1].As<UnreadableSourceFeature>().Reason.Should().Contain("not a JSON object");
+        features[2].Should().BeOfType<UnreadableSourceFeature>().Which.FeatureIndex.Should().Be(2);
+        features[2].As<UnreadableSourceFeature>().Reason.Should().Contain("not a JSON object");
+        features[3].Geometry.Should().BeOfType<Point>();
+    }
+
+    [UnitTheory]
+    [InlineData("""["NaN","NaN"]""")]
+    [InlineData("null")]
+    [InlineData("[1]")]
+    [InlineData("[1e400,0]")]
+    [InlineData("[5,0,1e400]")]
+    public async Task ReadStreamingAsync_PolylineWithUnreadableVertex_ReportsRowUnreadable(string badVertex)
+    {
+        var json = $$$"""
+            {"geometryType":"esriGeometryPolyline","spatialReference":{"wkid":4326},"features":[
+            {"attributes":{"id":1},"geometry":{"paths":[[[0,0],{{{badVertex}}},[10,0]]]}},
+            {"attributes":{"id":2},"geometry":{"paths":[[[0,0],[1,1]]]}}]}
+            """;
+
+        var features = await ReadAsync(json);
+
+        features.Should().HaveCount(2);
+        features[0].Should().BeOfType<UnreadableSourceFeature>().Which.FeatureIndex.Should().Be(0);
+        features[1].Geometry.Should().BeOfType<LineString>();
+    }
+
+    [UnitTest]
+    public async Task ReadStreamingAsync_PointWithOutOfRangeOrdinate_ReportsOnlyThatRowUnreadable()
+    {
+        const string json = """
+            {"geometryType":"esriGeometryPoint","spatialReference":{"wkid":4326},"features":[
+            {"attributes":{"id":1},"geometry":{"x":1e400,"y":0}},
+            {"attributes":{"id":2},"geometry":{"x":1,"y":2}}]}
+            """;
+
+        var features = await ReadAsync(json);
+
+        features.Should().HaveCount(2);
+        features[0].Should().BeOfType<UnreadableSourceFeature>().Which.FeatureIndex.Should().Be(0);
+        features[1].Geometry.Should().BeOfType<Point>();
+    }
 }
