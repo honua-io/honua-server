@@ -129,6 +129,23 @@ public sealed class IngestJobArtifactToolTests
     [InlineData("uppercase_sha")]
     public async Task ProposeAsync_WithInvalidTargetSridOrReferenceSha256_RejectsBeforeFilingProposal(string variant)
     {
+        var invoker = CreateProposalInvoker();
+        var tool = CreateTool();
+        var httpContext = CreateAdminHttpContext(new AdminContextOptions
+        {
+            TenantId = "tenant-a",
+            ConfigureServices = services => services.AddSingleton(invoker),
+        });
+        using var document = JsonDocument.Parse(InvalidProposalArgumentsJson(variant));
+
+        var act = () => tool.ProposeAsync(httpContext, document.RootElement, CancellationToken.None);
+
+        await act.Should().ThrowAsync<GeoprocessingValidationException>();
+        await invoker.DidNotReceiveWithAnyArgs().SubmitAsync(default!, default!, default);
+    }
+
+    private static IOperationInvoker CreateProposalInvoker()
+    {
         var invoker = Substitute.For<IOperationInvoker>();
         invoker.SubmitAsync(Arg.Any<OperationRequest>(), Arg.Any<OperationPolicyContext>(), Arg.Any<CancellationToken>())
             .Returns(new OperationHandle
@@ -141,34 +158,24 @@ public sealed class IngestJobArtifactToolTests
                 CreatedAt = DateTimeOffset.UtcNow,
                 UpdatedAt = DateTimeOffset.UtcNow,
             });
-        var tool = CreateTool();
-        var httpContext = CreateAdminHttpContext(new AdminContextOptions
-        {
-            TenantId = "tenant-a",
-            ConfigureServices = services => services.AddSingleton(invoker),
-        });
-        var json = variant == "missing_srid"
-            ? $$"""
-                {
-                  "intentId": "intent-1",
-                  "kind": "{{DatasetImportSourceKinds.ServerJobArtifact}}",
-                  "targetId": "target-1",
-                  "jobId": "job-1",
-                  "resultPackageId": "job-1:v1",
-                  "artifactId": "job-1:artifact:1",
-                  "referenceSha256": "{{ReferenceDigest}}",
-                  "schema": "public",
-                  "table": "imported_parcels"
-                }
-                """
-            : ValidArgumentsJson().Replace(ReferenceDigest, ReferenceDigest.ToUpperInvariant(), StringComparison.Ordinal);
-        using var document = JsonDocument.Parse(json);
-
-        var act = () => tool.ProposeAsync(httpContext, document.RootElement, CancellationToken.None);
-
-        await act.Should().ThrowAsync<GeoprocessingValidationException>();
-        await invoker.DidNotReceiveWithAnyArgs().SubmitAsync(default!, default!, default);
+        return invoker;
     }
+
+    private static string InvalidProposalArgumentsJson(string variant) => variant == "missing_srid"
+        ? $$"""
+            {
+              "intentId": "intent-1",
+              "kind": "{{DatasetImportSourceKinds.ServerJobArtifact}}",
+              "targetId": "target-1",
+              "jobId": "job-1",
+              "resultPackageId": "job-1:v1",
+              "artifactId": "job-1:artifact:1",
+              "referenceSha256": "{{ReferenceDigest}}",
+              "schema": "public",
+              "table": "imported_parcels"
+            }
+            """
+        : ValidArgumentsJson().Replace(ReferenceDigest, ReferenceDigest.ToUpperInvariant(), StringComparison.Ordinal);
 
     [UnitTest]
     public async Task InvokeAsync_ApprovedReplayByDifferentApprovers_UsesProposerActorIdInLedgerScope()
