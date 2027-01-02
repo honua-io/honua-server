@@ -102,4 +102,67 @@ internal static partial class GdalNoData
             _ => "Float64",
         };
     }
+
+    internal static bool AppendMosaicWarpMaskArgs(List<string> args, IReadOnlyList<string?> probeJsons)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        ArgumentNullException.ThrowIfNull(probeJsons);
+
+        var summary = SummarizeMosaicProbes(probeJsons);
+        if (!summary.HasAnyProbe)
+        {
+            return false;
+        }
+
+        if (summary.SharedNoData is { } noData
+            && summary.BandTypes.TrueForAll(bandType => CanHold(bandType, noData)))
+        {
+            args.Add("-dstnodata");
+            args.Add(noData.ToString("R", CultureInfo.InvariantCulture));
+            return false;
+        }
+
+        if (summary.AllHaveAlpha)
+        {
+            return false;
+        }
+
+        args.Add("-dstalpha");
+        return true;
+    }
+
+    private readonly record struct MosaicProbeSummary(
+        bool HasAnyProbe,
+        bool AllHaveAlpha,
+        double? SharedNoData,
+        List<string> BandTypes);
+
+    private static MosaicProbeSummary SummarizeMosaicProbes(IReadOnlyList<string?> probeJsons)
+    {
+        var hasAnyProbe = false;
+        var allHaveAlpha = true;
+        var allShareNoData = true;
+        double? sharedNoData = null;
+        var bandTypes = new List<string>();
+
+        foreach (var json in probeJsons)
+        {
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                allHaveAlpha = false;
+                allShareNoData = false;
+                continue;
+            }
+
+            hasAnyProbe = true;
+            allHaveAlpha &= HasAlphaBand(json);
+            bandTypes.AddRange(ReadAllBandTypes(json));
+            var sourceNoData = ParseBandNoData(json);
+            allShareNoData &= sourceNoData.HasValue
+                && (!sharedNoData.HasValue || EqualityComparer<double>.Default.Equals(sharedNoData.Value, sourceNoData.Value));
+            sharedNoData ??= sourceNoData;
+        }
+
+        return new MosaicProbeSummary(hasAnyProbe, allHaveAlpha, allShareNoData ? sharedNoData : null, bandTypes);
+    }
 }

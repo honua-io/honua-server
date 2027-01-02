@@ -139,6 +139,7 @@ internal sealed partial class GdalRasterMosaicJobExecutor(
             // rooted and silently discard workspace.
             var outputPath = Path.Join(workspace, "output.tif");
             var inputPaths = new List<string>(sources.Count);
+            var probeJsons = new List<string?>(sources.Count);
             for (var i = 0; i < sources.Count; i++)
             {
                 // Second segment is a generated relative literal (a loop counter, never
@@ -152,6 +153,7 @@ internal sealed partial class GdalRasterMosaicJobExecutor(
                 }
 
                 inputPaths.Add(inputPath);
+                probeJsons.Add(inputProbe.RawJson);
             }
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -163,17 +165,31 @@ internal sealed partial class GdalRasterMosaicJobExecutor(
                 "-of", "GTiff",
                 "-r", resamplingFlag,
             };
+            var addedAlpha = GdalNoData.AppendMosaicWarpMaskArgs(args, probeJsons);
             args.AddRange(inputPaths);
             args.Add(outputPath);
 
-            if (gridDecision.RequiresProbe)
+            var requiresProbe = gridDecision.RequiresProbe;
+            if (!requiresProbe && addedAlpha)
+            {
+                var alphaDecision = GdalOutputGridGuard.EvaluateMosaic(sources, opts, extraOutputBands: 1);
+                if (!alphaDecision.IsAdmitted && !alphaDecision.RequiresProbe)
+                {
+                    Log.InvalidInputs(logger, job.OperationId, alphaDecision.Error);
+                    return JobExecutionResult.InvalidInput($"Invalid mosaic inputs: {alphaDecision.Error}");
+                }
+
+                requiresProbe = alphaDecision.RequiresProbe;
+            }
+
+            if (requiresProbe)
             {
                 var probeFailure = await GdalOutputGridProbe.VerifyWarpOutputGridAsync(
                     runner,
                     args,
                     workspace,
                     opts,
-                    minBytesPerPixel: 1L,
+                    minBytesPerPixel: addedAlpha ? 2L : 1L,
                     "Invalid mosaic inputs",
                     cancellationToken).ConfigureAwait(false);
                 if (probeFailure is not null)
