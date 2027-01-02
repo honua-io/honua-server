@@ -139,27 +139,28 @@ public sealed class PostGisCoordinateTransformServiceTests : IAsyncLifetime
     [IntegrationTest]
     public async Task TransformPointAsync_Nad83ToWgs84_ReturnsNonZeroOffset()
     {
-        // NAD83 (4269) -> WGS84 (4326) has a small but non-zero offset (~1-2m)
-        var result = await _service!.TransformPointAsync(-122.4194, 37.7749, 4269, 4326);
+        var catalog = GeoServicesDatumTransformationCatalog.Create();
+        catalog.TryGetByWkid(108190, 4269, 4326, out var selection).Should().BeTrue();
+
+        var result = await _service!.TransformPointAsync(-122.4194, 37.7749, 4269, 4326, selection);
 
         result.Should().NotBeNull();
-        // The offset should be small but the transform should not be identity
         var point = result is { } r ? r : throw new InvalidOperationException("Expected a transform result.");
-        point.X.Should().BeApproximately(-122.4194, 0.01);
-        point.Y.Should().BeApproximately(37.7749, 0.01);
+        point.X.Should().BeApproximately(-122.4194132152, 1e-7);
+        point.Y.Should().BeApproximately(37.7749049442, 1e-7);
+        Math.Abs(point.X - (-122.4194)).Should().BeGreaterThan(5e-6);
     }
 
     [IntegrationTest]
     public async Task TransformPointAsync_Nad27ToWgs84_ReturnsSignificantOffset()
     {
-        // NAD27 (4267) -> WGS84 (4326) has a significant offset
         var result = await _service!.TransformPointAsync(-122.4194, 37.7749, 4267, 4326);
 
         result.Should().NotBeNull();
-        // NAD27 to WGS84 offset is typically 10-100m, so coordinates should be close but measurably different
         var point = result is { } r ? r : throw new InvalidOperationException("Expected a transform result.");
-        point.X.Should().BeApproximately(-122.4194, 0.1);
-        point.Y.Should().BeApproximately(37.7749, 0.1);
+        point.X.Should().BeApproximately(-122.42045, 3e-4);
+        point.Y.Should().BeApproximately(37.77480, 3e-4);
+        Math.Abs(point.X - (-122.4194)).Should().BeGreaterThan(5e-4);
     }
 
     [IntegrationTest]

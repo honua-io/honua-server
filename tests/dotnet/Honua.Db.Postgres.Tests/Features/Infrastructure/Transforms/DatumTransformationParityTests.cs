@@ -173,24 +173,46 @@ public sealed class DatumTransformationParityTests : IAsyncLifetime
     [IntegrationTest]
     public async Task TransformPoint_NadconGridPipeline_WithoutGrid_FailsExplicitly()
     {
-        // The NAD27->NAD83 NADCON pipeline (WKID 1241) requires us_noaa_conus.tif. The seeded
-        // +proj=pipeline string cannot be forced through PostGIS' 3-argument ST_Transform text
-        // overload, so when a pipeline selection is passed the service either returns null (the
-        // documented explicit-failure contract) or PROJ resolves the pair via its default path.
-        // When the canonical grid is provisioned (docker/proj-grids image) the result is
-        // a high-accuracy NADCON shift; see DatumGridProvisioningTests for the gated assertion.
+        await using var fixture = new DatumGridPostgresFixture();
+        await fixture.InitializeAsync(includeNadconGrid: false);
+        var service = CreateTransformService(fixture);
         _catalog.TryGetByWkid(1241, 4267, 4269, out var selection).Should().BeTrue();
         selection!.RequiredGrids.Should().Contain("us_noaa_conus.tif");
 
-        var result = await _service!.TransformPointAsync(-100.0, 40.0, 4267, 4269, selection);
+        // Prove the fixture executes non-grid transforms so a null result below cannot be a DB error.
+        var healthy = await service.TransformPointAsync(-100.0, 40.0, 4326, 3857);
+        healthy.Should().NotBeNull();
+        healthy!.Value.X.Should().BeApproximately(-11_131_949.08, 1.0);
+        healthy.Value.Y.Should().BeApproximately(4_865_942.28, 1.0);
 
-        // Either the grid is missing (null = explicit failure) or present (near-input result).
-        if (result is not null)
-        {
-            result.Value.X.Should().BeApproximately(-100.0, 3e-3);
-            result.Value.Y.Should().BeApproximately(40.0, 3e-3);
-        }
+        var result = await service.TransformPointAsync(-100.0, 40.0, 4267, 4269, selection);
+        result.Should().BeNull();
     }
+
+    [IntegrationTest]
+    public async Task TransformPoint_NadconGridPipeline_WithProvisionedGrid_MatchesProjReference()
+    {
+        await using var fixture = new DatumGridPostgresFixture();
+        await fixture.InitializeAsync(includeNadconGrid: true);
+        var service = CreateTransformService(fixture);
+        _catalog.TryGetByWkid(1241, 4267, 4269, out var selection).Should().BeTrue();
+        selection!.RequiredGrids.Should().Contain("us_noaa_conus.tif");
+
+        var result = await service.TransformPointAsync(-100.0, 40.0, 4267, 4269, selection);
+
+        result.Should().NotBeNull();
+        // Exact shift from the pinned us_noaa_conus.tif center node (-100, 40):
+        // lon offset -1.461012 arcsec (-0.0004058367 deg), lat offset +0.021221 arcsec (+0.0000058947 deg).
+        result!.Value.X.Should().BeApproximately(-100.0004058367, 1e-7);
+        result.Value.Y.Should().BeApproximately(40.0000058947, 1e-7);
+    }
+
+    private static PostGisCoordinateTransformService CreateTransformService(DatumGridPostgresFixture fixture)
+        => new(
+            new PostgresDatabaseConnectionProvider(
+                fixture.DataSource,
+                NullLogger<PostgresDatabaseConnectionProvider>.Instance),
+            NullLogger<PostGisCoordinateTransformService>.Instance);
 
     [IntegrationTest]
     public async Task TransformPoint_NullSelection_FallsBackToSridOnlyPath()

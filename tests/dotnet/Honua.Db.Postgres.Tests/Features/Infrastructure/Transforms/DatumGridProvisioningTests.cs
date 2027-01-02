@@ -82,15 +82,43 @@ public sealed class DatumGridProvisioningTests : IAsyncLifetime
     public async Task AreaPipeline_IslandDatum_AppliesProvisionedGrid(
         int sourceSrid, double longitude, double latitude)
     {
+        var (expectedGrid, expectedLon, expectedLat) = sourceSrid switch
+        {
+            4135 => ("us_noaa_hawaii.tif", -157.797235, 21.296858),
+            4139 => ("us_noaa_prvi.tif", -66.099629, 18.398025),
+            _ => throw new ArgumentOutOfRangeException(nameof(sourceSrid))
+        };
+
         _catalog.TryGetForEnvelope(sourceSrid, 4269, longitude, latitude, longitude, latitude, out var selection)
             .Should().BeTrue();
+        selection!.RequiredGrids.Should().Contain(expectedGrid);
         var point = FormattableString.Invariant($"ST_SetSRID(ST_MakePoint({longitude}, {latitude}), {sourceSrid})");
         var expression = DatumTransformSql.BuildTransformExpression(point, 4269, selection);
         await using var command = _source!.CreateCommand($"SELECT ST_X({expression}), ST_Y({expression})");
         await using var reader = await command.ExecuteReaderAsync();
         (await reader.ReadAsync()).Should().BeTrue();
-        reader.GetDouble(0).Should().NotBe(longitude);
-        reader.GetDouble(1).Should().NotBe(latitude);
+        reader.GetDouble(0).Should().BeApproximately(expectedLon, 3e-4);
+        reader.GetDouble(1).Should().BeApproximately(expectedLat, 3e-4);
+    }
+
+    [IntegrationTheory]
+    [InlineData(4135, -157.8, 21.3)]
+    [InlineData(4139, -66.1, 18.4)]
+    public async Task AreaPipeline_IslandGridInverse_RestoresSourcePoint(
+        int sourceSrid, double longitude, double latitude)
+    {
+        _catalog.TryGetForEnvelope(sourceSrid, 4269, longitude, latitude, longitude, latitude, out var forward)
+            .Should().BeTrue();
+        _catalog.TryGetForEnvelope(4269, sourceSrid, longitude, latitude, longitude, latitude, out var inverse)
+            .Should().BeTrue();
+        var point = FormattableString.Invariant($"ST_SetSRID(ST_MakePoint({longitude}, {latitude}), {sourceSrid})");
+        var transformed = DatumTransformSql.BuildTransformExpression(point, 4269, forward);
+        var restored = DatumTransformSql.BuildTransformExpression(transformed, sourceSrid, inverse);
+        await using var command = _source!.CreateCommand($"SELECT ST_X({restored}), ST_Y({restored})");
+        await using var reader = await command.ExecuteReaderAsync();
+        (await reader.ReadAsync()).Should().BeTrue();
+        reader.GetDouble(0).Should().BeApproximately(longitude, 1e-8);
+        reader.GetDouble(1).Should().BeApproximately(latitude, 1e-8);
     }
 
     [IntegrationTest]
