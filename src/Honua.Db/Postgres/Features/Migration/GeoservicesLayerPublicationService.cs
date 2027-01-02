@@ -133,7 +133,7 @@ internal sealed partial class GeoservicesLayerPublicationService
                         connectionString,
                         ex.LayerId.Value,
                         publishRequest,
-                        cancellationToken)
+                        CancellationToken.None)
                     .ConfigureAwait(false);
                 warnings.AddRange(rewritten?.Warnings ?? []);
             }
@@ -159,7 +159,7 @@ internal sealed partial class GeoservicesLayerPublicationService
                 // Field metadata is rewritten first: the snapshot only projects columns already
                 // recorded on the layer. Returning the summary also lets attachment copy and
                 // reconciliation continue.
-                await RefreshReplacedTableAsync(new(connectionString, targetSchema, request.TableName), cancellationToken)
+                await RefreshReplacedTableAsync(new(connectionString, targetSchema, request.TableName), CancellationToken.None)
                     .ConfigureAwait(false);
 
                 var existingLayer = rewritten;
@@ -188,7 +188,7 @@ internal sealed partial class GeoservicesLayerPublicationService
                             replacedSourceObjectIds,
                             importedAttachmentStore,
                             warnings,
-                            cancellationToken)
+                            CancellationToken.None)
                         .ConfigureAwait(false);
                     return existingLayer;
                 }
@@ -206,6 +206,7 @@ internal sealed partial class GeoservicesLayerPublicationService
         }
         catch (LayerPublishingException ex)
         {
+            Log.AutoPublishFailed(_logger, request.TableName, request.ServiceName!, ex);
             warnings.Add(PublicationFailureReason(request, ex, "AutoPublish was requested, but publishing did not complete."));
             return null;
         }

@@ -400,10 +400,19 @@ internal sealed partial class GeoservicesImportService
             swapState.StagingTable = null;
             stage = ImportFailureStage.AfterCommit;
 
+            var replacedTable = replacingExistingTarget
+                ? new GeoservicesLayerPublicationService.ReplacedTable(_connectionProvider.GetConnectionString(), targetSchema, request.TableName)
+                {
+                    LayerIds = replacedLayerIds,
+                    ReplacedSourceObjectIds = objectIdMap,
+                    ImportedAttachmentStore = _attachmentStore as IImportedAttachmentStore,
+                    Warnings = warnings
+                }
+                : null;
             PublishedLayerSummary? publishedLayer = null;
             if (request.AutoPublish)
             {
-                publishedLayer = await _layerPublicationService.TryPublishImportedLayerAsync(
+                publishedLayer = await _layerPublicationService.PublishOrRefreshReplacedTableAsync(replacedTable, () => _layerPublicationService.TryPublishImportedLayerAsync(
                     request,
                     targetSchema,
                     layerInfo,
@@ -417,19 +426,12 @@ internal sealed partial class GeoservicesImportService
                     supportsAttachments: layerInfo.HasAttachments && request.ImportAttachments && _attachmentStore is not null,
                     replacingExistingTarget: replacingExistingTarget,
                     replacedSourceObjectIds: replacingExistingTarget ? objectIdMap : null,
-                    importedAttachmentStore: _attachmentStore as IImportedAttachmentStore)
+                    importedAttachmentStore: _attachmentStore as IImportedAttachmentStore))
                     .ConfigureAwait(false);
             }
-            else if (replacingExistingTarget)
+            else if (replacedTable is not null)
             {
-                await _layerPublicationService.RefreshLayersOfReplacedTableAsync(
-                    new(_connectionProvider.GetConnectionString(), targetSchema, request.TableName)
-                    {
-                        LayerIds = replacedLayerIds,
-                        ReplacedSourceObjectIds = objectIdMap,
-                        ImportedAttachmentStore = _attachmentStore as IImportedAttachmentStore,
-                        Warnings = warnings
-                    });
+                await _layerPublicationService.RefreshLayersOfReplacedTableAsync(replacedTable);
             }
 
             // Attachment accounting is kept on its own evidence (advertised / copied / failed /
