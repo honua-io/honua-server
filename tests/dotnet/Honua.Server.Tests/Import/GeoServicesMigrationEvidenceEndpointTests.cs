@@ -16,6 +16,7 @@ using Honua.Core.Features.FileImport.Services;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Import;
 
@@ -24,15 +25,8 @@ namespace Honua.Server.Tests.Import;
 [Operation(Operations.Import)]
 public sealed class GeoServicesMigrationEvidenceEndpointTests : IAsyncLifetime
 {
-    private readonly WebAppFixture _fixture;
-    private readonly InMemoryGeoServicesMigrationEvidenceStore _store = new();
+    private readonly WebAppFixture _fixture = new WebAppFixture().UsePrivateDatabase();
     private HttpClient _client = null!;
-
-    public GeoServicesMigrationEvidenceEndpointTests()
-    {
-        _fixture = new WebAppFixture()
-            .ReplaceService<IGeoServicesMigrationEvidenceStore>(_store);
-    }
 
     public async Task InitializeAsync()
     {
@@ -134,7 +128,7 @@ public sealed class GeoServicesMigrationEvidenceEndpointTests : IAsyncLifetime
             new { parity = BuildParity("Fail") });
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
-        (await _store.GetParityAsync("run-parity-case"))!.Classification.Should().Be(GeoServicesMigrationParityClassifications.Fail);
+        (await GetParityAsync("run-parity-case"))!.Classification.Should().Be(GeoServicesMigrationParityClassifications.Fail);
     }
 
     [IntegrationTest]
@@ -195,7 +189,7 @@ public sealed class GeoServicesMigrationEvidenceEndpointTests : IAsyncLifetime
     {
         await SeedRun("run-a", "https://example.com/a");
         await SeedRun("run-b", "https://example.com/b");
-        await _store.SaveParityAsync("run-b", BuildParity(GeoServicesMigrationParityClassifications.Warn));
+        await SaveParityAsync("run-b", BuildParity(GeoServicesMigrationParityClassifications.Warn));
 
         var response = await _client.GetAsync("/api/v1/admin/import/geoservices-rest/migrations?status=warn");
 
@@ -257,7 +251,7 @@ public sealed class GeoServicesMigrationEvidenceEndpointTests : IAsyncLifetime
     public async Task GetParity_KnownRun_ReturnsParityArtifact()
     {
         await SeedRun("run-a", "https://example.com/arcgis/Roads");
-        await _store.SaveParityAsync("run-a", BuildParity(GeoServicesMigrationParityClassifications.Pass));
+        await SaveParityAsync("run-a", BuildParity(GeoServicesMigrationParityClassifications.Pass));
 
         var response = await _client.GetAsync("/api/v1/admin/import/geoservices-rest/migrations/run-a/parity");
 
@@ -305,7 +299,23 @@ public sealed class GeoServicesMigrationEvidenceEndpointTests : IAsyncLifetime
             Actor = "operator@example.com"
         };
 
-        await _store.SaveManifestAsync(record, BuildManifest(targetCount));
+        await using var scope = _fixture.Services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<IGeoServicesMigrationEvidenceStore>();
+        await store.SaveManifestAsync(record, BuildManifest(targetCount));
+    }
+
+    private async Task SaveParityAsync(string runId, GeoServicesMigrationParityArtifact parity)
+    {
+        await using var scope = _fixture.Services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<IGeoServicesMigrationEvidenceStore>();
+        await store.SaveParityAsync(runId, parity);
+    }
+
+    private async Task<GeoServicesMigrationParityArtifact?> GetParityAsync(string runId)
+    {
+        await using var scope = _fixture.Services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<IGeoServicesMigrationEvidenceStore>();
+        return await store.GetParityAsync(runId);
     }
 
     private static MigrationManifestArtifact BuildManifest(int targetCount = 1)
