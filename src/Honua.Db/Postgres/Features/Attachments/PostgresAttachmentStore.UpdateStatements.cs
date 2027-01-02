@@ -116,7 +116,10 @@ internal sealed partial class PostgresAttachmentStore
             request.Keywords.ShouldUpdate ? request.Keywords.Value : existing.Keywords);
 
         var (updated, previousStoragePath) = await CommitReplacementMetadataAsync(request, updatedAttachment, cancellationToken).ConfigureAwait(false);
-        await DeleteSupersededBlobAsync(request, previousStoragePath, updated.StoragePath, cancellationToken).ConfigureAwait(false);
+        if (!string.Equals(previousStoragePath, updated.StoragePath, StringComparison.Ordinal))
+        {
+            await DeleteSupersededBlobAsync(request, previousStoragePath, cancellationToken).ConfigureAwait(false);
+        }
         return updated;
     }
 
@@ -179,14 +182,8 @@ internal sealed partial class PostgresAttachmentStore
     private async Task DeleteSupersededBlobAsync(
         AttachmentReplacementRequest request,
         string previousStoragePath,
-        string currentStoragePath,
         CancellationToken cancellationToken)
     {
-        if (string.Equals(previousStoragePath, currentStoragePath, StringComparison.Ordinal))
-        {
-            return;
-        }
-
         try
         {
             var deleted = await RequireFileStorage().DeleteAsync(previousStoragePath, cancellationToken).ConfigureAwait(false);
