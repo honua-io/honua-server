@@ -13,6 +13,7 @@ using Honua.Core.Features.Security;
 using Honua.Geoprocessing.Execution;
 using Honua.Infrastructure.Authentication;
 using Honua.ServiceDefaults;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Geoprocessing;
@@ -37,6 +38,7 @@ internal static class GeoprocessingOutputArtifactEndpoints
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status500InternalServerError)
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable)
             .ExcludeFromDescription();
 
@@ -209,22 +211,31 @@ internal static class GeoprocessingOutputArtifactEndpoints
             return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "Invalid outSR", detail: outSrError);
         }
 
-        var (spool, reprojectError) = await SpoolFeatureStreamAsGeoJsonAsync(
-            context, new FeatureStreamSpoolTarget(job, reference, outSrid)).ConfigureAwait(false);
-        if (reprojectError is not null)
+        var artifact = new FeatureStreamArtifactRef(job, artifactIndex);
+        var result = await SpoolFeatureStreamAsGeoJsonAsync(
+            context, new FeatureStreamSpoolTarget(artifact, outSrid)).ConfigureAwait(false);
+        if (result.ReprojectError is not null)
         {
-            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "outSR could not be applied", detail: reprojectError);
+            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "outSR could not be applied", detail: result.ReprojectError);
         }
 
-        if (spool is null)
+        if (result.Spool is null)
         {
-            return ArtifactNotAvailable(job.OperationId, artifactIndex);
+            return SpoolFailureResult(job.OperationId, artifactIndex, result.ErrorStatusCode);
         }
 
         context.Response.Headers.CacheControl = "no-store";
         context.Response.Headers.XContentTypeOptions = "nosniff";
-        return Results.Stream(spool, GeoprocessingFeatureStreamResults.MediaType, enableRangeProcessing: true);
+        return Results.Stream(result.Spool, GeoprocessingFeatureStreamResults.MediaType, enableRangeProcessing: true);
     }
+
+    private static IResult SpoolFailureResult(string jobId, int artifactIndex, int errorStatusCode)
+        => errorStatusCode == StatusCodes.Status500InternalServerError
+            ? Results.Problem(
+                statusCode: StatusCodes.Status500InternalServerError,
+                title: "Artifact integrity check failed",
+                detail: "The feature stream artifact could not be read or verified.")
+            : ArtifactNotAvailable(jobId, artifactIndex);
 
     private static (int? OutSrid, string? Error) ParseFeatureStreamOutSr(HttpContext context, ExecutionJobRecord job)
     {
@@ -245,7 +256,7 @@ internal static class GeoprocessingOutputArtifactEndpoints
             : (null, null);
     }
 
-    private static async Task<(Stream? Spool, string? ReprojectError)> SpoolFeatureStreamAsGeoJsonAsync(
+    private static async Task<FeatureStreamSpoolResult> SpoolFeatureStreamAsGeoJsonAsync(
         HttpContext context,
         FeatureStreamSpoolTarget target)
     {
@@ -257,12 +268,23 @@ internal static class GeoprocessingOutputArtifactEndpoints
         catch (FeatureStreamOutSrException exception)
         {
             await spool.DisposeAsync().ConfigureAwait(false);
-            return (null, exception.Message);
+            return new FeatureStreamSpoolResult(null, exception.Message, StatusCodes.Status400BadRequest);
         }
         catch (Exception exception) when (exception is InvalidDataException or InvalidOperationException)
         {
             await spool.DisposeAsync().ConfigureAwait(false);
-            return (null, null);
+            var logger = context.RequestServices.GetService<ILoggerFactory>()
+                ?.CreateLogger(typeof(GeoprocessingOutputArtifactEndpoints));
+            if (logger is not null)
+            {
+                GeoprocessingOutputArtifactEndpointsLog.FeatureStreamSpoolFailed(
+                    logger, target.Artifact.Job.OperationId, target.Artifact.Index, exception);
+            }
+
+            var statusCode = exception is FeatureStreamUnavailableException or FeatureStreamAuthorizationException
+                ? StatusCodes.Status404NotFound
+                : StatusCodes.Status500InternalServerError;
+            return new FeatureStreamSpoolResult(null, null, statusCode);
         }
         catch
         {
@@ -271,7 +293,7 @@ internal static class GeoprocessingOutputArtifactEndpoints
         }
 
         spool.Position = 0;
-        return (spool, null);
+        return new FeatureStreamSpoolResult(spool, null);
     }
 
     private static Task WriteFeatureStreamToSpoolAsync(
@@ -283,17 +305,17 @@ internal static class GeoprocessingOutputArtifactEndpoints
         if (target.OutSrid is not { } outSrid)
         {
             return GeoprocessingImportArtifactWriter.WriteAsync(
-                target.Reference, target.Job, spool, reader,
+                target.Artifact.Reference, target.Artifact.Job, spool, reader,
                 DurableFeatureStream.MaximumBytes, DurableFeatureStream.MaximumBytes, context.RequestAborted);
         }
 
-        var workingRaw = target.Job.Spec.Parameters.GetValueOrDefault(GeoprocessingProtocolMetadataKeys.GPServerWorkingSr);
+        var workingRaw = target.Artifact.Job.Spec.Parameters.GetValueOrDefault(GeoprocessingProtocolMetadataKeys.GPServerWorkingSr);
         var workingSrid = int.TryParse(workingRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) ? parsed : 0;
         return FeatureStreamReprojectionWriter.WriteAsync(
             new FeatureStreamReprojectRequest
             {
-                Reference = target.Reference,
-                Job = target.Job,
+                Reference = target.Artifact.Reference,
+                Job = target.Artifact.Job,
                 Destination = spool,
                 Reader = reader,
                 Services = context.RequestServices,
@@ -303,7 +325,14 @@ internal static class GeoprocessingOutputArtifactEndpoints
             context.RequestAborted);
     }
 
-    private readonly record struct FeatureStreamSpoolTarget(ExecutionJobRecord Job, string Reference, int? OutSrid);
+    private readonly record struct FeatureStreamArtifactRef(ExecutionJobRecord Job, int Index)
+    {
+        public string Reference => Job.ArtifactReferences[Index];
+    }
+
+    private readonly record struct FeatureStreamSpoolTarget(FeatureStreamArtifactRef Artifact, int? OutSrid);
+
+    private readonly record struct FeatureStreamSpoolResult(Stream? Spool, string? ReprojectError, int ErrorStatusCode = 0);
 
     private static async Task<IResult> ServeVerifiedArtifactAsync(
         HttpContext context,
@@ -505,4 +534,17 @@ internal static class GeoprocessingOutputArtifactEndpoints
             title: "Artifact not available",
             detail: $"Job '{jobId}' has no downloadable staged artifact at index {artifactIndex}.");
 
+}
+
+internal static partial class GeoprocessingOutputArtifactEndpointsLog
+{
+    [LoggerMessage(
+        EventId = 9920,
+        Level = LogLevel.Warning,
+        Message = "Failed to spool feature stream artifact {ArtifactIndex} for job {OperationId}")]
+    public static partial void FeatureStreamSpoolFailed(
+        ILogger logger,
+        string operationId,
+        int artifactIndex,
+        Exception exception);
 }

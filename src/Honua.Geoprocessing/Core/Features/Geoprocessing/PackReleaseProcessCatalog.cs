@@ -10,6 +10,9 @@ using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Shared.Services;
 using Honua.Geoprocessing.ProcessRelease;
 using Honua.Geoprocessing.Release;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Geoprocessing;
@@ -26,10 +29,16 @@ internal sealed class PackReleaseProcessCatalog(
     ILicenseEntitlementService? licenseService = null) : IProcessCatalog
 {
     private static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan FailureRetryDelay = TimeSpan.FromSeconds(15);
 
     private readonly object _refreshGate = new();
     private volatile CachedSnapshot _snapshot = new([], DateTimeOffset.MinValue);
+    private long _nextRetryAfterUtcTicks;
     private int _refreshInFlight;
+
+    internal TimeProvider Clock { get; init; } = TimeProvider.System;
+
+    internal ILogger<PackReleaseProcessCatalog>? Logger { get; init; }
 
     private sealed record CachedSnapshot(
         IReadOnlyList<ActiveManagedPackRelease> Releases,
@@ -55,7 +64,8 @@ internal sealed class PackReleaseProcessCatalog(
         var bindings = await releaseStore.ListBindingsAsync(cancellationToken).ConfigureAwait(false);
         if (bindings.Count == 0)
         {
-            _snapshot = new CachedSnapshot([], DateTimeOffset.UtcNow);
+            _snapshot = new CachedSnapshot([], Clock.GetUtcNow());
+            Interlocked.Exchange(ref _nextRetryAfterUtcTicks, 0);
             return;
         }
 
@@ -78,7 +88,8 @@ internal sealed class PackReleaseProcessCatalog(
             results.Add(new ActiveManagedPackRelease(binding, release, pack, ToProcessDefinition(binding, release.Lock, pack)));
         }
 
-        _snapshot = new CachedSnapshot(results, DateTimeOffset.UtcNow);
+        _snapshot = new CachedSnapshot(results, Clock.GetUtcNow());
+        Interlocked.Exchange(ref _nextRetryAfterUtcTicks, 0);
     }
 
     public IReadOnlyList<ProcessDefinition> ListProcesses()
@@ -141,7 +152,8 @@ internal sealed class PackReleaseProcessCatalog(
         }
 
         var cached = _snapshot;
-        if (DateTimeOffset.UtcNow - cached.LoadedAt >= CacheTtl)
+        var now = Clock.GetUtcNow();
+        if (now - cached.LoadedAt >= CacheTtl && now.UtcTicks >= Interlocked.Read(ref _nextRetryAfterUtcTicks))
         {
             TriggerBackgroundRefresh();
         }
@@ -159,7 +171,7 @@ internal sealed class PackReleaseProcessCatalog(
 
         if (bindings.Count == 0)
         {
-            _snapshot = new CachedSnapshot([], DateTimeOffset.UtcNow);
+            _snapshot = new CachedSnapshot([], Clock.GetUtcNow());
             return [];
         }
 
@@ -181,7 +193,7 @@ internal sealed class PackReleaseProcessCatalog(
             syncResults.Add(new ActiveManagedPackRelease(binding, release, pack, ToProcessDefinition(binding, release.Lock, pack)));
         }
 
-        _snapshot = new CachedSnapshot(syncResults, DateTimeOffset.UtcNow);
+        _snapshot = new CachedSnapshot(syncResults, Clock.GetUtcNow());
         return syncResults;
     }
 
@@ -212,7 +224,8 @@ internal sealed class PackReleaseProcessCatalog(
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                // Preserve last known-good snapshot on transient store failures.
+                Interlocked.Exchange(ref _nextRetryAfterUtcTicks, (Clock.GetUtcNow() + FailureRetryDelay).UtcTicks);
+                PackReleaseProcessCatalogLog.RefreshFailed(Logger ?? NullLogger<PackReleaseProcessCatalog>.Instance, ex);
             }
             finally
             {
@@ -423,4 +436,47 @@ internal sealed class CompositeProcessCatalog(
             : ListProcesses()
                 .Where(p => string.Equals(p.Category, category, StringComparison.OrdinalIgnoreCase))
                 .ToArray();
+}
+
+internal sealed class PackReleaseProcessCatalogWarmupService(
+    PackReleaseProcessCatalog catalog,
+    ILogger<PackReleaseProcessCatalogWarmupService> logger) : IHostedService
+{
+    public async Task StartAsync(CancellationToken cancellationToken)
+    {
+        if (!catalog.IsEnabledAndEntitled())
+        {
+            return;
+        }
+
+        try
+        {
+            await catalog.RefreshAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            PackReleaseProcessCatalogLog.WarmupFailed(logger, ex);
+        }
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+}
+
+internal static partial class PackReleaseProcessCatalogLog
+{
+    [LoggerMessage(
+        EventId = 9921,
+        Level = LogLevel.Warning,
+        Message = "Failed to refresh GPU pack release catalog; preserving last known-good snapshot.")]
+    public static partial void RefreshFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(
+        EventId = 9922,
+        Level = LogLevel.Warning,
+        Message = "Failed to warm up GPU pack release catalog during startup.")]
+    public static partial void WarmupFailed(ILogger logger, Exception exception);
 }

@@ -19,6 +19,10 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Geoprocessing.Execution;
 
+internal sealed class FeatureStreamUnavailableException(string message) : InvalidOperationException(message);
+
+internal sealed class FeatureStreamAuthorizationException(string message) : InvalidOperationException(message);
+
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record DurableFeatureStream
 {
@@ -131,10 +135,19 @@ internal sealed record DurableFeatureStream
     {
         var descriptor = await AuthorizeDescriptorAsync(request, cancellationToken).ConfigureAwait(false);
         var info = await request.Store.GetInfoAsync(descriptor.ObjectKey, cancellationToken).ConfigureAwait(false);
-        if (info is null || info.SizeBytes != descriptor.Bytes
-            || !await request.Store.TryAcquireReadLeaseAsync(descriptor.ObjectKey, request.Options.ReadLeaseDuration, cancellationToken).ConfigureAwait(false))
+        if (info is null)
         {
-            throw new InvalidOperationException("The shared feature stream is unavailable.");
+            throw new FeatureStreamUnavailableException("The shared feature stream is unavailable.");
+        }
+
+        if (info.SizeBytes != descriptor.Bytes)
+        {
+            throw new InvalidOperationException("The feature stream size does not match the published immutable receipt.");
+        }
+
+        if (!await request.Store.TryAcquireReadLeaseAsync(descriptor.ObjectKey, request.Options.ReadLeaseDuration, cancellationToken).ConfigureAwait(false))
+        {
+            throw new FeatureStreamUnavailableException("The shared feature stream is unavailable.");
         }
 
         var lease = new LeaseRenewalState(request, descriptor.ObjectKey, ComputeRenewInterval(request.Options.ReadLeaseDuration));
@@ -165,7 +178,7 @@ internal sealed record DurableFeatureStream
         var maxLineBytes = Math.Min(download.Lease.Request.MaximumLineBytes, MaximumLineBytes);
         await using var source = await download.Lease.Request.Store
             .OpenReadAsync(download.Descriptor.ObjectKey, cancellationToken).ConfigureAwait(false)
-            ?? throw new InvalidOperationException("The shared feature stream is unavailable.");
+            ?? throw new FeatureStreamUnavailableException("The shared feature stream is unavailable.");
         var verified = PrivateTempFile.CreateScratch("honua-feature-stream-", null, 65536);
         try
         {
@@ -200,7 +213,7 @@ internal sealed record DurableFeatureStream
             || !GeoprocessingOutputObjectKeys.TryParse(request.Options.KeyPrefix, descriptor.ObjectKey, out var producerId, out var attempt)
             || producerId != descriptor.JobId || attempt != descriptor.Attempt)
         {
-            throw new InvalidOperationException("The shared feature stream identity or configured store does not match.");
+            throw new FeatureStreamAuthorizationException("The shared feature stream identity or configured store does not match.");
         }
 
         if (descriptor.WorkspaceArtifactId is not null || descriptor.WorkspaceId is not null)
@@ -217,7 +230,7 @@ internal sealed record DurableFeatureStream
             || !producer.ArtifactReferences.Contains(request.Reference, StringComparer.Ordinal)
             || !JobOwnershipSecurity.MatchesSubmitter(producer.Audit, owner?.OwnerActorId, owner?.TenantId))
         {
-            throw new InvalidOperationException("The feature stream is not a published output owned by this job's submitter.");
+            throw new FeatureStreamAuthorizationException("The feature stream is not a published output owned by this job's submitter.");
         }
 
         return descriptor;
@@ -246,7 +259,7 @@ internal sealed record DurableFeatureStream
             || string.IsNullOrWhiteSpace(workspaceOwner) || workspace.OwnerId != workspaceOwner
             || workspace.ScopeId != owner?.TenantId)
         {
-            throw new InvalidOperationException("The promoted feature stream is not authorized by an active durable workspace.");
+            throw new FeatureStreamAuthorizationException("The promoted feature stream is not authorized by an active durable workspace.");
         }
     }
 
