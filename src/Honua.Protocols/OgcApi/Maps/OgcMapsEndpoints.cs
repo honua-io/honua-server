@@ -23,10 +23,10 @@ namespace Honua.Protocols.Ogc.Api.Maps;
 public static partial class OgcMapsEndpoints
 {
     private static readonly ImmutableHashSet<string> MetadataQueryParameters =
-        ImmutableHashSet.Create(StringComparer.OrdinalIgnoreCase, "f");
+        ImmutableHashSet.Create(StringComparer.OrdinalIgnoreCase, "f", "token");
 
     private static readonly ImmutableHashSet<string> OpenApiQueryParameters =
-        ImmutableHashSet.Create(StringComparer.OrdinalIgnoreCase, "f");
+        ImmutableHashSet.Create(StringComparer.OrdinalIgnoreCase, "f", "token");
 
     private const string OgcApiMapsProtocol = "OGC-API-Maps";
 
@@ -429,6 +429,10 @@ public static partial class OgcMapsEndpoints
                 if (resolution.Error is null)
                 {
                     collections.Add(resolution.Collection);
+                }
+                else if (IsAccessRefusal(resolution.Error))
+                {
+                    return resolution.Error;
                 }
                 else
                 {
