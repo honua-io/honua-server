@@ -134,15 +134,15 @@ public sealed class ConfigurationDocumentationService
                 BuildProperty("Database:SessionSettings:Mode", "Database__SessionSettings__Mode", "string",
                     "How session timeouts and the default search_path are applied: 'connection' sets them on every connection; 'role-defaults' issues no session SET (lets RDS Proxy multiplex) and relies on ALTER ROLE defaults, verified with a warning at startup. Allowed: connection|role-defaults", "connection"),
                 BuildProperty("Database:QueryCache:MaxCachedStatements", "Database__QueryCache__MaxCachedStatements", "integer",
-                    "Maximum number of cached prepared statements", 100),
+                    "Maximum number of cached prepared statements (applies only when driver auto-prepare is disabled)", 100),
                 BuildProperty("Database:QueryCache:StatementLifetimeMinutes", "Database__QueryCache__StatementLifetimeMinutes", "integer",
-                    "Lifetime of cached statements in minutes", 30),
+                    "Lifetime of cached statements in minutes (applies only when driver auto-prepare is disabled)", 30),
                 BuildProperty("Database:QueryCache:MinExecutionsForCaching", "Database__QueryCache__MinExecutionsForCaching", "integer",
-                    "Minimum executions before a statement is cached", 3),
+                    "Minimum executions before a statement is cached (applies only when driver auto-prepare is disabled)", 3),
                 BuildProperty("Database:QueryCache:EnableAutomaticCaching", "Database__QueryCache__EnableAutomaticCaching", "boolean",
-                    "Enable automatic statement caching", true),
+                    "Enable automatic statement caching (applies only when driver auto-prepare is disabled)", true),
                 BuildProperty("Database:QueryCache:EnablePerformanceLogging", "Database__QueryCache__EnablePerformanceLogging", "boolean",
-                    "Enable performance logging for cached queries", false)
+                    "Enable performance logging for cached queries (applies only when driver auto-prepare is disabled)", false)
             ]
         };
     }
@@ -745,6 +745,7 @@ public sealed class ConfigurationDocumentationService
 
     private ConfigurationSection BuildAdaptiveSamplingSection()
     {
+        var defaults = new AdaptiveSamplingOptions();
         var options = _adaptiveSamplingOptions.Value;
         return new ConfigurationSection
         {
@@ -752,40 +753,40 @@ public sealed class ConfigurationDocumentationService
             Description = "Intelligent adaptive sampling for distributed tracing - automatically adjusts sampling rates based on system load and error rates",
             Properties =
             [
-                BuildProperty("AdaptiveSampling:Enabled", "HONUA__ADAPTIVESAMPLING__ENABLED", "boolean",
-                    "Enable adaptive sampling (when disabled, uses static Tracing:SamplingRatio)", options.Enabled),
-                BuildProperty("AdaptiveSampling:BaseSamplingRate", "HONUA__ADAPTIVESAMPLING__BASESAMPLINGRATE", "decimal",
-                    "Base sampling rate used as starting point (0.001 to 1.0)", options.BaseSamplingRate),
-                BuildProperty("AdaptiveSampling:MinSamplingRate", "HONUA__ADAPTIVESAMPLING__MINSAMPLINGRATE", "decimal",
-                    "Minimum sampling rate under high load (0.001 to 0.5)", options.MinSamplingRate),
-                BuildProperty("AdaptiveSampling:MaxSamplingRate", "HONUA__ADAPTIVESAMPLING__MAXSAMPLINGRATE", "decimal",
-                    "Maximum sampling rate during errors/low load (0.1 to 1.0)", options.MaxSamplingRate),
-                BuildProperty("AdaptiveSampling:EvaluationWindow", "HONUA__ADAPTIVESAMPLING__EVALUATIONWINDOW", "timespan",
-                    "How often to adjust sampling rates (format: hh:mm:ss)", options.EvaluationWindow.ToString()),
-                BuildProperty("AdaptiveSampling:Load:CpuThreshold", "HONUA__ADAPTIVESAMPLING__LOAD__CPUTHRESHOLD", "decimal",
-                    "CPU usage % threshold for reducing sampling (30-95)", options.Load.CpuThreshold),
-                BuildProperty("AdaptiveSampling:Load:MemoryThreshold", "HONUA__ADAPTIVESAMPLING__LOAD__MEMORYTHRESHOLD", "decimal",
-                    "Memory usage % threshold for reducing sampling (30-95)", options.Load.MemoryThreshold),
-                BuildProperty("AdaptiveSampling:Load:ActiveRequestThreshold", "HONUA__ADAPTIVESAMPLING__LOAD__ACTIVEREQUESTTHRESHOLD", "integer",
-                    "Active request count threshold (10-1000)", options.Load.ActiveRequestThreshold),
-                BuildProperty("AdaptiveSampling:Load:ResponseTimeThresholdMs", "HONUA__ADAPTIVESAMPLING__LOAD__RESPONSETIMETHRESHOLDMS", "integer",
-                    "Response time threshold in ms (100-10000)", options.Load.ResponseTimeThresholdMs),
-                BuildProperty("AdaptiveSampling:Error:ErrorRateThreshold", "HONUA__ADAPTIVESAMPLING__ERROR__ERRORRATETHRESHOLD", "decimal",
-                    "Error rate % that triggers increased sampling (0.1-50)", options.Error.ErrorRateThreshold),
-                BuildProperty("AdaptiveSampling:Error:ErrorMultiplier", "HONUA__ADAPTIVESAMPLING__ERROR__ERRORMULTIPLIER", "decimal",
-                    "Multiplier for sampling during errors (1.5-10)", options.Error.ErrorMultiplier),
-                BuildProperty("AdaptiveSampling:Error:ErrorWindowMinutes", "HONUA__ADAPTIVESAMPLING__ERROR__ERRORWINDOWMINUTES", "integer",
-                    "Time window for error rate calculation in minutes (1-30)", options.Error.ErrorWindowMinutes),
-                BuildProperty("AdaptiveSampling:Operations:Enabled", "HONUA__ADAPTIVESAMPLING__OPERATIONS__ENABLED", "boolean",
-                    "Enable operation-specific sampling rates", options.Operations.Enabled),
-                BuildProperty("AdaptiveSampling:Operations:CriticalRate", "HONUA__ADAPTIVESAMPLING__OPERATIONS__CRITICALRATE", "decimal",
-                    "Sampling rate for critical operations (auth, data writes) (0.1-1.0)", options.Operations.CriticalRate),
-                BuildProperty("AdaptiveSampling:Operations:ImportantRate", "HONUA__ADAPTIVESAMPLING__OPERATIONS__IMPORTANTRATE", "decimal",
-                    "Sampling rate for important operations (spatial queries) (0.05-1.0)", options.Operations.ImportantRate),
-                BuildProperty("AdaptiveSampling:Operations:NormalRate", "HONUA__ADAPTIVESAMPLING__OPERATIONS__NORMALRATE", "decimal",
-                    "Sampling rate for normal operations (standard queries) (0.01-1.0)", options.Operations.NormalRate),
-                BuildProperty("AdaptiveSampling:Operations:BackgroundRate", "HONUA__ADAPTIVESAMPLING__OPERATIONS__BACKGROUNDRATE", "decimal",
-                    "Sampling rate for background operations (health checks) (0.001-0.1)", options.Operations.BackgroundRate)
+                BuildPropertyWithCurrent("AdaptiveSampling:Enabled", "HONUA__ADAPTIVESAMPLING__ENABLED", "boolean",
+                    "Enable adaptive sampling (when disabled, uses static Tracing:SamplingRatio)", defaults.Enabled, options.Enabled),
+                BuildPropertyWithCurrent("AdaptiveSampling:BaseSamplingRate", "HONUA__ADAPTIVESAMPLING__BASESAMPLINGRATE", "decimal",
+                    "Base sampling rate used as starting point (0.001 to 1.0)", defaults.BaseSamplingRate, options.BaseSamplingRate),
+                BuildPropertyWithCurrent("AdaptiveSampling:MinSamplingRate", "HONUA__ADAPTIVESAMPLING__MINSAMPLINGRATE", "decimal",
+                    "Minimum sampling rate under high load (0.001 to 0.5)", defaults.MinSamplingRate, options.MinSamplingRate),
+                BuildPropertyWithCurrent("AdaptiveSampling:MaxSamplingRate", "HONUA__ADAPTIVESAMPLING__MAXSAMPLINGRATE", "decimal",
+                    "Maximum sampling rate during errors/low load (0.1 to 1.0)", defaults.MaxSamplingRate, options.MaxSamplingRate),
+                BuildPropertyWithCurrent("AdaptiveSampling:EvaluationWindow", "HONUA__ADAPTIVESAMPLING__EVALUATIONWINDOW", "timespan",
+                    "How often to adjust sampling rates (format: hh:mm:ss)", defaults.EvaluationWindow.ToString(), options.EvaluationWindow.ToString()),
+                BuildPropertyWithCurrent("AdaptiveSampling:Load:CpuThreshold", "HONUA__ADAPTIVESAMPLING__LOAD__CPUTHRESHOLD", "decimal",
+                    "CPU usage % threshold for reducing sampling (30-90)", defaults.Load.CpuThreshold, options.Load.CpuThreshold),
+                BuildPropertyWithCurrent("AdaptiveSampling:Load:MemoryThreshold", "HONUA__ADAPTIVESAMPLING__LOAD__MEMORYTHRESHOLD", "decimal",
+                    "Memory usage % threshold for reducing sampling (30-90)", defaults.Load.MemoryThreshold, options.Load.MemoryThreshold),
+                BuildPropertyWithCurrent("AdaptiveSampling:Load:ActiveRequestThreshold", "HONUA__ADAPTIVESAMPLING__LOAD__ACTIVEREQUESTTHRESHOLD", "integer",
+                    "Active request count threshold (10-1000)", defaults.Load.ActiveRequestThreshold, options.Load.ActiveRequestThreshold),
+                BuildPropertyWithCurrent("AdaptiveSampling:Load:ResponseTimeThresholdMs", "HONUA__ADAPTIVESAMPLING__LOAD__RESPONSETIMETHRESHOLDMS", "integer",
+                    "Response time threshold in ms (100-10000)", defaults.Load.ResponseTimeThresholdMs, options.Load.ResponseTimeThresholdMs),
+                BuildPropertyWithCurrent("AdaptiveSampling:Error:ErrorRateThreshold", "HONUA__ADAPTIVESAMPLING__ERROR__ERRORRATETHRESHOLD", "decimal",
+                    "Error rate % that triggers increased sampling (0.1-50)", defaults.Error.ErrorRateThreshold, options.Error.ErrorRateThreshold),
+                BuildPropertyWithCurrent("AdaptiveSampling:Error:ErrorMultiplier", "HONUA__ADAPTIVESAMPLING__ERROR__ERRORMULTIPLIER", "decimal",
+                    "Multiplier for sampling during errors (1.5-10)", defaults.Error.ErrorMultiplier, options.Error.ErrorMultiplier),
+                BuildPropertyWithCurrent("AdaptiveSampling:Error:ErrorWindowMinutes", "HONUA__ADAPTIVESAMPLING__ERROR__ERRORWINDOWMINUTES", "integer",
+                    "Time window for error rate calculation in minutes (1-30)", defaults.Error.ErrorWindowMinutes, options.Error.ErrorWindowMinutes),
+                BuildPropertyWithCurrent("AdaptiveSampling:Operations:Enabled", "HONUA__ADAPTIVESAMPLING__OPERATIONS__ENABLED", "boolean",
+                    "Enable operation-specific sampling rates", defaults.Operations.Enabled, options.Operations.Enabled),
+                BuildPropertyWithCurrent("AdaptiveSampling:Operations:CriticalRate", "HONUA__ADAPTIVESAMPLING__OPERATIONS__CRITICALRATE", "decimal",
+                    "Sampling rate for critical operations (auth, data writes) (0.1-1.0)", defaults.Operations.CriticalRate, options.Operations.CriticalRate),
+                BuildPropertyWithCurrent("AdaptiveSampling:Operations:ImportantRate", "HONUA__ADAPTIVESAMPLING__OPERATIONS__IMPORTANTRATE", "decimal",
+                    "Sampling rate for important operations (spatial queries) (0.05-1.0)", defaults.Operations.ImportantRate, options.Operations.ImportantRate),
+                BuildPropertyWithCurrent("AdaptiveSampling:Operations:NormalRate", "HONUA__ADAPTIVESAMPLING__OPERATIONS__NORMALRATE", "decimal",
+                    "Sampling rate for normal operations (standard queries) (0.01-1.0)", defaults.Operations.NormalRate, options.Operations.NormalRate),
+                BuildPropertyWithCurrent("AdaptiveSampling:Operations:BackgroundRate", "HONUA__ADAPTIVESAMPLING__OPERATIONS__BACKGROUNDRATE", "decimal",
+                    "Sampling rate for background operations (health checks) (0.001-0.1)", defaults.Operations.BackgroundRate, options.Operations.BackgroundRate)
             ]
         };
     }

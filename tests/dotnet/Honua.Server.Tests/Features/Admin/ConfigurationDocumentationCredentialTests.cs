@@ -109,6 +109,46 @@ public sealed class ConfigurationDocumentationCredentialTests
         Property(documentation, "SecurityHeaders:HstsMaxAge").DefaultValue.Should().Be(defaults.HstsMaxAge);
     }
 
+    [UnitTest]
+    public void BuildDocumentation_AdaptiveSamplingUsesCodeDefaultsAndValidatedRange()
+    {
+        var defaults = new AdaptiveSamplingOptions();
+        var overridden = new AdaptiveSamplingOptions
+        {
+            BaseSamplingRate = 0.42,
+            Load = new LoadSamplingOptions
+            {
+                CpuThreshold = 82.0,
+                MemoryThreshold = 88.0,
+            },
+        };
+        var service = new ConfigurationDocumentationService(
+            new ConfigurationBuilder().Build(),
+            new TestWebHostEnvironment(),
+            Options.Create(new LimitsOptions()),
+            Options.Create(new CacheOptions()),
+            Options.Create(new TileOptions()),
+            Options.Create(overridden),
+            Options.Create(new TracingOptions()),
+            []);
+
+        var documentation = service.BuildDocumentation();
+
+        var baseRate = Property(documentation, "AdaptiveSampling:BaseSamplingRate");
+        baseRate.DefaultValue.Should().Be(defaults.BaseSamplingRate);
+        baseRate.CurrentValue.Should().Be(0.42);
+
+        var cpu = Property(documentation, "AdaptiveSampling:Load:CpuThreshold");
+        cpu.DefaultValue.Should().Be(defaults.Load.CpuThreshold);
+        cpu.CurrentValue.Should().Be(82.0);
+        cpu.Description.Should().Contain("(30-90)");
+
+        var memory = Property(documentation, "AdaptiveSampling:Load:MemoryThreshold");
+        memory.DefaultValue.Should().Be(defaults.Load.MemoryThreshold);
+        memory.CurrentValue.Should().Be(88.0);
+        memory.Description.Should().Contain("(30-90)");
+    }
+
     // Each documented limit: its path, how to read it from LimitsOptions and the value ConfiguredLimits sets.
     private sealed record LimitCase(string Path, Func<LimitsOptions, object> Read, object Configured);
 
