@@ -44,7 +44,7 @@ internal static partial class PMTilesProxyEndpoints
         return endpoints;
     }
 
-    private static async Task<IResult> HandleProxy(
+    internal static async Task<IResult> HandleProxy(
         string artifactId,
         HttpContext context,
         [FromServices] PMTilesProxyService service,
@@ -57,7 +57,14 @@ internal static partial class PMTilesProxyEndpoints
             return TypedResults.NotFound();
         }
 
-        var resolution = await service.ResolveAsync(artifactId, cancellationToken).ConfigureAwait(false);
+        var (resolution, resolveError) = await TryReadStorageAsync(
+            () => service.ResolveAsync(artifactId, cancellationToken),
+            context).ConfigureAwait(false);
+        if (resolveError is not null)
+        {
+            return resolveError;
+        }
+
         if (!resolution.Exists || resolution.Metadata is null)
         {
             return TypedResults.NotFound();
@@ -119,47 +126,99 @@ internal static partial class PMTilesProxyEndpoints
             return TypedResults.Empty;
         }
 
-        var rangeHeader = conditions.RangeHeader;
-        var rangeResult = await service.ReadRangeAsync(metadata, rangeHeader, cancellationToken).ConfigureAwait(false);
+        return await WriteBodyAsync(
+            new ProxyBodyWrite
+            {
+                ArtifactId = artifactId,
+                Context = context,
+                Service = service,
+                Metadata = metadata,
+                RangeHeader = conditions.RangeHeader,
+            },
+            cancellationToken).ConfigureAwait(false);
+    }
 
-        switch (rangeResult.Outcome)
+    private readonly record struct ProxyBodyWrite
+    {
+        public required string ArtifactId { get; init; }
+        public required HttpContext Context { get; init; }
+        public required PMTilesProxyService Service { get; init; }
+        public required Honua.Core.Features.Infrastructure.Domain.CloudFile Metadata { get; init; }
+        public string? RangeHeader { get; init; }
+    }
+
+    private static async Task<IResult> WriteBodyAsync(ProxyBodyWrite write, CancellationToken cancellationToken)
+    {
+        var (rangeResult, rangeError) = await TryReadStorageAsync(
+            () => write.Service.ReadRangeAsync(write.Metadata, write.RangeHeader, cancellationToken),
+            write.Context).ConfigureAwait(false);
+        if (rangeError is not null)
         {
-            case ArtifactRangeOutcome.RevisionChanged:
-            case ArtifactRangeOutcome.Unsupported:
-                return ArtifactHttpConditions.ReadFailure(context, rangeResult.Outcome);
+            return rangeError;
+        }
 
-            case ArtifactRangeOutcome.Unsatisfiable:
-                response.Headers[HeaderNames.ContentRange] = $"bytes */{rangeResult.TotalSize}";
-                return TypedResults.StatusCode(StatusCodes.Status416RangeNotSatisfiable);
+        return rangeResult.Outcome switch
+        {
+            ArtifactRangeOutcome.RevisionChanged or ArtifactRangeOutcome.Unsupported or ArtifactRangeOutcome.NotFound
+                => ArtifactHttpConditions.ReadFailure(write.Context, rangeResult.Outcome),
+            ArtifactRangeOutcome.Unsatisfiable => WriteUnsatisfiable(write.Context, rangeResult.TotalSize),
+            ArtifactRangeOutcome.TooLarge => StandardErrorHelpers.CreatePayloadTooLarge(
+                write.Context,
+                $"The requested bytes of artifact '{write.ArtifactId}' ({rangeResult.TotalSize:N0} bytes) exceed what this server " +
+                "returns in one response. Request a smaller byte range (this endpoint advertises Accept-Ranges: bytes)."),
+            ArtifactRangeOutcome.Partial => await WritePartialAsync(write.Context, rangeResult, cancellationToken).ConfigureAwait(false),
+            _ => await WriteFullAsync(write, cancellationToken).ConfigureAwait(false),
+        };
+    }
 
-            case ArtifactRangeOutcome.NotFound:
-                return ArtifactHttpConditions.ReadFailure(context, rangeResult.Outcome);
+    private static StatusCodeHttpResult WriteUnsatisfiable(HttpContext context, long totalSize)
+    {
+        context.Response.Headers[HeaderNames.ContentRange] = $"bytes */{totalSize}";
+        return TypedResults.StatusCode(StatusCodes.Status416RangeNotSatisfiable);
+    }
 
-            case ArtifactRangeOutcome.TooLarge:
-                return StandardErrorHelpers.CreatePayloadTooLarge(
-                    context,
-                    $"The requested bytes of artifact '{artifactId}' ({rangeResult.TotalSize:N0} bytes) exceed what this server " +
-                    "returns in one response. " +
-                    "Request a smaller byte range (this endpoint advertises Accept-Ranges: bytes).");
+    private static async Task<IResult> WritePartialAsync(
+        HttpContext context,
+        ArtifactRangeResult rangeResult,
+        CancellationToken cancellationToken)
+    {
+        var response = context.Response;
+        response.Headers[HeaderNames.ContentRange] = $"bytes {rangeResult.Start}-{rangeResult.End}/{rangeResult.TotalSize}";
+        response.StatusCode = StatusCodes.Status206PartialContent;
+        response.ContentLength = rangeResult.Payload?.LongLength ?? 0L;
+        if (rangeResult.Payload is { Length: > 0 })
+        {
+            await response.Body.WriteAsync(rangeResult.Payload, cancellationToken).ConfigureAwait(false);
+        }
+        return TypedResults.Empty;
+    }
 
-            case ArtifactRangeOutcome.Partial:
-                response.Headers[HeaderNames.ContentRange] = $"bytes {rangeResult.Start}-{rangeResult.End}/{rangeResult.TotalSize}";
-                response.StatusCode = StatusCodes.Status206PartialContent;
-                response.ContentLength = rangeResult.Payload?.LongLength ?? 0L;
-                if (rangeResult.Payload is { Length: > 0 })
-                {
-                    await response.Body.WriteAsync(rangeResult.Payload, cancellationToken).ConfigureAwait(false);
-                }
-                return TypedResults.Empty;
+    private static async Task<IResult> WriteFullAsync(ProxyBodyWrite write, CancellationToken cancellationToken)
+    {
+        var (fullResult, fullError) = await TryReadStorageAsync(
+            () => write.Service.ReadFullAsync(write.Metadata, cancellationToken),
+            write.Context).ConfigureAwait(false);
+        if (fullError is not null)
+        {
+            return fullError;
+        }
 
-            case ArtifactRangeOutcome.Full:
-            default:
-                var fullResult = await service.ReadFullAsync(metadata, cancellationToken).ConfigureAwait(false);
-                if (fullResult.Outcome != ArtifactRangeOutcome.Full)
-                {
-                    return ArtifactHttpConditions.ReadFailure(context, fullResult.Outcome);
-                }
-                return Results.Stream(fullResult.Stream!, response.ContentType, enableRangeProcessing: false);
+        return fullResult.Outcome != ArtifactRangeOutcome.Full
+            ? ArtifactHttpConditions.ReadFailure(write.Context, fullResult.Outcome)
+            : Results.Stream(fullResult.Stream!, write.Context.Response.ContentType, enableRangeProcessing: false);
+    }
+
+    private static async Task<(T Value, IResult? Error)> TryReadStorageAsync<T>(
+        Func<Task<T>> operation,
+        HttpContext context)
+    {
+        try
+        {
+            return (await operation().ConfigureAwait(false), null);
+        }
+        catch (Exception ex) when (ExceptionMapper.IsRetryableServiceUnavailable(ex))
+        {
+            return (default!, StandardErrorHelpers.CreateFromException(context, ex));
         }
     }
 
