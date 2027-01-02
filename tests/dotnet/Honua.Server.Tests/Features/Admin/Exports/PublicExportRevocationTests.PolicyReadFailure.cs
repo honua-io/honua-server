@@ -13,6 +13,7 @@ using Honua.Core.Features.Security.Domain;
 using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.SharedCaching;
 using Honua.Server.Features.Admin.Exports;
+using Honua.Server.Tests.Features.Alerts;
 using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Configuration;
@@ -39,15 +40,16 @@ public sealed partial class PublicExportRevocationTests
             r.PublicationId == "roads" && r.State == PublicExportRevocationState.Completed);
         setup.ServiceLogs.Diagnostics.Should()
             .Contain("Warning PublicExportRevocationService:")
-            .And.Contain("parcels");
+            .And.Contain("parcels (layer pub-parcels)");
     }
 
     [UnitTest]
     public async Task PromoteAsync_WhenPolicyStoreThrows_RefusesPromotion()
     {
         var harness = PromotionHarness.Create();
-        var eligibility = CreatePolicyEligibility(new ToggleableThrowingRlsSource(() => true));
+        var eligibility = CreatePolicyEligibility(new ToggleableThrowingRlsSource(_ => true));
         var snapshot = PromotionHarness.CreateSnapshot(harness.Input.Resource, harness.Input.Service);
+        using var logs = new ErrorLogCapture();
         var promoter = new PublicExportPromoter(
             new PublicExportPromoterDependencies
             {
@@ -57,7 +59,8 @@ public sealed partial class PublicExportRevocationTests
                 Revocation = harness.Revocation,
                 StateStore = harness.StateStore,
                 Canary = new ReadableCanary(),
-                OpsNotifier = new NoOpOpsNotifier()
+                OpsNotifier = new NoOpOpsNotifier(),
+                Logger = logs.CreateLogger<PublicExportPromoter>()
             },
             harness.Destination);
 
@@ -67,6 +70,7 @@ public sealed partial class PublicExportRevocationTests
         status.Reason.Should().Be(PublicExportEligibility.ReasonPolicyEvaluationFailed);
         harness.PublicStorage.Objects.Should().BeEmpty();
         harness.StateStore.Promoted.Should().BeEmpty();
+        logs.Diagnostics.Should().Contain("layer pub-parcels").And.Contain("Transient policy database outage");
     }
 
     [UnitTest]
@@ -77,10 +81,11 @@ public sealed partial class PublicExportRevocationTests
         using var setup = CreatePolicyFailureSetup(new PolicyFailureOptions
         {
             RoadsAllowAnonymous = true,
-            ShouldThrow = () => shouldThrow,
+            ShouldThrow = resourceId => shouldThrow && resourceId == "res-parcels",
             ParcelsAllowAnonymous = () => parcelsAllowAnonymous
         });
-        using var hosted = setup.CreateHostedService();
+        var clock = new AdjustableAlertClock();
+        using var hosted = setup.CreateHostedService(clock);
 
         (await hosted.RunCycleAsync(CancellationToken.None)).Should().BeTrue();
         setup.StateStore.Promoted.Keys.Should().Contain("parcels");
@@ -88,13 +93,16 @@ public sealed partial class PublicExportRevocationTests
 
         (await hosted.RunCycleAsync(CancellationToken.None)).Should().BeTrue();
         setup.RlsSource.Calls.Should().Be(2);
+        setup.HostedLogs.Diagnostics.Should().BeEmpty();
 
+        clock.Advance(PublicExportRevocationHostedService.DelayUntilNextSweep(2));
         (await hosted.RunCycleAsync(CancellationToken.None)).Should().BeTrue();
         setup.RlsSource.Calls.Should().Be(3);
         setup.HostedLogs.Diagnostics.Should().Contain("Error PublicExportRevocationHostedService:");
 
         shouldThrow = false;
         parcelsAllowAnonymous = false;
+        clock.Advance(PublicExportRevocationHostedService.DelayUntilNextSweep(3));
         (await hosted.RunCycleAsync(CancellationToken.None)).Should().BeTrue();
         setup.StateStore.Promoted.Keys.Should().NotContain("parcels");
         setup.StateStore.Revocations.Values.Should().ContainSingle(r =>
@@ -104,8 +112,9 @@ public sealed partial class PublicExportRevocationTests
     private sealed record PolicyFailureOptions
     {
         public bool RoadsAllowAnonymous { get; init; }
-        public Func<bool>? ShouldThrow { get; init; }
+        public Func<string, bool>? ShouldThrow { get; init; }
         public Func<bool>? ParcelsAllowAnonymous { get; init; }
+        public Action<IServiceCollection>? ConfigurePolicies { get; init; }
     }
 
     private sealed record PolicyGraphAccess
@@ -116,7 +125,7 @@ public sealed partial class PublicExportRevocationTests
 
     private static PolicyFailureSetup CreatePolicyFailureSetup(PolicyFailureOptions options)
     {
-        var rlsSource = new ToggleableThrowingRlsSource(options.ShouldThrow ?? (() => true));
+        var rlsSource = new ToggleableThrowingRlsSource(options.ShouldThrow ?? (resourceId => resourceId == "res-parcels"));
         var publicStorage = new FakePublicStorage();
         publicStorage.Objects["data/publications/parcels/v1/collection.json"] = [1];
         publicStorage.Objects["data/publications/roads/v1/collection.json"] = [2];
@@ -134,11 +143,12 @@ public sealed partial class PublicExportRevocationTests
             new PublicExportRevocationDependencies
             {
                 StateStore = stateStore,
-                Eligibility = CreatePolicyEligibility(rlsSource),
+                Eligibility = CreatePolicyEligibility(rlsSource, options.ConfigurePolicies),
                 GraphProvider = graphProvider,
                 CdnInvalidation = new CdnInvalidationService(new CompletedCdnInvalidator(), NullLogger<CdnInvalidationService>.Instance),
                 OpsNotifier = new NoOpOpsNotifier(),
                 Configuration = CreateDistributionConfig(),
+                SweepRequest = new PublicExportSweepRequest(),
                 Destination = destination,
                 StatusReader = new CompletedInvalidationStatusReader()
             },
@@ -172,7 +182,9 @@ public sealed partial class PublicExportRevocationTests
         return store;
     }
 
-    private static PublicExportEligibility CreatePolicyEligibility(IRowLevelSecurityFilterSource rlsSource)
+    private static PublicExportEligibility CreatePolicyEligibility(
+        IRowLevelSecurityFilterSource rlsSource,
+        Action<IServiceCollection>? configurePolicies = null)
     {
         var evaluator = Substitute.For<IAccessPolicyEvaluator>();
         evaluator.Evaluate(Arg.Any<ClaimsPrincipal>(), Arg.Any<AccessPolicy?>(), Arg.Any<AccessPolicy?>(), Arg.Any<object?>())
@@ -191,6 +203,7 @@ public sealed partial class PublicExportRevocationTests
         var services = new ServiceCollection();
         services.AddSingleton(evaluator);
         services.AddSingleton(rlsSource);
+        configurePolicies?.Invoke(services);
         return new PublicExportEligibility(services.BuildServiceProvider());
     }
 
@@ -233,14 +246,15 @@ public sealed partial class PublicExportRevocationTests
         public required ErrorLogCapture ServiceLogs { get; init; }
         public required ErrorLogCapture HostedLogs { get; init; }
 
-        public PublicExportRevocationHostedService CreateHostedService()
+        public PublicExportRevocationHostedService CreateHostedService(TimeProvider timeProvider)
         {
             var services = new ServiceCollection();
             services.AddSingleton(Destination);
             services.AddSingleton(Service);
             return new PublicExportRevocationHostedService(
                 services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(),
-                HostedLogs.CreateLogger<PublicExportRevocationHostedService>());
+                HostedLogs.CreateLogger<PublicExportRevocationHostedService>(),
+                timeProvider);
         }
 
         public void Dispose()
@@ -250,7 +264,7 @@ public sealed partial class PublicExportRevocationTests
         }
     }
 
-    private sealed class ToggleableThrowingRlsSource(Func<bool> shouldThrow) : IRowLevelSecurityFilterSource
+    private sealed class ToggleableThrowingRlsSource(Func<string, bool> shouldThrow) : IRowLevelSecurityFilterSource
     {
         public int Calls { get; private set; }
 
@@ -259,10 +273,11 @@ public sealed partial class PublicExportRevocationTests
             if (string.Equals(resource.Metadata.Id, "res-parcels", StringComparison.Ordinal))
             {
                 Calls++;
-                if (shouldThrow())
-                {
-                    throw new InvalidOperationException("Transient policy database outage");
-                }
+            }
+
+            if (shouldThrow(resource.Metadata.Id))
+            {
+                throw new InvalidOperationException("Transient policy database outage");
             }
 
             return Task.FromResult<SqlFragment?>(null);

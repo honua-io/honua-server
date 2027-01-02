@@ -60,6 +60,7 @@ internal sealed class RevocationHarness
                 CdnInvalidation = CreateCdnService(opts.InvalidationOutcomes, invalidationRequests),
                 OpsNotifier = CreateNotifier(failureNotices).Object,
                 Configuration = CreateConfiguration(),
+                SweepRequest = new PublicExportSweepRequest(),
                 Destination = destination,
                 StatusReader = CreateStatusReader(pollReceipts, opts.PollStatus).Object,
                 PrivateStorage = opts.PrivateStorage,

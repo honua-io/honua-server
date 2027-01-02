@@ -255,6 +255,22 @@ internal sealed partial class RowLevelSecurityFilterSource : IRowLevelSecurityFi
 
     private (FilterExpression Expression, SqlFragment Sql) BuildPredicate(RlsPolicy policy, ClaimsPrincipal principal, MetadataV2Object resource)
     {
+        try
+        {
+            return TranslatePolicy(policy, principal, resource);
+        }
+        catch (ArgumentException exception)
+        {
+            throw new InvalidReadPolicyRestrictionException(exception);
+        }
+        catch (Exception exception) when (exception is not IUnenforceableReadPolicyFailure and not OutOfMemoryException)
+        {
+            throw new UntranslatableReadPolicyException(exception.Message, exception);
+        }
+    }
+
+    private (FilterExpression Expression, SqlFragment Sql) TranslatePolicy(RlsPolicy policy, ClaimsPrincipal principal, MetadataV2Object resource)
+    {
         var values = principal
             .FindAll(policy.ClaimType)
             .Select(static claim => claim.Value)
@@ -279,7 +295,7 @@ internal sealed partial class RowLevelSecurityFilterSource : IRowLevelSecurityFi
         {
             // A configured policy that cannot translate (e.g. attribute not in the
             // schema) must never be silently dropped — that would leak hidden rows.
-            throw new InvalidOperationException(
+            throw new UntranslatableReadPolicyException(
                 $"RLS policy '{policy.PolicyId}' for layer '{resource.Metadata.Name}' could not be translated: {translation.ErrorMessage ?? "unknown error"}.");
         }
 

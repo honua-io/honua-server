@@ -45,11 +45,13 @@ internal sealed record PublicExportPromoterDependencies
     public required IPublicExportCanary Canary { get; init; }
 
     public required IPublicExportOpsNotifier OpsNotifier { get; init; }
+
+    public required ILogger<PublicExportPromoter> Logger { get; init; }
 }
 
 // Copies an eligible Export version to the public data path:
 // artifacts -> version collection.json -> root catalog.json (pointer last), then checks the canary URL.
-internal sealed class PublicExportPromoter(
+internal sealed partial class PublicExportPromoter(
     PublicExportPromoterDependencies? deps = null,
     IPublicPublicationDestination? destination = null,
     TimeProvider? timeProvider = null)
@@ -90,16 +92,21 @@ internal sealed class PublicExportPromoter(
         }
 
         var lateCheck = await EvaluateCurrentSnapshotAsync(input, cancellationToken).ConfigureAwait(false);
-        if (!lateCheck.IsEligible)
+        if (lateCheck.IsUnverified && copy.WasAlreadyPublic)
         {
-            return await RevokeAfterLateIneligibilityAsync(input.Descriptor.ExportId, lateCheck.Reason, cancellationToken)
+            LogLateCheckUnverified(deps.Logger, copy.Record.PublicationId, lateCheck.PolicyFailure?.Exception);
+            deps.Revocation.RequestSweep();
+        }
+        else if (!lateCheck.IsEligible)
+        {
+            return await RevokeAfterLateIneligibilityAsync(copy.Record.PublicationId, lateCheck, cancellationToken)
                 .ConfigureAwait(false);
         }
 
-        return await VerifyCanaryAsync(copy.Record, copy.CollectionUrl, cancellationToken).ConfigureAwait(false);
+        return await VerifyCanaryAsync(copy.Record, cancellationToken).ConfigureAwait(false);
     }
 
-    private sealed record PromotedCopy(PromotedExportRecord Record, Uri CollectionUrl);
+    private sealed record PromotedCopy(PromotedExportRecord Record, bool WasAlreadyPublic);
 
     private async Task<PromotedCopy?> CopyInPublicationTurnAsync(
         PublicExportPromotionInput input,
@@ -117,7 +124,8 @@ internal sealed class PublicExportPromoter(
         var pendingCollectionUrl = new Uri(
             destination!.Origin,
             PublicPublicationDestination.VersionKey(exportId, input.Descriptor.Version, ExportCollectionDocument.FileName));
-        if (await deps.StateStore.GetPromotedAsync(exportId, cancellationToken).ConfigureAwait(false) is null)
+        var previous = await deps.StateStore.GetPromotedAsync(exportId, cancellationToken).ConfigureAwait(false);
+        if (previous is null)
         {
             var pendingRecord = BuildPromotedRecord(input, pendingCollectionUrl) with { IsPendingCopy = true };
             await deps.StateStore.SavePromotedAsync(pendingRecord, cancellationToken).ConfigureAwait(false);
@@ -131,7 +139,7 @@ internal sealed class PublicExportPromoter(
         await PublicExportCatalogWriter.RewriteAsync(
             new PublicExportCatalogRewriteRequest { StateStore = deps.StateStore, Destination = destination! },
             cancellationToken).ConfigureAwait(false);
-        return new PromotedCopy(record, collectionUrl);
+        return new PromotedCopy(record, WasAlreadyPublic: previous is { IsPendingCopy: false });
     }
 
     private async Task<PublicExportDeliveryStatus?> CheckPreCopyEligibilityAsync(
@@ -142,11 +150,21 @@ internal sealed class PublicExportPromoter(
             new PublicExportLayer(input.Resource, input.Service, input.Layer), cancellationToken).ConfigureAwait(false);
         if (!capturedCheck.IsEligible)
         {
-            return StaysSignedIn(capturedCheck.Reason);
+            return StaysSignedIn(input.Descriptor.ExportId, capturedCheck);
         }
 
         var currentCheck = await EvaluateCurrentSnapshotAsync(input, cancellationToken).ConfigureAwait(false);
-        return currentCheck.IsEligible ? null : StaysSignedIn(currentCheck.Reason);
+        return currentCheck.IsEligible ? null : StaysSignedIn(input.Descriptor.ExportId, currentCheck);
+    }
+
+    private PublicExportDeliveryStatus StaysSignedIn(string exportId, PublicExportEligibilityResult eligibility)
+    {
+        if (eligibility.PolicyFailure is { } failure)
+        {
+            LogReadPolicyRefusedPromotion(deps!.Logger, exportId, failure.LayerId, failure.Exception);
+        }
+
+        return StaysSignedIn(eligibility.Reason);
     }
 
     private static PublicExportDeliveryStatus StaysSignedIn(string? reason)
@@ -168,16 +186,18 @@ internal sealed class PublicExportPromoter(
 
     private async Task<PublicExportDeliveryStatus> RevokeAfterLateIneligibilityAsync(
         string publicationId,
-        string? reason,
+        PublicExportEligibilityResult lateCheck,
         CancellationToken cancellationToken)
     {
         await deps!.Revocation.RequestRevocationAsync(
             new PublicExportRevocationRequest(
                 publicationId,
-                PublicExportRevocationService.ReasonAccessRestricted,
+                lateCheck.IsUnverified
+                    ? PublicExportRevocationService.ReasonPolicyUnverified
+                    : PublicExportRevocationService.ReasonAccessRestricted,
                 CdnPurgeCause.NoRequest),
             cancellationToken).ConfigureAwait(false);
-        return StaysSignedIn(reason);
+        return StaysSignedIn(publicationId, lateCheck);
     }
 
     private async Task<PublicExportEligibilityResult> EvaluateCurrentSnapshotAsync(
@@ -215,54 +235,10 @@ internal sealed class PublicExportPromoter(
 
     private async Task<PublicExportDeliveryStatus> VerifyCanaryAsync(
         PromotedExportRecord record,
-        Uri collectionUrl,
         CancellationToken cancellationToken)
-    {
-        var canaryResult = await deps!.Canary.CheckAsync(collectionUrl, cancellationToken).ConfigureAwait(false);
-        var verified = record with
-        {
-            CanaryState = canaryResult.IsReadable ? PublicExportCanaryState.Readable : PublicExportCanaryState.Unreadable,
-            CanaryDetail = canaryResult.Detail
-        };
-
-        if (!await TrySaveVerifiedCanaryAsync(verified, cancellationToken).ConfigureAwait(false))
-        {
-            return StaysSignedIn("Public export was revoked or superseded during canary verification.");
-        }
-
-        if (!canaryResult.IsReadable)
-        {
-            await deps.OpsNotifier.NotifyCanaryFailedAsync(
-                new PublicExportCanaryFailure
-                {
-                    PublicationId = record.PublicationId,
-                    Version = record.Version,
-                    PublicUrl = collectionUrl,
-                    Detail = CanaryFailureDetail(verified)
-                },
-                cancellationToken).ConfigureAwait(false);
-        }
-
-        return DeliveryOf(verified);
-    }
-
-    private async Task<bool> TrySaveVerifiedCanaryAsync(
-        PromotedExportRecord verified,
-        CancellationToken cancellationToken)
-    {
-        using var turn = await PublicExportPublicationTurn.EnterAsync(verified.PublicationId, cancellationToken).ConfigureAwait(false);
-        var current = await deps!.StateStore.GetPromotedAsync(verified.PublicationId, cancellationToken).ConfigureAwait(false);
-        if (current is null
-            || current.IsPendingCopy
-            || current.Version != verified.Version
-            || await deps.Revocation.HasPendingAsync(verified.PublicationId, cancellationToken).ConfigureAwait(false))
-        {
-            return false;
-        }
-
-        await deps.StateStore.SavePromotedAsync(verified, cancellationToken).ConfigureAwait(false);
-        return true;
-    }
+        => await new PublicExportCanaryVerifier(deps!).VerifyAsync(record, cancellationToken).ConfigureAwait(false) is { } verified
+            ? DeliveryOf(verified)
+            : StaysSignedIn("Public export was revoked or superseded during canary verification.");
 
     internal static PublicExportDeliveryStatus DeliveryOf(PromotedExportRecord record)
         => record.CanaryState == PublicExportCanaryState.Unreadable
@@ -270,16 +246,13 @@ internal sealed class PublicExportPromoter(
             {
                 CollectionUrl = record.CollectionUrl,
                 CatalogUrl = record.CatalogUrl,
-                Reason = $"{OpsNotificationPublicExportNotifier.CanaryFindingTitle}: {CanaryFailureDetail(record)}"
+                Reason = $"{OpsNotificationPublicExportNotifier.CanaryFindingTitle}: {PublicExportCanaryVerifier.FailureDetail(record)}"
             }
             : new PublicExportDeliveryStatus(PublicExportDeliveryStatus.Promoted)
             {
                 CollectionUrl = record.CollectionUrl,
                 CatalogUrl = record.CatalogUrl
             };
-
-    private static string CanaryFailureDetail(PromotedExportRecord record)
-        => record.CanaryDetail ?? "Public canary request failed.";
 
     private async Task CopyArtifactsAsync(
         PublicExportPromotionInput input,
@@ -398,4 +371,13 @@ internal sealed class PublicExportPromoter(
             ExportThumbnail.FileName => ExportThumbnail.MediaType,
             _ => string.IsNullOrWhiteSpace(fallback) ? "application/octet-stream" : fallback
         };
+
+    [LoggerMessage(EventId = 10350, Level = LogLevel.Warning,
+        Message = "Export {ExportId} was not made public: a read policy of layer {LayerId} could not be verified or enforced.")]
+    private static partial void LogReadPolicyRefusedPromotion(
+        ILogger logger, string exportId, string layerId, Exception exception);
+
+    [LoggerMessage(EventId = 10351, Level = LogLevel.Warning,
+        Message = "Read policies of export {ExportId} could not be verified again after its new version was copied; the export was already public and stays public until the next sweep verifies it.")]
+    private static partial void LogLateCheckUnverified(ILogger logger, string exportId, Exception? exception);
 }

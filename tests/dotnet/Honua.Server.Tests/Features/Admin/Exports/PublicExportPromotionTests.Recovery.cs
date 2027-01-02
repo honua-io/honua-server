@@ -7,6 +7,7 @@ using Honua.Core.Features.Exports;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Server.Features.Admin.Exports;
+using Honua.Server.Tests.Features.Alerts;
 using Honua.TestKit.Attributes;
 
 namespace Honua.Server.Tests.Features.Admin.Exports;
@@ -66,6 +67,31 @@ public sealed partial class PublicExportPromotionTests
         var hrefs = catalog["links"]!.AsArray().Select(n => n!["href"]!.GetValue<string>()).ToArray();
         hrefs.Should().Contain("./publications/parcels/v1/collection.json");
         hrefs.Should().Contain("./publications/roads/v1/collection.json");
+    }
+
+    [UnitTest]
+    public async Task HostedService_WhenUnreadablePublicUrlStartsToAnswer_RecordsItAsReadable()
+    {
+        var answer = PublicExportCanaryResult.Unreadable("Public URL returned HTTP 503.");
+        var harness = PromotionHarness.Create(new PromotionScenario { CurrentCanaryResult = () => answer });
+        var clock = new AdjustableAlertClock();
+        using var hosted = harness.CreateHostedService(clock);
+        (await harness.Promoter.PromoteAsync(harness.Input, CancellationToken.None))
+            .Status.Should().Be(PublicExportDeliveryStatus.PromotedUnreadable);
+
+        await hosted.RunCycleAsync(CancellationToken.None);
+        harness.StateStore.Promoted["parcels"].CanaryState.Should().Be(PublicExportCanaryState.Unreadable);
+        harness.CanaryNotices.Should().ContainSingle("a recheck with the same outcome must not repeat the notice");
+
+        answer = PublicExportCanaryResult.Readable;
+        clock.Advance(PublicExportRevocationHostedService.EligibilitySweepInterval);
+        await hosted.RunCycleAsync(CancellationToken.None);
+
+        var record = harness.StateStore.Promoted["parcels"];
+        record.CanaryState.Should().Be(PublicExportCanaryState.Readable);
+        var delivery = PublicExportPromoter.DeliveryOf(record);
+        delivery.Status.Should().Be(PublicExportDeliveryStatus.Promoted);
+        delivery.CollectionUrl.Should().Be("https://cdn.example.test/data/publications/parcels/v1/collection.json");
     }
 
     private static PromotedExportRecord RoadsRecord() => new()

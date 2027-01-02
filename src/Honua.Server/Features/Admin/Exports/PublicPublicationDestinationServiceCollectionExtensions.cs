@@ -46,9 +46,12 @@ internal static class PublicPublicationDestinationServiceCollectionExtensions
             Revocation = provider.GetRequiredService<PublicExportRevocationService>(),
             StateStore = provider.GetRequiredService<IPublicExportStateStore>(),
             Canary = provider.GetRequiredService<IPublicExportCanary>(),
-            OpsNotifier = provider.GetRequiredService<IPublicExportOpsNotifier>()
+            OpsNotifier = provider.GetRequiredService<IPublicExportOpsNotifier>(),
+            Logger = provider.GetRequiredService<ILogger<PublicExportPromoter>>()
         });
         services.AddScoped<PublicExportPromoter>();
+        services.AddScoped<PublicExportCanaryVerifier>();
+        services.AddSingleton<PublicExportSweepRequest>();
         services.AddScoped(provider => new PublicExportRevocationDependencies
         {
             StateStore = provider.GetRequiredService<IPublicExportStateStore>(),
@@ -57,6 +60,7 @@ internal static class PublicPublicationDestinationServiceCollectionExtensions
             CdnInvalidation = provider.GetRequiredService<CdnInvalidationService>(),
             OpsNotifier = provider.GetRequiredService<IPublicExportOpsNotifier>(),
             Configuration = configuration,
+            SweepRequest = provider.GetRequiredService<PublicExportSweepRequest>(),
             Destination = provider.GetService<IPublicPublicationDestination>(),
             StatusReader = provider.GetService<ICdnInvalidationStatusReader>(),
             HttpContextAccessor = provider.GetService<IHttpContextAccessor>(),
