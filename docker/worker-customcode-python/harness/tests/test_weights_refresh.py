@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError
 
+import pytest
+
 from honua_customcode_harness.weights import stage_model_weights
 
 
@@ -227,3 +229,59 @@ def test_short_content_range_resumes_remaining_bytes(tmp_path: Path) -> None:
     assert dest.read_bytes() == payload
     assert broker_calls == 3
     assert seen_ranges == [None, "bytes=3-", "bytes=6-"]
+
+
+@pytest.mark.parametrize("status", [500, 502, 504])
+def test_broker_http_error_retries_transient_server_statuses(tmp_path: Path, status: int) -> None:
+    payload = b"retry-broker-http-error"
+    broker_calls = 0
+
+    def opener(req: Any, timeout: float = 180) -> _FakeResponse:
+        nonlocal broker_calls
+        broker_calls += 1
+        if broker_calls == 1:
+            raise HTTPError(req.full_url, status, "transient", {}, io.BytesIO(b""))
+        return _FakeResponse(payload, status=200, headers={"Content-Length": str(len(payload))})
+
+    dest = _run_stage(tmp_path, payload, opener)
+    assert dest.read_bytes() == payload
+    assert broker_calls == 2
+
+
+@pytest.mark.parametrize("status", [500, 502, 504])
+def test_broker_response_status_retries_transient_server_statuses(tmp_path: Path, status: int) -> None:
+    payload = b"retry-broker-response-status"
+    broker_calls = 0
+
+    def opener(req: Any, timeout: float = 180) -> _FakeResponse:
+        nonlocal broker_calls
+        broker_calls += 1
+        if broker_calls == 1:
+            return _FakeResponse(b"", status=status)
+        return _FakeResponse(payload, status=200, headers={"Content-Length": str(len(payload))})
+
+    dest = _run_stage(tmp_path, payload, opener)
+    assert dest.read_bytes() == payload
+    assert broker_calls == 2
+
+
+@pytest.mark.parametrize("status", [500, 502, 504])
+def test_presigned_download_retries_transient_server_statuses(tmp_path: Path, status: int) -> None:
+    payload = b"retry-presigned-download"
+    broker_calls = 0
+    download_calls = 0
+
+    def opener(req: Any, timeout: float = 180) -> _FakeResponse:
+        nonlocal broker_calls, download_calls
+        if "/api/geoprocessing/jobs/" in req.full_url:
+            broker_calls += 1
+            return _redirect_response("t", broker_calls)
+        download_calls += 1
+        if download_calls == 1:
+            raise HTTPError(req.full_url, status, "transient", {}, io.BytesIO(b""))
+        return _FakeResponse(payload, status=200, headers={"Content-Length": str(len(payload))})
+
+    dest = _run_stage(tmp_path, payload, opener)
+    assert dest.read_bytes() == payload
+    assert broker_calls == 2
+    assert download_calls == 2
