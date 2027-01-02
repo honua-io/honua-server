@@ -143,19 +143,7 @@ internal sealed partial class OgcFeaturesCrudHandler(
         {
             throw;
         }
-        catch (ValidationException ex)
-        {
-            // Client-side edit-validation failure (e.g. a genuinely-missing required attribute):
-            // map to a 4xx problem response rather than a 500.
-            HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateValidationError(context, ex);
-        }
         catch (ResourceConflictException ex)
-        {
-            HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateFromException(context, ex);
-        }
-        catch (NotSupportedException ex)
         {
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
@@ -165,10 +153,9 @@ internal sealed partial class OgcFeaturesCrudHandler(
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
         }
-        catch (Exception ex) when (ExceptionMapper.IsLayerSourceRefusal(ex))
+        catch (Exception ex) when (OgcFeatureEditFailureMapper.HasClientFacingMapping(ex))
         {
-            HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateFromException(context, ex);
+            return OgcFeatureEditFailureMapper.MapKnownException(context, ex);
         }
         // Intentionally generic: this is the top-level request handler boundary; any
         // unanticipated failure not already handled by the specific catches above must map
@@ -283,6 +270,11 @@ internal sealed partial class OgcFeaturesCrudHandler(
             var deleteResult = editResult.DeleteResults.FirstOrDefault();
             if (!deleteResult.IsSuccess)
             {
+                if (editResult.MayHaveCommitted)
+                {
+                    await _mutationEventService.InvalidatePublishedLayerAsync(publication, layerId).ConfigureAwait(false);
+                }
+
                 return MapDeleteFailure(context, deleteResult, featureId);
             }
 
@@ -300,25 +292,14 @@ internal sealed partial class OgcFeaturesCrudHandler(
         {
             throw;
         }
-        catch (ValidationException ex)
-        {
-            HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateValidationError(context, ex);
-        }
-        catch (NotSupportedException ex)
-        {
-            HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateFromException(context, ex);
-        }
         catch (ResourceAccessDeniedException ex)
         {
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
         }
-        catch (Exception ex) when (ExceptionMapper.IsLayerSourceRefusal(ex))
+        catch (Exception ex) when (OgcFeatureEditFailureMapper.HasClientFacingMapping(ex))
         {
-            HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateFromException(context, ex);
+            return OgcFeatureEditFailureMapper.MapKnownException(context, ex);
         }
         // Intentionally generic: this is the top-level request handler boundary; any
         // unanticipated failure not already handled by the specific catches above must map
@@ -430,6 +411,13 @@ internal sealed partial class OgcFeaturesCrudHandler(
 
     internal static IResult MapDeleteFailure(HttpContext context, EditOperationResult deleteResult, string featureId)
     {
+        if (deleteResult.IsCommitOutcomeUnknown)
+        {
+            return StandardErrorHelpers.CreateInternalServerError(
+                context,
+                OgcFeatureEditFailureMapper.CommitOutcomeUnknownMessage);
+        }
+
         if (deleteResult.IsPreconditionFailure)
         {
             return Results.Problem(

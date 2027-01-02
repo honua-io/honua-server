@@ -1,21 +1,25 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Exceptions;
+using Honua.Core.Features.Caching.Abstractions;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Infrastructure.Caching;
+using Honua.Infrastructure.Middleware;
 using Honua.Protocols.Ogc.Common;
 using Honua.Protocols.Ogc.Api.Features;
 using Honua.Protocols.Ogc.Api.Features.Models;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 using NSubstitute;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.TestKit.Helpers;
@@ -24,7 +28,7 @@ namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Features;
 
 [Collection("Database")]
 [Protocol(TestProtocols.OgcApiFeatures)]
-public sealed class OgcFeaturesTransactionExceptionMappingTests
+public sealed partial class OgcFeaturesTransactionExceptionMappingTests
 {
     [IntegrationTest]
     [Operation(Operations.Update)]
@@ -169,61 +173,138 @@ public sealed class OgcFeaturesTransactionExceptionMappingTests
         }
     }
 
-    [IntegrationTheory]
-    [InlineData("UPDATE", 412)]
-    [InlineData("UPDATE", 409)]
-    [InlineData("DELETE", 412)]
-    [InlineData("DELETE", 409)]
-    [Operation(Operations.BulkUpdate)]
-    [Operation(Operations.BulkDelete)]
-    [Endpoint("POST /ogc/features/collections/{collectionId}/items/batch")]
-    public async Task Batch_WhenWriterReturnsConflictOrPreconditionFailure_PreservesStatusCode(string operationType, int expectedItemStatus)
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /ogc/features/collections/{collectionId}/items")]
+    public async Task CreateFeature_WhenWriterThrowsTransientDatabaseException_Returns503WithRetryAfter()
     {
-        var writer = Substitute.For<IFeatureWriter>();
-        await using var fixture = new WebAppFixture().WithTestLicense(HonuaEdition.Pro).ReplaceService<IFeatureWriter>(writer);
+        var fixture = CreateFixtureWithUpdateException(() =>
+            new PostgresException("connection failure", "FATAL", "FATAL", "08006"));
         await fixture.InitializeAsync();
 
-        var existingId = await fixture.InsertFeatureAsync(WebAppFixture.TestLayerId, "Batch Conflict Target");
-        var failure = expectedItemStatus == 412
-            ? EditOperationResult.PreconditionFailed(existingId)
-            : EditOperationResult.Failure(EditOperationResult.ConcurrentChangeMessage, EditOperationResult.ConcurrentChangeErrorCode, existingId);
-        writer.ApplyEditsAsync(default, default, default).ReturnsForAnyArgs(
-            Task.FromResult(CreateRolledBackResult(operationType, failure)));
-
-        var batchRequest = new BatchRequest
+        try
         {
-            Operations =
-            [
-                new BatchOperation
-                {
-                    Id = "op-conflict",
-                    Type = operationType,
-                    FeatureId = existingId.ToString(CultureInfo.InvariantCulture),
-                    Feature = operationType == "UPDATE"
-                        ? new GeoJsonFeature { Type = "Feature", Properties = new Dictionary<string, object?> { ["name"] = "Updated" } }
-                        : null
-                }
-            ]
-        };
-        using var content = new StringContent(JsonSerializer.Serialize(batchRequest, OgcJsonContext.Default.BatchRequest), Encoding.UTF8, MediaTypes.Json);
-        using var response = await fixture.Client.PostAsync($"/ogc/features/collections/{WebAppFixture.TestLayerId}/items/batch", content);
+            var payload = CreateGeoJsonFeaturePayload(0, "Transient Create");
+            using var content = new StringContent(payload, Encoding.UTF8, MediaTypes.GeoJson);
+            var response = await fixture.Client.PostAsync(
+                $"/ogc/features/collections/{WebAppFixture.TestLayerId}/items",
+                content);
 
-        var body = await response.Content.ReadAsStringAsync();
-        response.StatusCode.Should().Be(HttpStatusCode.Conflict, body);
-        JsonSerializer.Deserialize(body, OgcJsonContext.Default.BatchOperationResponse)!.Results.Should().ContainSingle()
-            .Which.StatusCode.Should().Be(expectedItemStatus);
+            response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+            response.Headers.RetryAfter.Should().NotBeNull();
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
     }
 
-    private static FeatureEditResult CreateRolledBackResult(string operationType, EditOperationResult failure)
-        => new()
+    [IntegrationTest]
+    [Operation(Operations.Delete)]
+    [Endpoint("DELETE /ogc/features/collections/{collectionId}/items/{featureId}")]
+    public async Task DeleteFeature_WhenWriterThrowsTransientDatabaseException_Returns503WithRetryAfter()
+    {
+        var fixture = CreateFixtureWithUpdateException(() =>
+            new PostgresException("connection failure", "FATAL", "FATAL", "08006"));
+        await fixture.InitializeAsync();
+
+        try
         {
-            CreatedCount = 0,
-            UpdatedCount = 0,
-            DeletedCount = 0,
-            UpdateResults = operationType == "UPDATE" ? [failure] : [],
-            DeleteResults = operationType == "DELETE" ? [failure] : [],
-            WasRolledBack = true
-        };
+            var existingId = await fixture.InsertFeatureAsync(WebAppFixture.TestLayerId, "Transient Delete");
+            var response = await fixture.Client.DeleteAsync(
+                $"/ogc/features/collections/{WebAppFixture.TestLayerId}/items/{existingId}");
+
+            response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+            response.Headers.RetryAfter.Should().NotBeNull();
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /ogc/features/collections/{collectionId}/items")]
+    public async Task CreateFeature_WhenCommitOutcomeIsUnknown_ReturnsUnknownDetailAndInvalidatesCache()
+    {
+        var fixture = CreateFixtureWithEditResult(FeatureEditResult.FailureWithUnknownCommitOutcome(
+            createResults: [EditOperationResult.FailureWithUnknownCommitOutcome("commit ack lost")]));
+        await fixture.InitializeAsync();
+
+        try
+        {
+            _ = new SchemaContext { CurrentSchema = fixture.CurrentSchema };
+            var (cache, cacheKey) = await SeedLayerCacheAsync(fixture);
+            var payload = CreateGeoJsonFeaturePayload(0, "Unknown Create");
+            using var content = new StringContent(payload, Encoding.UTF8, MediaTypes.GeoJson);
+            var response = await fixture.Client.PostAsync(
+                $"/ogc/features/collections/{WebAppFixture.TestLayerId}/items",
+                content);
+
+            response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+            var body = await response.Content.ReadAsStringAsync();
+            body.Should().Contain("commit outcome is unknown");
+            (await cache.GetAsync<string>(cacheKey)).Should().BeNull();
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Delete)]
+    [Endpoint("DELETE /ogc/features/collections/{collectionId}/items/{featureId}")]
+    public async Task DeleteFeature_WhenCommitOutcomeIsUnknown_ReturnsUnknownDetailAndInvalidatesCache()
+    {
+        var fixture = CreateFixtureWithEditResult(FeatureEditResult.FailureWithUnknownCommitOutcome(
+            deleteResults: [EditOperationResult.FailureWithUnknownCommitOutcome("commit ack lost")]));
+        await fixture.InitializeAsync();
+
+        try
+        {
+            _ = new SchemaContext { CurrentSchema = fixture.CurrentSchema };
+            var existingId = await fixture.InsertFeatureAsync(WebAppFixture.TestLayerId, "Unknown Delete");
+            var (cache, cacheKey) = await SeedLayerCacheAsync(fixture);
+            var response = await fixture.Client.DeleteAsync(
+                $"/ogc/features/collections/{WebAppFixture.TestLayerId}/items/{existingId}");
+
+            response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+            var body = await response.Content.ReadAsStringAsync();
+            body.Should().Contain("commit outcome is unknown");
+            (await cache.GetAsync<string>(cacheKey)).Should().BeNull();
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    private static WebAppFixture CreateFixtureWithEditResult(FeatureEditResult result)
+    {
+        var writer = Substitute.For<IFeatureWriter>();
+        writer.ApplyEditsAsync(default, default, default)
+            .ReturnsForAnyArgs(_ => Task.FromResult(result));
+
+        return new WebAppFixture()
+            .WithTestLicense(HonuaEdition.Pro)
+            .ConfigureWebHost(builder =>
+            {
+                builder.UseSetting("Cache:Enabled", "true");
+                builder.UseSetting("Cache:ResponseCachingEnabled", "true");
+            })
+            .ReplaceService<IFeatureWriter>(writer);
+    }
+
+    private static async Task<(CacheServiceResponseCache Cache, string CacheKey)> SeedLayerCacheAsync(WebAppFixture fixture)
+    {
+        const string cacheKey = "query:featureserver:service:test:layer:0:ogc-unknown-commit";
+        var cache = new CacheServiceResponseCache(fixture.Services.GetRequiredService<ICacheService>());
+        await cache.SetAsync(cacheKey, "before-edit", TimeSpan.FromMinutes(5));
+        (await cache.GetAsync<string>(cacheKey)).Should().Be("before-edit");
+        return (cache, cacheKey);
+    }
 
     private static WebAppFixture CreateFixtureWithUpdateException(Func<Exception> exceptionFactory)
     {

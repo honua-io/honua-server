@@ -75,4 +75,21 @@ public sealed class Wfs20NumberMatchedPolicyTests : IClassFixture<Wfs20NumberMat
         content.Should().Contain("numberMatched=");
         content.Should().NotContain("numberMatched=\"unknown\"");
     }
+
+    [IntegrationTest]
+    [Endpoint("GET /wfs")]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    public async Task Wfs_GetFeature_CsvWithAliasAndUnknownNumberMatchedPolicy_UsesExposedHeadersAndEvaluatedValues()
+    {
+        var original = _fixture.GetCurrentV2GraphSnapshot().Graph;
+        Wfs20EndpointsTests.ConfigureCsvAliasAndComputedField(_fixture);
+        try
+        {
+            await Wfs20EndpointsTests.AssertCsvUsesExposedFieldsAsync(_fixture.Client);
+        }
+        finally
+        {
+            _fixture.MutateV2Graph(_ => original);
+        }
+    }
 }

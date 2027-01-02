@@ -74,6 +74,22 @@ public sealed class Wfs20StoredQueryScopeTests
     }
 
     [UnitTest]
+    public async Task HandleCreateStoredQuery_TypeNamesExceedTokenCap_ReturnsBadRequestInvalidParameterValue()
+    {
+        var context = CreateContextWithTenant("tenant-a");
+        SetParsedCreateDocument(
+            context,
+            $"urn:srv-ogc-012:oversized:{Guid.NewGuid():N}",
+            string.Join(' ', Enumerable.Repeat("honua:test", 257)));
+
+        var result = await Wfs20Handler.HandleCreateStoredQueryAsync(context);
+
+        var (status, body) = await ExecuteAsync(context, result);
+        status.Should().Be(StatusCodes.Status400BadRequest, body);
+        body.Should().Contain("exceptionCode=\"InvalidParameterValue\"").And.Contain("locator=\"typeNames\"");
+    }
+
+    [UnitTest]
     public async Task HandleCreateStoredQuery_ViewerRole_ReturnsAccessDenied()
     {
         var context = CreateContextWithTenant("tenant-a");
@@ -193,7 +209,8 @@ public sealed class Wfs20StoredQueryScopeTests
         context.Response.Headers.WWWAuthenticate.Should().NotBeEmpty();
     }
 
-    private static void SetParsedCreateDocument(DefaultHttpContext context, string storedQueryId)
+    private static void SetParsedCreateDocument(
+        DefaultHttpContext context, string storedQueryId, string typeNames = "honua:test")
     {
         var xml = $"""
             <wfs:CreateStoredQuery service="WFS" version="2.0.0"
@@ -202,7 +219,7 @@ public sealed class Wfs20StoredQueryScopeTests
                 <wfs:Title>BH3-009 scope test</wfs:Title>
                 <wfs:QueryExpressionText returnFeatureTypes=""
                     language="urn:ogc:def:queryLanguage:OGC-WFS::WFSQueryExpression" isPrivate="false">
-                  <wfs:Query typeNames="honua:test" />
+                  <wfs:Query typeNames="{typeNames}" />
                 </wfs:QueryExpressionText>
               </wfs:StoredQueryDefinition>
             </wfs:CreateStoredQuery>

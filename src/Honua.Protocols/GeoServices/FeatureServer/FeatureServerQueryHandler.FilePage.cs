@@ -25,7 +25,26 @@ internal sealed partial class FeatureServerQueryHandler
         public required FeatureQuery Query { get; init; }
         public required QueryParameters RequestedParams { get; init; }
         public required string Format { get; init; }
+        public bool AppliesDistinct { get; init; }
     }
+
+    private static string[]? ParseNormalizedOutFields(string? outFieldsRaw)
+    {
+        if (string.IsNullOrEmpty(outFieldsRaw))
+        {
+            return null;
+        }
+
+        var parsed = outFieldsRaw
+            .Split(',', StringSplitOptions.RemoveEmptyEntries)
+            .Select(f => f.Trim())
+            .Where(f => f.Length > 0)
+            .ToArray();
+        return parsed.Length == 0 ? null : parsed;
+    }
+
+    private static bool ShouldApplyDistinct(QueryParameters validatedParams, string[]? outFields)
+        => validatedParams.ReturnDistinctValues && outFields is { Length: > 0 };
 
     [RequiresPublishedLayerScope]
     private async Task<IResult?> RefuseUnpagedFileAsync(
@@ -47,7 +66,7 @@ internal sealed partial class FeatureServerQueryHandler
         UnpagedFileRequest request,
         CancellationToken cancellationToken)
     {
-        if (!IsUnpagedFile(request) || request.RequestedParams.ReturnDistinctValues
+        if (!IsUnpagedFile(request) || request.AppliesDistinct
             || request.Query.Limit is not int pageSize)
         {
             return null;

@@ -5,6 +5,7 @@ using System.Diagnostics.Metrics;
 using FluentAssertions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Geoprocessing.Raster;
 using Honua.ControlPlane;
 using Honua.ServiceDefaults;
 using Honua.TestKit.Attributes;
@@ -32,6 +33,22 @@ public sealed class ExecutionJobCancellationHelperTests
         result.Job!.Status.Should().Be(ExecutionJobStatus.Queued);
         result.Job.CancellationRequestedAt.Should().NotBeNull();
         result.TerminalTransition.Should().BeNull();
+    }
+
+    [UnitTest]
+    public async Task UnclaimedRasterJobCancellation_SettlesTheSubmittedRasterSummary()
+    {
+        var job = CreateJobRecord("raster-cancel", ExecutionJobStatus.Running) with
+        {
+            RasterExecutionJson = ExecutionJobReconcilerTests.CreateSubmittedServerRasterSummaryJson(),
+        };
+        var store = new RecordingJobStore(job);
+
+        await ExecutionJobCancellationHelper.TryApplyAsync(store, job.OperationId, job, "Cancelled by operator");
+
+        var persisted = (await store.GetAsync(job.OperationId))!;
+        persisted.Status.Should().Be(ExecutionJobStatus.Cancelled);
+        ExecutionJobReconcilerTests.AssertSettledSummary(persisted, RasterTelemetryOutcome.Cancelled);
     }
 
     [UnitTest]

@@ -150,10 +150,12 @@ internal static partial class FeatureServerEndpoints
             !TryReadOptionalDouble(element, "min", out var min) ||
             !TryReadOptionalDouble(element, "max", out var max))
         {
-            return new SummaryItemParseResult
-            {
-                Error = CreateSummaryBadRequest(input.Context, "Summary numeric properties must be finite positive values where required.")
-            };
+            return new SummaryItemParseResult { Error = CreateSummaryBadRequest(input.Context, "Summary numeric properties must be finite positive values where required.") };
+        }
+
+        if (!TryReadOptionalBool(element, "includeOther", out var includeOther))
+        {
+            return new SummaryItemParseResult { Error = CreateSummaryBadRequest(input.Context, "Summary includeOther must be a JSON boolean when supplied.") };
         }
 
         ImmutableArray<SpatialAggregationRangeBucketDefinition>? ranges = null;
@@ -164,15 +166,13 @@ internal static partial class FeatureServerEndpoints
         }
 
         var (bucketSubQueries, normalizedBins, bucketError) = ValidateSummaryBuckets(
-            input.Context,
-            identity.Kind,
-            (bins, min, max, ranges, input.TotalBucketSubQueries));
+            input.Context, identity.Kind, (bins, min, max, ranges, input.TotalBucketSubQueries));
         if (bucketError is not null)
         {
             return new SummaryItemParseResult { Error = bucketError };
         }
 
-        var definition = BuildSummaryDefinition(input, identity, (limit, normalizedBins, min, max, ranges));
+        var definition = BuildSummaryDefinition(input, identity, (limit, normalizedBins, min, max, ranges, includeOther.GetValueOrDefault()));
         return new SummaryItemParseResult { Definition = definition, BucketSubQueries = bucketSubQueries };
     }
 
@@ -214,9 +214,8 @@ internal static partial class FeatureServerEndpoints
     private static SpatialAggregationSummaryDefinition BuildSummaryDefinition(
         SummaryItemParseInput input,
         SummaryIdentityFields identity,
-        (int? Limit, int? Bins, double? Min, double? Max, ImmutableArray<SpatialAggregationRangeBucketDefinition>? Ranges) options)
+        (int? Limit, int? Bins, double? Min, double? Max, ImmutableArray<SpatialAggregationRangeBucketDefinition>? Ranges, bool IncludeOther) options)
     {
-        var includeOther = TryReadBool(input.Element, "includeOther", out var parsedIncludeOther) && parsedIncludeOther;
         var canonicalField = !string.IsNullOrWhiteSpace(identity.Field)
             ? ResolveSchemaFieldName(input.Resource, identity.Field)
             : identity.Field;
@@ -232,7 +231,7 @@ internal static partial class FeatureServerEndpoints
                     : null,
             Unit = identity.Unit,
             CategoryLimit = Math.Min(options.Limit.GetValueOrDefault(DefaultCategoryLimit), MaxCategoryLimit),
-            IncludeOther = includeOther,
+            IncludeOther = options.IncludeOther,
             CategoryOrderBy = identity.OrderBy,
             HistogramBins = options.Bins,
             HistogramMin = options.Min,
