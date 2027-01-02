@@ -69,6 +69,56 @@ public sealed partial class SingleTransactionLayerPublishingTests
         }
     }
 
+    [IntegrationTest]
+    public async Task PublishLayerAsync_WhileAnotherPublishRepairsTheSequence_WaitsForIt()
+    {
+        const int tableCount = 2;
+        await SeedLaggingSequenceScenarioAsync(tableCount);
+        await using var blocker = new NpgsqlConnection(ConnectionString());
+        await blocker.OpenAsync();
+        await using var blockingTransaction = await blocker.BeginTransactionAsync();
+        // Blocks setval and nextval but still lets a publish read the sequence.
+        await using (var blockSequenceChanges = new NpgsqlCommand(
+            "ALTER SEQUENCE honua.layers_layer_id_seq OWNED BY honua.layers.layer_id", blocker, blockingTransaction))
+        {
+            await blockSequenceChanges.ExecuteNonQueryAsync();
+        }
+
+        var publishes = Enumerable.Range(0, tableCount)
+            .Select(index => PublishSequenceRaceTableAsync(index, Task.CompletedTask))
+            .ToArray();
+        try
+        {
+            (await ReadBlockedLockTypesAsync(tableCount)).Should().Be("advisory,relation");
+        }
+        finally
+        {
+            await blockingTransaction.RollbackAsync();
+            await Task.WhenAll(publishes);
+            await CleanupSequenceRaceServicesAsync(tableCount);
+        }
+
+        (await Task.WhenAll(publishes)).Select(static layer => layer.StorageLayerId).Should().OnlyHaveUniqueItems();
+    }
+
+    // What the blocked publishes wait for: the sequence itself, or the advisory lock that guards its repair.
+    private async Task<string?> ReadBlockedLockTypesAsync(int blockedCount)
+    {
+        const string blockedLocks = """
+            FROM pg_locks
+            WHERE NOT granted
+              AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+              AND (locktype = 'advisory' OR relation = 'honua.layers_layer_id_seq'::regclass)
+            """;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        while (await ReadScalarLongAsync($"SELECT COUNT(*) {blockedLocks}", _ => { }) < blockedCount)
+        {
+            await Task.Delay(50, timeout.Token);
+        }
+
+        return await ReadScalarStringAsync($"SELECT string_agg(locktype, ',' ORDER BY locktype) {blockedLocks}", _ => { });
+    }
+
     private async Task WaitForSequenceAsync(int layerId)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
