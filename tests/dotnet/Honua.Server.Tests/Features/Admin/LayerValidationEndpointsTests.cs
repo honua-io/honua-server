@@ -307,7 +307,7 @@ public sealed class LayerValidationEndpointsTests : IAsyncLifetime
 
         result.IsValid.Should().BeTrue();
         result.Resource!.IsValid.Should().BeFalse();
-        result.Resource.Checks.Should().Contain(check => check.Code == "storage-connection" && check.Severity == "error");
+        result.Resource.Checks.Should().Contain(check => check.Code == "storage-connection-unsupported" && check.Severity == "error");
         await serverConnections.DidNotReceiveWithAnyArgs().OpenConnectionAsync(default);
     }
 

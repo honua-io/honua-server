@@ -23,7 +23,9 @@ namespace Honua.Server.Features.Admin.Services;
 internal sealed record LayerValidationDependencies(
     ITableDiscoveryService TableDiscoveryService,
     IAdoNetDatabaseConnectionProvider ConnectionProvider,
-    ISecureConnectionResolver? ConnectionResolver = null);
+    ISecureConnectionResolver? ConnectionResolver = null,
+    ILayerFeatureReader? FeatureReader = null,
+    TimeProvider? Clock = null);
 
 internal sealed partial class LayerValidationService(
     LayerValidationDependencies storage,
@@ -31,7 +33,12 @@ internal sealed partial class LayerValidationService(
     IMetadataV2GraphProvider metadataV2GraphProvider)
 {
     internal const string ConnectionCheckCode = "storage-connection";
+    internal const string UnsupportedConnectionCheckCode = "storage-connection-unsupported";
     internal const string TableDiscoveryCheckCode = "storage-table-discovery";
+    internal const string FeaturesReadableCheckCode = "features-readable";
+    internal const string FeaturesPresentCheckCode = "features-present";
+
+    internal static readonly TimeSpan ConnectLimit = TimeSpan.FromSeconds(5);
 
     private readonly ITableDiscoveryService tableDiscoveryService = storage.TableDiscoveryService;
     private readonly IAdoNetDatabaseConnectionProvider connectionProvider = storage.ConnectionProvider;
@@ -87,7 +94,7 @@ internal sealed partial class LayerValidationService(
             "storage-mapping",
             $"Layer is mapped to '{storageMapping.QualifiedName}'."));
 
-        var (table, discoveryError) = await DiscoverStorageTableAsync(storageMapping, cancellationToken)
+        var (table, features, discoveryError) = await DiscoverStorageTableAsync(storageMapping, cancellationToken)
             .ConfigureAwait(false);
         if (discoveryError is not null)
         {
@@ -121,11 +128,12 @@ internal sealed partial class LayerValidationService(
         ValidateGeometry(resource, storageMapping, table, checks);
         ValidateSrid(storageMapping, table, checks);
         ValidateDeclaredFields(new FieldValidationInput(resource, storageMapping, table), checks);
+        ValidateFeatures(resource, features, checks);
 
         return ResourceValidationResult.Success(BuildResponse(storageLayerId, resource, storageMapping, checks));
     }
 
-    private async Task<(TableInfo? Table, LayerValidationCheck? Error)> DiscoverStorageTableAsync(
+    private async Task<StorageTableRead> DiscoverStorageTableAsync(
         StorageValidationMapping storageMapping,
         CancellationToken cancellationToken)
     {
@@ -137,62 +145,79 @@ internal sealed partial class LayerValidationService(
         await using var connection = await connectionProvider
             .OpenConnectionAsync(cancellationToken)
             .ConfigureAwait(false);
-        var table = await FindStorageTableAsync(connection, storageMapping, cancellationToken)
-            .ConfigureAwait(false);
-        return (table, null);
+        return await ReadStorageTableAsync(connection, storageMapping, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<(TableInfo? Table, LayerValidationCheck? Error)> DiscoverExternalTableAsync(
+    private async Task<StorageTableRead> ReadStorageTableAsync(
+        DbConnection openConnection,
+        StorageValidationMapping storageMapping,
+        CancellationToken cancellationToken)
+    {
+        var table = await FindStorageTableAsync(openConnection, storageMapping, cancellationToken).ConfigureAwait(false);
+        var features = table is null || storage.FeatureReader is null
+            ? null
+            : await storage.FeatureReader.ReadFirstAsync(openConnection, storageMapping.FeatureSource, cancellationToken).ConfigureAwait(false);
+        return new StorageTableRead(table, features);
+    }
+
+    private async Task<StorageTableRead> DiscoverExternalTableAsync(
         StorageValidationMapping storageMapping,
         CancellationToken cancellationToken)
     {
         LayerValidationCheck ConnectionError(string message) => Error(ConnectionCheckCode, message, storageMapping.ConnectionId, null);
 
-        var (connectionString, resolveError) = await ResolveExternalConnectionStringAsync(
-                storageMapping.ConnectionId!, cancellationToken)
-            .ConfigureAwait(false);
-        if (resolveError is not null)
-        {
-            return (null, ConnectionError(resolveError));
-        }
-
+        using var connectLimit = new CancellationTokenSource(ConnectLimit, storage.Clock ?? TimeProvider.System);
+        using var connecting = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, connectLimit.Token);
         NpgsqlConnection externalConnection;
         try
         {
+            var (connectionString, resolveError) = await ResolveExternalConnectionStringAsync(
+                    storageMapping.ConnectionId!, connecting.Token)
+                .ConfigureAwait(false);
+            if (resolveError is not null)
+            {
+                return StorageTableRead.Failed(ConnectionError(resolveError));
+            }
+
             externalConnection = new NpgsqlConnection(connectionString);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return StorageTableRead.Failed(ConnectionError("Mapped external storage connection could not be resolved in time."));
         }
         catch (ArgumentException)
         {
-            return (null, ConnectionError("Mapped external storage connection is not a supported PostgreSQL connection."));
+            return StorageTableRead.Failed(Error(
+                UnsupportedConnectionCheckCode, "Mapped external storage connection is not a supported PostgreSQL connection.", storageMapping.ConnectionId));
         }
 
         await using (externalConnection)
         {
             try
             {
-                await externalConnection.OpenAsync(cancellationToken).ConfigureAwait(false);
+                await externalConnection.OpenAsync(connecting.Token).ConfigureAwait(false);
             }
-            catch (Exception ex) when (IsExternalDatabaseFailure(ex))
+            catch (Exception ex) when (IsExternalDatabaseFailure(ex) || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
             {
-                return (null, ConnectionError("Mapped external storage connection could not be opened."));
+                return StorageTableRead.Failed(ConnectionError("Mapped external storage connection could not be opened."));
             }
 
             return await ReadExternalTableAsync(externalConnection, storageMapping, cancellationToken).ConfigureAwait(false);
         }
     }
 
-    private async Task<(TableInfo? Table, LayerValidationCheck? Error)> ReadExternalTableAsync(
+    private async Task<StorageTableRead> ReadExternalTableAsync(
         NpgsqlConnection openConnection,
         StorageValidationMapping storageMapping,
         CancellationToken cancellationToken)
     {
         try
         {
-            return (await FindStorageTableAsync(openConnection, storageMapping, cancellationToken).ConfigureAwait(false), null);
+            return await ReadStorageTableAsync(openConnection, storageMapping, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (IsExternalDatabaseFailure(ex))
         {
-            return (null, Error(TableDiscoveryCheckCode,
+            return StorageTableRead.Failed(Error(TableDiscoveryCheckCode,
                 "Tables on the mapped external storage connection could not be read.", storageMapping.ConnectionId, null));
         }
     }
@@ -414,6 +439,25 @@ internal sealed partial class LayerValidationService(
                 actual);
     }
 
+    // The stored extent follows every edit made through the server, so an extent without features means that the rows
+    // went away some other way. A layer that was published empty has none.
+    private static void ValidateFeatures(MetadataV2Object resource, LayerFeatureRead? features, List<LayerValidationCheck> checks)
+    {
+        if (features?.Failure is { } failure)
+        {
+            checks.Add(Error(FeaturesReadableCheckCode, failure));
+        }
+        else if (features is { FoundNone: true } && resource.ReadBbox() is not null)
+        {
+            checks.Add(Warning(FeaturesPresentCheckCode, "The layer had features, and its table now has none."));
+        }
+    }
+
+    private sealed record StorageTableRead(TableInfo? Table, LayerFeatureRead? Features, LayerValidationCheck? Error = null)
+    {
+        public static StorageTableRead Failed(LayerValidationCheck error) => new(Table: null, Features: null, error);
+    }
+
     private sealed record FieldValidationInput(
         MetadataV2Object Resource,
         StorageValidationMapping Mapping,
@@ -585,6 +629,12 @@ internal sealed partial class LayerValidationService(
             GeometryColumn = storage.GeometryColumn,
             StorageSrid = storage.StorageSrid,
             ConnectionId = storageBinding.ConnectionId,
+            FeatureSource = new LayerFeatureSource(storage.TableName)
+            {
+                SchemaName = storage.SchemaName,
+                LayerDiscriminatorColumn = storage.LayerDiscriminatorColumn,
+                StorageLayerId = storageBinding.StorageLayerId ?? 0,
+            },
             AttributesColumn = storage.AttributesColumn,
             LayerDiscriminatorColumn = storage.LayerDiscriminatorColumn,
             BindingKind = usesServerFeatureTable ? StorageBindingKind.ManagedFeatureStore : StorageBindingKind.Source
@@ -695,6 +745,7 @@ internal sealed partial class LayerValidationService(
         public required string TableName { get; init; }
         public string? SchemaName { get; init; }
         public required string PrimaryKeyColumn { get; init; }
+        public required LayerFeatureSource FeatureSource { get; init; }
         public string? GeometryColumn { get; init; }
         public int? StorageSrid { get; init; }
         public string? ConnectionId { get; init; }

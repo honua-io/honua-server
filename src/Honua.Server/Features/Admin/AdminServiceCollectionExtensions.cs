@@ -55,6 +55,7 @@ public static class AdminServiceCollectionExtensions
 
     private static void AddLayerValidation(this IServiceCollection services)
     {
+        services.TryAddSingleton<ILayerFeatureReader, PostgresLayerFeatureReader>();
         services.TryAddScoped<LayerValidationDependencies>();
         services.TryAddScoped<LayerValidationService>();
     }
