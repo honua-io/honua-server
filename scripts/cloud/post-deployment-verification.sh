@@ -87,13 +87,7 @@ geoservices_check() {
         echo "❌ $description: HTTP $status_code (expected $expected_status)"
         return 1
     fi
-    if command -v jq >/dev/null 2>&1; then
-        if ! jq -e 'type == "object" and (has("error") | not)' "$body_file" >/dev/null 2>&1; then
-            echo "❌ $description: HTTP $status_code returned error body: $(cat "$body_file")"
-            rm -f "$body_file"
-            return 1
-        fi
-    elif grep -qE '"error"[[:space:]]*:' "$body_file"; then
+    if ! jq -e 'type == "object" and (has("error") | not)' "$body_file" >/dev/null 2>&1; then
         echo "❌ $description: HTTP $status_code returned error body: $(cat "$body_file")"
         rm -f "$body_file"
         return 1

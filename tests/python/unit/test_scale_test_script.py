@@ -78,6 +78,24 @@ fi
         self.assertNotEqual(0, proc.returncode)
         self.assertIn("X-Instance-ID", proc.stderr)
 
+    def test_load_balancing_uses_final_upstream_on_failover_header(self) -> None:
+        curl_body = """#!/bin/sh
+count=0
+for arg in "$@"; do
+  case "$arg" in
+    X-Test-Request:*) count="${arg##* }" ;;
+  esac
+done
+if [ $((count % 2)) -eq 0 ]; then
+  printf 'HTTP/1.1 200 OK\\r\\nX-Instance-ID: 10.0.0.1:8080, 10.0.0.2:8080\\r\\n\\r\\n'
+else
+  printf 'HTTP/1.1 200 OK\\r\\nX-Instance-ID: 10.0.0.2:8080\\r\\n\\r\\n'
+fi
+"""
+        proc = self._run_func(("test_load_balancing",), "test_load_balancing", curl_body)
+        self.assertNotEqual(0, proc.returncode)
+        self.assertIn("Only 1 unique instance", proc.stderr)
+
     def test_get_preflight_flag_returns_unavailable_on_error_bodies(self) -> None:
         for body in (
             "<html><body>502 Bad Gateway</body></html>",

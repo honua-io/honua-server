@@ -158,9 +158,19 @@ def test_baseline_refresh_lanes_match_matrix_manifest(tmp_path):
     )
     assert "leaflet-gsr" in manifest_lanes
 
+    stage_root = tmp_path / "repo"
+    script = stage_root / "scripts/client-compat/refresh-baselines.sh"
+    script.parent.mkdir(parents=True)
+    script.write_text((ROOT / "scripts/client-compat/refresh-baselines.sh").read_text(encoding="utf-8"), encoding="utf-8")
+    (stage_root / "scripts/client-compat/client_lanes.py").write_text(
+        (ROOT / "scripts/client-compat/client_lanes.py").read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    manifest = stage_root / "docker/client-compat/lanes.json"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text((ROOT / "docker/client-compat/lanes.json").read_text(encoding="utf-8"), encoding="utf-8")
+
     fake_bin, invoked = _stage_refresh_stubs(tmp_path)
     env = {**os.environ, "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}"}
-    script = ROOT / "scripts/client-compat/refresh-baselines.sh"
 
     all_run = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, timeout=30)
     assert all_run.returncode == 0, all_run.stderr

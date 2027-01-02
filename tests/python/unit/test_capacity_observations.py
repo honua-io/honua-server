@@ -429,7 +429,7 @@ def test_captured_gp_errors_invalidate_observations_without_task_exception():
     assert emit(source)[0]["status"] == "incomplete"
 
 
-def test_2026_10_28_ruling_matches_release_gate_scoring():
+def test_2026_10_28_ruling_fields_applied_in_receipt():
     source = observations()
     # Replace 200 ok requests in minute 0 with expected HTTP 413 OGC-API-Tiles problem+json refusals.
     source["requests"][0]["buckets"][0]["count"] -= 5000
@@ -454,7 +454,7 @@ def test_2026_10_28_ruling_matches_release_gate_scoring():
     assert result["signals"]["queueAgeSeconds"]["value"] is None
     assert result["signals"]["queueAgeSeconds"]["status"] == "unobserved"
 
-    # Ruled evaluation matches honua-release/tools/capacity_observations.py gate_values().
+    # Ruled evaluation applies the 2026-10-28 ruling fields (refusals, db time-mean, preview signals/failures).
     ruled = result["ruledEvaluation"]
     assert ruled["expectedRefusals"] == 5000
     assert ruled["availability"] == (4320000 - 2) / 4320000

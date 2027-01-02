@@ -79,10 +79,12 @@ class InitializeGpOutputStoreTests(unittest.TestCase):
             fake_bin = Path(tmp) / "bin"
             root.mkdir()
             fake_bin.mkdir()
-            _write_executable(fake_bin / "ln", "#!/bin/sh\nexit 1\n")
+            _write_executable(fake_bin / "ln", "#!/bin/sh\necho 'operation not supported' >&2\nexit 1\n")
 
             proc = self._run_with_fake_bin(root, fake_bin)
             self.assertNotEqual(0, proc.returncode)
+            self.assertIn("operation not supported", proc.stderr)
+            self.assertNotIn("already exists", proc.stderr)
             self.assertEqual([], list(root.iterdir()))
 
     def test_existing_marker_is_preserved(self) -> None:
@@ -96,6 +98,8 @@ class InitializeGpOutputStoreTests(unittest.TestCase):
 
             proc = self._run_with_fake_bin(root, fake_bin)
             self.assertNotEqual(0, proc.returncode)
+            self.assertIn("already exists", proc.stderr)
+            self.assertNotIn("Unable to link", proc.stderr)
             self.assertEqual('{"existing":true}\n', marker.read_text(encoding="utf-8"))
             self.assertEqual([marker], list(root.iterdir()))
 

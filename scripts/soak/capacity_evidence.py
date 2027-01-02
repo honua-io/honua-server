@@ -60,9 +60,16 @@ def database_mean_ruling(lock: dict) -> bool:
                for ruling in lock.get("rulings", []))
 
 
-def time_mean(rows, key: str, duration: float):
+def _finite_values(rows: list[dict], key: str) -> list[float] | None:
     values = [row.get(key) for row in rows]
     if not values or any(not isinstance(v, (float, int)) or isinstance(v, bool) or not math.isfinite(v) for v in values):
+        return None
+    return values
+
+
+def time_mean(rows, key: str, duration: float):
+    values = _finite_values(rows, key)
+    if values is None:
         return None
     samples = [(timestamp(row["at"]), row[key]) for row in rows]
     if len(samples) == 1:
@@ -70,13 +77,18 @@ def time_mean(rows, key: str, duration: float):
     return sum((b[0] - a[0]).total_seconds() * (a[1] + b[1]) / 2 for a, b in zip(samples, samples[1:])) / duration
 
 
+def _is_preview_failure(failure: object, prefixes: tuple[str, ...]) -> bool:
+    return bool(prefixes) and isinstance(failure, str) and failure.startswith(prefixes)
+
+
 def split_sampling_failures(lock: dict, source: dict) -> tuple[list, list]:
     prefixes = preview_sampling_failure_prefixes(lock)
     failures = source["samplingFailures"]
     if not isinstance(failures, list):
         return [], [failures]
-    preview = [f for f in failures if isinstance(f, str) and prefixes and f.startswith(prefixes)]
-    other = [f for f in failures if not (isinstance(f, str) and prefixes and f.startswith(prefixes))]
+    preview, other = [], []
+    for failure in failures:
+        (preview if _is_preview_failure(failure, prefixes) else other).append(failure)
     return preview, other
 
 
@@ -91,10 +103,8 @@ def expected_refusal_count(lock: dict, buckets: list[dict]) -> int:
 
 
 def _maximum(rows: list[dict], key: str):
-    values = [row.get(key) for row in rows]
-    if not values or any(not isinstance(v, (float, int)) or isinstance(v, bool) or not math.isfinite(v) for v in values):
-        return None
-    return max(values)
+    values = _finite_values(rows, key)
+    return None if values is None else max(values)
 
 
 def ruled_saturation(lock: dict, metrics: list[dict], duration: float) -> dict:

@@ -17,11 +17,18 @@ fi
 declare -a CLEANUP_COMMANDS=()
 
 run_cleanups() {
+  local rc=$?
   local idx
   for (( idx=${#CLEANUP_COMMANDS[@]} - 1; idx >= 0; idx-- )); do
-    eval "${CLEANUP_COMMANDS[idx]}" >/dev/null 2>&1 || true
+    if ! eval "${CLEANUP_COMMANDS[idx]}" >/dev/null 2>&1; then
+      echo "Error: Compose cleanup failed." >&2
+      if (( rc == 0 )); then
+        rc=1
+      fi
+    fi
   done
   CLEANUP_COMMANDS=()
+  return "$rc"
 }
 
 push_compose_cleanup() {
@@ -40,8 +47,11 @@ push_compose_cleanup() {
 pop_cleanup() {
   local last=$(( ${#CLEANUP_COMMANDS[@]} - 1 ))
   if (( last >= 0 )); then
-    eval "${CLEANUP_COMMANDS[last]}" >/dev/null 2>&1 || true
-    unset 'CLEANUP_COMMANDS[last]'
+    if eval "${CLEANUP_COMMANDS[last]}" >/dev/null 2>&1; then
+      unset 'CLEANUP_COMMANDS[last]'
+    else
+      echo "Warning: Compose cleanup failed; EXIT trap will retry." >&2
+    fi
   fi
 }
 

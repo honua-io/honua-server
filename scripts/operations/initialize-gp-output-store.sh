@@ -105,6 +105,8 @@ digest="$(printf '%s' "${canonical}" | sha256sum | cut -d' ' -f1)" \
 [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || fail 'Computed configuration digest is invalid.'
 
 marker="${root_path}/.honua-gp-store.json"
+[[ ! -e "$marker" && ! -L "$marker" ]] \
+  || fail 'A store attestation marker already exists at this root; remove it deliberately before re-provisioning.'
 tmp_marker="$(mktemp "${root_path}/.honua-gp-store.XXXXXX")" \
   || fail 'Unable to create temporary store attestation marker.'
 trap 'rm -f "${tmp_marker:-}"' EXIT
@@ -112,8 +114,12 @@ printf '{"Provider":"local","StoreReference":"%s","ConfigurationDigest":"%s","Pe
   "$store_reference" "$digest" "$persistence_class" "$backup_identity" > "$tmp_marker" \
   || fail 'Unable to write store attestation marker.'
 chmod 0644 "$tmp_marker" || fail 'Unable to set permissions on store attestation marker.'
-# Atomic link prevents quietly re-attesting a different store or policy in place
+# Atomic hard link prevents quietly re-attesting a different store or policy in place
 # and ensures a partial or empty marker never appears at $marker.
-ln "$tmp_marker" "$marker" 2>/dev/null \
-  || fail 'A store attestation marker already exists at this root or linking failed; remove any existing marker deliberately before re-provisioning.'
+if ! ln_err="$(ln "$tmp_marker" "$marker" 2>&1)"; then
+  if [[ -e "$marker" || -L "$marker" ]]; then
+    fail 'A store attestation marker already exists at this root; remove it deliberately before re-provisioning.'
+  fi
+  fail "Unable to link store attestation marker at '${marker}': ${ln_err:-unknown error}"
+fi
 printf '%s\n' "$digest"

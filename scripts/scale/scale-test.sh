@@ -234,6 +234,7 @@ test_load_balancing() {
             | tr -d '\r' \
             | awk -F': ' 'tolower($1)=="x-instance-id"{print $2}' \
             | tail -n1 \
+            | awk -F',' '{print $NF}' \
             | tr -d '[:space:]' || true)
         if [ -z "$instance" ]; then
             log_error "✗ Missing X-Instance-ID header on load-balancing request $i"

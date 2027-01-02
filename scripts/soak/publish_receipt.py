@@ -26,6 +26,7 @@ import argparse
 import base64
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+import http.client
 import json
 import math
 import os
@@ -81,7 +82,7 @@ def request(method: str, url: str, token: str, body: dict[str, Any] | None = Non
             delay = _retry_delay(exc, attempt)
             exc.close()
             time.sleep(delay)
-        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError):
+        except (OSError, http.client.IncompleteRead):
             if attempt == MAX_RETRIES:
                 raise
             time.sleep(min(BASE_BACKOFF_SECONDS * (2 ** attempt), MAX_BACKOFF_SECONDS))
@@ -144,8 +145,12 @@ def main() -> int:
         request("PATCH", f"{API}/repos/{args.repo}/git/refs/heads/{args.branch}", token,
                 {"sha": commit["sha"], "force": False})
     else:
-        request("POST", f"{API}/repos/{args.repo}/git/refs", token,
-                {"ref": f"refs/heads/{args.branch}", "sha": commit["sha"]})
+        try:
+            request("POST", f"{API}/repos/{args.repo}/git/refs", token,
+                    {"ref": f"refs/heads/{args.branch}", "sha": commit["sha"]})
+        except urllib.error.HTTPError as exc:
+            if exc.code != 422 or head_of(args.repo, args.branch, token) != commit["sha"]:
+                raise
 
     url = f"{RAW}/{args.repo}/{commit['sha']}/{args.path}"
     print(url)

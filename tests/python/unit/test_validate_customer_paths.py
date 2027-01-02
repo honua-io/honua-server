@@ -17,17 +17,21 @@ def _write_executable(path: Path, body: str) -> None:
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
 
-def _stage_stubs(root: Path, fail_tool: str | None) -> tuple[Path, Path]:
+def _stage_stubs(root: Path, fail_tool: str | None, fail_down_count: int = 0) -> tuple[Path, Path]:
     fake_bin = root / "bin"
     fake_bin.mkdir()
     log = root / "docker.log"
+    down_count = root / "down.count"
     samples = root / "honua-samples" / "samples" / "gp-local-dev"
     samples.mkdir(parents=True)
     _write_executable(samples / "submit-buffer.sh", "#!/bin/sh\necho successful\n")
     _write_executable(
         fake_bin / "docker",
         f'#!/bin/sh\nprintf \'project=%s %s\\n\' "${{COMPOSE_PROJECT_NAME:-}}" "$*" >> "{log}"\n'
-        'if [ "$2" = "ps" ]; then echo "container-1"; fi\nexit 0\n',
+        'if [ "$2" = "ps" ]; then echo "container-1"; fi\n'
+        f'case "$*" in\n  *"down --remove-orphans --volumes"*)\n'
+        f'    n=0; [ -f "{down_count}" ] && n=$(cat "{down_count}"); n=$((n + 1)); echo "$n" > "{down_count}"\n'
+        f'    if [ "$n" -le "{fail_down_count}" ]; then exit 1; fi ;;\nesac\nexit 0\n',
     )
     _write_executable(
         fake_bin / "python3",
@@ -45,10 +49,12 @@ def _stage_stubs(root: Path, fail_tool: str | None) -> tuple[Path, Path]:
 
 
 class ValidateCustomerPathsTests(unittest.TestCase):
-    def _run_scenario(self, scenario: str, *, fail_tool: str | None = None) -> tuple[subprocess.CompletedProcess[str], str]:
+    def _run_scenario(
+        self, scenario: str, *, fail_tool: str | None = None, fail_down_count: int = 0
+    ) -> tuple[subprocess.CompletedProcess[str], str]:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            fake_bin, log = _stage_stubs(root, fail_tool)
+            fake_bin, log = _stage_stubs(root, fail_tool, fail_down_count)
             env = {
                 **os.environ,
                 "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}",
@@ -76,6 +82,20 @@ class ValidateCustomerPathsTests(unittest.TestCase):
         self.assertEqual(0, proc.returncode, proc.stderr)
         down_lines = [line for line in calls.splitlines() if "down --remove-orphans --volumes" in line]
         self.assertEqual(1, len(down_lines), calls)
+
+    def test_failed_explicit_teardown_is_retained_for_exit_trap_retry(self) -> None:
+        proc, calls = self._run_scenario("stac-ops", fail_down_count=1)
+        self.assertEqual(0, proc.returncode, proc.stderr)
+        down_lines = [line for line in calls.splitlines() if "down --remove-orphans --volumes" in line]
+        self.assertEqual(2, len(down_lines), calls)
+        self.assertIn("EXIT trap will retry", proc.stderr)
+
+    def test_repeated_teardown_failure_exits_nonzero(self) -> None:
+        proc, calls = self._run_scenario("stac-ops", fail_down_count=2)
+        self.assertNotEqual(0, proc.returncode)
+        down_lines = [line for line in calls.splitlines() if "down --remove-orphans --volumes" in line]
+        self.assertEqual(2, len(down_lines), calls)
+        self.assertIn("Compose cleanup failed", proc.stderr)
 
 
 if __name__ == "__main__":
