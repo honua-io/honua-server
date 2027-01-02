@@ -354,6 +354,39 @@ public sealed class MigrationScannerEndpointTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/import/scan")]
+    public async Task Scan_OgcApiFeaturesSource_PassesTheCollectionLimitOn()
+    {
+        using var largest = await ScanWithCollectionLimitAsync(OgcApiFeaturesScanRequest.LargestMaxCollections);
+        using var unset = await ScanWithCollectionLimitAsync(null);
+
+        largest.StatusCode.Should().Be(HttpStatusCode.OK);
+        unset.StatusCode.Should().Be(HttpStatusCode.OK);
+        _ogcApiFeaturesService.Requests.Select(static request => request.MaxCollections).Should().Equal(1_000, 100);
+    }
+
+    [IntegrationTheory]
+    [InlineData(0)]
+    [InlineData(1_001)]
+    [Endpoint("POST /api/v1/admin/import/scan")]
+    public async Task Scan_CollectionLimitOutOfRange_ReturnsBadRequest(int maxCollections)
+    {
+        using var response = await ScanWithCollectionLimitAsync(maxCollections);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("MaxCollections must be between 1 and 1000");
+        _ogcApiFeaturesService.Requests.Should().BeEmpty();
+    }
+
+    private Task<HttpResponseMessage> ScanWithCollectionLimitAsync(int? maxCollections)
+        => _client.PostAsJsonAsync("/api/v1/admin/import/scan", new
+        {
+            SourceKind = "ogc-api-features",
+            SourceUrl = "https://example.com/ogcapi/",
+            MaxCollections = maxCollections
+        });
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/import/scan")]
     public async Task Scan_WithNonPositiveTimeout_ReturnsBadRequest()
     {
         var response = await _client.PostAsJsonAsync("/api/v1/admin/import/scan", new

@@ -34,6 +34,8 @@ public sealed record OgcApiFeaturesMigrationSourceSnapshot
     public string[] ScanWarnings { get; init; } = [];
 
     public string[] MissingArtifacts { get; init; } = [];
+
+    public bool LeftOutCollections { get; init; }
 }
 
 public sealed record OgcApiFeaturesCollectionSnapshot

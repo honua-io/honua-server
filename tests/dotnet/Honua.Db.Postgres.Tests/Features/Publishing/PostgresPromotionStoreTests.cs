@@ -13,7 +13,6 @@ using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Npgsql;
 
 namespace Honua.Db.Postgres.Tests.Features.Publishing;
 

@@ -98,16 +98,6 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         (publishingOptions ?? new LayerPublishingOptions()).GetValidatedInlineFeatureDeleteLimit();
     private readonly Honua.Core.Features.Styling.Abstractions.IStyleCatalog? _styleCatalog = styleCatalog;
 
-    // The Honua-managed metadata schema that owns the shared `features` table
-    // (default 'honua', overridable via Database:Schema). Only a `features` table in
-    // THIS schema is the shared multi-layer table whose rows carry the JSONB
-    // `attributes` column and the `layer_id` discriminator; a user source table that
-    // merely happens to be named `features` in another schema (e.g. public.features)
-    // must NOT be treated as the shared table.
-    private readonly string _metadataSchema = string.IsNullOrWhiteSpace(metadataSchema)
-        ? "honua"
-        : metadataSchema.Trim();
-
     // The schema the managed feature writer qualifies the shared `features` table with.
     // A managed-store binding must name exactly the table that writer writes.
     private readonly string? _configuredMetadataSchema = metadataSchema;

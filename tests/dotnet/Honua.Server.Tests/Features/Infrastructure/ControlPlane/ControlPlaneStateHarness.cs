@@ -18,6 +18,7 @@ using Honua.Server.Features.Protocols.Wfs20;
 using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using System.Text.RegularExpressions;
@@ -53,7 +54,8 @@ internal sealed partial class ControlPlaneStateHarness : IAsyncDisposable
         "Honua.Server.Migrations.221_CreateProposalEvidenceConsumptions.sql",
         "Honua.Server.Migrations.230_CreateAuthenticationFailureWindows.sql",
         "Honua.Server.Migrations.245_CreateEmbedAnalyticsEvents.sql",
-        "Honua.Server.Migrations.272_CreateRateLimitCounters.sql"
+        "Honua.Server.Migrations.272_CreateRateLimitCounters.sql",
+        "Honua.Server.Migrations.309_CreateMcpProvenanceReceipts.sql"
     ];
 
     // These tables stay in the honua schema in production; the test installs them in its own schema.
@@ -198,6 +200,8 @@ internal sealed partial class ControlPlaneStateHarness : IAsyncDisposable
     public PostgresConfigurationDocuments CreateConfigurationDocuments(ManagedKeyRingProtection managedRing)
         => new(_jobs.Database, new ManagedDataProtection(_sharedKeyRing, managedRing));
     public PostgresConfigurationDocuments CreateConfigurationDocuments(IDataProtectionProvider keyRing) => new(_jobs.Database, new ManagedDataProtection(keyRing));
+    public PostgresConfigurationDocuments CreateConfigurationDocuments(ILogger<PostgresConfigurationDocuments> logger)
+        => new(_jobs.Database, new ManagedDataProtection(_sharedKeyRing), logger);
     public JobStoreDatabase Database => _jobs.Database;
     public PostgresOidcProviderStore CreateOidcStore() => new(CreateConfigurationDocuments());
     public Honua.Infrastructure.RateLimiting.PostgresRateLimitCounterStore CreateRateCounterStore() => new(_jobs.Database);
@@ -215,6 +219,9 @@ internal sealed partial class ControlPlaneStateHarness : IAsyncDisposable
         => new(_jobs.Database, NullLogger<PostgresTileCacheGenerationCheckpointStore>.Instance);
 
     public PostgresMcpSessionStore CreateMcpSessionStore() => new(_jobs.Database);
+
+    public PostgresMcpProvenanceReceiptStore CreateMcpProvenanceReceiptStore(TimeProvider? timeProvider = null)
+        => new(_jobs.Database, timeProvider);
 
     public PostgresWfsStoredQueryStore CreateWfsStoredQueryStore() => new(_jobs.Database);
 

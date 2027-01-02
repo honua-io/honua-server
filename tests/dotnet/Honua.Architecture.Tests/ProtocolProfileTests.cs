@@ -6,7 +6,11 @@ using System.Text.Json;
 using System.Xml.Linq;
 using FluentAssertions;
 using Honua.Infrastructure.Hosting;
+using Honua.Infrastructure.Rendering;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
 
 namespace Honua.Architecture.Tests;
@@ -163,6 +167,57 @@ public sealed class ProtocolProfileTests
         source.Should().Contain("#if !HONUA_EXCLUDE_MCP");
         source.Should().NotContain("services.AddDiscoveredProtocolModules(");
         source.Should().NotContain("endpoints.MapDiscoveredProtocolModules(");
+    }
+
+    [ArchitectureTest]
+    public void GeoServicesExcludedProfiles_ShouldStillRegisterRasterRenderCapacityLimiter()
+    {
+        var source = File.ReadAllText(Path.Join(
+            ArchitectureTestHelpers.ResolveRepositoryRoot(),
+            "src",
+            "Honua.Server",
+            "Features",
+            "Infrastructure",
+            "Hosting",
+            "FeatureRegistrationExtensions.cs"));
+
+        foreach (var profile in new[] { "ogc-api-classic", "ogc-api" })
+        {
+            var constants = GetMsBuildProperty("DefineConstants", $"-p:HonuaProtocolProfile={profile}")
+                .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            constants.Should().Contain("HONUA_EXCLUDE_GEOSERVICES");
+
+            MethodRegistersRasterRenderCapacityLimiter(source, constants).Should().BeTrue(
+                "profile '{0}' excludes GeoServices while still mapping raster rendering endpoints that require {1}",
+                profile,
+                nameof(RasterRenderCapacityLimiter));
+        }
+
+        var services = new ServiceCollection();
+        services.AddServerFeatures(new ConfigurationBuilder().Build());
+        using var provider = services.BuildServiceProvider();
+        provider.GetRequiredService<RasterRenderCapacityLimiter>().Should().NotBeNull();
+    }
+
+    private static bool MethodRegistersRasterRenderCapacityLimiter(string source, string[] constants)
+    {
+        var tree = CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(preprocessorSymbols: constants));
+        var method = tree.GetRoot().DescendantNodes()
+            .OfType<MethodDeclarationSyntax>()
+            .Single(m => m.Identifier.ValueText == "AddServerFeatures");
+
+        return method.DescendantNodes()
+            .OfType<InvocationExpressionSyntax>()
+            .Select(static invocation => invocation.Expression switch
+            {
+                MemberAccessExpressionSyntax { Name: GenericNameSyntax generic } => generic,
+                GenericNameSyntax generic => generic,
+                _ => null,
+            })
+            .Any(static generic => generic is not null
+                && generic.Identifier.ValueText is "AddSingleton" or "TryAddSingleton"
+                && generic.TypeArgumentList.Arguments.Any(static arg =>
+                    arg.ToString().EndsWith(nameof(RasterRenderCapacityLimiter), StringComparison.Ordinal)));
     }
 
     [ArchitectureTest]

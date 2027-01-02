@@ -31,10 +31,8 @@ using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Helpers;
-using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
@@ -494,8 +492,6 @@ public partial class GeoServerImportEndpointTests : IAsyncLifetime
     public async Task CancelJob_RejectsStaleWorkerProgressAndTerminalWrites()
     {
         var store = new UniversalProgressStore();
-        var environment = Substitute.For<IHostEnvironment>();
-        environment.EnvironmentName.Returns("Development");
         var manager = new GeoServerImportJobManager(store, NullLogger<GeoServerImportJobManager>.Instance);
         const string jobId = "cancelled-stale-worker";
         var queued = GeoServerImportProgress.CreateInitial(jobId,
@@ -764,76 +760,5 @@ public partial class GeoServerImportEndpointTests : IAsyncLifetime
                 ApplyPlan = applyPlan
             };
         }
-    }
-
-    private sealed class TrackingDistributedCache : IDistributedCache
-    {
-        private readonly Dictionary<string, byte[]> _entries = new(StringComparer.Ordinal);
-        private readonly object _gate = new();
-
-        public IReadOnlyCollection<string> Keys
-        {
-            get
-            {
-                lock (_gate)
-                {
-                    return _entries.Keys.ToArray();
-                }
-            }
-        }
-
-        public byte[]? Get(string key)
-        {
-            lock (_gate)
-            {
-                return _entries.TryGetValue(key, out var value) ? value.ToArray() : null;
-            }
-        }
-
-        public Task<byte[]?> GetAsync(string key, CancellationToken token = default)
-            => Task.FromResult(Get(key));
-
-        public void Refresh(string key)
-        {
-        }
-
-        public Task RefreshAsync(string key, CancellationToken token = default)
-            => Task.CompletedTask;
-
-        public void Remove(string key)
-        {
-            lock (_gate)
-            {
-                _entries.Remove(key);
-            }
-        }
-
-        public Task RemoveAsync(string key, CancellationToken token = default)
-        {
-            Remove(key);
-            return Task.CompletedTask;
-        }
-
-        public void Set(string key, byte[] value, DistributedCacheEntryOptions options)
-        {
-            lock (_gate)
-            {
-                _entries[key] = value.ToArray();
-            }
-        }
-
-        public Task SetAsync(string key, byte[] value, DistributedCacheEntryOptions options, CancellationToken token = default)
-        {
-            Set(key, value, options);
-            return Task.CompletedTask;
-        }
-    }
-
-    private sealed class StaticHostEnvironment(string environmentName) : IHostEnvironment
-    {
-        public string EnvironmentName { get; set; } = environmentName;
-        public string ApplicationName { get; set; } = nameof(GeoServerImportEndpointTests);
-        public string ContentRootPath { get; set; } = Directory.GetCurrentDirectory();
-        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
     }
 }

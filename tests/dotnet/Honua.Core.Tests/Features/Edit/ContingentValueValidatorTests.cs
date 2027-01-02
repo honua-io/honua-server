@@ -192,4 +192,37 @@ public sealed class ContingentValueValidatorTests
         ContingentValueValidator.Validate(resource, Attributes(("amount", "12345678901234567890.12"))).IsValid.Should().BeTrue();
         ContingentValueValidator.Validate(resource, Attributes(("amount", "12345678901234567890.13"))).IsValid.Should().BeFalse();
     }
+
+    [UnitTest]
+    public void Validate_TimeCode_MatchesCanonicalizedFeatureAttributeValidatorOutput()
+    {
+        var group = new MetadataV2ContingentValueGroup
+        {
+            Name = "schedule",
+            Restrictive = true,
+            Fields = ["open_time"],
+            ContingentValues = [Combination(1, ("open_time", Code("12:30")))]
+        };
+        var resource = new MetadataV2Object
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "res", Name = "Test" },
+            SchemaFields =
+            [
+                new MetadataV2Field { Name = "open_time", Type = MetadataV2FieldType.Time, Editable = true, Nullable = true }
+            ],
+            ContingentValueGroups = [group]
+        };
+
+        var shortResult = FeatureAttributeValidator.Validate(resource, Attributes(("open_time", "12:30")));
+        var canonicalResult = FeatureAttributeValidator.Validate(resource, Attributes(("open_time", "12:30:00")));
+        var otherResult = FeatureAttributeValidator.Validate(resource, Attributes(("open_time", "12:31")));
+
+        shortResult.IsValid.Should().BeTrue();
+        canonicalResult.IsValid.Should().BeTrue();
+        otherResult.IsValid.Should().BeTrue();
+
+        ContingentValueValidator.Validate(resource, shortResult.Value!).IsValid.Should().BeTrue();
+        ContingentValueValidator.Validate(resource, canonicalResult.Value!).IsValid.Should().BeTrue();
+        ContingentValueValidator.Validate(resource, otherResult.Value!).IsValid.Should().BeFalse();
+    }
 }

@@ -31,6 +31,8 @@ from .sandbox import strip_credential_env
 
 DEPS_DIRECTORY_NAME = "python-deps"
 SANITIZED_MANIFEST_NAME = "honua-validated-requirements.txt"
+DEFAULT_PIP_TIMEOUT_SECONDS = 300.0
+PIP_TIMEOUT_ENV = "HONUA_PIP_TIMEOUT_SECONDS"
 _DISALLOWED_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\x85\u2028\u2029]")
 _DISALLOWED_WHEEL_PATH_CHARS = re.compile(r"[\\@:;#'\"]|\$\{")
 _HASH_OPTION = re.compile(
@@ -67,6 +69,20 @@ class _PipInstallRequest:
     working_dir: Path
     source_manifest: Path
     deps_root: Path
+    timeout: float = DEFAULT_PIP_TIMEOUT_SECONDS
+
+
+def _pip_timeout() -> float:
+    raw = os.environ.get(PIP_TIMEOUT_ENV)
+    if not raw:
+        return DEFAULT_PIP_TIMEOUT_SECONDS
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise DepsRestoreError(f"invalid {PIP_TIMEOUT_ENV}: {raw!r}") from exc
+    if value <= 0:
+        raise DepsRestoreError(f"{PIP_TIMEOUT_ENV} must be positive, got {value}.")
+    return value
 
 
 def restore_requirements(
@@ -92,7 +108,7 @@ def restore_requirements(
     deps_root = _create_environment(source_root.resolve().with_name(DEPS_DIRECTORY_NAME))
     sanitized_manifest = _write_sanitized_manifest(deps_root, validated_lines)
     _install_requirements(
-        _PipInstallRequest(sanitized_manifest, manifest.parent, manifest, deps_root),
+        _PipInstallRequest(sanitized_manifest, manifest.parent, manifest, deps_root, _pip_timeout()),
         runner,
     )
     return Path(sysconfig.get_path("purelib", "venv", vars={"base": str(deps_root)}))
@@ -251,7 +267,20 @@ def _install_requirements(request: _PipInstallRequest, runner) -> None:
     # Scrub job credentials and every PIP_* override before running pip.
     restore_env = {k: v for k, v in os.environ.items() if not k.upper().startswith("PIP_")}
     strip_credential_env(restore_env)
-    proc = runner(cmd, capture_output=True, text=True, check=False, env=restore_env, cwd=str(request.working_dir))
+    try:
+        proc = runner(
+            cmd,
+            capture_output=True,
+            text=True,
+            check=False,
+            env=restore_env,
+            cwd=str(request.working_dir),
+            timeout=request.timeout,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise DepsRestoreError(
+            f"pip install -r {request.source_manifest} timed out after {exc.timeout}s"
+        ) from exc
     if proc.returncode != 0:
         raise DepsRestoreError(
             f"pip install -r {request.source_manifest} failed ({proc.returncode}): "

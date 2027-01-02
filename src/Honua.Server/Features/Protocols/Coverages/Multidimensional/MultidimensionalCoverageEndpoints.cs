@@ -268,7 +268,6 @@ internal static partial class MultidimensionalCoverageEndpoints
     private static async Task<IResult> HandleScanJobStatus(
         string jobId,
         HttpContext context,
-        [FromServices] IMultidimensionalCoverageStore store,
         ILogger<MultidimensionalCoverageEndpointsLog> logger,
         CancellationToken cancellationToken)
     {

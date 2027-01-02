@@ -20,7 +20,6 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -195,7 +194,6 @@ public sealed class ScopedJobCallbackAuthenticationTests
     [UnitTest]
     public async Task ClaimsTransformations_CannotReplaceFrozenScopeWithOwnerOrDefaultAdminRoles()
     {
-        using var cache = new MemoryCache(new MemoryCacheOptions());
         var issuer = new ScopedJobTokenIssuer(new Honua.Infrastructure.Security.InMemorySecurityTokenStore(), NullLogger<ScopedJobTokenIssuer>.Instance);
         var token = await issuer.IssueAsync(Request(JobResourceAccess.Read), CancellationToken.None);
         var validation = await issuer.ValidateAsync(token.Token, JobId, CancellationToken.None);
@@ -220,7 +218,6 @@ public sealed class ScopedJobCallbackAuthenticationTests
     [InlineData(null)]
     public async Task FrozenTenant_IgnoresOidcClaimMappingAndAnonymousDefault(string? tenantId)
     {
-        using var cache = new MemoryCache(new MemoryCacheOptions());
         var issuer = new ScopedJobTokenIssuer(new Honua.Infrastructure.Security.InMemorySecurityTokenStore(), NullLogger<ScopedJobTokenIssuer>.Instance);
         var token = await issuer.IssueAsync(Request(JobResourceAccess.Read) with { TenantId = tenantId }, CancellationToken.None);
         var validation = await issuer.ValidateAsync(token.Token, JobId, CancellationToken.None);
@@ -253,7 +250,6 @@ public sealed class ScopedJobCallbackAuthenticationTests
 
     private sealed class CallbackFixture : IDisposable
     {
-        private readonly MemoryCache _cache = new(new MemoryCacheOptions());
         public ScopedJobTokenIssuer Issuer { get; }
         public WebApplicationFactory<Program> Factory { get; }
         public ExecutionJobRecord? Job { get; set; }
@@ -335,7 +331,6 @@ public sealed class ScopedJobCallbackAuthenticationTests
         public void Dispose()
         {
             Factory.Dispose();
-            _cache.Dispose();
         }
     }
 }

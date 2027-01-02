@@ -210,9 +210,9 @@ deleted.
 | `scripts/qualification/gp_canary.py` | `Other cloud/orchestrator target` (GP buffer canary) | `gp-canary.sh`, `.github/workflows/gp-buffer-canary.yml` | `scripts/qualification/test_gp_canary.py` | **Keep** |
 | `scripts/qualification/gp-canary-streak.sh` | `Other cloud/orchestrator target` (GP buffer canary) | `.github/workflows/gp-buffer-canary.yml` | `scripts/qualification/test_gp_lifecycle_harness.py` | **Keep** |
 | `scripts/qualification/gp_canary_streak.py` | `Other cloud/orchestrator target` (GP buffer canary) | `gp-canary-streak.sh` | `scripts/qualification/test_gp_canary.py` | **Keep** |
-| `scripts/qualification/gp_canary_rehearsal.py` | `Other cloud/orchestrator target` (GP buffer canary) | `.github/workflows/gp-buffer-canary.yml` | `scripts/qualification/test_gp_canary.py` | **Keep** |
-| `scripts/qualification/test_gp_canary.py` | `Other cloud/orchestrator target` (GP buffer canary) | `.github/workflows/gp-buffer-canary.yml` | Self-test suite | **Keep** |
-| `docker/gp-reliability/canary-rehearsal.yml` | `Other cloud/orchestrator target` (GP buffer canary) | `.github/workflows/gp-buffer-canary.yml` | Rehearsal topology for `gp_canary_rehearsal.py` | **Keep** |
+| `scripts/qualification/gp_canary_rehearsal.py` | `Other cloud/orchestrator target` (GP buffer canary) | `.github/workflows/gp-canary-test-tool.yml` | `scripts/qualification/test_gp_canary.py` | **Keep** |
+| `scripts/qualification/test_gp_canary.py` | `Other cloud/orchestrator target` (GP buffer canary) | `.github/workflows/gp-canary-test-tool.yml` | Self-test suite | **Keep** |
+| `docker/gp-reliability/canary-rehearsal.yml` | `Other cloud/orchestrator target` (GP buffer canary) | `.github/workflows/gp-canary-test-tool.yml` | Rehearsal topology for `gp_canary_rehearsal.py` | **Keep** |
 
 ---
 
@@ -230,7 +230,8 @@ deleted.
 | `release-bundle.yml` | `Shared` | Legacy v1 release-train orchestrator | **Trim candidate (`#11650`)** once v2 gate driver replaces it |
 | `release-bundle-tooling.yml` | `Shared` | Tests `scripts/release/**` bundle tooling | **Keep** while `release-bundle.yml` remains |
 | `real-aws-certification.yml` | `Separate ECS deploy backend` | Runs `RealAwsCertification` + `certify-ecs-alb-serving.sh` against separate ECS/ALB harness | **Keep/review (`#7881`)** |
-| `gp-buffer-canary.yml` | `Other cloud/orchestrator target` (GP canary) | Runs GP buffer canary harness, rehearsal, and streak check | **Keep** |
+| `gp-buffer-canary.yml` | `Other cloud/orchestrator target` (GP canary) | Runs the GP canary and its streak check against a deployed candidate | **Keep** |
+| `gp-canary-test-tool.yml` | `Other cloud/orchestrator target` (GP canary) | Tests the GP canary harness and its rehearsal topology | **Keep** |
 | `compose-release-lifecycle.yml` | `Other cloud/orchestrator target` (Compose) | Validates Compose executor and release lifecycle | **Keep** |
 | `cloud-post-apply-validation.yml` | `Other cloud/orchestrator target` (post-apply) | Runs post-deployment HTTP verification + `CloudDeploymentValidationTests` | **Keep/review (`#11650`)** |
 | `cloud-post-apply-validation-nightly.yml` | `Other cloud/orchestrator target` (post-apply) | Nightly wrapper for `cloud-post-apply-validation.yml` | **Keep/review (`#11650`)** |

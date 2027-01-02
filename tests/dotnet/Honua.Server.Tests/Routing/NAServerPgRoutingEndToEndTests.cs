@@ -20,6 +20,7 @@ namespace Honua.Server.Tests.Routing;
 
 public sealed class NAServerPgRoutingEndToEndTests : IClassFixture<PgRoutingFixture>, IAsyncLifetime
 {
+    private const string StraightLinesOutputType = "esriNAODOutputStraightLines";
     private const string RoutingTestEnv = "HONUA_ROUTING_TEST";
 
     // Same serviceId path segment used by the protocol-level NAServerEndpointTests.
@@ -320,7 +321,7 @@ public sealed class NAServerPgRoutingEndToEndTests : IClassFixture<PgRoutingFixt
             new KeyValuePair<string, string>("destinations", "0.02,0.02"),
             new KeyValuePair<string, string>("inSR", "4326"),
             new KeyValuePair<string, string>("outSR", "3857"),
-            new KeyValuePair<string, string>("outputType", "esriNAODOutputStraightLines"),
+            new KeyValuePair<string, string>("outputType", StraightLinesOutputType),
         ]);
 
         var response = await _fixture.Client.PostAsync(
@@ -472,5 +473,32 @@ public sealed class NAServerPgRoutingEndToEndTests : IClassFixture<PgRoutingFixt
             .GetProperty("geometry").GetProperty("paths")[0];
         path[0][0].GetDouble().Should().BeApproximately(0.01, 1e-6);
         path[0][1].GetDouble().Should().BeApproximately(0.0, 1e-6);
+    }
+
+    [RoutingTest(RoutingTestEnv)]
+    public async Task AllSolveRoutesAndWebTools_UnsupportedOutSr999999_ReturnSanitized400()
+    {
+        var requests = new (string Path, Dictionary<string, string> Form)[]
+        {
+            ($"/rest/services/{ServiceId}/NAServer/Route/solve", new() { ["f"] = "json", ["stops"] = "0.0,0.0;0.02,0.02", ["outSR"] = "999999" }),
+            ($"/rest/services/{ServiceId}/NAServer/ServiceArea/solveServiceArea", new() { ["f"] = "json", ["facilities"] = "0.0,0.0", ["defaultBreaks"] = "5", ["outSR"] = "999999" }),
+            ($"/rest/services/{ServiceId}/NAServer/ClosestFacility/solveClosestFacility", new() { ["f"] = "json", ["incidents"] = "0.0,0.0", ["facilities"] = "0.02,0.02", ["outSR"] = "999999" }),
+            ($"/rest/services/{ServiceId}/NAServer/ODCostMatrix/solveODCostMatrix", new() { ["f"] = "json", ["origins"] = "0.0,0.0", ["destinations"] = "0.02,0.02", ["outputType"] = StraightLinesOutputType, ["outSR"] = "999999" }),
+            ($"/rest/services/{ServiceId}/NAServer/FindRoutes/execute", new() { ["f"] = "json", ["Stops"] = "0.0,0.0;0.02,0.02", ["outSR"] = "999999" }),
+            ($"/rest/services/{ServiceId}/GPServer/FindRoutes/execute", new() { ["f"] = "json", ["Stops"] = "0.0,0.0;0.02,0.02", ["outSR"] = "999999" }),
+            ($"/rest/services/{ServiceId}/NAServer/GenerateServiceAreas/execute", new() { ["f"] = "json", ["Facilities"] = "0.0,0.0", ["Break_Values"] = "5", ["outSR"] = "999999" }),
+            ($"/rest/services/{ServiceId}/GPServer/GenerateServiceAreas/execute", new() { ["f"] = "json", ["Facilities"] = "0.0,0.0", ["Break_Values"] = "5", ["outSR"] = "999999" }),
+        };
+
+        foreach (var (path, form) in requests)
+        {
+            using var payload = new FormUrlEncodedContent(form);
+            using var response = await _fixture.Client.PostAsync(path, payload, CancellationToken.None);
+            response.StatusCode.Should().Be(HttpStatusCode.OK, path);
+            var body = await response.Content.ReadAsStringAsync(CancellationToken.None);
+            body.Should().NotContain("spatial_ref_sys", path);
+            using var document = JsonDocument.Parse(body);
+            document.RootElement.GetProperty("error").GetProperty("code").GetInt32().Should().Be(400, path);
+        }
     }
 }

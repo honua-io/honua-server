@@ -14,8 +14,6 @@ namespace Honua.Server.Tests.Import;
 internal static class ImportReportTestFiles
 {
     public const string BowTie = "POLYGON((0 0,1 1,1 0,0 1,0 0))";
-    public static readonly int[] RejectedRows = [3, 5];
-    public const int RepairedRow = 2;
 
     public static string Square(int offset) => FormattableString.Invariant(
         $"POLYGON(({offset} {offset},{offset + 1} {offset},{offset + 1} {offset + 1},{offset} {offset + 1},{offset} {offset}))");

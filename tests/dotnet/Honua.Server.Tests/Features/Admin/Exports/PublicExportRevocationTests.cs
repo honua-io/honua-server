@@ -8,13 +8,16 @@ using FluentAssertions;
 using Honua.Core.Features.Exports;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.FileStorage;
 using Honua.Server.Features.Admin.Exports;
 using Honua.Server.Features.Admin.TileOperations;
 using Honua.Server.Features.Protocols.Tiles.PMTilesProxy;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Admin.Exports;
 
@@ -302,6 +305,70 @@ public sealed partial class PublicExportRevocationTests
             .Should().ContainSingle(record => record.PublicationId == "parcels");
         (await store.ListPendingRevocationsAsync(CancellationToken.None))
             .Should().ContainSingle(record => record.RevocationId == "rev-parcels");
+    }
+
+    [UnitTest]
+    public async Task ListedRecords_WithLocalFileStorage_ReturnsSavedPromotedAndPendingRevocations()
+    {
+        var basePath = Path.Join(Path.GetTempPath(), $"honua-public-export-state-{Guid.NewGuid():N}");
+        try
+        {
+            var localStorage = new LocalFileStorage(
+                Options.Create(new LocalStorageOptions { BasePath = basePath, CreateDirectoryIfNotExists = true }),
+                NullLogger<LocalFileStorage>.Instance,
+                Substitute.For<IUploadProgressStore>());
+            var store = new CloudStoragePublicExportStateStore(
+                localStorage,
+                Options.Create(new CloudStorageOptions { Provider = CloudStorageProvider.Local }));
+
+            await store.SavePromotedAsync(PromotedParcels(), CancellationToken.None);
+            await store.SaveRevocationAsync(PendingParcelsRevocation(), CancellationToken.None);
+
+            (await store.ListPromotedAsync(CancellationToken.None))
+                .Should().ContainSingle(record => record.PublicationId == "parcels");
+            (await store.ListPendingRevocationsAsync(CancellationToken.None))
+                .Should().ContainSingle(record => record.RevocationId == "rev-parcels");
+        }
+        finally
+        {
+            if (Directory.Exists(basePath))
+            {
+                Directory.Delete(basePath, recursive: true);
+            }
+        }
+    }
+
+    [UnitTest]
+    public async Task PublicPublicationDestination_DeletePublicationWithLocalFileStorage_DeletesStoredArtifacts()
+    {
+        var basePath = Path.Join(Path.GetTempPath(), $"honua-public-publication-{Guid.NewGuid():N}");
+        try
+        {
+            var localStorage = new LocalFileStorage(
+                Options.Create(new LocalStorageOptions { BasePath = basePath, CreateDirectoryIfNotExists = true }),
+                NullLogger<LocalFileStorage>.Instance,
+                Substitute.For<IUploadProgressStore>());
+            using var destination = new PublicPublicationDestination(localStorage, new Uri("https://cdn.example.test/"));
+            using var content = new MemoryStream("{}"u8.ToArray(), writable: false);
+            var key = new PublicPublicationArtifactKey("parcels", "v1", "collection.json");
+            await destination.PutAsync(new PublicPublicationArtifact(key, content, "application/json"), CancellationToken.None);
+
+            await destination.DeletePublicationAsync("parcels", CancellationToken.None);
+
+            var remaining = await localStorage.ListFilesAsync(
+                PublicPublicationDestination.PublicationPrefix("parcels"),
+                maxResults: 100,
+                includeMetadata: false,
+                CancellationToken.None);
+            remaining.Should().BeEmpty();
+        }
+        finally
+        {
+            if (Directory.Exists(basePath))
+            {
+                Directory.Delete(basePath, recursive: true);
+            }
+        }
     }
 
     [UnitTest]

@@ -23,7 +23,7 @@ HOSTED_JOBS = {
     "ci-router-validation", "dotnet-foundation-tests", "js-typecheck", "js-integration-tests",
     "maplibre-compat", "test-all",
     "ci-gate", "dev-image-handoff", "protocol-profiles", "shard-runner-split",
-    "release-promise-receipt",
+    "release-promise-receipt", "aot-build",
 }
 REUSABLE_JOBS = {
     "store-image-proofs": "./.github/workflows/store-image-size.yml",
@@ -79,7 +79,7 @@ def bracket_contexts(expression):
 READY_HEAVY_RUNNER = "${{ needs.runner-select.outputs.heavy_ready == 'true' && " + TRUSTED_HEAVY_RUNNER + " || 'ubuntu-latest' }}"
 START_HEAVY_RUNNER = READY_HEAVY_RUNNER.replace("heavy_ready", "start_heavy")
 LIGHT_ONLY_RUNNER = "${{ " + TRUSTED_LIGHT_RUNNER + " || 'ubuntu-latest' }}"
-# Native AOT is not a matrix: every trusted run takes the heavy pool, forks stay hosted.
+# Every trusted run takes the heavy pool, forks stay hosted.
 FULL_BUILD_RUNNER = "vars.HONUA_HEAVY_RUNNER" + FORK_GUARD + " || vars.HONUA_CI_HEAVY_RUNNER || 'ubuntu-latest' }}"
 # Full runs use the operator label or standard hosted runners. Affected runs keep the pool.
 FULL_RUN_HOSTED = ("(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'"
@@ -216,10 +216,8 @@ class HeavyRunnerContractTests(unittest.TestCase):
                 self.assertEqual(self.jobs[name]["runs-on"],
                                  "${{ vars.HONUA_CI_HEAVY_RUNNER || 'ubuntu-latest' }}")
 
-    def test_full_server_builds_use_the_fork_guarded_heavy_pool_with_hosted_fallback(self):
-        for name, pool in (("aot-build", TRUNK_FULL_POOL), ("core-package-compatibility", "")):
-            with self.subTest(job=name):
-                self.assertEqual(self.jobs[name]["runs-on"], "${{ " + pool + FULL_BUILD_RUNNER)
+    def test_package_compatibility_uses_the_fork_guarded_heavy_pool_with_hosted_fallback(self):
+        self.assertEqual(self.jobs["core-package-compatibility"]["runs-on"], "${{ " + FULL_BUILD_RUNNER)
 
     def test_hosted_jobs_stay_on_ubuntu_latest(self):
         for name in HOSTED_JOBS:
@@ -238,7 +236,7 @@ class HeavyRunnerContractTests(unittest.TestCase):
                 self.assertNotIn("runs-on", self.jobs[name])
 
     def test_every_ci_job_has_a_runner_class(self):
-        self.assertEqual(set(self.jobs), HEAVY_JOBS | HOSTED_JOBS | PINNED_JOBS | set(REUSABLE_JOBS) | {"build", "aot-build", "core-package-compatibility", SHARD_JOBS["ci.yml"][0], "server-tests-light"})
+        self.assertEqual(set(self.jobs), HEAVY_JOBS | HOSTED_JOBS | PINNED_JOBS | set(REUSABLE_JOBS) | {"build", "core-package-compatibility", SHARD_JOBS["ci.yml"][0], "server-tests-light"})
 
     def test_honua_light_runner_jobs_declare_no_services_or_containers(self):
         offenders = []
@@ -263,7 +261,7 @@ SELECTED_RUNNER = (
     "${{ (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository)"
     " && needs.runner-select.outputs.runner || 'ubuntu-latest' }}"
 )
-PR_GATE_CONTROL_JOBS = {"runner-select", "affected-shards-select", "affected-shards", "ci-router-validation", "required"}
+PR_GATE_CONTROL_JOBS = {"affected-shards-select", "affected-shards", "ci-router-validation", "required"}
 PR_GATE_LIGHT_ONLY_JOBS = {"flake-quarantine", "js-typecheck", "serving-smoke-verdict"}
 # Jobs on the heavy pool, with the runner-select output that admits each of them.
 PR_GATE_HEAVY_JOBS = {
@@ -274,7 +272,7 @@ PR_GATE_HEAVY_JOBS = {
 PR_GATE_HOSTED_ONLY_JOBS = {
     "protocol-client-tests", "postgres-compat", "aot-publish-smoke", "protocol-profiles",
 }
-PR_GATE_LIGHT_JOBS = PR_GATE_CONTROL_JOBS | PR_GATE_LIGHT_ONLY_JOBS | {"format"}
+PR_GATE_LIGHT_JOBS = PR_GATE_CONTROL_JOBS | PR_GATE_LIGHT_ONLY_JOBS | {"runner-select", "format"}
 # All analyzer rows use fork-guarded HONUA_HEAVY_RUNNER when the heavy pool has room
 # for them, keeping trunk qualify_build override and hosted fallback.
 FORMAT_HEAVY_RUNNER = (
@@ -283,14 +281,12 @@ FORMAT_HEAVY_RUNNER = (
     " || matrix.format != 'true' && needs.runner-select.outputs.start_heavy == 'true' && " + TRUSTED_HEAVY_RUNNER
     + " || 'ubuntu-latest' }}"
 )
-CONTROL_LIGHT_RUNNER = (
-    "${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/trunk'"
+QUALIFY_BUILD_RUNNER = (
+    "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/trunk'"
     " && inputs.qualify_build && fromJSON('{\"group\":\"honua-server-gate\",\"labels\":[\"honua-build\"]}')"
-    " || vars.HONUA_LIGHT_RUNNER"
-    " && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository)"
-    " && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository)"
-    " && fromJSON(vars.HONUA_LIGHT_RUNNER) || 'ubuntu-latest' }}"
 )
+CONTROL_LIGHT_RUNNER = "${{ " + QUALIFY_BUILD_RUNNER + " || " + TRUSTED_LIGHT_RUNNER + " || 'ubuntu-latest' }}"
+RUNNER_SELECT_RUNNER = "${{ " + QUALIFY_BUILD_RUNNER + " || 'ubuntu-latest' }}"
 READY_ONLY = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
 DRAFT_FORMAT_ADMISSION = ("always() && !cancelled() && (needs.runner-select.result == 'success' "
                           "|| github.event.pull_request.draft == true)")
@@ -338,9 +334,7 @@ process.stdout.write(JSON.stringify(new Function('context', `const {github, inpu
             [False, True], [False, True], ["all", "source", "tests"],
         ):
             is_format = "true" if partition == "all" else "false"
-            if name == "runner-select":
-                expected = light_pool if light and not fork else "ubuntu-latest"
-            elif name == "format" and is_format == "true":
+            if name == "runner-select" or (name == "format" and is_format == "true"):
                 expected = "ubuntu-latest"
             else:
                 expected = heavy_pool if ready == "true" and heavy and not fork else "ubuntu-latest"
@@ -374,6 +368,9 @@ process.stdout.write(JSON.stringify(new Function('context', `const {github, inpu
         for name in PR_GATE_LIGHT_ONLY_JOBS:
             with self.subTest(job=name):
                 self.assertEqual(self.jobs[name]["runs-on"], LIGHT_ONLY_RUNNER)
+
+    def test_runner_select_never_waits_for_the_host_it_wakes(self):
+        self.assertEqual(self.jobs["runner-select"]["runs-on"], RUNNER_SELECT_RUNNER)
 
     def test_light_qualification_is_a_default_off_boolean(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/pr-gate.yml").read_text())
