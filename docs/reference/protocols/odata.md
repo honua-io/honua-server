@@ -160,7 +160,7 @@ An `in` list in `$filter` accepts at most **2,000** values (shared across all `i
 
 ## $apply aggregation
 
-In-process transformations read at most OData:MaxApplyInputRows input rows (default 10,000; configurable from 1 to 100,000). A query exceeding that budget returns HTTP 400 with an OData error; it never returns a truncated aggregate. Narrow the input with $filter or a leading filter() transformation.
+In-process transformations read at most OData:MaxApplyInputRows input rows (default 10,000; configurable from 1 to 100,000). A query exceeding that budget returns HTTP 400 with an OData error; it never returns a truncated aggregate. Narrow the input with a leading `filter(...)` transformation; a `$filter` query option narrows it only on the collection route described below.
 
 `$apply` is a transformation pipeline. One or more transforms are chained with a top-level `/`
 and applied left to right; the **last** transform decides whether the response is an aggregation
@@ -168,11 +168,12 @@ result or a feature set. Slashes inside parentheses or quoted literals (for exam
 `geography'…'` value) are not treated as pipeline separators.
 
 `$apply` is available both as a query option on a feature query and on the dedicated route
-`GET /odata/Features({layerId})/$apply?$apply=…`. A `$filter` query option filters the rows
-`$apply` produces (use a leading `filter(...)` transform inside `$apply` to narrow input rows
-before aggregation).
+`GET /odata/Features({layerId})/$apply?$apply=…`. When the route names the layer, a
+`$filter` query option filters the rows `$apply` produces; use a leading `filter(...)` transform
+inside `$apply` to narrow input rows before aggregation. On `/odata/Features`, where `$filter`
+selects the layer with `LayerId eq {layerId}`, the whole `$filter` narrows the input rows instead.
 
-On a feature query, `$filter`, `$orderby`, `$skip`, `$top` and `$count` apply to the rows `$apply` produces,
+On a feature query, `$orderby`, `$skip`, `$top` and `$count` apply to the rows `$apply` produces,
 as OData Data Aggregation specifies: `$orderby` names a group-key field or an aggregate alias,
 and `@odata.count` is the number of result rows before `$skip` and `$top`. The result is not
 paged: `$top` is applied as given, and there is no `@odata.nextLink`.
