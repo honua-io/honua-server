@@ -17,6 +17,7 @@ internal static class ProposalFilingChecks
             ["admin.exports.create"] = ExportProposalAuthorization.RefusalAsync,
             [LayerStyleProposalAuthorization.SetOperationId] = LayerStyleProposalAuthorization.RefusalAsync,
             [LayerStyleProposalAuthorization.ImportSldOperationId] = LayerStyleProposalAuthorization.RefusalAsync,
+            ["admin.connections.tables.delete"] = ImportedTableDeletionEndpoints.ProposalRefusalAsync,
         }.ToFrozenDictionary(StringComparer.Ordinal);
 
     internal static Func<OperationGatewayRequest, HttpContext?, CancellationToken, Task<string?>>? Find(string? operationId)

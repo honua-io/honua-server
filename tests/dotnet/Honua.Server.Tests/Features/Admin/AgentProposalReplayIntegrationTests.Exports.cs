@@ -55,16 +55,18 @@ public sealed partial class AgentProposalReplayIntegrationTests
     [InlineData("the Layer does not exist", ExportProposalAuthorization.RequesterRefused)]
     [InlineData("the key may not change administration settings", "Caller is not authorized to invoke admin operations.")]
     [Protocol(TestProtocols.Admin, TestProtocols.Mcp)]
+    [InlineData("the Service does not exist", ExportProposalAuthorization.RequesterRefused)]
     [Operation(Operations.Create)]
     [Endpoint("POST /mcp tools/call honua_admin_exports_create")]
     public async Task Export_RequesterThatMayNotExportTheLayer_IsRefusedBeforeAPersonIsAsked(string reason, string refusal)
     {
         var exportId = NewExportId();
-        var layerIsMissing = reason == "the Layer does not exist";
-        using var agent = ApiKeyClient(await CreateKeyAsync(layerIsMissing ? ReaderAgent : ["agent", "ops:propose", "read:*"]));
-        var layerId = layerIsMissing ? WebAppFixture.TestLayerId + 1000 : WebAppFixture.TestLayerId;
+        var sourceIsMissing = reason.EndsWith("does not exist", StringComparison.Ordinal);
+        using var agent = ApiKeyClient(await CreateKeyAsync(sourceIsMissing ? ReaderAgent : ["agent", "ops:propose", "read:*"]));
+        var layerId = reason == "the Layer does not exist" ? WebAppFixture.TestLayerId + 1000 : WebAppFixture.TestLayerId;
+        var serviceId = reason == "the Service does not exist" ? "svc-missing" : WebAppFixture.TestServiceId;
 
-        var answer = await CallMcpAsync(agent, "honua_admin_exports_create", ExportArguments(exportId, layerId));
+        var answer = await CallMcpAsync(agent, "honua_admin_exports_create", ExportArguments(exportId, layerId, serviceId));
 
         answer.Should().Contain(refusal, reason);
         (await _proposals.ListActiveAsync()).Should().NotContain(
@@ -244,9 +246,10 @@ public sealed partial class AgentProposalReplayIntegrationTests
 
     private static string NewExportId() => $"agent-{Guid.NewGuid():N}"[..24];
 
-    private static object ExportArguments(string exportId, int layerId = WebAppFixture.TestLayerId) => new
+    private static object ExportArguments(
+        string exportId, int layerId = WebAppFixture.TestLayerId, string serviceId = WebAppFixture.TestServiceId) => new
     {
-        source = new { kind = "layer", serviceId = WebAppFixture.TestServiceId, layerId },
+        source = new { kind = "layer", serviceId, layerId },
         exportId,
         identityField = ExportIdentityField,
         minZoom = 0,

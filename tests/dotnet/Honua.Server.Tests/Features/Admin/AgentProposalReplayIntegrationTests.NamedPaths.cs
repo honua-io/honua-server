@@ -44,6 +44,43 @@ public sealed partial class AgentProposalReplayIntegrationTests
         }
     }
 
+    [IntegrationTest]
+    [Protocol(TestProtocols.Admin, TestProtocols.Mcp)]
+    [Operation(Operations.Delete)]
+    [Endpoint("POST /mcp tools/call honua_admin_connections_tables_delete")]
+    [Endpoint("POST /api/v1/admin/proposals/{id}/approve")]
+    [Endpoint("DELETE /api/v1/admin/connections/{id}/tables/{schema}/{table}")]
+    public async Task TableDelete_TableInUse_NamesTheUseWhenItIsAskedForAndWhenTheApprovedChangeFails()
+    {
+        var suffix = Guid.NewGuid().ToString("N")[..12];
+        var connectionName = $"Imported data {suffix}";
+        var connectionId = await CreateConnectionAsync(connectionName);
+        try
+        {
+            var (schema, table) = await ImportPointsAsync($"agent_delete_{suffix}");
+            var delete = new { id = connectionName, schema, table };
+            var refusal = $"Table '{schema}.{table}' is still used by view or table '{schema}.{table}_names'.";
+            using var agent = await CreateCallerAsync("operator-bearer-mcp");
+            var filedWhileUnused = await SubmitMcpAsync(agent, "honua_admin_connections_tables_delete", delete);
+            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"CREATE VIEW {schema}.{table}_names AS SELECT name FROM {schema}.{table};");
+
+            (await CallMcpAsync(agent, "honua_admin_connections_tables_delete", delete)).Replace("\\u0027", "'", StringComparison.Ordinal).Should().Contain(refusal);
+            (await _proposals.ListActiveAsync()).Where(proposal => proposal.Plan!.ExecutionPayload!.Contains(table, StringComparison.Ordinal))
+                .Should().ContainSingle("nobody is asked to approve the second one").Which.ProposalId.Should().Be(filedWhileUnused);
+
+            using var approval = await _approver.ApproveAsync(filedWhileUnused);
+            var failed = (await _proposals.GetAsync(filedWhileUnused, CancellationToken.None))!;
+            failed.Status.Should().Be(OperationProposalStatus.Failed);
+            failed.ResolutionReason.Should().Contain(refusal);
+            (await ImportedTableExistsAsync(schema, table)).Should().BeTrue();
+        }
+        finally
+        {
+            using var scope = _fixture.Services.CreateScope();
+            await scope.ServiceProvider.GetRequiredService<ISecureConnectionRegistry>().DeleteConnectionAsync(connectionId);
+        }
+    }
+
     private async Task<(string Schema, string Table)> ImportPointsAsync(string tableName)
     {
         using var admin = ApiKeyClient(WebAppFixture.SharedAdminPassword);

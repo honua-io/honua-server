@@ -43,6 +43,8 @@ public sealed class AdminApiFailureReasonTests
     [InlineData("The catalog was updated concurrently. Retry the request.")]
     [InlineData("Primary key must be an integer column.")]
     [InlineData("API key not found, expired, or revoked")]
+    [InlineData("Table 'honua_data.imported_hydrants' is used by Layer 'hydrants' (id 2). Delete those Layers first.")]
+    [InlineData("Table 'gis.wells' is still used by view or table 'gis.wells_view'. Remove those database objects first.")]
     [InlineData("An RLS policy for role '*', service '*', layer '*', attribute 'category', claim 'category' already exists.")]
     [InlineData("A field-mask policy for role '*', service '*', layer '*', attribute 'description' already exists.")]
     public void FailureEnvelopeMessage_IsShown(string message)
@@ -63,6 +65,8 @@ public sealed class AdminApiFailureReasonTests
     [InlineData("23505: duplicate row")]
     [InlineData("Failed to connect to 10.0.3.7:5432")]
     [InlineData("Failed to connect to db.internal")]
+    [InlineData("Failed to connect to 'db.internal'")]
+    [InlineData("Table of host 'db.internal' was not found.")]
     [InlineData("Host=db.internal;Username=app;Database=gis")]
     [InlineData("Server=db; Database=gis")]
     [InlineData("Host=db;Password=opaque-value;Username=app")]
