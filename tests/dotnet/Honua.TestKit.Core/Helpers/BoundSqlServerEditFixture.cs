@@ -146,6 +146,7 @@ public sealed class StubOutboxFeatureWriter : IFeatureWriter, IOutboxCapabilityP
     public bool SupportsTransactionalOutbox { get; init; }
     public bool ThrowNotSupported { get; init; }
     public FeatureEditResult? FixedResult { get; init; }
+    public Exception? Failure { get; init; }
     public string? CapabilityLimitationDescription => null;
     public int ApplyCalls { get; private set; }
 
@@ -165,6 +166,10 @@ public sealed class StubOutboxFeatureWriter : IFeatureWriter, IOutboxCapabilityP
         if (ThrowNotSupported)
         {
             throw new NotSupportedException("Operation unsupported.");
+        }
+        if (Failure is { } failure)
+        {
+            throw failure;
         }
         if (FixedResult is { } preset)
         {

@@ -508,6 +508,7 @@ internal sealed partial class FeatureServerEditsHandler(
         {
             FeatureServerLog.ApplyEditsFailed(_logger, serviceId, layerId, ex.Message, ex);
             scope.RecordException(ex);
+            writeOutcome.StoppedByUnavailableDatabase = ex is ServiceUnavailableException;
             return StandardErrorHelpers.CreateFromException(httpContext, ex);
         }
         catch (VersionLockedException ex)
@@ -1280,7 +1281,8 @@ internal sealed partial class FeatureServerEditsHandler(
             writeOutcome.MayHaveCommitted = false;
             throw;
         }
-        catch (Exception ex) when (ex is VersionLockedException or ExpectedAbsenceException)
+        // The store opens its connection before it writes, so an unavailable one has written nothing.
+        catch (Exception ex) when (ex is VersionLockedException or ExpectedAbsenceException or ServiceUnavailableException)
         {
             writeOutcome.MayHaveCommitted = false;
             throw;

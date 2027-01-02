@@ -68,6 +68,12 @@ public sealed class DatabaseOutageRecoveryIntegrationTests
         ("/wfs", "application/xml", WfsInsert),
     ];
 
+    private static (string Path, string MediaType, string Body)[] WritesTo(long objectId) =>
+    [
+        ("/rest/services/test_service/FeatureServer/0/updateFeatures", "application/x-www-form-urlencoded", "f=json&features=" + Uri.EscapeDataString($$$"""[{"attributes":{"objectid":{{{objectId}}},"name":"interrupted"}}]""")),
+        ("/rest/services/test_service/FeatureServer/0/deleteFeatures", "application/x-www-form-urlencoded", $"f=json&objectIds={objectId}"),
+    ];
+
     private const string WfsInsert = """
         <wfs:Transaction service="WFS" version="2.0.0" xmlns:wfs="http://www.opengis.net/wfs/2.0"
             xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:test="http://honua.io/wfs/test_service">
@@ -78,6 +84,8 @@ public sealed class DatabaseOutageRecoveryIntegrationTests
     [IntegrationTest]
     [Operation(Operations.Create)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/addFeatures")]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/updateFeatures")]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/deleteFeatures")]
     [Endpoint("POST /ogc/features/collections/{collectionId}/items")]
     [Endpoint("POST /ogc/features/collections/{collectionId}/items/batch")]
     [Endpoint("POST /odata/Layers({layerId})/Features")]
@@ -94,12 +102,15 @@ public sealed class DatabaseOutageRecoveryIntegrationTests
         await AssertHealthyCountAsync(client);
         await ExecuteAsync(connectionString, """
             CREATE FUNCTION public.end_connection() RETURNS trigger LANGUAGE plpgsql
-                AS $$ BEGIN PERFORM pg_terminate_backend(pg_backend_pid()); RETURN NEW; END $$;
-            CREATE TRIGGER end_connection BEFORE INSERT ON honua.features FOR EACH ROW EXECUTE FUNCTION public.end_connection();
+                AS $$ BEGIN PERFORM pg_terminate_backend(pg_backend_pid()); RETURN COALESCE(NEW, OLD); END $$;
+            CREATE TRIGGER end_connection BEFORE INSERT OR UPDATE OR DELETE ON honua.features FOR EACH ROW EXECUTE FUNCTION public.end_connection();
             """);
 
+        using var ids = JsonDocument.Parse(await client.GetStringAsync("/rest/services/test_service/FeatureServer/0/query?f=json&returnIdsOnly=true&where=1%3D1"));
+        var objectId = ids.RootElement.GetProperty("objectIds")[0].GetInt64();
+
         using var scope = new AssertionScope();
-        foreach (var (path, mediaType, body) in Writes)
+        foreach (var (path, mediaType, body) in Writes.Concat(WritesTo(objectId)))
         {
             using var content = new StringContent(body, Encoding.UTF8, mediaType);
             using var response = await client.PostAsync(path, content);

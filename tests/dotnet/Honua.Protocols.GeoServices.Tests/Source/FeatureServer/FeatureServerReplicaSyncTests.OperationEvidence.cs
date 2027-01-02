@@ -5,12 +5,14 @@ using System.Collections.Immutable;
 using System.Data;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.TestKit.Extensions;
 using Honua.TestKit.Helpers;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer;
@@ -54,6 +56,29 @@ public sealed partial class FeatureServerReplicaSyncTests
         upload.GetRawText().Should().NotContain("operationEvidence");
     }
 
+    [IntegrationTest]
+    [Operation(Operations.SynchronizeReplica)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica")]
+    public async Task SynchronizeReplica_WhenTheDatabaseCannotBeReached_Answers503AndAcceptsTheSameUploadLater()
+    {
+        var objectId = await AddFeatureAsync("before-outage");
+        var replicaId = await CreateReplicaAsync("UploadDuringOutage", "0");
+        await SynchronizeDownloadAsync(replicaId);
+        var edits = JsonSerializer.Serialize(new[]
+        {
+            new { id = 0, updates = new[] { new { attributes = new { objectid = objectId, name = "after-outage" } } } }
+        });
+
+        _concurrentUpload.Unreachable = true;
+        using var refused = await PostUploadAsync(replicaId, edits);
+        _concurrentUpload.Unreachable = false;
+        var accepted = await SynchronizeUploadAsync(replicaId, edits);
+
+        await refused.AssertGeoServicesErrorAsync(503);
+        refused.Headers.Contains("Retry-After").Should().BeTrue();
+        accepted.GetProperty("appliedUpdates").GetInt32().Should().Be(1);
+    }
+
     private Task EnsureOperationEvidenceCaptureAsync()
         => _fixture.Postgres.RunUnderSchemaMutationLockAsync(async () =>
         {
@@ -73,6 +98,16 @@ public sealed partial class FeatureServerReplicaSyncTests
     private sealed class ConcurrentUploadGate
     {
         public long ObjectId { get; set; }
+        public bool Unreachable { get; set; }
+
+        public void ThrowWhenUnreachable()
+        {
+            if (Unreachable)
+            {
+                throw new ServiceUnavailableException("Database connection failed.");
+            }
+        }
+
         public ImmutableArray<FeatureOperationEvidence> OwnEvidence { get; set; } = [];
         public ImmutableArray<FeatureOperationEvidence> ForeignEvidence { get; set; } = [];
     }
@@ -83,6 +118,7 @@ public sealed partial class FeatureServerReplicaSyncTests
             IsolationLevel isolationLevel = IsolationLevel.RepeatableRead,
             CancellationToken cancellationToken = default)
         {
+            gate.ThrowWhenUnreachable();
             var transaction = await inner.BeginTransactionAsync(isolationLevel, cancellationToken);
             return gate.ObjectId == 0 ? transaction : new ConcurrentUploadTransaction(transaction, inner, gate);
         }
@@ -100,7 +136,10 @@ public sealed partial class FeatureServerReplicaSyncTests
             int layerId,
             FeatureEditBatch editBatch,
             CancellationToken cancellationToken = default)
-            => inner.ApplyEditsAsync(layerId, editBatch, cancellationToken);
+        {
+            gate.ThrowWhenUnreachable();
+            return inner.ApplyEditsAsync(layerId, editBatch, cancellationToken);
+        }
     }
 
     // Commits a foreign edit of the same feature right after the upload commits.

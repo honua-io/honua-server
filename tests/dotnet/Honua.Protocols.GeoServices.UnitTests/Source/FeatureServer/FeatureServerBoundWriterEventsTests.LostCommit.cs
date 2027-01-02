@@ -3,6 +3,7 @@
 
 using FluentAssertions;
 using Honua.Core.Configuration;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Validation.Abstractions;
@@ -16,11 +17,12 @@ namespace Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer;
 public sealed partial class FeatureServerBoundWriterEventsTests
 {
     [UnitTheory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ResolveConflict_WhenTheDatabaseGoesAway_SaysWhetherTheWriteMayBeStored(bool commitWasSent)
+    [InlineData(DatabaseLost.BeforeTheWrite)]
+    [InlineData(DatabaseLost.DuringTheWrite)]
+    [InlineData(DatabaseLost.DuringTheCommit)]
+    public async Task ResolveConflict_WhenTheDatabaseGoesAway_SaysWhetherTheWriteMayBeStored(DatabaseLost lost)
     {
-        var fixture = CreateApplyEditsFixture(DeleteStoppedByTheDatabase(commitWasSent));
+        var fixture = CreateFixtureThatLosesTheDatabase(lost);
         var applier = new FeatureServerReplicaConflictResolutionApplier(
             fixture.Handler,
             Substitute.For<IResourceValidator>(),
@@ -33,15 +35,16 @@ public sealed partial class FeatureServerBoundWriterEventsTests
 
         fixture.BoundWriter.ApplyCalls.Should().Be(1);
         result.Applied.Should().BeFalse();
-        result.CommitOutcomeUnknown.Should().Be(commitWasSent);
+        result.CommitOutcomeUnknown.Should().Be(lost == DatabaseLost.DuringTheCommit);
     }
 
     [UnitTheory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task UploadReplicaEdits_WhenTheDatabaseGoesAway_NamesTheEditsThatMayBeStored(bool commitWasSent)
+    [InlineData(DatabaseLost.BeforeTheWrite)]
+    [InlineData(DatabaseLost.DuringTheWrite)]
+    [InlineData(DatabaseLost.DuringTheCommit)]
+    public async Task UploadReplicaEdits_WhenTheDatabaseGoesAway_NamesTheEditsThatMayBeStored(DatabaseLost lost)
     {
-        var fixture = CreateApplyEditsFixture(DeleteStoppedByTheDatabase(commitWasSent));
+        var fixture = CreateFixtureThatLosesTheDatabase(lost);
         var applier = new FeatureServerReplicaEditApplier(fixture.Handler, new EditLimits());
 
         var result = await applier.ApplyAsync(new ReplicaLayerEditBatch
@@ -55,13 +58,22 @@ public sealed partial class FeatureServerBoundWriterEventsTests
         fixture.BoundWriter.ApplyCalls.Should().Be(1);
         result.Failed.Should().BeTrue();
         applier.StoppedByUnavailableDatabase.Should().BeTrue();
-        result.IndeterminateEditIndexes.Should().Equal(commitWasSent ? [0] : Array.Empty<int>());
+        result.IndeterminateEditIndexes.Should().Equal(lost == DatabaseLost.DuringTheCommit ? [0] : Array.Empty<int>());
     }
 
-    private static FeatureEditResult DeleteStoppedByTheDatabase(bool commitWasSent)
-        => FeatureEditResult.Success(0, 0, 0, deleteResults:
-        [
-            EditOperationResult.Failure("The database went away.", EditOperationResult.DatabaseUnavailableErrorCode, 42)
-                with { IsCommitOutcomeUnknown = commitWasSent },
-        ]);
+    private static ApplyEditsFixture CreateFixtureThatLosesTheDatabase(DatabaseLost lost)
+        => lost == DatabaseLost.BeforeTheWrite
+            ? CreateApplyEditsFixture(boundFailure: new ServiceUnavailableException("Database connection failed."))
+            : CreateApplyEditsFixture(FeatureEditResult.Success(0, 0, 0, deleteResults:
+            [
+                EditOperationResult.Failure("The database went away.", EditOperationResult.DatabaseUnavailableErrorCode, 42)
+                    with { IsCommitOutcomeUnknown = lost == DatabaseLost.DuringTheCommit },
+            ]));
+
+    public enum DatabaseLost
+    {
+        BeforeTheWrite,
+        DuringTheWrite,
+        DuringTheCommit,
+    }
 }

@@ -95,7 +95,7 @@ public sealed partial class FeatureServerBoundWriterEventsTests
         await managedReader.DidNotReceive().QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>());
     }
 
-    private static ApplyEditsFixture CreateApplyEditsFixture(FeatureEditResult? boundResult = null)
+    private static ApplyEditsFixture CreateApplyEditsFixture(FeatureEditResult? boundResult = null, Exception? boundFailure = null)
     {
         var connectionId = Guid.NewGuid();
         var bundle = BoundSqlServerEditFixture.CreateSnapshot(connectionId);
@@ -103,6 +103,7 @@ public sealed partial class FeatureServerBoundWriterEventsTests
         var boundWriter = new StubOutboxFeatureWriter
         {
             SupportsTransactionalOutbox = false,
+            Failure = boundFailure,
             FixedResult = boundResult ?? FeatureEditResult.Success(0, 0, 1, [], deleteResults: [EditOperationResult.Success(42)])
         };
         var boundReader = Substitute.For<IFeatureReader>();
