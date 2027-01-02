@@ -3,25 +3,15 @@
 
 from __future__ import annotations
 
-import importlib
 import io
 import sys
 import types
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from PIL import Image
 
-PYTHON_TESTS_ROOT = str(Path(__file__).resolve().parents[1])
-
-
-class _RecordingCollector:
-    def __init__(self) -> None:
-        self.records: list[dict[str, object]] = []
-
-    def record(self, cert_id: str, status: str, **kwargs: object) -> None:
-        self.records.append({"cert_id": cert_id, "status": status, **kwargs})
+from .cert_test_helpers import RecordingCollector, load_python_test_module
 
 
 class _FakeScanLine:
@@ -97,8 +87,7 @@ def _png_bytes(fill: tuple[int, int, int, int], square: tuple[int, int, int, int
 
 def _load_render_module(monkeypatch: pytest.MonkeyPatch):
     _install_fake_qt(monkeypatch)
-    monkeypatch.syspath_prepend(PYTHON_TESTS_ROOT)
-    return importlib.import_module("pyqgis.test_render_path")
+    return load_python_test_module(monkeypatch, "pyqgis.test_render_path")
 
 
 def _fake_layer() -> SimpleNamespace:
@@ -110,22 +99,23 @@ def _fake_layer() -> SimpleNamespace:
 
 
 @pytest.mark.parametrize(
-    "fill",
+    "fill,expected_error",
     [
-        (255, 255, 255, 255),
-        (0, 0, 0, 0),
+        ((255, 255, 255, 255), "blank uniform-color PNG"),
+        ((0, 0, 0, 0), "fully transparent PNG"),
     ],
 )
 def test_headless_render_fails_on_blank_png(
     monkeypatch: pytest.MonkeyPatch,
     fill: tuple[int, int, int, int],
+    expected_error: str,
 ) -> None:
     mod = _load_render_module(monkeypatch)
     monkeypatch.setattr(mod, "make_oapif_layer", lambda base_url, cid: _fake_layer())
     monkeypatch.setattr(mod, "render_layer_headless", lambda layer: _png_bytes(fill))
-    evidence = _RecordingCollector()
+    evidence = RecordingCollector()
 
-    with pytest.raises(AssertionError):
+    with pytest.raises(AssertionError, match=expected_error):
         mod.TestRenderPath().test_headless_render(None, "http://example.test", "0", evidence)
 
     assert evidence.records == []
@@ -139,7 +129,7 @@ def test_headless_render_passes_on_non_blank_png(monkeypatch: pytest.MonkeyPatch
         "render_layer_headless",
         lambda layer: _png_bytes((255, 255, 255, 255), square=(30, 100, 200, 255)),
     )
-    evidence = _RecordingCollector()
+    evidence = RecordingCollector()
 
     mod.TestRenderPath().test_headless_render(None, "http://example.test", "0", evidence)
 
@@ -149,25 +139,25 @@ def test_headless_render_passes_on_non_blank_png(monkeypatch: pytest.MonkeyPatch
 
 
 @pytest.mark.parametrize(
-    "first_png,second_png",
+    "case",
     [
-        (b"NOT_A_PNG" * 20, _png_bytes((255, 255, 255, 255), square=(30, 100, 200, 255))),
-        (_png_bytes((255, 255, 255, 255)), _png_bytes((255, 255, 255, 255), square=(30, 100, 200, 255))),
-        (_png_bytes((255, 255, 255, 255), square=(30, 100, 200, 255)), _png_bytes((0, 0, 0, 0))),
+        (b"NOT_A_PNG" * 20, _png_bytes((255, 255, 255, 255), square=(30, 100, 200, 255)), "not valid PNG"),
+        (_png_bytes((255, 255, 255, 255)), _png_bytes((255, 255, 255, 255), square=(30, 100, 200, 255)), "blank uniform-color PNG"),
+        (_png_bytes((255, 255, 255, 255), square=(30, 100, 200, 255)), _png_bytes((0, 0, 0, 0)), "fully transparent PNG"),
     ],
 )
 def test_reload_and_rerender_rejects_invalid_or_blank_outputs(
     monkeypatch: pytest.MonkeyPatch,
-    first_png: bytes,
-    second_png: bytes,
+    case: tuple[bytes, bytes, str],
 ) -> None:
+    first_png, second_png, expected_error = case
     mod = _load_render_module(monkeypatch)
     outputs = iter([first_png, second_png])
     monkeypatch.setattr(mod, "make_oapif_layer", lambda base_url, cid: _fake_layer())
     monkeypatch.setattr(mod, "render_layer_headless", lambda layer: next(outputs))
-    evidence = _RecordingCollector()
+    evidence = RecordingCollector()
 
-    with pytest.raises(AssertionError):
+    with pytest.raises(AssertionError, match=expected_error):
         mod.TestRenderPath().test_reload_and_rerender(None, "http://example.test", "0", evidence)
 
     assert evidence.records == []
@@ -178,7 +168,7 @@ def test_reload_and_rerender_passes_on_non_blank_pngs(monkeypatch: pytest.Monkey
     non_blank = _png_bytes((255, 255, 255, 255), square=(30, 100, 200, 255))
     monkeypatch.setattr(mod, "make_oapif_layer", lambda base_url, cid: _fake_layer())
     monkeypatch.setattr(mod, "render_layer_headless", lambda layer: non_blank)
-    evidence = _RecordingCollector()
+    evidence = RecordingCollector()
 
     mod.TestRenderPath().test_reload_and_rerender(None, "http://example.test", "0", evidence)
 
@@ -203,10 +193,10 @@ def test_visual_slice_fails_instead_of_skipping_on_zero_matching_pixels(
     blank = _png_bytes((255, 255, 255, 255))
     monkeypatch.setattr(mod, "make_oapif_layer", lambda base_url, cid: _fake_layer())
     monkeypatch.setattr(mod, "render_layer_headless_with_symbol", lambda *args, **kwargs: blank)
-    evidence = _RecordingCollector()
+    evidence = RecordingCollector()
 
     try:
-        with pytest.raises(AssertionError):
+        with pytest.raises(AssertionError, match="Expected at least .* pixels matching"):
             getattr(mod.TestRenderPath(), method_name)(None, "http://example.test", "0", evidence)
     except pytest.skip.Exception as exc:
         pytest.fail(f"{method_name} skipped instead of failing: {exc}")

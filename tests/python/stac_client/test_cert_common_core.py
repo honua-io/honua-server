@@ -998,7 +998,7 @@ def test_nb_conf_04_item_search(
         api_client.search(collections=[COLLECTION_ID], limit=100, method="GET").items()
     )
     assert post_ids and get_ids
-    assert set(post_ids) == set(get_ids) and sorted(post_ids) == sorted(get_ids), (
+    assert sorted(post_ids) == sorted(get_ids), (
         f"GET/POST search divergence: GET={sorted(get_ids)}, POST={sorted(post_ids)}"
     )
 

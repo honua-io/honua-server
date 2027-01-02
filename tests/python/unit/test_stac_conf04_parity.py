@@ -3,21 +3,11 @@
 
 from __future__ import annotations
 
-import importlib
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-PYTHON_TESTS_ROOT = str(Path(__file__).resolve().parents[1])
-
-
-class _RecordingCollector:
-    def __init__(self) -> None:
-        self.records: list[dict[str, object]] = []
-
-    def record(self, cert_id: str, status: str, **kwargs: object) -> None:
-        self.records.append({"cert_id": cert_id, "status": status, **kwargs})
+from .cert_test_helpers import RecordingCollector, load_python_test_module
 
 
 class _FakeSearchClient:
@@ -30,11 +20,6 @@ class _FakeSearchClient:
     def search(self, *, collections: list[str], limit: int, method: str) -> SimpleNamespace:
         ids = self._by_method[method]
         return SimpleNamespace(items=lambda: [SimpleNamespace(id=item_id) for item_id in ids])
-
-
-def _load_stac_module(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.syspath_prepend(PYTHON_TESTS_ROOT)
-    return importlib.import_module("stac_client.test_cert_common_core")
 
 
 def _landing_page(mod) -> dict[str, object]:
@@ -60,11 +45,11 @@ def test_nb_conf_04_fails_on_get_post_mismatch(
     get_ids: list[str],
     post_ids: list[str],
 ) -> None:
-    mod = _load_stac_module(monkeypatch)
+    mod = load_python_test_module(monkeypatch, "stac_client.test_cert_common_core")
     monkeypatch.setattr(mod.cert_lane, "declares_stac_api_class", lambda landing, cls: True)
-    collector = _RecordingCollector()
+    collector = RecordingCollector()
 
-    with pytest.raises(AssertionError):
+    with pytest.raises(AssertionError, match="GET/POST search divergence"):
         mod.test_nb_conf_04_item_search(
             _FakeSearchClient(get_ids, post_ids),
             _landing_page(mod),
@@ -77,9 +62,9 @@ def test_nb_conf_04_fails_on_get_post_mismatch(
 def test_nb_conf_04_passes_when_get_and_post_match_regardless_of_order(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    mod = _load_stac_module(monkeypatch)
+    mod = load_python_test_module(monkeypatch, "stac_client.test_cert_common_core")
     monkeypatch.setattr(mod.cert_lane, "declares_stac_api_class", lambda landing, cls: True)
-    collector = _RecordingCollector()
+    collector = RecordingCollector()
 
     mod.test_nb_conf_04_item_search(
         _FakeSearchClient(["2", "1"], ["1", "2"]),

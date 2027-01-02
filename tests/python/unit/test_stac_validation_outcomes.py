@@ -9,6 +9,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 
@@ -174,21 +175,15 @@ class StacPytestHookOutcomeTests(unittest.TestCase):
         return importlib.import_module("stac_client.conftest")
 
     def _make_item(self, name: str, cert_id: str):
-        from types import SimpleNamespace
-
         return SimpleNamespace(
             name=name,
             get_closest_marker=lambda marker_name: SimpleNamespace(args=(cert_id,)) if marker_name == "cert" else None,
         )
 
     def _failure_report(self, when: str, detail: str):
-        from types import SimpleNamespace
-
         return SimpleNamespace(when=when, failed=True, skipped=False, longreprtext=detail, longrepr=detail)
 
     def _skip_report(self, when: str, detail: str):
-        from types import SimpleNamespace
-
         return SimpleNamespace(when=when, failed=False, skipped=True, longreprtext=detail, longrepr=detail)
 
     def _make_collectors(self):
@@ -206,8 +201,6 @@ class StacPytestHookOutcomeTests(unittest.TestCase):
         return CertStub(), EvidenceStub(), cert_records, evidence_records
 
     def _invoke_makereport(self, conftest, item, report):
-        from types import SimpleNamespace
-
         hook = conftest.pytest_runtest_makereport(item, None)
         next(hook)
         with self.assertRaises(StopIteration):

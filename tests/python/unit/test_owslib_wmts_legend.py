@@ -3,34 +3,19 @@
 
 from __future__ import annotations
 
-import importlib
 import io
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from PIL import Image
 
-PYTHON_TESTS_ROOT = str(Path(__file__).resolve().parents[1])
-
-
-class _RecordingCollector:
-    def __init__(self) -> None:
-        self.records: list[dict[str, object]] = []
-
-    def record(self, cert_id: str, status: str, **kwargs: object) -> None:
-        self.records.append({"cert_id": cert_id, "status": status, **kwargs})
+from .cert_test_helpers import RecordingCollector, load_python_test_module
 
 
 def _make_png_bytes(size: tuple[int, int]) -> bytes:
     buf = io.BytesIO()
     Image.new("RGBA", size, (30, 100, 200, 255)).save(buf, format="PNG")
     return buf.getvalue()
-
-
-def _load_wmts_module(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.syspath_prepend(PYTHON_TESTS_ROOT)
-    return importlib.import_module("owslib_client.test_wmts")
 
 
 def _fake_wmts(style: dict[str, object]) -> SimpleNamespace:
@@ -44,10 +29,10 @@ def _run_legend_test(
     style: dict[str, object],
     size: tuple[int, int] = (32, 16),
 ) -> list[dict[str, object]]:
-    mod = _load_wmts_module(monkeypatch)
+    mod = load_python_test_module(monkeypatch, "owslib_client.test_wmts")
     payload = _make_png_bytes(size)
     monkeypatch.setattr(mod, "openURL", lambda url, timeout=30: io.BytesIO(payload))
-    collector = _RecordingCollector()
+    collector = RecordingCollector()
     wmts = _fake_wmts({"legend": "https://example.test/legend.png", "format": "image/png", **style})
     mod.test_ext_style_legend(wmts.contents, "layer_a", collector)
     return collector.records
@@ -95,7 +80,7 @@ def test_ext_style_legend_rejects_invalid_dimensions(
     monkeypatch: pytest.MonkeyPatch,
     style: dict[str, object],
 ) -> None:
-    with pytest.raises(AssertionError):
+    with pytest.raises(AssertionError, match="positive integer"):
         _run_legend_test(monkeypatch, style)
 
 

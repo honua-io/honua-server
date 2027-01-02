@@ -30,6 +30,9 @@ from .conftest import (
 )
 
 
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+
 # ---------------------------------------------------------------------------
 # Visual / style certification slice — declared colors
 # ---------------------------------------------------------------------------
@@ -37,7 +40,6 @@ from .conftest import (
 # Mirror of the slice spec's declared colors. Keep in sync with
 # docs/gis/visual-style-certification-slice.md.
 
-PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 SYMBOL_COLOR = (30, 100, 200)   # CERT-RNDR-SYM-01 — point marker fill
 STROKE_COLOR = (26, 26, 46)     # CERT-RNDR-LIN-01 — line / outline color
 FILL_COLOR = (30, 100, 200)     # CERT-RNDR-FIL-01 — polygon / marker fill

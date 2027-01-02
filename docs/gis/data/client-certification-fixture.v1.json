@@ -1882,7 +1882,7 @@
     {
       "id": "NB-OWS-WMTS-CAP-05",
       "scenarioFacetId": "SF-RNDR-TILE",
-      "description": "The default style's LegendURL returned a decodable 256x256 PNG matching the declared LegendURL width/height (256, 256)."
+      "description": "The default style's LegendURL returned a decodable PNG matching the declared LegendURL dimensions when present."
     },
     {
       "id": "NB-OWS-WMTS-ERR-01",
