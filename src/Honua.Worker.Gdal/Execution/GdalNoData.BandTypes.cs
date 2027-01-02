@@ -157,7 +157,7 @@ internal static partial class GdalNoData
         return new MosaicProbeSummary
         {
             HasAnyProbe = hasAnyProbe,
-            FirstHasAlpha = HasAlphaBand(probeJsons.FirstOrDefault()),
+            FirstHasAlpha = probeJsons is [var firstProbe, ..] && HasAlphaBand(firstProbe),
             SharedNoData = allShareNoData ? sharedNoData : null,
             BandTypes = bandTypes,
         };
