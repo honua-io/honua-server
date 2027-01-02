@@ -41,6 +41,8 @@ internal sealed partial class PostgresRasterStore
             return null;
         }
 
+        // Newest/Oldest mosaic ordering depends on acquisition_date, while saved
+        // mosaic statistics are keyed only by layer, strategy, and raster IDs.
         if (request.Update.AcquisitionDate.IsSet)
         {
             await InvalidateLayerStatisticsAsync(scope, request.LayerId, cancellationToken).ConfigureAwait(false);

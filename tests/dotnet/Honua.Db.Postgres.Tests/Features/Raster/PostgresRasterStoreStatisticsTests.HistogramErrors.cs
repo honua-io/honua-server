@@ -3,6 +3,7 @@
 
 using System.Data.Common;
 using FluentAssertions;
+using Honua.Core.Features.Raster.Domain;
 using Honua.Db.Postgres.Features.Raster;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -15,8 +16,8 @@ public sealed partial class PostgresRasterStoreStatisticsTests
 {
     [IntegrationTheory]
     [InlineData(PostgresErrorCodes.InsufficientPrivilege, "permission denied for histogram")]
-    [InlineData(PostgresErrorCodes.InternalError, "simulated non-histogram internal database error")]
-    public async Task GetHistogramsAsync_NonUniformDatabaseError_PropagatesPostgresException(
+    [InlineData(PostgresErrorCodes.InternalError, "RASTER_histogram: Cannot deserialize raster")]
+    public async Task GetHistogramsAsync_DatabaseError_PropagatesPostgresException(
         string sqlState,
         string message)
     {
@@ -40,8 +41,8 @@ public sealed partial class PostgresRasterStoreStatisticsTests
 
     [IntegrationTheory]
     [InlineData(PostgresErrorCodes.InsufficientPrivilege, "permission denied for clipped histogram")]
-    [InlineData(PostgresErrorCodes.InternalError, "simulated clipped histogram internal failure")]
-    public async Task GetClippedHistogramsAsync_NonUniformDatabaseError_PropagatesPostgresException(
+    [InlineData(PostgresErrorCodes.InternalError, "RASTER_histogram: Cannot deserialize raster")]
+    public async Task GetClippedHistogramsAsync_DatabaseError_PropagatesPostgresException(
         string sqlState,
         string message)
     {
@@ -65,37 +66,73 @@ public sealed partial class PostgresRasterStoreStatisticsTests
     }
 
     [IntegrationTest]
-    public async Task GetHistogramsAndClippedHistograms_WhenPostGisHistogramReportsMissingBand_ReturnsEmptyHistogram()
+    public async Task GetHistogramsAndClippedHistograms_SingleValueRaster_CountsEveryPixelInOneBin()
     {
         var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterStoreStatisticsTests));
         try
         {
             await CreateRasterTablesAsync(schemaName);
-            var rasterId = await InsertGradientRasterAsync(schemaName);
-            var clip = await MakeEnvelopeAsync(schemaName, 0, 0, 2, 2);
-            var store = CreateFaultingHistogramStore(
-                schemaName,
-                PostgresErrorCodes.InternalError,
-                "RASTER_histogram: Could not find raster band of index 1");
+            var histograms = await ReadFullAndClippedHistogramAsync(schemaName, noDataValue: null);
 
-            var single = await store.GetHistogramsAsync(LayerId, rasterId, bands: null, binCount: 8);
-            single.Should().ContainSingle();
-            single[0].BinCount.Should().Be(0);
-            single[0].Min.Should().Be(0);
-            single[0].Max.Should().Be(0);
-            single[0].Counts.Should().BeEmpty();
-
-            var clipped = await store.GetClippedHistogramsAsync(LayerId, rasterId, clip, 4326, bands: null, binCount: 8);
-            clipped.Should().ContainSingle();
-            clipped[0].BinCount.Should().Be(0);
-            clipped[0].Min.Should().Be(0);
-            clipped[0].Max.Should().Be(0);
-            clipped[0].Counts.Should().BeEmpty();
+            foreach (var histogram in histograms)
+            {
+                histogram.Min.Should().Be(7);
+                histogram.Max.Should().Be(7);
+                histogram.Counts.Should().Equal(4);
+            }
         }
         finally
         {
             await fixture.DropSchemaAsync(schemaName);
         }
+    }
+
+    [IntegrationTest]
+    public async Task GetHistogramsAndClippedHistograms_EveryPixelNoData_ReturnsAtMostOneBin()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterStoreStatisticsTests));
+        try
+        {
+            await CreateRasterTablesAsync(schemaName);
+            var histograms = await ReadFullAndClippedHistogramAsync(schemaName, noDataValue: 7);
+
+            histograms.Should().OnlyContain(histogram => histogram.Band == 1 && histogram.BinCount <= 1);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    private async Task<RasterHistogram[]> ReadFullAndClippedHistogramAsync(string schemaName, int? noDataValue)
+    {
+        var rasterId = await InsertSingleValueRasterAsync(schemaName, noDataValue);
+        var clip = await MakeEnvelopeAsync(schemaName, 0, 0, 2, 2);
+        var store = new PostgresRasterStore(
+            new SingleConnectionTrackingProvider(fixture.DataSource),
+            NullLogger<PostgresRasterStore>.Instance,
+            FixtureBypassDatabaseSchemaGuard.Instance,
+            schemaName);
+
+        var full = await store.GetHistogramsAsync(LayerId, rasterId, bands: null, binCount: 8);
+        var clipped = await store.GetClippedHistogramsAsync(LayerId, rasterId, clip, 4326, bands: null, binCount: 8);
+        return [full.Should().ContainSingle().Subject, clipped.Should().ContainSingle().Subject];
+    }
+
+    private async Task<long> InsertSingleValueRasterAsync(string schemaName, int? noDataValue)
+    {
+        await using var connection = await fixture.GetConnectionAsync(schemaName);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT insert_raster_data(
+                @layerId,
+                'single-value',
+                ST_AddBand(ST_MakeEmptyRaster(2, 2, 0, 2, 1, -1, 0, 0, 4326), '8BUI'::text, 7, @noData),
+                NULL, NOW(), FALSE, NOW());
+            """;
+        command.Parameters.AddWithValue("layerId", LayerId);
+        command.Parameters.Add(new NpgsqlParameter("noData", NpgsqlTypes.NpgsqlDbType.Double) { Value = (object?)noDataValue ?? DBNull.Value });
+        return (long)(await command.ExecuteScalarAsync())!;
     }
 
     private PostgresRasterStore CreateFaultingHistogramStore(string schemaName, string sqlState, string message)

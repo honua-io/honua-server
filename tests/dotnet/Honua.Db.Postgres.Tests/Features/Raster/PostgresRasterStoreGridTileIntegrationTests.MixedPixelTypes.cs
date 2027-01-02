@@ -44,6 +44,10 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests
     [InlineData(RasterMergeStrategy.Average, MixedPixelTypeOrder.EightBitFirst)]
     [InlineData(RasterMergeStrategy.Max, MixedPixelTypeOrder.EightBitFirst)]
     [InlineData(RasterMergeStrategy.Min, MixedPixelTypeOrder.EightBitFirst)]
+    [InlineData(RasterMergeStrategy.Newest, MixedPixelTypeOrder.EightBitFirst)]
+    [InlineData(RasterMergeStrategy.Oldest, MixedPixelTypeOrder.EightBitFirst)]
+    [InlineData(RasterMergeStrategy.Newest, MixedPixelTypeOrder.SixteenBitFirst)]
+    [InlineData(RasterMergeStrategy.Oldest, MixedPixelTypeOrder.SixteenBitFirst)]
     public async Task GetMosaicImageTileAsync_InRangeMixed8BitAnd16Bit_Retains16BitBandPixelType(
         RasterMergeStrategy strategy,
         MixedPixelTypeOrder insertOrder)
@@ -60,6 +64,8 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests
                 RasterMergeStrategy.Average => 105.0,
                 RasterMergeStrategy.Max => 200.0,
                 RasterMergeStrategy.Min => 10.0,
+                RasterMergeStrategy.Newest => insertOrder == MixedPixelTypeOrder.EightBitFirst ? 200.0 : 10.0,
+                RasterMergeStrategy.Oldest => insertOrder == MixedPixelTypeOrder.EightBitFirst ? 10.0 : 200.0,
                 _ => throw new ArgumentOutOfRangeException(nameof(strategy))
             };
 
@@ -70,6 +76,71 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests
         {
             await fixture.DropSchemaAsync(schemaName);
         }
+    }
+
+    [IntegrationTheory]
+    [InlineData(RasterMergeStrategy.Average)]
+    [InlineData(RasterMergeStrategy.Max)]
+    [InlineData(RasterMergeStrategy.Min)]
+    [InlineData(RasterMergeStrategy.Newest)]
+    [InlineData(RasterMergeStrategy.Oldest)]
+    public async Task GetMosaicImageTileAsync_OnlyOneRasterDeclaresNoData_KeepsItsNoDataPixelsMasked(RasterMergeStrategy strategy)
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterStoreGridTileIntegrationTests));
+        try
+        {
+            await CreateSchemaAsync(schemaName);
+            var ids = await SeedUndeclaredThenDeclaredNoDataPairAsync(schemaName);
+            var (windowTile, requestTile) = await FetchBothMosaicTileOverloadsAsync(schemaName, ids, strategy);
+
+            (await ReadFirstRowAsync(schemaName, windowTile.Data)).Should().Equal(10d, null);
+            (await ReadFirstRowAsync(schemaName, requestTile.Data)).Should().Equal(10d, null);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    private async Task<long[]> SeedUndeclaredThenDeclaredNoDataPairAsync(string schemaName)
+    {
+        await using var connection = await fixture.GetConnectionAsync(schemaName);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT insert_raster_data(
+                @layerId, 'undeclared',
+                ST_AddBand(ST_MakeEmptyRaster(1, 1, 0, 1, 1, -1, 0, 0, 4326), '8BUI'::text, 10, NULL),
+                NULL, '2024-01-01'::timestamptz, FALSE, '2024-01-01'::timestamptz)
+            UNION ALL
+            SELECT insert_raster_data(
+                @layerId, 'declared',
+                ST_AddBand(ST_MakeEmptyRaster(2, 1, 0, 1, 1, -1, 0, 0, 4326), '8BUI'::text, 255, 255),
+                NULL, '2024-01-02'::timestamptz, FALSE, '2024-01-02'::timestamptz);
+            """;
+        command.Parameters.AddWithValue("layerId", LayerId);
+
+        var ids = new List<long>(2);
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            ids.Add(reader.GetInt64(0));
+        }
+
+        return ids.ToArray();
+    }
+
+    private async Task<double?[]> ReadFirstRowAsync(string schemaName, byte[] tileData)
+    {
+        await using var connection = await fixture.GetConnectionAsync(schemaName);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            WITH actual AS (SELECT ST_FromGDALRaster(@data) AS rast)
+            SELECT ST_Value(rast, 1, 1, 1), ST_Value(rast, 1, 2, 1) FROM actual;
+            """;
+        command.Parameters.AddWithValue("data", tileData);
+        await using var reader = await command.ExecuteReaderAsync();
+        (await reader.ReadAsync()).Should().BeTrue();
+        return [reader.IsDBNull(0) ? null : reader.GetDouble(0), reader.IsDBNull(1) ? null : reader.GetDouble(1)];
     }
 
     private async Task AssertStretchedMixedMosaicDoesNotClamp16BitAsync(

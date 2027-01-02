@@ -56,24 +56,6 @@ internal static partial class PostgresRasterLog
     public static partial void RasterOperationWarning(ILogger logger, string methodName, string detail);
 
     [LoggerMessage(
-        EventId = 7814,
-        Level = LogLevel.Warning,
-        Message = "Histogram computation failed for layer {LayerId}, raster {RasterId}, band {Band}")]
-    public static partial void HistogramFailed(ILogger logger, Exception ex, int layerId, long rasterId, int band);
-
-    [LoggerMessage(
-        EventId = 7815,
-        Level = LogLevel.Debug,
-        Message = "Clipped histogram returned no bins for band {Band}; emitting empty histogram")]
-    public static partial void ClippedHistogramEmptyFallback(ILogger logger, Exception ex, int band);
-
-    [LoggerMessage(
-        EventId = 7816,
-        Level = LogLevel.Debug,
-        Message = "Batched histogram query failed for layer {LayerId}, raster {RasterId}; falling back to per-band loop")]
-    public static partial void HistogramBatchFallback(ILogger logger, Exception ex, int layerId, long rasterId);
-
-    [LoggerMessage(
         EventId = 7817,
         Level = LogLevel.Debug,
         Message = "Computed zonal statistics for layer {LayerId}, raster {RasterId} against zones layer {ZonesLayerId}: {RowCount} rows, band {Band}")]

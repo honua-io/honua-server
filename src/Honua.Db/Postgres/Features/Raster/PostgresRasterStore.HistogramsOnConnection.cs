@@ -1,11 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Data;
 using System.Data.Common;
 using System.Globalization;
 using Honua.Core.Features.Raster.Domain;
-using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Raster;
 
@@ -17,7 +15,6 @@ internal sealed partial class PostgresRasterStore
         public required int Band { get; init; }
         public required int BinCount { get; init; }
         public required Action<DbCommand> BindParameters { get; init; }
-        public required (int LayerId, long RasterId) LogTarget { get; init; }
     }
 
     private async Task<RasterHistogram[]> GetHistogramsOnConnectionAsync(
@@ -29,29 +26,8 @@ internal sealed partial class PostgresRasterStore
             return Array.Empty<RasterHistogram>();
         }
 
-        var batched = await TryGetHistogramsBatchedAsync(
+        return await GetHistogramsBatchedAsync(
             connection, request.LayerId, request.RasterId, effectiveBands, request.BinCount, cancellationToken).ConfigureAwait(false);
-        if (batched is not null)
-        {
-            return batched;
-        }
-
-        var sql = SingleRasterBandHistogramSql();
-        var results = new List<RasterHistogram>(effectiveBands.Length);
-        foreach (var band in effectiveBands)
-        {
-            var query = new BandHistogramQuery
-            {
-                Sql = sql,
-                Band = band,
-                BinCount = request.BinCount,
-                BindParameters = cmd => { AddParameter(cmd, "@layerId", request.LayerId); AddParameter(cmd, "@rasterId", request.RasterId); },
-                LogTarget = (request.LayerId, request.RasterId)
-            };
-            results.Add(await ReadSingleBandHistogramAsync(connection, query, cancellationToken).ConfigureAwait(false));
-        }
-
-        return results.ToArray();
     }
 
     private async Task<RasterHistogram[]> GetMosaicHistogramsOnConnectionAsync(
@@ -80,24 +56,13 @@ internal sealed partial class PostgresRasterStore
                     {
                         AddParameter(cmd, "@layerId", request.LayerId);
                         AddParameter(cmd, "@rasterIds", request.RasterIds);
-                    },
-                    LogTarget = (request.LayerId, request.RasterIds[0])
+                    }
                 },
                 cancellationToken).ConfigureAwait(false));
         }
 
         return results.ToArray();
     }
-
-    private string SingleRasterBandHistogramSql()
-        => $"""
-            SELECT (h).min AS bin_min, (h).max AS bin_max, (h).count AS bin_count
-            FROM (
-                SELECT ST_Histogram({_blocks.All("rd")}, @band, @binCount, false) AS h
-                FROM {_rasterDataTable} rd
-                WHERE rd.layer_id = @layerId AND rd.id = @rasterId
-            ) sub
-            """;
 
     private string MosaicBandHistogramSql(RasterMergeStrategy mergeStrategy)
         => $"""
@@ -169,7 +134,7 @@ internal sealed partial class PostgresRasterStore
         return Enumerable.Range(1, totalBands).ToArray();
     }
 
-    private async Task<RasterHistogram> ReadSingleBandHistogramAsync(
+    private static async Task<RasterHistogram> ReadSingleBandHistogramAsync(
         DbConnection connection,
         BandHistogramQuery query,
         CancellationToken cancellationToken)
@@ -180,65 +145,7 @@ internal sealed partial class PostgresRasterStore
         AddParameter(cmd, "@band", query.Band);
         AddParameter(cmd, "@binCount", query.BinCount);
 
-        try
-        {
-            return await ReadHistogramBinsAsync(cmd, query, cancellationToken).ConfigureAwait(false);
-        }
-        catch (PostgresException ex) when (!cancellationToken.IsCancellationRequested && IsUniformOrEmptyHistogramFailure(ex))
-        {
-            PostgresRasterLog.HistogramFailed(_logger, ex, query.LogTarget.LayerId, query.LogTarget.RasterId, query.Band);
-            await EnsureConnectionOpenAsync(connection, cancellationToken).ConfigureAwait(false);
-            return new RasterHistogram
-            {
-                Band = query.Band,
-                BinCount = 0,
-                Min = 0,
-                Max = 0,
-                Counts = Array.Empty<long>()
-            };
-        }
-    }
-
-    // Npgsql treats SQLSTATE class XX (InternalError, raised by PostGIS C functions such as
-    // RASTER_histogram) as connection-breaking; reopen before reusing the connection for fallback
-    // or subsequent band reads.
-    private static async Task EnsureConnectionOpenAsync(DbConnection connection, CancellationToken cancellationToken)
-    {
-        if (connection.State != ConnectionState.Open)
-        {
-            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-        }
-    }
-
-    internal static bool IsUniformOrEmptyHistogramFailure(PostgresException exception)
-    {
-        var message = exception.MessageText;
-        if (string.IsNullOrEmpty(message))
-        {
-            return false;
-        }
-
-        var isHistogramRoutine =
-            string.Equals(exception.Routine, "RASTER_histogram", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(exception.Routine, "rt_band_get_histogram", StringComparison.OrdinalIgnoreCase) ||
-            message.Contains("RASTER_histogram", StringComparison.OrdinalIgnoreCase) ||
-            message.Contains("rt_band_get_histogram", StringComparison.OrdinalIgnoreCase) ||
-            message.Contains("st_histogram", StringComparison.OrdinalIgnoreCase);
-
-        if (exception.SqlState is PostgresErrorCodes.RaiseException or PostgresErrorCodes.InvalidParameterValue)
-        {
-            return isHistogramRoutine || message.Contains("histogram", StringComparison.OrdinalIgnoreCase);
-        }
-
-        return exception.SqlState == PostgresErrorCodes.InternalError &&
-               isHistogramRoutine &&
-               (message.Contains("Could not find raster band", StringComparison.OrdinalIgnoreCase) ||
-                message.Contains("no data", StringComparison.OrdinalIgnoreCase) ||
-                message.Contains("nodata", StringComparison.OrdinalIgnoreCase) ||
-                message.Contains("empty", StringComparison.OrdinalIgnoreCase) ||
-                message.Contains("uniform", StringComparison.OrdinalIgnoreCase) ||
-                message.Contains("width", StringComparison.OrdinalIgnoreCase) ||
-                message.Contains("histogram", StringComparison.OrdinalIgnoreCase));
+        return await ReadHistogramBinsAsync(cmd, query, cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<RasterHistogram> ReadHistogramBinsAsync(

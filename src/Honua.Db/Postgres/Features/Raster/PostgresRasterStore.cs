@@ -2564,12 +2564,11 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                 {BuildMosaicTileSourceSelect(256, 256)}
             ),
             metadata_source AS (
-                SELECT {RasterCorrectedNearestSql.MetadataHeader("original", "(SELECT rast FROM tile_ref)")} AS rast,
-                       id, created_at, effective_acquisition
+                SELECT {RasterCorrectedNearestSql.MetadataHeader("original", "(SELECT rast FROM tile_ref)")} AS rast, id
                 FROM source WHERE rast IS NOT NULL
             ),
             tile_metadata_raw AS (
-                {BuildMosaicTileMetadataRawSql(mergeStrategy)}
+                {WidestMosaicTileMetadataRawSql}
             ),
             tile_metadata AS (
                 SELECT {RasterCorrectedNearestSql.RestoreUndeclaredNoData("rast", "source")} AS rast
@@ -2696,12 +2695,11 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                 {BuildMosaicTileSourceSelect(window.TileWidth, window.TileHeight)}
             ),
             metadata_source AS (
-                SELECT {RasterCorrectedNearestSql.MetadataHeader("original", "(SELECT rast FROM tile_ref)")} AS rast,
-                       id, created_at, effective_acquisition
+                SELECT {RasterCorrectedNearestSql.MetadataHeader("original", "(SELECT rast FROM tile_ref)")} AS rast, id
                 FROM source WHERE rast IS NOT NULL
             ),
             tile_metadata_raw AS (
-                {BuildMosaicTileMetadataRawSql(mergeStrategy)}
+                {WidestMosaicTileMetadataRawSql}
             ),
             tile_metadata AS (
                 SELECT {RasterCorrectedNearestSql.RestoreUndeclaredNoData("rast", "source")} AS rast
@@ -2896,9 +2894,11 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            // The budget precedes the lock so a waiter outlasts a holder that uses all of it.
             await ApplyStatisticsComputeBudgetAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
             await AcquireBackfillLockAsync(connection, transaction, RasterStatisticsLockNamespace, HashLockKey(rasterId), cancellationToken).ConfigureAwait(false);
 
+            // Another request may have computed and committed while we waited on the lock.
             var lookup = new RasterStatisticsLookup
             {
                 Connection = connection,
@@ -2936,6 +2936,8 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         }
         catch (PostgresException ex) when (!cancellationToken.IsCancellationRequested)
         {
+            // Persistence is best-effort: fall back to computing without persisting so
+            // read-only deployments keep working (at the old per-request cost).
             await transaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
             PostgresRasterLog.RasterStatisticsPersistFailed(_logger, ex, layerId, rasterId);
             return await ComputeRasterStatisticsAsync(connection, layerId, rasterId, cancellationToken).ConfigureAwait(false);
@@ -2952,17 +2954,19 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         CancellationToken cancellationToken)
     {
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        await ApplyStatisticsComputeBudgetAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
-        await AcquireBackfillLockAsync(connection, transaction, LayerStatisticsLockNamespace, layerId, cancellationToken).ConfigureAwait(false);
 
         List<RasterStatistics> persisted;
         try
         {
+            await ApplyStatisticsComputeBudgetAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
+            await AcquireBackfillLockAsync(connection, transaction, LayerStatisticsLockNamespace, layerId, cancellationToken).ConfigureAwait(false);
             persisted = await ReadPersistedLayerStatisticsAsync(connection, transaction, layerId, strategyKey, signature, cancellationToken).ConfigureAwait(false);
         }
-        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UndefinedTable)
+        catch (PostgresException ex) when (ex.SqlState is PostgresErrorCodes.UndefinedTable
+            or PostgresErrorCodes.LockNotAvailable
+            || (ex.SqlState == PostgresErrorCodes.QueryCanceled && !cancellationToken.IsCancellationRequested))
         {
-            // Table could not be provisioned (read-only deployment); compute without persisting.
+            // No table (read-only deployment) or the lock wait timed out; compute without persisting.
             await transaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
             PostgresRasterLog.LayerStatisticsPersistFailed(_logger, ex, layerId);
             return await ComputeMosaicStatisticsAsync(connection, transaction: null, layerId, rasterIds, mergeStrategy, cancellationToken).ConfigureAwait(false);
@@ -3894,7 +3898,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         return results.ToArray();
     }
 
-    private async Task<RasterHistogram[]> ComputeClippedHistogramsAsync(
+    private static async Task<RasterHistogram[]> ComputeClippedHistogramsAsync(
         DbConnection connection,
         string rastCteSql,
         int[]? bands,
@@ -3909,10 +3913,6 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
             _ => binCount
         };
 
-        // Resolve the band list up front so each band can run in its own statement;
-        // ST_Histogram aborts on a uniform-value (single-value) clip, so per-band
-        // isolation lets one flat band degrade to an empty histogram without failing
-        // the others.
         var effectiveBands = bands is { Length: > 0 }
             ? bands
             : await ResolveClippedBandCountAsync(connection, rastCteSql, bindParameters, cancellationToken).ConfigureAwait(false);
@@ -3936,31 +3936,20 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
             var counts = new List<long>(binCount);
             double min = double.NaN;
             double max = double.NaN;
-            try
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
-                await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-                while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                if (counts.Count == 0 && !reader.IsDBNull(0))
                 {
-                    if (counts.Count == 0 && !reader.IsDBNull(0))
-                    {
-                        min = reader.GetDouble(0);
-                    }
-
-                    if (!reader.IsDBNull(1))
-                    {
-                        max = reader.GetDouble(1);
-                    }
-
-                    counts.Add(reader.IsDBNull(2) ? 0L : Convert.ToInt64(reader.GetValue(2), CultureInfo.InvariantCulture));
+                    min = reader.GetDouble(0);
                 }
-            }
-            catch (PostgresException ex) when (!cancellationToken.IsCancellationRequested && IsUniformOrEmptyHistogramFailure(ex))
-            {
-                PostgresRasterLog.ClippedHistogramEmptyFallback(_logger, ex, band);
-                counts.Clear();
-                min = double.NaN;
-                max = double.NaN;
-                await EnsureConnectionOpenAsync(connection, cancellationToken).ConfigureAwait(false);
+
+                if (!reader.IsDBNull(1))
+                {
+                    max = reader.GetDouble(1);
+                }
+
+                counts.Add(reader.IsDBNull(2) ? 0L : Convert.ToInt64(reader.GetValue(2), CultureInfo.InvariantCulture));
             }
 
             results.Add(new RasterHistogram
@@ -4009,7 +3998,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         return bands;
     }
 
-    private async Task<RasterHistogram[]?> TryGetHistogramsBatchedAsync(
+    private async Task<RasterHistogram[]> GetHistogramsBatchedAsync(
         DbConnection connection,
         int layerId,
         long rasterId,
@@ -4017,93 +4006,84 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         int binCount,
         CancellationToken cancellationToken)
     {
-        try
+        var distinctBands = effectiveBands.Distinct().ToArray();
+
+        await using var batchCommand = connection.CreateCommand();
+        batchCommand.CommandText = $"""
+            SELECT b.band,
+                   (h).min   AS bin_min,
+                   (h).max   AS bin_max,
+                   (h).count AS bin_count
+            FROM (
+                SELECT {_blocks.All("rd")} AS raster
+                FROM {_rasterDataTable} rd
+                WHERE rd.layer_id = @layerId AND rd.id = @rasterId
+                OFFSET 0
+            ) r
+            CROSS JOIN unnest(@bands) WITH ORDINALITY AS b(band, ord)
+            CROSS JOIN LATERAL ST_Histogram(r.raster, b.band, @binCount, false) AS h
+            ORDER BY b.ord
+            """;
+        AddParameter(batchCommand, "@layerId", layerId);
+        AddParameter(batchCommand, "@rasterId", rasterId);
+        AddParameter(batchCommand, "@bands", distinctBands);
+        AddParameter(batchCommand, "@binCount", binCount);
+
+        // Each band collects its bins as it streams from the reader. We key by band
+        // so we cope with PostGIS returning rows in the LATERAL-join order.
+        var bandBuckets = new Dictionary<int, (List<long> Counts, double Min, double Max)>(distinctBands.Length);
+
+        await using var batchReader = await batchCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await batchReader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            var distinctBands = effectiveBands.Distinct().ToArray();
+            var band = batchReader.GetInt32(0);
+            var binMin = batchReader.IsDBNull(1) ? double.NaN : batchReader.GetDouble(1);
+            var binMax = batchReader.IsDBNull(2) ? double.NaN : batchReader.GetDouble(2);
+            var count = batchReader.IsDBNull(3) ? 0L :
+                batchReader.GetValue(3) switch
+                {
+                    long longValue => longValue,
+                    int intValue => (long)intValue,
+                    _ => Convert.ToInt64(batchReader.GetValue(3), System.Globalization.CultureInfo.InvariantCulture)
+                };
 
-            await using var batchCommand = connection.CreateCommand();
-            batchCommand.CommandText = $"""
-                SELECT b.band,
-                       (h).min   AS bin_min,
-                       (h).max   AS bin_max,
-                       (h).count AS bin_count
-                FROM (
-                    SELECT {_blocks.All("rd")} AS raster
-                    FROM {_rasterDataTable} rd
-                    WHERE rd.layer_id = @layerId AND rd.id = @rasterId
-                    OFFSET 0
-                ) r
-                CROSS JOIN unnest(@bands) WITH ORDINALITY AS b(band, ord)
-                CROSS JOIN LATERAL ST_Histogram(r.raster, b.band, @binCount, false) AS h
-                ORDER BY b.ord
-                """;
-            AddParameter(batchCommand, "@layerId", layerId);
-            AddParameter(batchCommand, "@rasterId", rasterId);
-            AddParameter(batchCommand, "@bands", distinctBands);
-            AddParameter(batchCommand, "@binCount", binCount);
-
-            // Each band collects its bins as it streams from the reader. We key by band
-            // so we cope with PostGIS returning rows in the LATERAL-join order.
-            var bandBuckets = new Dictionary<int, (List<long> Counts, double Min, double Max)>(distinctBands.Length);
-
-            await using var batchReader = await batchCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-            while (await batchReader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            if (!bandBuckets.TryGetValue(band, out var bucket))
             {
-                var band = batchReader.GetInt32(0);
-                var binMin = batchReader.IsDBNull(1) ? double.NaN : batchReader.GetDouble(1);
-                var binMax = batchReader.IsDBNull(2) ? double.NaN : batchReader.GetDouble(2);
-                var count = batchReader.IsDBNull(3) ? 0L :
-                    batchReader.GetValue(3) switch
-                    {
-                        long longValue => longValue,
-                        int intValue => (long)intValue,
-                        _ => Convert.ToInt64(batchReader.GetValue(3), System.Globalization.CultureInfo.InvariantCulture)
-                    };
-
-                if (!bandBuckets.TryGetValue(band, out var bucket))
-                {
-                    bucket = (new List<long>(binCount), double.IsNaN(binMin) ? 0 : binMin, 0);
-                }
-
-                bucket.Counts.Add(count);
-                if (!double.IsNaN(binMax))
-                {
-                    bucket = (bucket.Counts, bucket.Min, binMax);
-                }
-                bandBuckets[band] = bucket;
+                bucket = (new List<long>(binCount), double.IsNaN(binMin) ? 0 : binMin, 0);
             }
 
-            var results = new RasterHistogram[effectiveBands.Length];
-            for (var i = 0; i < effectiveBands.Length; i++)
+            bucket.Counts.Add(count);
+            if (!double.IsNaN(binMax))
             {
-                var band = effectiveBands[i];
-                results[i] = bandBuckets.TryGetValue(band, out var bucket) && bucket.Counts.Count > 0
-                    ? new RasterHistogram
-                    {
-                        Band = band,
-                        BinCount = bucket.Counts.Count,
-                        Min = bucket.Min,
-                        Max = bucket.Max,
-                        Counts = bucket.Counts.ToArray(),
-                    }
-                    : new RasterHistogram
-                    {
-                        Band = band,
-                        BinCount = 0,
-                        Min = 0,
-                        Max = 0,
-                        Counts = Array.Empty<long>(),
-                    };
+                bucket = (bucket.Counts, bucket.Min, binMax);
             }
+            bandBuckets[band] = bucket;
+        }
 
-            return results;
-        }
-        catch (PostgresException ex) when (!cancellationToken.IsCancellationRequested && IsUniformOrEmptyHistogramFailure(ex))
+        var results = new RasterHistogram[effectiveBands.Length];
+        for (var i = 0; i < effectiveBands.Length; i++)
         {
-            PostgresRasterLog.HistogramBatchFallback(_logger, ex, layerId, rasterId);
-            await EnsureConnectionOpenAsync(connection, cancellationToken).ConfigureAwait(false);
-            return null;
+            var band = effectiveBands[i];
+            results[i] = bandBuckets.TryGetValue(band, out var bucket) && bucket.Counts.Count > 0
+                ? new RasterHistogram
+                {
+                    Band = band,
+                    BinCount = bucket.Counts.Count,
+                    Min = bucket.Min,
+                    Max = bucket.Max,
+                    Counts = bucket.Counts.ToArray(),
+                }
+                : new RasterHistogram
+                {
+                    Band = band,
+                    BinCount = 0,
+                    Min = 0,
+                    Max = 0,
+                    Counts = Array.Empty<long>(),
+                };
         }
+
+        return results;
     }
 
     public async Task<RasterZonalStatisticsRow[]> ComputeZonalStatisticsAsync(
