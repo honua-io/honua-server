@@ -9,6 +9,7 @@ using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Raster.Multidimensional.Domain;
+using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Operations;
@@ -437,7 +438,10 @@ internal static class ZarrEndpoints
 
         var fallbackWidth = sizingArray.Shape.Length >= 1 ? sizingArray.Shape[^1] : 0;
         var fallbackHeight = sizingArray.Shape.Length >= 2 ? sizingArray.Shape[^2] : 0;
-        return extent.XMin == 0d && extent.YMin == 0d && extent.XMax == fallbackWidth && extent.YMax == fallbackHeight;
+        return NumericTolerance.NearlyEqual(extent.XMin, 0d)
+            && NumericTolerance.NearlyEqual(extent.YMin, 0d)
+            && NumericTolerance.NearlyEqual(extent.XMax, fallbackWidth)
+            && NumericTolerance.NearlyEqual(extent.YMax, fallbackHeight);
     }
 
     private static (int Width, int Height)? TryResolveSpatialSize(
