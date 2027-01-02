@@ -46,7 +46,7 @@ internal sealed class RenderMapTool : IMcpTool
             + "By default the result is a fetchable artifact reference (resource_link href) with the image dimensions and byte size in text — NOT an inline base64 image — so a multi-megabyte render never floods the model context. "
             + "Set maxInlineBytes to opt into inlining the base64 PNG when the encoded image is at or below that size. "
             + "Each layer renders with its currently applied style (the primary style bound by honua_apply_style_preset; discover presets with honua_get_style), or, when none is applied, its saved layer presentation (drawingInfo override) or else its stored default style. "
-            + "Each entry in layers reports styleId and styleRendering: 'applied' (the applied style was drawn), 'default' (no applied style; the saved layer presentation or stored default drawn), or 'unsupported-style-construct' (unsupportedStyleConstructs lists what was not drawn; the server rasterizes MapLibre fill, line, and circle layers). "
+            + "Each entry in layers reports styleId and styleRendering: 'applied' (the applied style was drawn), 'default' (no applied style; the saved layer presentation or stored default drawn), or 'unsupported-style-construct' (unsupportedStyleConstructs lists what was not drawn; the server rasterizes MapLibre fill, line, circle, and symbol (with icon-image) layers). "
             + "To render analysis results as a styled map: run the analysis, then honua_publish_result to promote the result to a serviceId/serviceLayerIndex, then optionally honua_apply_style_preset, then render that layer here.",
         InputSchema = MapToolSchemas.RenderMapArgumentSchema,
         OutputSchema = McpToolOutputSchemas.RenderMapOutputSchema,
@@ -126,7 +126,7 @@ internal sealed class RenderMapTool : IMcpTool
             // serverless/AOT image) is raised as RasterRenderingUnavailableException before
             // this point and mapped to a failed_precondition capability error, so
             // this message stays specific to the no-data case rather than a generic failure.
-            throw new GeoprocessingStoreUnavailableException(
+            throw new GeoprocessingNotFoundException(
                 "Map rendering produced no output: the requested layer(s) have no raster coverage or renderable features within the requested bounding box.");
         }
 
@@ -585,6 +585,11 @@ internal sealed class RenderMapTool : IMcpTool
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var layer in requested)
         {
+            if (layer is null)
+            {
+                throw new GeoprocessingValidationException("'layers' entries must be non-null objects.");
+            }
+
             if (string.IsNullOrWhiteSpace(layer.ServiceId) || layer.ServiceLayerIndex is null)
             {
                 distinct.Add(layer);
