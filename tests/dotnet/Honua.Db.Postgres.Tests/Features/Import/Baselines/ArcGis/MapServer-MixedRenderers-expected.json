@@ -181,6 +181,7 @@
         "renderer:Public:0:external:d17760187e25b243"
       ],
       "metadata": {
+        "classBreakInfoCount": "1",
         "rendererType": "classBreaks"
       },
       "compatibility": {
@@ -265,6 +266,7 @@
         "resource:Public:layer:0"
       ],
       "metadata": {
+        "classBreakInfoCount": "1",
         "rendererType": "classBreaks"
       }
     },

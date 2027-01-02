@@ -61,7 +61,8 @@ internal sealed partial class GeoServerImportService
                         Step = step,
                         LayerGroupsById = scope.LayerGroupsById,
                         Layers = scope.FilteredResources.Layers,
-                        Request = scope.Request
+                        Request = scope.Request,
+                        CollidingServiceNames = scope.CollidingServiceNames
                     },
                     cancellationToken)
                 .ConfigureAwait(false);
@@ -105,7 +106,8 @@ internal sealed partial class GeoServerImportService
                 "The source layer is not backed by a GeoServer feature datastore; raster and virtual layers are not applied by this slice.");
         }
 
-        if (!scope.DataStoresByKey.TryGetValue(GetStoreKey(layer.WorkspaceName, layer.DataStoreName), out var dataStore))
+        var dataStore = ResolveDataStore(scope.DataStoresByKey, layer.WorkspaceName, layer.DataStoreName);
+        if (dataStore is null)
         {
             return CreateExecutionStepResult(
                 step,

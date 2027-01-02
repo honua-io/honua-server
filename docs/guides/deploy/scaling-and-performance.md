@@ -115,7 +115,7 @@ Calls to external services (GeoServices REST/GeoServer imports, geocoders, key v
 - **`FastApiDefaults`**: `MaxRetryAttempts = 2`, `BaseDelay = 200 ms`, `BackoffExponent = 1.5`, `JitterPercentage = 0.15`, `CircuitBreakerFailures = 3`, `CircuitBreakDuration = 15 s`.
 - **`SlowServiceDefaults`**: `MaxRetryAttempts = 5`, `BaseDelay = 1 s`, `BackoffExponent = 2.0`, `JitterPercentage = 0.25`, `CircuitBreakerFailures = 8`, `CircuitBreakDuration = 2 min`.
 
-Policies are cached per `serviceType` for circuit-breaker isolation and retry transient failures (`HttpRequestException`, timeout-caused `TaskCanceledException`, `SocketException`, and HTTP `408`, `429`, `500`, `502`, `503`, `504`). See `ResiliencePolicyOptions` (`src/Honua.Core/Core/Features/Infrastructure/Resilience/ResiliencePolicyOptions.cs`) for field defaults and delay calculation (`GetDelay`).
+Policies are cached per `serviceType` for circuit-breaker isolation and retry transient failures (`HttpRequestException`, timeout-caused `TaskCanceledException`, `SocketException`, and HTTP `408`, `429`, `500`, `502`, `503`, `504`). GeoServices REST imports register `SlowServiceDefaults` with zero HTTP handler retries so the handler provides only the circuit breaker, while `GeoServicesRestClient` owns retry count, per-attempt timeout, and `Retry-After` handling from the import request. See `ResiliencePolicyOptions` (`src/Honua.Core/Core/Features/Infrastructure/Resilience/ResiliencePolicyOptions.cs`) for field defaults and delay calculation (`GetDelay`).
 
 ## 3D scene capacity and scaling
 

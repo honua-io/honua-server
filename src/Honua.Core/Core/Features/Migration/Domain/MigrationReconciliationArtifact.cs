@@ -106,6 +106,8 @@ public sealed record MigrationReconciliationGeometryProbe
 
     public int SourceDefectRewrites { get; init; }
 
+    public bool ScanCapped { get; init; }
+
     public required string Classification { get; init; }
 
     public string? Reason { get; init; }
