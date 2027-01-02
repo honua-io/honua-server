@@ -266,20 +266,19 @@ public sealed class GeometrySpecParsersWave3Tests
     [InlineData("""{"spatialReference":{"wkid":4326},"features":[{"geometry":{"x":1e999,"y":0}}]}""")]
     [InlineData("""{"spatialReference":{"wkid":4326},"features":[{"geometry":{"paths":[[[0,0],[1e999,0]]]}}]}""")]
     [InlineData("""{"spatialReference":{"wkid":4326},"features":[{"geometry":{"x":0,"y":0,"z":-1e999}}]}""")]
-    public async Task GeoServicesJsonFormatReader_NonFiniteCoordinates_ThrowsInvalidDataException(string json)
+    public async Task GeoServicesJsonFormatReader_NonFiniteCoordinates_ReportsTheRowUnreadable(string json)
     {
-        var count = 0;
-        Func<Task> act = async () =>
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
+        var features = new List<IFeature>();
+        await foreach (var feature in GeoServicesJsonFormatReader.ReadStreamingAsync(stream, CancellationToken.None))
         {
-            await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
-            await foreach (var _ in GeoServicesJsonFormatReader.ReadStreamingAsync(stream, CancellationToken.None))
-            {
-                count++;
-            }
-        };
+            features.Add(feature);
+        }
 
-        await act.Should().ThrowAsync<InvalidDataException>().WithMessage("*non-finite*");
-        count.Should().Be(0);
+        var unreadable = features.Should().ContainSingle().Which.Should().BeOfType<UnreadableSourceFeature>().Subject;
+        unreadable.FeatureIndex.Should().Be(0);
+        unreadable.Geometry.Should().BeNull();
+        unreadable.Reason.Should().Contain("outside the range of a double-precision number");
     }
 
     [UnitTest]

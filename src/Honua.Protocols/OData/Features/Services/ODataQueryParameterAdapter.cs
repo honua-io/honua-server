@@ -254,7 +254,7 @@ internal sealed class ODataQueryParameterAdapter(
             }
 
             var field = parts[0];
-            if (!IsValidODataFieldName(field))
+            if (!SqlIdentifier.HasUnicodeIdentifierShape(field))
             {
                 throw new ArgumentException($"Invalid field name in $orderby: {field}");
             }
@@ -297,31 +297,6 @@ internal sealed class ODataQueryParameterAdapter(
         }
 
         return clauses.Count == 0 ? null : clauses.ToImmutableArray();
-    }
-
-    private static bool IsValidODataFieldName(string fieldName)
-    {
-        if (string.IsNullOrWhiteSpace(fieldName))
-        {
-            return false;
-        }
-
-        var first = fieldName[0];
-        if (!(char.IsLetter(first) || first == '_'))
-        {
-            return false;
-        }
-
-        for (var i = 1; i < fieldName.Length; i++)
-        {
-            var ch = fieldName[i];
-            if (!(char.IsLetterOrDigit(ch) || ch == '_'))
-            {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     private static HashSet<string> GetAllowedVirtualSelections(string? expand, string? compute)
