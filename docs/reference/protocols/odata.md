@@ -168,10 +168,11 @@ result or a feature set. Slashes inside parentheses or quoted literals (for exam
 `geography'…'` value) are not treated as pipeline separators.
 
 `$apply` is available both as a query option on a feature query and on the dedicated route
-`GET /odata/Features({layerId})/$apply?$apply=…`. A `$filter` query option composes with the
-pipeline (it is `AND`-ed with any `filter(...)` transforms).
+`GET /odata/Features({layerId})/$apply?$apply=…`. A `$filter` query option filters the rows
+`$apply` produces (use a leading `filter(...)` transform inside `$apply` to narrow input rows
+before aggregation).
 
-On a feature query, `$orderby`, `$skip`, `$top` and `$count` apply to the rows `$apply` produces,
+On a feature query, `$filter`, `$orderby`, `$skip`, `$top` and `$count` apply to the rows `$apply` produces,
 as OData Data Aggregation specifies: `$orderby` names a group-key field or an aggregate alias,
 and `@odata.count` is the number of result rows before `$skip` and `$top`. The result is not
 paged: `$top` is applied as given, and there is no `@odata.nextLink`.
