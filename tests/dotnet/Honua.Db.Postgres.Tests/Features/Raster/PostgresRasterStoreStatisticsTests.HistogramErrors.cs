@@ -104,7 +104,7 @@ public sealed partial class PostgresRasterStoreStatisticsTests
         }
     }
 
-    private async Task<RasterHistogram[]> ReadFullAndClippedHistogramAsync(string schemaName, int? noDataValue)
+    private async Task<RasterHistogram[]> ReadFullAndClippedHistogramAsync(string schemaName, double? noDataValue)
     {
         var rasterId = await InsertSingleValueRasterAsync(schemaName, noDataValue);
         var clip = await MakeEnvelopeAsync(schemaName, 0, 0, 2, 2);
@@ -119,7 +119,7 @@ public sealed partial class PostgresRasterStoreStatisticsTests
         return [full.Should().ContainSingle().Subject, clipped.Should().ContainSingle().Subject];
     }
 
-    private async Task<long> InsertSingleValueRasterAsync(string schemaName, int? noDataValue)
+    private async Task<long> InsertSingleValueRasterAsync(string schemaName, double? noDataValue)
     {
         await using var connection = await fixture.GetConnectionAsync(schemaName);
         await using var command = connection.CreateCommand();
@@ -131,7 +131,7 @@ public sealed partial class PostgresRasterStoreStatisticsTests
                 NULL, NOW(), FALSE, NOW());
             """;
         command.Parameters.AddWithValue("layerId", LayerId);
-        command.Parameters.Add(new NpgsqlParameter("noData", NpgsqlTypes.NpgsqlDbType.Double) { Value = (object?)noDataValue ?? DBNull.Value });
+        command.Parameters.Add(new NpgsqlParameter("noData", NpgsqlTypes.NpgsqlDbType.Double) { Value = noDataValue is { } value ? value : DBNull.Value });
         return (long)(await command.ExecuteScalarAsync())!;
     }
 
