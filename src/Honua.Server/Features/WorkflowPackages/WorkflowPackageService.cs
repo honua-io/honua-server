@@ -766,7 +766,7 @@ internal sealed partial class WorkflowPackageService(
            && violation.FieldPath != null
            && dataBoundInputFieldPaths.Contains(violation.FieldPath);
 
-    // A schedule without an orchestration engine must keep the direct-submit diagnostic, and a protocol-only process always blocks.
+    // A workflow-only process can run on a schedule only when an orchestration engine is present.
     internal static bool IsDirectSubmitOnlyValidation(
         GeoprocessingValidationFailure violation,
         WorkflowPublicationTarget? target,

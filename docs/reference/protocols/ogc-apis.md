@@ -140,7 +140,8 @@ The response returns every figure under its name with `status` `ok` or `error`. 
 cannot be computed (an unknown field, a field of the wrong type, a field the caller may not read,
 out-of-range options) carries `error.code` (`invalid-figure`, `field-not-found`,
 `field-type-unsupported`, `field-restricted`, `unsupported`, `figure-failed`) and the other figures
-still return. `value` is omitted when no matching feature has a value.
+still return. `value` is omitted when no matching feature has a value. A database outage or a
+statement timeout fails the whole request with a retryable `503`.
 
 Every figure reads through the collection's access policy, permanent filter, row filters and field
 masks, the same as `/items`. Limits, reported under `limits.analysis` in the capability manifest:
