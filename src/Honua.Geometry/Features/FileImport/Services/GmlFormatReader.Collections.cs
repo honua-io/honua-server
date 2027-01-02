@@ -124,13 +124,15 @@ internal static partial class GmlFormatReader
         {
             lines.Add(await ParseLineStringAsync(context, cancellationToken));
         }
+        else if (localName == "OrientableCurve")
+        {
+            lines.AddRange(LineStringsOf(await ParseOrientableCurveAsync(context, cancellationToken)));
+        }
         else if (localName is "CompositeCurve" or "MultiCurve" or "MultiLineString")
         {
-            var nested = await ParseMultiLineStringAsync(context, cancellationToken);
-            if (nested != null)
-            {
-                lines.AddRange(Enumerable.Range(0, nested.NumGeometries).Select(index => (LineString)nested.GetGeometryN(index)));
-            }
+            var nested = await ParseMultiLineStringAsync(context, cancellationToken)
+                ?? throw new UnreadableGeometryException($"the {localName} element is empty");
+            lines.AddRange(LineStringsOf(nested));
         }
     }
 
@@ -201,13 +203,15 @@ internal static partial class GmlFormatReader
         {
             polygons.Add(await ParsePolygonAsync(context, cancellationToken));
         }
+        else if (localName == "OrientableSurface")
+        {
+            polygons.AddRange(PolygonsOf(await ParseOrientableSurfaceAsync(context, cancellationToken)));
+        }
         else if (localName is "CompositeSurface" or "MultiSurface" or "MultiPolygon")
         {
-            var nested = await ParseMultiPolygonAsync(context, cancellationToken);
-            if (nested != null)
-            {
-                polygons.AddRange(PolygonsOf(nested));
-            }
+            var nested = await ParseMultiPolygonAsync(context, cancellationToken)
+                ?? throw new UnreadableGeometryException($"the {localName} element is empty");
+            polygons.AddRange(PolygonsOf(nested));
         }
     }
 
@@ -275,6 +279,7 @@ internal static partial class GmlFormatReader
 
     private static bool IsGeometryElement(string localName)
         => localName is "Point" or "LineString" or "Curve" or "Polygon" or "Surface"
+            or "OrientableSurface" or "OrientableCurve"
             or "MultiPoint" or "MultiLineString" or "MultiCurve" or "CompositeCurve"
             or "MultiPolygon" or "MultiSurface" or "CompositeSurface"
             or "LinearRing";

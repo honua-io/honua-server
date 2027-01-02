@@ -251,6 +251,8 @@ internal static partial class GmlFormatReader
             "LinearRing" => await ParseLinearRingAsync(context, cancellationToken),
             "Polygon" => await ParsePolygonAsync(context, cancellationToken),
             "Surface" => await ParseSurfaceAsync(context, cancellationToken),
+            "OrientableSurface" => await ParseOrientableSurfaceAsync(context, cancellationToken),
+            "OrientableCurve" => await ParseOrientableCurveAsync(context, cancellationToken),
             "MultiPoint" => await ParseMultiPointAsync(context, cancellationToken),
             "MultiLineString" or "MultiCurve" or "CompositeCurve" => await ParseMultiLineStringAsync(context, cancellationToken),
             "MultiPolygon" or "MultiSurface" or "CompositeSurface" => await ParseMultiPolygonAsync(context, cancellationToken),
@@ -262,8 +264,8 @@ internal static partial class GmlFormatReader
     private static bool IsUnsupportedAggregateGeometry(string localName)
         => localName is "PolyhedralSurface" or "Tin" or "TriangulatedSurface"
             or "Solid" or "CompositeSolid" or "MultiSolid"
-            or "OrientableSurface" or "OrientableCurve"
-            or "Shell" or "Ring" or "GeometricComplex";
+            or "Shell" or "Ring" or "GeometricComplex"
+            or "TopoCurve" or "TopoSurface" or "TopoVolume";
 
     private static UnreadableGeometryException CreateUnsupportedAggregateException(string localName)
         => new($"the {localName} geometry is not supported");
