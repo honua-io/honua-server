@@ -6,7 +6,7 @@ using Honua.Infrastructure.Authentication.ClientCertificates;
 namespace Honua.Server.Features.Infrastructure.Configuration;
 
 internal sealed partial class ConfiguredClientCertificateTrustBootstrap(
-    PostgresConfigurationDocuments documents, ClientCertificateAuthenticationOptions? options, ILogger logger)
+    PostgresConfigurationDocuments documents, ClientCertificateAuthenticationOptions? options)
 {
     private const string ManifestKey = "CONFIGURED";
     private const int MaximumAttempts = 16;
@@ -99,7 +99,7 @@ internal sealed partial class ConfiguredClientCertificateTrustBootstrap(
     {
         foreach (var key in manifest.Recreated)
         {
-            ProfileRecreated(logger, key);
+            ProfileRecreated(documents.Logger, key);
         }
     }
 

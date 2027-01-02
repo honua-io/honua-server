@@ -6,7 +6,6 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using Honua.Infrastructure.Authentication.ClientCertificates;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Features.Infrastructure.Configuration;
@@ -14,11 +13,9 @@ namespace Honua.Server.Features.Infrastructure.Configuration;
 internal sealed partial class PostgresClientCertificateTrustStore(
     PostgresConfigurationDocuments documents,
     IOptions<ClientCertificateAuthenticationOptions>? options = null,
-    IHttpContextAccessor? contexts = null,
-    ILogger<PostgresClientCertificateTrustStore>? logger = null) : IClientCertificateTrustStore, IDisposable
+    IHttpContextAccessor? contexts = null) : IClientCertificateTrustStore, IDisposable
 {
-    private readonly ConfiguredClientCertificateTrustBootstrap _bootstrap = new(
-        documents, options?.Value, logger ?? (ILogger)NullLogger.Instance);
+    private readonly ConfiguredClientCertificateTrustBootstrap _bootstrap = new(documents, options?.Value);
     private readonly ConfigurationCollectionStore<ClientCertificateTrustProfile> _store = new(documents,
         new("client-certificate-trust", SharedConfigurationJsonContext.Default.ClientCertificateTrustProfile), contexts);
 

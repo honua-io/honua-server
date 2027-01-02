@@ -48,19 +48,20 @@ public sealed class LayersServedThroughTests
             Layer("a", ServiceProtocols.FeatureServer),
             Layer("b", ServiceProtocols.FeatureServer, layerIndex: 1)).Should().Equal("b", "a");
 
-    [Theory]
-    [InlineData("dataset", true)]
-    [InlineData("another-dataset", false)]
-    public void LayersServedThrough_AnotherPublicationOfTheNumberIsPrimary_IsPrimaryOnlyForTheSameDataset(
-        string primaryDataset, bool expected)
+    [Fact]
+    public void LayersServedThrough_AnotherPublicationOfTheLayerIsPrimary_IsPrimary()
+        => ServedBesidePrimaryOgcEntryOf("dataset").IsPrimary.Should().BeTrue();
+
+    [Fact]
+    public void LayersServedThrough_LayerOfAnotherDatasetWithTheSameNumberIsPrimary_IsNotPrimary()
+        => ServedBesidePrimaryOgcEntryOf("another-dataset").IsPrimary.Should().BeFalse();
+
+    private static MetadataV2Layer ServedBesidePrimaryOgcEntryOf(string dataset)
     {
-        var primary = Layer("ogc", ServiceProtocols.OgcFeatures) with { IsPrimary = true, ResourceId = primaryDataset };
-
-        var served = Served(ServiceProtocols.Grpc, Layer("feature", ServiceProtocols.FeatureServer), primary)
-            .Should().ContainSingle().Subject;
-
+        var primary = Layer("ogc", ServiceProtocols.OgcFeatures) with { IsPrimary = true, ResourceId = dataset };
+        var served = Served(ServiceProtocols.Grpc, Layer("feature", ServiceProtocols.FeatureServer), primary).Single();
         served.Metadata.Id.Should().Be("feature");
-        served.IsPrimary.Should().Be(expected);
+        return served;
     }
 
     private static IEnumerable<string> ServedIds(string protocol, params MetadataV2Layer[] publications)

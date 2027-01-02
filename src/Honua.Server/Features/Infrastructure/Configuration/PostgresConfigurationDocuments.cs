@@ -36,11 +36,12 @@ internal sealed partial class PostgresConfigurationDocuments(
     JobStoreDatabase database, ManagedDataProtection protection, ILogger<PostgresConfigurationDocuments>? logger = null)
     : IConfigurationGenerationSource
 {
-    private readonly ILogger _logger = logger ?? (ILogger)NullLogger.Instance;
     private readonly string _documents = database.Table("configuration_documents");
     private readonly string _generation = database.Table("configuration_generation");
     private readonly string _watermarks = database.Table("configuration_document_revision_watermarks");
     private long _committedWrites;
+
+    internal ILogger Logger { get; } = logger ?? (ILogger)NullLogger.Instance;
 
     public Task<long> GetGenerationAsync(CancellationToken cancellationToken)
         => database.ExecuteAsync(async (connection, _, token) =>
@@ -156,7 +157,7 @@ internal sealed partial class PostgresConfigurationDocuments(
         }
         catch (Exception exception) when (exception is CryptographicException or JsonException)
         {
-            DocumentUnreadable(_logger, collection.Kind, document.Key, exception);
+            DocumentUnreadable(Logger, collection.Kind, document.Key, exception);
             throw;
         }
     }

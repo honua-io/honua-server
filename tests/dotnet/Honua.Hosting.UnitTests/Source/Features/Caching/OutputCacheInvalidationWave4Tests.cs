@@ -101,18 +101,21 @@ public sealed class OutputCacheInvalidationWave4Tests
         cdnCaptured.Should().NotContain("#honua-scope:rest/services/svc-a");
     }
 
-    [UnitTheory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task EditOfRowsPublishedAsTwoLayers_PurgesTheTilesOfBoth(bool throughStorageLayer)
+    [UnitTest]
+    public Task InvalidateEditedStorageLayerAsync_RowsPublishedAsTwoLayers_PurgesTheTilesOfBoth()
+        => AssertPurgesTilesOfBothLayersAsync(static sut => sut.InvalidateEditedStorageLayerAsync(7, CancellationToken.None));
+
+    [UnitTest]
+    public Task InvalidateEditedLayerAsync_RowsPublishedAsTwoLayers_PurgesTheTilesOfBoth()
+        => AssertPurgesTilesOfBothLayersAsync(static sut => sut.InvalidateEditedLayerAsync("svc", 0, CancellationToken.None));
+
+    private static async Task AssertPurgesTilesOfBothLayersAsync(Func<OutputCacheInvalidationService, Task> edit)
     {
         var cdnCaptured = new List<string>();
         using var scopeProvider = CreateProvider(BuildTwoLayersOfOneDatasetGraph());
         var sut = CreateService(new RecordingOutputCacheStore(), null, scopeProvider, CreateTagCdnService(cdnCaptured));
 
-        await (throughStorageLayer
-            ? sut.InvalidateEditedStorageLayerAsync(7, CancellationToken.None)
-            : sut.InvalidateEditedLayerAsync("svc", 0, CancellationToken.None));
+        await edit(sut);
 
         cdnCaptured.Should().Contain(["#honua-scope:tiles/7", "#honua-scope:tiles/12"]);
     }

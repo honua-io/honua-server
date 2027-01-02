@@ -217,8 +217,8 @@ public sealed class PostgresConfiguredTrustStoreTests(DatabaseFixtureAdapter dat
         await harness.ExecuteAsync($"DELETE FROM {harness.Table("configuration_documents")}");
         await harness.ExecuteAsync($"DELETE FROM {harness.Table("configuration_document_revisions")}");
 
-        var logger = new MockLogger<PostgresClientCertificateTrustStore>();
-        var restarted = new PostgresClientCertificateTrustStore(harness.CreateConfigurationDocuments(), options, logger: logger);
+        var logger = new MockLogger<PostgresConfigurationDocuments>();
+        var restarted = new PostgresClientCertificateTrustStore(harness.CreateConfigurationDocuments(logger), options);
 
         var recreated = (await restarted.GetProfileAsync("partner"))!;
         recreated.Enabled.Should().BeFalse();

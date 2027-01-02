@@ -43,6 +43,12 @@ internal static partial class MigrationScannerEndpoints
             .WithRouteAgentRule("Reads a source service and changes nothing.");
     }
 
+    private static string? FindLimitOutOfRange(MigrationInventoryScanRequest request)
+        => MigrationTimeoutValidation.Validate(request.TimeoutSeconds, "TimeoutSeconds")
+            ?? (request.MaxCollections is < 1 or > OgcApiFeaturesScanRequest.LargestMaxCollections
+                ? $"MaxCollections must be between 1 and {OgcApiFeaturesScanRequest.LargestMaxCollections}."
+                : null);
+
     private static async Task HandleScanSource(HttpContext context)
     {
         var cancellationToken = context.RequestAborted;
@@ -88,18 +94,9 @@ internal static partial class MigrationScannerEndpoints
             return;
         }
 
-        if (MigrationTimeoutValidation.Validate(request.TimeoutSeconds, "TimeoutSeconds") is { } timeoutError)
+        if (FindLimitOutOfRange(request) is { } limitError)
         {
-            await AdminResponseWriter.WriteErrorAsync(context, timeoutError, StatusCodes.Status400BadRequest);
-            return;
-        }
-
-        if (request.MaxCollections is < 1 or > OgcApiFeaturesScanRequest.LargestMaxCollections)
-        {
-            await AdminResponseWriter.WriteErrorAsync(
-                context,
-                $"MaxCollections must be between 1 and {OgcApiFeaturesScanRequest.LargestMaxCollections}.",
-                StatusCodes.Status400BadRequest);
+            await AdminResponseWriter.WriteErrorAsync(context, limitError, StatusCodes.Status400BadRequest);
             return;
         }
 
