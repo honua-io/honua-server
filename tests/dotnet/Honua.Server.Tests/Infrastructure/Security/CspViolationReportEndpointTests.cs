@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -17,6 +16,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Infrastructure.Security;
 
@@ -34,12 +34,18 @@ public sealed class CspViolationReportEndpointTests : IClassFixture<TestWebAppli
         PropertyNamingPolicy = JsonNamingPolicy.KebabCaseLower
     };
 
-    private readonly CspLogCapture _logs = new();
+    private readonly ILogger _cspLogger = CreateEnabledLogger();
     private readonly WebApplicationFactory<Program> _factory;
     private readonly HttpClient _client;
 
     public CspViolationReportEndpointTests(TestWebApplicationFactory factory)
     {
+        var provider = Substitute.For<ILoggerProvider>();
+        provider.CreateLogger(Arg.Any<string>()).Returns(call =>
+            string.Equals(call.Arg<string>(), CspCategory, StringComparison.Ordinal)
+                ? _cspLogger
+                : Substitute.For<ILogger>());
+
         _factory = factory.WithWebHostBuilder(builder =>
         {
             builder.ConfigureAppConfiguration((_, config) =>
@@ -47,7 +53,7 @@ public sealed class CspViolationReportEndpointTests : IClassFixture<TestWebAppli
                 {
                     [$"Logging:LogLevel:{CspCategory}"] = "Debug"
                 }));
-            builder.ConfigureServices(services => services.AddSingleton<ILoggerProvider>(_logs));
+            builder.ConfigureServices(services => services.AddSingleton<ILoggerProvider>(provider));
         });
         _client = _factory.CreateClient();
     }
@@ -261,8 +267,7 @@ public sealed class CspViolationReportEndpointTests : IClassFixture<TestWebAppli
     {
         using var cts = new CancellationTokenSource();
         cts.Cancel();
-        var capture = new CspLogCapture();
-        var logger = capture.CreateLogger(CspCategory);
+        var logger = CreateEnabledLogger();
         var context = new DefaultHttpContext { RequestAborted = cts.Token };
         context.Request.ContentType = "application/json";
         context.Request.Body = new AbortingReadStream();
@@ -270,7 +275,7 @@ public sealed class CspViolationReportEndpointTests : IClassFixture<TestWebAppli
         var result = await CspViolationReportEndpoint.HandleCspViolationReport(context.Request, logger, context);
 
         Assert.IsType<NoContent>(result);
-        Assert.DoesNotContain(capture.Snapshot(), entry => entry.Level >= LogLevel.Error || entry.EventId.Id == 4305);
+        Assert.DoesNotContain(ReadEntries(logger), entry => entry.Level >= LogLevel.Error || entry.EventId.Id == 4305);
     }
 
     [IntegrationTest]
@@ -329,9 +334,9 @@ public sealed class CspViolationReportEndpointTests : IClassFixture<TestWebAppli
 
     private async Task<(HttpResponseMessage Response, CspLogEntry[] Entries)> SendAndCaptureAsync(HttpRequestMessage request)
     {
-        _logs.Clear();
+        _cspLogger.ClearReceivedCalls();
         var response = await _client.SendAsync(request);
-        return (response, _logs.Snapshot());
+        return (response, ReadEntries(_cspLogger));
     }
 
     private static async Task<HttpResponseMessage> SendFromIpAsync(HttpClient client, string ipAddress)
@@ -380,28 +385,22 @@ public sealed class CspViolationReportEndpointTests : IClassFixture<TestWebAppli
 
     private sealed record CspLogEntry(EventId EventId, LogLevel Level, string Message);
 
-    private sealed class CspLogCapture : ILoggerProvider
+    private static ILogger CreateEnabledLogger()
     {
-        private readonly ConcurrentQueue<CspLogEntry> _entries = new();
-
-        public ILogger CreateLogger(string categoryName) => new Logger(this, categoryName);
-        public void Clear() => _entries.Clear();
-        public CspLogEntry[] Snapshot() => [.. _entries];
-        public void Dispose() { }
-
-        private sealed class Logger(CspLogCapture owner, string categoryName) : ILogger
-        {
-            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-            public bool IsEnabled(LogLevel logLevel) => true;
-
-            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state,
-                Exception? exception, Func<TState, Exception?, string> formatter)
-            {
-                if (string.Equals(categoryName, CspCategory, StringComparison.Ordinal))
-                {
-                    owner._entries.Enqueue(new CspLogEntry(eventId, logLevel, formatter(state, exception)));
-                }
-            }
-        }
+        var logger = Substitute.For<ILogger>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        return logger;
     }
+
+    private static CspLogEntry[] ReadEntries(ILogger logger) => logger.ReceivedCalls()
+        .Where(call => call.GetMethodInfo().Name == nameof(ILogger.Log))
+        .Select(call =>
+        {
+            var args = call.GetArguments();
+            var message = (args[4] as Delegate)?.DynamicInvoke(args[2], args[3])?.ToString()
+                ?? args[2]?.ToString()
+                ?? string.Empty;
+            return new CspLogEntry((EventId)args[1]!, (LogLevel)args[0]!, message);
+        })
+        .ToArray();
 }
