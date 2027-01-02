@@ -132,6 +132,7 @@ public class OidcProviderEndpointsTests : IAsyncLifetime
         Assert.NotNull(result);
         Assert.True(result.Success);
         Assert.NotNull(result.Data);
+        Assert.Empty(result.Data);
     }
 
     [IntegrationTest]
