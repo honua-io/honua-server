@@ -306,6 +306,11 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         {
             throw;
         }
+        catch (ResourceAccessDeniedException ex)
+        {
+            HonuaTelemetry.RecordException(Activity.Current, ex);
+            return StandardErrorHelpers.CreateFromException(context, ex);
+        }
         catch (Exception ex) when (HasClientFacingMapping(ex))
         {
             HonuaTelemetry.RecordException(Activity.Current, ex);
@@ -322,7 +327,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
     }
 
     private static bool HasClientFacingMapping(Exception exception)
-        => exception is ResourceAccessDeniedException or NotSupportedException
+        => exception is NotSupportedException
             || ExceptionMapper.IsLayerSourceRefusal(exception)
             || ExceptionMapper.IsRetryableServiceUnavailable(exception);
 
@@ -689,6 +694,11 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         {
             throw;
         }
+        catch (ResourceAccessDeniedException ex)
+        {
+            HonuaTelemetry.RecordException(Activity.Current, ex);
+            return StandardErrorHelpers.CreateFromException(context, ex);
+        }
         catch (Exception ex) when (HasClientFacingMapping(ex))
         {
             HonuaTelemetry.RecordException(Activity.Current, ex);
@@ -1012,6 +1022,11 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
+        }
+        catch (ResourceAccessDeniedException ex)
+        {
+            HonuaTelemetry.RecordException(Activity.Current, ex);
+            return StandardErrorHelpers.CreateFromException(context, ex);
         }
         catch (Exception ex) when (HasClientFacingMapping(ex))
         {

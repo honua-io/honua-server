@@ -145,7 +145,10 @@ public sealed class FeatureServerApplyEditsTelemetryAndEventsTests
     {
         var traceId = ActivityTraceId.CreateRandom();
         using var request = new HttpRequestMessage(
-            HttpMethod.Post, $"/rest/services/{ServiceId}/FeatureServer/{LayerId}/applyEdits") { Content = content };
+            HttpMethod.Post, $"/rest/services/{ServiceId}/FeatureServer/{LayerId}/applyEdits")
+        {
+            Content = content
+        };
         request.Headers.Add("traceparent", $"00-{traceId}-{ActivitySpanId.CreateRandom()}-01");
         var response = await app.Client.SendAsync(request);
         response.Be200Ok();
