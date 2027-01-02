@@ -11,7 +11,7 @@ second person is not required unless the operator sets
 `Operations__Approval__AllowSelfApproval=false`. The agent cannot approve on your
 behalf, and typing “yes” in a conversation is not a recorded server approval.
 
-With that setting at `false`, a change requested with an API key counts as requested
+With that setting at `false`, a change requested with an agent key counts as requested
 by the people who received the key: whoever created it and whoever rotated it. None
 of them can approve the change, even after their account is deleted; another
 approver must. With the setting at its default, `true`, they can approve it.
