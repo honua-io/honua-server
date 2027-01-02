@@ -160,21 +160,25 @@ internal sealed class PostgresImportedTableDeletionService(
         await using var command = new NpgsqlCommand($"""
             SELECT layer.layer_id, layer.layer_name
             FROM {layersTable} AS layer
-            WHERE (layer.table_schema = @schema AND layer.table_name = @table)
-               OR (layer.storage_options->>'sourceSchema' = @schema AND layer.storage_options->>'sourceTable' = @table)
-               OR EXISTS (
-                    SELECT 1
-                    FROM pg_catalog.pg_depend dependency
-                    JOIN pg_catalog.pg_rewrite rewrite ON rewrite.oid = dependency.objid
-                    JOIN pg_catalog.pg_class view_class ON view_class.oid = rewrite.ev_class
-                    JOIN pg_catalog.pg_namespace view_schema ON view_schema.oid = view_class.relnamespace
-                    WHERE dependency.classid = 'pg_catalog.pg_rewrite'::regclass
-                      AND dependency.refobjid = @oid
-                      AND view_schema.nspname = layer.table_schema
-                      AND view_class.relname = layer.table_name)
+            WHERE layer.source_connection_id IS NULL
+              AND (
+                    (layer.table_schema = @schema AND layer.table_name = @table)
+                 OR (layer.storage_options->>'sourceSchema' = @schema AND layer.storage_options->>'sourceTable' = ANY(@tables))
+                 OR EXISTS (
+                        SELECT 1
+                        FROM pg_catalog.pg_depend dependency
+                        JOIN pg_catalog.pg_rewrite rewrite ON rewrite.oid = dependency.objid
+                        JOIN pg_catalog.pg_class view_class ON view_class.oid = rewrite.ev_class
+                        JOIN pg_catalog.pg_namespace view_schema ON view_schema.oid = view_class.relnamespace
+                        WHERE dependency.classid = 'pg_catalog.pg_rewrite'::regclass
+                          AND dependency.refobjid = @oid
+                          AND view_schema.nspname = layer.table_schema
+                          AND view_class.relname = layer.table_name)
+              )
             ORDER BY layer.layer_id
             """, transaction.Connection, transaction);
         AddTable(command, table);
+        command.Parameters.AddWithValue("tables", PublishedImportLayers.BoundTables(table.Table));
         return await ReadReferenceRowsAsync(command, cancellationToken).ConfigureAwait(false);
     }
 
