@@ -282,7 +282,10 @@ public sealed class OidcJwtBearerValidationTests : IAsyncLifetime
                     $"/api/v1/admin/proposals/{proposal.ProposalId}/{action}",
                     new { reason = "scope boundary regression" });
 
-                response.StatusCode.Should().Be(HttpStatusCode.Forbidden, $"{scope} cannot {action} a publication");
+                var body = await response.Content.ReadAsStringAsync();
+                response.StatusCode.Should().Be(HttpStatusCode.Forbidden, $"{scope} cannot {action} a publication: {body}");
+                body.Should().Contain("The bearer scope does not authorize a decision on this operation proposal.");
+                body.Should().NotContain("live interactive browser session");
                 _proposalGateway.ReceivedCalls().Should().BeEmpty("a refused decision must not reach resolution or actuation");
                 (await _proposalStore.GetAsync(proposal.ProposalId)).Should().BeSameAs(proposal);
                 proposal.Status.Should().Be(OperationProposalStatus.AwaitingApproval);
@@ -344,6 +347,11 @@ public sealed class OidcJwtBearerValidationTests : IAsyncLifetime
                     {
                         // The scope admits the decision; the bearer transport is what refuses it.
                         body.Should().Contain("live interactive browser session");
+                    }
+                    else
+                    {
+                        body.Should().Contain("The bearer scope does not authorize a decision on this operation proposal.");
+                        body.Should().NotContain("live interactive browser session");
                     }
 
                     _proposalGateway.ReceivedCalls().Should().BeEmpty();
