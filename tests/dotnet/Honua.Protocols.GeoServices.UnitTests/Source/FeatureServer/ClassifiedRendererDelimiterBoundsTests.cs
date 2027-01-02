@@ -261,10 +261,13 @@ public sealed class ClassifiedRendererDelimiterBoundsTests
             Options.Create(new CacheOptions()));
 
         var handler = new FeatureServerQueryHandler(deps, NullLogger<FeatureServerQueryHandler>.Instance);
+        var graphProvider = Substitute.For<IMetadataV2GraphProvider>();
+        graphProvider.GetCurrentAsync(Arg.Any<CancellationToken>()).Returns(snapshot);
         var services = new ServiceCollection()
             .AddSingleton<Microsoft.Extensions.Logging.ILoggerFactory>(NullLoggerFactory.Instance)
             .AddSingleton<IAccessPolicyEvaluator>(new AccessPolicyEvaluator())
             .AddSingleton(Options.Create(new RbacOptions()))
+            .AddSingleton(graphProvider)
             .BuildServiceProvider();
         var context = new DefaultHttpContext { RequestServices = services, Response = { Body = new MemoryStream() } };
         context.Request.Path = $"/rest/services/{ServiceId}/FeatureServer/{LayerId}/generateRenderer";
