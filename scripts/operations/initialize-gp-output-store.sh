@@ -66,7 +66,7 @@ timespan_ticks() {
 
 [[ "$root_path" == /* ]] || fail 'Mount the persistent volume at an absolute existing root before provisioning.'
 [[ -d "$root_path" ]] || fail 'Mount the persistent volume at an absolute existing root before provisioning.'
-root_path="$(cd "$root_path" && pwd -P)"
+root_path="$(cd "$root_path" && pwd -P)" || fail 'Unable to resolve persistent volume root path.'
 is_identifier "$store_reference" || fail 'StoreReference must be an opaque identifier.'
 is_identifier "$backup_identity" || fail 'BackupIdentity must be an opaque identifier.'
 [[ "$persistence_class" == shared-persistent ]] || fail 'Enabled staging requires the shared-persistent persistence class.'
@@ -84,7 +84,8 @@ for reference in "${inventory[@]}"; do
 done
 printf '%s\n' "${inventory[@]}" | grep -qxF "$store_reference" || fail 'The staging store is outside the declared backup set.'
 # Ordinal sort matches StringComparer.Ordinal in the runtime canonical form.
-sorted_inventory="$(printf '%s\n' "${inventory[@]}" | LC_ALL=C sort | paste -sd, -)"
+sorted_inventory="$(printf '%s\n' "${inventory[@]}" | LC_ALL=C sort | paste -sd, -)" \
+  || fail 'Unable to sort backup store references.'
 
 declare -a ticks=()
 for duration in "$read_lease_duration" "$sweep_interval" "$sweep_grace" "$orphan_retention"; do
@@ -99,12 +100,26 @@ canonical="$(printf '%s\n' honua-gp-store-v1 local "$store_reference" "$persiste
   "$sorted_inventory" "$key_prefix" "$max_inline_artifact_bytes" "${ticks[@]}")"
 # The command substitution above already stripped the trailing newline printf
 # appended, so `canonical` is the exact form the runtime hashes.
-digest="$(printf '%s' "${canonical}" | sha256sum | cut -d' ' -f1)"
+digest="$(printf '%s' "${canonical}" | sha256sum | cut -d' ' -f1)" \
+  || fail 'Unable to compute configuration digest.'
+[[ "$digest" =~ ^[0-9a-f]{64}$ ]] || fail 'Computed configuration digest is invalid.'
 
 marker="${root_path}/.honua-gp-store.json"
-# noclobber prevents quietly re-attesting a different store or policy in place.
-( set -o noclobber; : > "$marker" ) 2>/dev/null \
+[[ ! -e "$marker" && ! -L "$marker" ]] \
   || fail 'A store attestation marker already exists at this root; remove it deliberately before re-provisioning.'
+tmp_marker="$(mktemp "${root_path}/.honua-gp-store.XXXXXX")" \
+  || fail 'Unable to create temporary store attestation marker.'
+trap 'rm -f "${tmp_marker:-}"' EXIT
 printf '{"Provider":"local","StoreReference":"%s","ConfigurationDigest":"%s","PersistenceClass":"%s","BackupIdentity":"%s"}\n' \
-  "$store_reference" "$digest" "$persistence_class" "$backup_identity" > "$marker"
+  "$store_reference" "$digest" "$persistence_class" "$backup_identity" > "$tmp_marker" \
+  || fail 'Unable to write store attestation marker.'
+chmod 0644 "$tmp_marker" || fail 'Unable to set permissions on store attestation marker.'
+# Atomic hard link prevents quietly re-attesting a different store or policy in place
+# and ensures a partial or empty marker never appears at $marker.
+if ! ln_err="$(ln "$tmp_marker" "$marker" 2>&1)"; then
+  if [[ -e "$marker" || -L "$marker" ]]; then
+    fail 'A store attestation marker already exists at this root; remove it deliberately before re-provisioning.'
+  fi
+  fail "Unable to link store attestation marker at '${marker}': ${ln_err:-unknown error}"
+fi
 printf '%s\n' "$digest"

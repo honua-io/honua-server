@@ -51,6 +51,11 @@ class ClientInteropArtifactStagingTests(unittest.TestCase):
             script = root / "scripts/client-compat/refresh-baselines.sh"
             script.parent.mkdir(parents=True)
             script.write_text((ROOT / "scripts/client-compat/refresh-baselines.sh").read_text())
+            lanes_helper = root / "scripts/client-compat/client_lanes.py"
+            lanes_helper.write_text((ROOT / "scripts/client-compat/client_lanes.py").read_text())
+            manifest = root / "docker/client-compat/lanes.json"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text((ROOT / "docker/client-compat/lanes.json").read_text())
             receipt = root / "artifacts/client-compat/smoke/receipt.cert.json"
             receipt.parent.mkdir(parents=True)
             receipt.write_text('{"smoke":"preserved"}')

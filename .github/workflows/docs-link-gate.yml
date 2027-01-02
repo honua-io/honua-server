@@ -67,6 +67,8 @@ on:
       - 'scripts/ci/fixtures/generate_agent_notes.py'
       - 'scripts/ci/doc-wire-reference-allowlist.v1.json'
       - 'scripts/docs-validation/test_windows_package_verification.py'
+      - 'scripts/docs-validation/validate_public_install.py'
+      - 'scripts/docs-validation/test_validate_public_install.py'
       - 'scripts/docs-validation/install_artifacts.py'
       - 'scripts/docs-validation/test_install_artifacts.py'
       - 'scripts/docs-validation/validate_migrate_commands.py'
@@ -131,6 +133,7 @@ jobs:
       - name: Check installation artifacts without building the server
         run: |
           python3 scripts/docs-validation/test_install_artifacts.py
+          python3 scripts/docs-validation/test_validate_public_install.py
           python3 scripts/docs-validation/install_artifacts.py
 
       # The migration guides pin one honua-migrate release; every subcommand and option

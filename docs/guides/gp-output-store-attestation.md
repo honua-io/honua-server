@@ -36,7 +36,8 @@ deployments with staging disabled need no changes.
    read lease, sweep or retention settings must pass those same values here: they
    are part of the digest, so provisioning with defaults would attest a contract no
    host resolves. The scripts refuse an absent directory, a store outside the backup
-   set, or an existing marker. They write `.honua-gp-store.json`, print the
+   set, or an existing marker. On Linux, the volume must support hard links so
+   the marker is published atomically. They write `.honua-gp-store.json`, print the
    configuration digest, and the PowerShell script also emits the complete
    application configuration section as JSON. Keep that marker out of
    application-generated initialization and restore it with the volume.

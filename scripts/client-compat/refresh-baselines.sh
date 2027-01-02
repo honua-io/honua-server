@@ -16,8 +16,15 @@ BASELINE_DIR="${ROOT_DIR}/tests/baselines/client-compat"
 SERVER_COMMIT="$(git -C "$ROOT_DIR" rev-parse HEAD)"
 export HONUA_SERVER_COMMIT="$SERVER_COMMIT"
 
-# Mirror the lane matrix in .github/workflows/client-interop-nightly.yml.
-DEFAULT_LANES=(gdal pyqgis openlayers cesium geoservices-rest-stub geopandas owslib duckdb r-sf pystac rustgis frost)
+# Derive the lane list from docker/client-compat/lanes.json.
+mapfile -t DEFAULT_LANES < <(
+    python3 -c 'import json, sys; print("\n".join(json.loads(sys.stdin.read())))' \
+        < <(python3 "${ROOT_DIR}/scripts/client-compat/client_lanes.py" matrix)
+)
+if (( ${#DEFAULT_LANES[@]} == 0 )); then
+    echo "::error::No client-compat matrix lanes found in docker/client-compat/lanes.json." >&2
+    exit 1
+fi
 ALLOWED_LANES=("${DEFAULT_LANES[@]}")
 
 if (( $# == 0 )); then
