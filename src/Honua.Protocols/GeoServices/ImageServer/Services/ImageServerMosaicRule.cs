@@ -30,6 +30,9 @@ public readonly record struct ImageServerMosaicRule
 {
     public const string AllowedMosaicMethods = "None,NorthWest,LockRaster,ByAttribute,Nadir,Seamline";
 
+    public const string TileExportUnsupportedMethodMessage =
+        "mosaicRule mosaicMethod is not implemented for tile export.";
+
     public const string DefaultMosaicMethod = "ByAttribute";
 
     public static string ToMosaicMethodWireValue(string shortName) =>
@@ -40,6 +43,9 @@ public readonly record struct ImageServerMosaicRule
     public const string DefaultSortField = "AcquisitionDate";
 
     public MosaicMethod Method { get; init; }
+
+    // Tile rendering composites whole rasters, so it cannot clip each one to its seamline.
+    public bool IsSupportedByTileExport => Method is not (MosaicMethod.Unsupported or MosaicMethod.Seamline);
 
     public long[]? LockRasterIds { get; init; }
 

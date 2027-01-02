@@ -49,6 +49,7 @@ internal sealed class ImageServerExportTilesHandler
     {
         public required int LayerId { get; init; }
         public required RasterMergeStrategy MergeStrategy { get; init; }
+        public required ImageServerMosaicRule MosaicRule { get; init; }
         public required ExportTileCoordinate[] Tiles { get; init; }
         public required long TotalTileCount { get; init; }
         public required double[] Bounds { get; init; }
@@ -62,6 +63,13 @@ internal sealed class ImageServerExportTilesHandler
         public required bool TilePackage { get; init; }
         public required string StorageFormat { get; init; }
         public required string ContentType { get; init; }
+    }
+
+    private readonly record struct ExportTemporalMosaicSelection
+    {
+        public DateTimeOffset? Timestamp { get; init; }
+        public DateTimeOffset? TimeStart { get; init; }
+        public ImageServerMosaicRule MosaicRule { get; init; }
     }
 
     private readonly record struct ExportTilesPlanRequest
@@ -235,6 +243,9 @@ internal sealed class ImageServerExportTilesHandler
             async IAsyncEnumerable<TilePackageWriter.PackagedTile> ReadTilesAsync(
                 [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
             {
+                var isLockRaster = plan.MosaicRule.Method == MosaicMethod.LockRaster;
+                var ordering = plan.MosaicRule.ToOrdering();
+                var attributeSort = plan.MosaicRule.ToAttributeSort();
                 foreach (var tile in plan.Tiles)
                 {
                     token.ThrowIfCancellationRequested();
@@ -245,10 +256,11 @@ internal sealed class ImageServerExportTilesHandler
                         {
                             Geometry = tileGeometry,
                             GeometrySrid = 3857,
-                            Timestamp = plan.Timestamp,
-                            TimeStart = plan.TimeStart,
+                            Timestamp = isLockRaster ? null : plan.Timestamp,
+                            TimeStart = isLockRaster ? null : plan.TimeStart,
                         },
                         token).ConfigureAwait(false);
+                    selectedRasters = plan.MosaicRule.RestrictToLockedRasters(selectedRasters);
 
                     if (selectedRasters.Length == 0)
                     {
@@ -265,13 +277,18 @@ internal sealed class ImageServerExportTilesHandler
                             plan.RasterFormat,
                             token).ConfigureAwait(false)
                         : await _rasterStore.GetMosaicImageTileAsync(
-                            layerId,
-                            selectedRasters.Select(static raster => raster.Id).ToArray(),
-                            plan.MergeStrategy,
-                            tile.Z,
-                            tile.Y,
-                            tile.X,
-                            plan.RasterFormat,
+                            new RasterMosaicTileRequest
+                            {
+                                LayerId = layerId,
+                                RasterIds = Array.ConvertAll(selectedRasters, static raster => raster.Id),
+                                MergeStrategy = plan.MergeStrategy,
+                                Ordering = ordering,
+                                AttributeSort = attributeSort,
+                                Format = plan.RasterFormat,
+                                Level = tile.Z,
+                                Row = tile.Y,
+                                Col = tile.X,
+                            },
                             token).ConfigureAwait(false);
 
                     if (tileResult is null)
@@ -487,28 +504,18 @@ internal sealed class ImageServerExportTilesHandler
             return (null, StandardErrorHelpers.CreateBadRequest(context, "Unsupported tile format."));
         }
 
-        if (!ImageServerMosaicHelpers.TryParseTime(ImageServerRequestValues.GetString(values, "time"), out var timestamp, out var timeStart, out var timeError))
+        var (temporalMosaic, temporalMosaicError) = await ResolveMosaicAndTimeAsync(
+            context,
+            (currentResource, values),
+            cancellationToken).ConfigureAwait(false);
+        if (temporalMosaicError is not null)
         {
-            return (null, StandardErrorHelpers.CreateBadRequest(context, timeError ?? "Invalid time parameter."));
+            return (null, temporalMosaicError);
         }
 
-        var editionError = ImageServerMosaicHelpers.RequireTemporalMosaicAccess(context, timestamp, timeStart);
-        if (editionError != null)
-        {
-            return (null, editionError);
-        }
-
-        var rawMosaicRule = ImageServerRequestValues.GetString(values, "mosaicRule");
-        _ = ImageServerMosaicRule.TryParse(rawMosaicRule, out var parsedMosaicRule, out _, out _);
-        if (await ImageServerCatalogSecurity.ValidateMosaicAndTimeAsync(
-                context,
-                currentResource,
-                (timestamp, timeStart, parsedMosaicRule),
-                "Tile export references a masked catalog field.",
-                cancellationToken).ConfigureAwait(false) is { } maskError)
-        {
-            return (null, maskError);
-        }
+        var timestamp = temporalMosaic.Timestamp;
+        var timeStart = temporalMosaic.TimeStart;
+        var parsedMosaicRule = temporalMosaic.MosaicRule;
 
         var limits = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value.Tiles;
         if (!ExportTilesRequestParser.TryParseExportTileLevels(
@@ -555,7 +562,7 @@ internal sealed class ImageServerExportTilesHandler
         }
 
         var mosaicRuleRaw = ImageServerRequestValues.GetString(values, "mosaicRule");
-        var mergeStrategy = ImageServerV2Lookups.ResolveMergeStrategy(resolvedLayer.Resource, mosaicRuleRaw);
+        var mergeStrategy = ImageServerV2Lookups.ResolveMergeStrategy(resolvedLayer.Resource, parsedMosaicRule);
         if (await ImageServerExportTilesCogSupport.ValidateAsync(
                 new CogExportValidationContext { HttpContext = context, Snapshot = snapshot, Publication = resolvedLayer.Publication, MergeStrategy = mergeStrategy, MosaicRule = mosaicRuleRaw },
                 cancellationToken).ConfigureAwait(false) is { } cogError)
@@ -590,6 +597,7 @@ internal sealed class ImageServerExportTilesHandler
         {
             LayerId = storageLayerId,
             MergeStrategy = mergeStrategy,
+            MosaicRule = parsedMosaicRule,
             Tiles = selectedTiles,
             TotalTileCount = totalTileCount,
             Bounds = bounds,
@@ -606,6 +614,61 @@ internal sealed class ImageServerExportTilesHandler
         }, null);
     }
 
+
+    private static async Task<(ExportTemporalMosaicSelection Selection, IResult? Error)> ResolveMosaicAndTimeAsync(
+        HttpContext context,
+        (MetadataV2Object Resource, IReadOnlyDictionary<string, StringValues> Values) input,
+        CancellationToken cancellationToken)
+    {
+        var rawTime = ImageServerRequestValues.GetString(input.Values, "time");
+        if (!ImageServerMosaicHelpers.TryParseTime(rawTime, out var timestamp, out var timeStart, out var timeError))
+        {
+            return (default, StandardErrorHelpers.CreateBadRequest(context, timeError ?? "Invalid time parameter."));
+        }
+
+        if (ImageServerMosaicHelpers.RequireTemporalMosaicAccess(context, timestamp, timeStart) is { } editionError)
+        {
+            return (default, editionError);
+        }
+
+        var rawMosaicRule = ImageServerRequestValues.GetString(input.Values, "mosaicRule");
+        var (parsedMosaicRule, mosaicRuleError) = ParseExportMosaicRule(context, rawMosaicRule);
+        if (mosaicRuleError is not null)
+        {
+            return (default, mosaicRuleError);
+        }
+
+        var maskError = await ImageServerCatalogSecurity.ValidateMosaicAndTimeAsync(
+            context,
+            input.Resource,
+            (timestamp, timeStart, parsedMosaicRule),
+            "Tile export references a masked catalog field.",
+            cancellationToken).ConfigureAwait(false);
+        return maskError is not null
+            ? (default, maskError)
+            : (new ExportTemporalMosaicSelection { Timestamp = timestamp, TimeStart = timeStart, MosaicRule = parsedMosaicRule }, null);
+    }
+
+    private static (ImageServerMosaicRule Rule, IResult? Error) ParseExportMosaicRule(
+        HttpContext context,
+        string? rawMosaicRule)
+    {
+        if (!ImageServerMosaicRule.TryParse(rawMosaicRule, out var rule, out var parseError, out var isNotImplemented))
+        {
+            return (default, isNotImplemented
+                ? StandardErrorHelpers.CreateNotImplemented(context, parseError)
+                : StandardErrorHelpers.CreateBadRequest(context, parseError));
+        }
+
+        if (!rule.IsSupportedByTileExport)
+        {
+            return (default, StandardErrorHelpers.CreateNotImplemented(
+                context,
+                ImageServerMosaicRule.TileExportUnsupportedMethodMessage));
+        }
+
+        return (rule, null);
+    }
 
     private static string ResolveEsriCacheFormat(RasterFormat format)
         => format switch
@@ -709,7 +772,7 @@ internal sealed class ImageServerExportTilesHandler
     // Asynchronous durable exportTiles (Compact Cache V2 / TPKX)
     // -----------------------------------------------------------------------
 
-    private const string CompactV2StorageMode = "esriMapCacheStorageModeCompactV2";
+    internal const string CompactV2StorageMode = "esriMapCacheStorageModeCompactV2";
 
     private static bool IsCompactV2Requested(IReadOnlyDictionary<string, StringValues> values)
     {
@@ -1028,27 +1091,13 @@ internal sealed class ImageServerExportTilesHandler
                 context, "Compact Cache V2 tile export supports only png or jpeg tile formats."));
         }
 
-        if (!ImageServerMosaicHelpers.TryParseTime(ImageServerRequestValues.GetString(values, "time"), out var timestamp, out var timeStart, out var timeError))
+        var (durableMosaic, durableMosaicError) = await ResolveMosaicAndTimeAsync(
+            context,
+            (currentResource, values),
+            cancellationToken).ConfigureAwait(false);
+        if (durableMosaicError is not null)
         {
-            return (null, StandardErrorHelpers.CreateBadRequest(context, timeError ?? "Invalid time parameter."));
-        }
-
-        var editionError = ImageServerMosaicHelpers.RequireTemporalMosaicAccess(context, timestamp, timeStart);
-        if (editionError is not null)
-        {
-            return (null, editionError);
-        }
-
-        var rawMosaicRule = ImageServerRequestValues.GetString(values, "mosaicRule");
-        _ = ImageServerMosaicRule.TryParse(rawMosaicRule, out var parsedMosaicRule, out _, out _);
-        if (await ImageServerCatalogSecurity.ValidateMosaicAndTimeAsync(
-                context,
-                currentResource,
-                (timestamp, timeStart, parsedMosaicRule),
-                "Tile export references a masked catalog field.",
-                cancellationToken).ConfigureAwait(false) is { } maskError)
-        {
-            return (null, maskError);
+            return (null, durableMosaicError);
         }
 
         var limits = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value.Tiles;
@@ -1097,7 +1146,7 @@ internal sealed class ImageServerExportTilesHandler
         }
 
         var mosaicRuleRaw = ImageServerRequestValues.GetString(values, "mosaicRule");
-        var mergeStrategy = ImageServerV2Lookups.ResolveMergeStrategy(resolvedLayer.Resource, mosaicRuleRaw);
+        var mergeStrategy = ImageServerV2Lookups.ResolveMergeStrategy(resolvedLayer.Resource, durableMosaic.MosaicRule);
         if (await ImageServerExportTilesCogSupport.ValidateAsync(
                 new CogExportValidationContext { HttpContext = context, Snapshot = snapshot, Publication = resolvedLayer.Publication, MergeStrategy = mergeStrategy, MosaicRule = mosaicRuleRaw },
                 cancellationToken).ConfigureAwait(false) is { } cogError)

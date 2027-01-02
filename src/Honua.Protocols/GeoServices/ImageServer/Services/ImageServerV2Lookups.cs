@@ -182,4 +182,7 @@ internal static class ImageServerV2Lookups
 
     public static RasterMergeStrategy ResolveMergeStrategy(MetadataV2Object? resource, string? mosaicRule)
         => RasterMosaicUtilities.ResolveMergeStrategy(resource, mosaicRule);
+
+    public static RasterMergeStrategy ResolveMergeStrategy(MetadataV2Object? resource, ImageServerMosaicRule parsedRule)
+        => parsedRule.Operation ?? ResolveMergeStrategy(resource, mosaicRule: null);
 }

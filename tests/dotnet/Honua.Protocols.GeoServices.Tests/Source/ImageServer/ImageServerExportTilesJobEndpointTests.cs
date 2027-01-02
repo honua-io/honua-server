@@ -10,6 +10,7 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Protocols.GeoServices.ImageServer.Handlers;
 using Honua.Protocols.GeoServices.ImageServer.Models;
 using Honua.Protocols.GeoServices.ImageServer.Services;
 using Honua.TestKit;
@@ -84,6 +85,41 @@ public sealed class ImageServerExportTilesJobEndpointTests
             // reject a single-level TPKX request rather than submitting a job.
             var body = await response.Content.ReadAsStringAsync();
             body.Should().NotContain("esriJobSubmitted");
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Export)]
+    [Endpoint("GET /rest/services/{id}/ImageServer/exportTiles")]
+    public async Task ExportTiles_InvalidOrUnsupportedMosaicRule_ReturnsErrorEnvelope()
+    {
+        var fixture = await CreateDurableFixtureAsync();
+        try
+        {
+            foreach (var storageFormat in new[] { "", $"&storageFormatType={ImageServerExportTilesHandler.CompactV2StorageMode}" })
+            {
+                foreach (var (mosaicRule, expectedCode) in new[]
+                {
+                    ("{not-json", 400),
+                    ("""{"mosaicMethod":"esriMosaicCenter"}""", 501),
+                    ("""{"mosaicMethod":"esriMosaicSeamline"}""", 501),
+                })
+                {
+                    using var response = await fixture.Client.GetAsync(
+                        $"/rest/services/{TestLayerId}/ImageServer/exportTiles?f=json{storageFormat}" +
+                        "&exportExtent=-180,-85,180,85&exportExtentSR=4326&levels=0,1&format=png&maxTiles=1000" +
+                        $"&mosaicRule={Uri.EscapeDataString(mosaicRule)}");
+
+                    using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                    var error = body.RootElement.GetProperty("error");
+                    error.GetProperty("code").GetInt32().Should().Be(expectedCode);
+                    error.GetRawText().Should().Contain("mosaicRule");
+                }
+            }
         }
         finally
         {
