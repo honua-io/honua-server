@@ -138,6 +138,7 @@ public sealed partial class McpServiceCollectionExtensionsTests
                 typeof(OpsFindingsTool),
                 typeof(AlertEventsTool),
                 typeof(OperateEventsTool),
+                typeof(OpsEventsTool),
                 typeof(OpsRecentErrorsTool)
             }, "ops observability tools must only be advertised when the server reader is wired");
         RegisteredResourceHandlers(services)
@@ -163,6 +164,7 @@ public sealed partial class McpServiceCollectionExtensionsTests
                 typeof(OpsFindingsTool),
                 typeof(AlertEventsTool),
                 typeof(OperateEventsTool),
+                typeof(OpsEventsTool),
                 typeof(OpsRecentErrorsTool)
             }, "the full server composition registers the MCP ops reader before the operator surface");
         RegisteredResourceHandlers(services)

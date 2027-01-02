@@ -198,6 +198,55 @@ internal sealed class OperateEventsTool(ILogger<OperateEventsTool> logger) : IMc
         httpContext.RequestServices.GetRequiredService<IMcpOpsObservabilityReader>();
 }
 
+internal sealed class OpsEventsTool(ILogger<OpsEventsTool> logger) : IMcpTool
+{
+    public const string ToolName = "honua_ops_events";
+
+    public string Name => ToolName;
+
+    public string WorkflowFamily => McpTelemetry.WorkflowFamily.Results;
+
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
+
+    public McpToolDescriptor Describe() => new()
+    {
+        Name = ToolName,
+        Title = "Stored operations events",
+        Description =
+            "Read-only list of the operations events this server received from its cloud, such as alarms, deployments and "
+            + "database events, newest first. An event stays listed after its finding is closed, so use this to see "
+            + "what happened, and honua_ops_findings to see what is still wrong. hasMore tells whether more pages "
+            + "follow, keptSince how far back events are kept, and collecting whether this server receives events at all.",
+        InputSchema = McpOpsObservabilitySchemas.OpsEventsInputSchema,
+        OutputSchema = McpOpsObservabilitySchemas.OpsEventsOutputSchema,
+        Annotations = McpToolAnnotationSets.ReadOnly("Stored operations events")
+    };
+
+    public async Task<McpToolsCallResult> InvokeAsync(
+        HttpContext httpContext,
+        JsonElement? arguments,
+        CancellationToken cancellationToken)
+    {
+        McpTelemetry.EnrichActivity("ListOpsEvents");
+        McpLog.ToolInvoked(logger, ToolName, WorkflowFamily);
+
+        var principal = McpAuthorizationHelper.EnsurePrincipal(httpContext);
+        var argument = McpToolHelpers.ParseOptionalArguments(
+            arguments,
+            McpJsonContext.Default.McpOpsEventsArgument);
+        var payload = await ResolveReader(httpContext)
+            .ListOpsEventsAsync(principal, argument, cancellationToken)
+            .ConfigureAwait(false);
+
+        return McpToolHelpers.SuccessJsonElement(
+            payload,
+            static _ => "Stored operations events returned in structuredContent.");
+    }
+
+    private static IMcpOpsObservabilityReader ResolveReader(HttpContext httpContext) =>
+        httpContext.RequestServices.GetRequiredService<IMcpOpsObservabilityReader>();
+}
+
 internal sealed class OpsRecentErrorsTool(ILogger<OpsRecentErrorsTool> logger) : IMcpTool
 {
     public const string ToolName = "honua_ops_recent_errors";

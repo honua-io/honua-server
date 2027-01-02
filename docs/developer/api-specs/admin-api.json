@@ -10595,6 +10595,110 @@
         }
       }
     },
+    "/observability/ops-events": {
+      "get": {
+        "tags": [
+          "Observability"
+        ],
+        "summary": "List Stored Operations Events",
+        "description": "List the operations events this server received from its cloud, such as alarms, deployments and database events, newest first. An event stays listed after its finding is closed. Events are deleted 30 days after they were received, except the latest event of a condition that is still open. Readable with an ops:read credential as well as full admin.",
+        "operationId": "listOpsEvents",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "description": "Only events that occurred at or after this time (ISO-8601).",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "description": "Only events that occurred at or before this time (ISO-8601).",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "description": "Only events of this kind, exactly as kind reads in an answer, for example 'CloudWatch Alarm State Change'.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "required": false,
+            "description": "Number of events in one answer.",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "nextCursor from the previous answer, sent with the same filters.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of stored events.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObservabilityOpsEventPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A filter or the cursor is not valid.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObservabilityProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "description": "This server has no PostgreSQL system database, so it stores no events.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObservabilityProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/observability/findings": {
       "get": {
         "tags": [
@@ -45568,6 +45672,102 @@
           },
           "recommendedAction": {
             "$ref": "#/components/schemas/ObservabilityOpsFindingAction"
+          }
+        }
+      },
+      "ObservabilityOpsEvent": {
+        "type": "object",
+        "description": "One stored operations event.",
+        "required": [
+          "id",
+          "kind",
+          "source",
+          "occurredAt",
+          "receivedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Event id given by the sender."
+          },
+          "kind": {
+            "type": "string",
+            "description": "Kind of event, for example 'ECS Deployment State Change'."
+          },
+          "source": {
+            "type": "string",
+            "description": "Service that sent the event, for example aws.ecs."
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC time the event occurred."
+          },
+          "receivedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC time this server stored the event."
+          },
+          "alarm": {
+            "type": "string",
+            "description": "Alarm name, when the event is about an alarm."
+          },
+          "deployment": {
+            "type": "string",
+            "description": "Deployment id, when the event is about a deployment."
+          },
+          "resource": {
+            "type": "string",
+            "description": "Resource the event is about, without the account number."
+          },
+          "findingId": {
+            "type": "string",
+            "description": "Id of the finding this event opens or updates, when it leads to one."
+          },
+          "findingTitle": {
+            "type": "string",
+            "description": "Title of that finding."
+          }
+        }
+      },
+      "ObservabilityOpsEventPage": {
+        "type": "object",
+        "description": "A page of stored operations events, newest first.",
+        "required": [
+          "items",
+          "hasMore",
+          "retentionDays",
+          "keptSince",
+          "collecting"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ObservabilityOpsEvent"
+            }
+          },
+          "hasMore": {
+            "type": "boolean",
+            "description": "True when more events follow this page."
+          },
+          "nextCursor": {
+            "type": "string",
+            "description": "Cursor for the next page. Absent on the last page."
+          },
+          "retentionDays": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Days an event is kept after it was received."
+          },
+          "keptSince": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Events received before this time may have been deleted."
+          },
+          "collecting": {
+            "type": "boolean",
+            "description": "False when this server has no operations event queue, so an empty list does not mean that nothing happened."
           }
         }
       },
