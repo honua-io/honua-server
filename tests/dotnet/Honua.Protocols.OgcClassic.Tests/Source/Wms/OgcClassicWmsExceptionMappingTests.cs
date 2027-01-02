@@ -5,9 +5,11 @@ using System.Net;
 using FluentAssertions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Infrastructure.Rendering;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms;
 
@@ -35,6 +37,32 @@ public sealed class OgcClassicWmsExceptionMappingTests : IAsyncLifetime
         response.Content.Headers.ContentType?.MediaType.Should().Be("text/xml");
         content.Should().Contain("ServiceExceptionReport");
         content.Should().Contain("code=\"NoApplicableCode\"");
+    }
+
+    [IntegrationTheory]
+    [InlineData("INIMAGE")]
+    [InlineData("BLANK")]
+    [Operation(Operations.Wms)]
+    [InterfaceOperation(TestProtocols.Wms13, "GetMap")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
+    public async Task Wms_GetMap_ImageException_WithoutCapacityLimiter_ReturnsImageInsteadOf503(string exceptionsFormat)
+    {
+        var fixture = new WebAppFixture()
+            .ConfigureServices(services => services.RemoveAll<RasterRenderCapacityLimiter>());
+        try
+        {
+            await fixture.InitializeAsync();
+            using var response = await fixture.Client.GetAsync(
+                $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=missing_layer&STYLES=&CRS=EPSG:4326&BBOX=-10,-10,10,10&WIDTH=64&HEIGHT=64&FORMAT=image/png&EXCEPTIONS={exceptionsFormat}");
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+            response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
+            (await response.Content.ReadAsByteArrayAsync()).Should().NotBeEmpty();
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
     }
 
     private sealed class ThrowingMetadataV2GraphProvider : IMetadataV2GraphProvider

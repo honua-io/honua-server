@@ -29,8 +29,6 @@ public sealed class InMemoryRoleStore : IRoleStore
         }
     }
 
-    public bool PreserveDeletedNameReservation { get; init; } = true;
-
     public Dictionary<string, IReadOnlyList<PermissionGrant>> GrantsByRole { get; } =
         new(StringComparer.OrdinalIgnoreCase);
 
@@ -134,11 +132,6 @@ public sealed class InMemoryRoleStore : IRoleStore
             if (!_roles.Remove(roleId))
             {
                 return Task.FromResult(false);
-            }
-
-            if (!PreserveDeletedNameReservation)
-            {
-                _roleIdsByName.Remove(role.Name);
             }
 
             return Task.FromResult(true);

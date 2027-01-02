@@ -7,7 +7,6 @@ using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Db.Postgres;
 using Honua.Db.Postgres.Features.Security;
 using Honua.Server.Startup;
-using Microsoft.Extensions.Logging.Console;
 
 namespace Honua.Server.Hosting.MigrateOnly;
 
@@ -20,14 +19,7 @@ internal static class MigrateOnlyComposition
         ArgumentNullException.ThrowIfNull(configuration);
 
         services.AddSingleton(configuration);
-        services.AddLogging(logging =>
-        {
-            logging.AddConfiguration(configuration.GetSection("Logging"));
-            // Standard output carries only the machine-readable summary.
-            logging.AddSimpleConsole(options => options.SingleLine = true);
-            logging.Services.Configure<ConsoleLoggerOptions>(options =>
-                options.LogToStandardErrorThreshold = LogLevel.Trace);
-        });
+        services.AddCommandLogging(configuration);
 
         services.AddConnectionSecretResolution(configuration);
         services.AddPostgresMigrationServices(configuration, ServerCoreSchemaMigrations.Manifest);

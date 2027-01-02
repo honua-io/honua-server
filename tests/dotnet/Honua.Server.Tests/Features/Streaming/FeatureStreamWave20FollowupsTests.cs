@@ -3,14 +3,10 @@
 
 using System.Reflection;
 using FluentAssertions;
-using Honua.Core.Features.Metadata.Domain.V2;
-using Honua.Core.Queries.Filters;
 using Honua.Server.Features.Streaming;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Configuration;
 using NetTopologySuite.Geometries;
-using NetTopologySuite.IO;
-using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Streaming;
 

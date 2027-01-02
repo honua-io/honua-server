@@ -32,7 +32,9 @@ def check(children):
     assert all(selected), 'Empty child.'
     assert set.union(*selected) == EXPECTED, 'Lost original methods or leaked foreign methods.'
     assert sum(map(len, selected)) == len(EXPECTED), 'Duplicate method ownership.'
-    assert selected[1] == PUBLISHING, 'Measured publishing methods changed ownership.'
+    assert PUBLISHING <= selected[1], 'Measured publishing methods changed ownership.'
+    # Tests on one shared fixture cost about the same each, so neither shard may hold most of them.
+    assert 2 * max(map(len, selected[1:])) <= 1.4 * sum(map(len, selected[1:])), 'Publishing tests are not balanced.'
     for child in children:
         assert child['paths'] == current_source_paths(ORIGINAL['paths']), 'An original source trigger changed.'
         assert child['csproj'] == ORIGINAL['csproj'] == '', 'Test assembly changed.'

@@ -566,9 +566,6 @@ public sealed class ClientCertificationRosterTests
         return parts.Length >= 2 ? string.Join('-', parts[0], parts[1]) : caseId;
     }
 
-    private static string FamilyOf(string pattern)
-        => pattern.EndsWith("-*", StringComparison.Ordinal) ? pattern[..^2] : pattern.TrimEnd('*');
-
     private static Dictionary<string, HashSet<string>> ReadEvidenceProtocols(string root)
     {
         var evidenceRoot = ArchitectureTestHelpers.CombinePath(root, "tests", "baselines", "client-compat");

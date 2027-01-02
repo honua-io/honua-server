@@ -55,7 +55,7 @@ namespace Honua.Server.Tests.Features.Admin;
 [Collection("Database")]
 [Protocol(TestProtocols.Admin)]
 [Operation(Operations.ApprovalManagement)]
-public sealed class AgentProposalReplayIntegrationTests : IAsyncLifetime
+public sealed partial class AgentProposalReplayIntegrationTests : IAsyncLifetime
 {
     private const string Issuer = AdminAuthEndpointsTests.TestOidcIssuer;
     private const string Audience = AdminAuthEndpointsTests.TestOidcAudience;
@@ -66,6 +66,7 @@ public sealed class AgentProposalReplayIntegrationTests : IAsyncLifetime
 
     private readonly WebAppFixture _fixture = new WebAppFixture().WithProductionJobSubstrate().UsePrivateDatabase();
     private readonly AdminAuthEndpointsTests.StubHttpClientFactory _identity = AdminAuthEndpointsTests.CreateStubFactory();
+    private readonly RefusableLayerAccess _layerAccess = new();
     private HumanApprovalHttpClient _approver = null!;
     private IOperationProposalStore _proposals = null!;
 
@@ -73,7 +74,8 @@ public sealed class AgentProposalReplayIntegrationTests : IAsyncLifetime
     {
         HumanApprovalHttpClient.ConfigureKestrel(_fixture, _identity)
             .ConfigureWebHost(ConfigureIdentity)
-            .ConfigureServices(ConfigureReplayServices);
+            .ConfigureServices(ConfigureReplayServices)
+            .ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton(_layerAccess.Evaluator)));
         await _fixture.InitializeAsync();
         await _fixture.Postgres.DataSource.ClearJobSubstrateAsync();
         _proposals = _fixture.Services.GetRequiredService<IOperationProposalStore>();
@@ -95,6 +97,7 @@ public sealed class AgentProposalReplayIntegrationTests : IAsyncLifetime
         builder.UseSetting("Oidc:Generic:Authority", Issuer);
         builder.UseSetting("Oidc:Generic:ClientId", Audience);
         builder.UseSetting("Oidc:Generic:DisplayName", "Test IdP");
+        builder.UseSetting("Authentication:PortalToken:RequireHttps", "false");
         builder.UseSetting("Authentication:OperatorBearer:Enabled", "true");
         builder.UseSetting("Authentication:OperatorBearer:SigningKey", OperatorBearerSigningKey);
     }
