@@ -10,6 +10,7 @@ from __future__ import annotations
 import pytest
 
 from .conftest import EvidenceCollector, OgrResult
+from .discovery_helpers import assert_positive_feature_count
 
 
 @pytest.mark.integration
@@ -69,9 +70,7 @@ class TestWfsDiscovery:
         )
         result.assert_success()
 
-        assert "Feature Count" in result.stdout, (
-            f"No feature count in WFS schema output:\n{result.stdout}"
-        )
+        assert_positive_feature_count(result.stdout, "WFS")
         evidence_collector.record(
             "test_feature_count", "wfs", "feature_count", "pass",
         )
