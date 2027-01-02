@@ -11,7 +11,11 @@ internal sealed record LayerSourceDriftCheck(LayerSourceDriftEntry? Drift)
 
     public static LayerSourceDriftCheck Inconclusive { get; } = NoDrift with { Conclusive = false };
 
+    public static LayerSourceDriftCheck Unsupported { get; } = Inconclusive with { ConnectionUnsupported = true };
+
     public bool Conclusive { get; init; } = true;
+
+    public bool ConnectionUnsupported { get; init; }
 
     public DateTimeOffset? ObservedAt { get; init; }
 }
@@ -20,14 +24,21 @@ internal sealed record LayerSourceDriftCheck(LayerSourceDriftEntry? Drift)
 internal sealed class LayerSourceDriftSweep(TimeProvider clock)
 {
     internal static readonly TimeSpan UnreachableConnectionRetry = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan RecentFor = TimeSpan.FromMinutes(1);
 
     private readonly ConcurrentDictionary<int, LayerSourceDriftCheck> _checks = new();
     private readonly ConcurrentDictionary<string, DateTimeOffset> _connectionRetryAt = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<int, long> _inspectionOrder = new();
     private long _inspectionCount;
     private int _passRunning;
+    private TimedScan? _latest;
+
+    private sealed record TimedScan(DateTimeOffset At, LayerSourceDriftScanResult Scan);
 
     public TimeProvider Clock => clock;
+
+    public LayerSourceDriftScanResult? RecentSummary
+        => Volatile.Read(ref _latest) is { } latest && clock.GetUtcNow() - latest.At < RecentFor ? latest.Scan : null;
 
     public bool TryBeginPass() => Interlocked.CompareExchange(ref _passRunning, 1, 0) == 0;
 
@@ -48,7 +59,7 @@ internal sealed class LayerSourceDriftSweep(TimeProvider clock)
             timestamped,
             (_, previous) => check.Conclusive
                 ? timestamped
-                : previous with { Conclusive = false });
+                : previous with { Conclusive = false, ConnectionUnsupported = check.ConnectionUnsupported });
     }
 
     // A skipped layer keeps its place in the order, so it is inspected before the layer that made its connection wait.
@@ -89,12 +100,16 @@ internal sealed class LayerSourceDriftSweep(TimeProvider clock)
             .Select(static result => result.Check?.ObservedAt)
             .OfType<DateTimeOffset>()
             .ToArray();
-        return new LayerSourceDriftScanResult(results.Select(result => result.Check?.Drift).OfType<LayerSourceDriftEntry>().ToArray())
+        var scan = new LayerSourceDriftScanResult(results.Select(result => result.Check?.Drift).OfType<LayerSourceDriftEntry>().ToArray())
         {
             Truncated = results.Any(result => result.Check is null),
             FailedLayerChecks = results.Count(result => result.Check is { Conclusive: false }),
+            UnsupportedLayers = results.Count(result => result.Check is { ConnectionUnsupported: true }),
             UncheckedLayerIds = results.Where(result => result.Check is not { Conclusive: true }).Select(result => result.Id).ToArray(),
             OldestObservedAt = observedTimestamps.Length > 0 ? observedTimestamps.Min() : null,
         };
+        Volatile.Write(ref _latest, new TimedScan(clock.GetUtcNow(), scan));
+
+        return scan;
     }
 }

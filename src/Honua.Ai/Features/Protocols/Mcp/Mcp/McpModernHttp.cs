@@ -138,7 +138,8 @@ internal static class McpModernHttp
             var error = new McpJsonRpcResponse
             {
                 Id = McpEndpointExtensions.JsonNullId,
-                Error = new McpJsonRpcError { Code = McpErrorMapper.JsonRpcServerError, Message = message },
+                Error = McpFailureTrace.AddRequestId(
+                    new McpJsonRpcError { Code = McpErrorMapper.JsonRpcServerError, Message = message }, context),
             };
             await Results.Json(error, McpJsonContext.Default.McpJsonRpcResponse, statusCode: status)
                 .ExecuteAsync(context)

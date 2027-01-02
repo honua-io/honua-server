@@ -266,10 +266,10 @@ public sealed class OpsExternalEventTests
     }
 
     [UnitTheory]
-    [InlineData("UPDATE_ROLLBACK_COMPLETE", "cloudformation-update-rollback", OpsFindingSeverity.Warning)]
-    [InlineData("UPDATE_ROLLBACK_FAILED", "cloudformation-update-rollback-failed", OpsFindingSeverity.Critical)]
+    [InlineData("UPDATE_ROLLBACK_COMPLETE", OpsFindingSeverity.Warning)]
+    [InlineData("UPDATE_ROLLBACK_FAILED", OpsFindingSeverity.Critical)]
     [Operation(Operations.TestInfrastructure)]
-    public void MapRecent_CloudFormationRollback_RaisesFindingWithReason(string status, string rule, OpsFindingSeverity severity)
+    public void MapRecent_CloudFormationRollback_RaisesFindingWithReason(string status, OpsFindingSeverity severity)
     {
         var detail = $"{{\"status-details\":{{\"status\":\"{status}\",\"status-reason\":\"Health check failed\"}}}}";
         var stackEvent = OpsExternalEventMapper.Parse(Envelope("aws.cloudformation", "CloudFormation Stack Status Change", detail));
@@ -277,7 +277,7 @@ public sealed class OpsExternalEventTests
         var findings = OpsExternalEventMapper.MapRecent([stackEvent], DateTimeOffset.Parse("2026-11-14T00:05:00Z", CultureInfo.InvariantCulture));
 
         var finding = findings.Should().ContainSingle().Subject;
-        finding.Rule.Should().Be(rule);
+        finding.Rule.Should().Be("ecs-deployment-failed");
         finding.Severity.Should().Be(severity);
         finding.Explanation.Should().Contain("Health check failed");
     }

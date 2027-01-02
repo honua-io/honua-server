@@ -141,7 +141,7 @@ internal sealed partial class ODataCrudService
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             Log.GetFeatureFailed(_logger, layerId, objectId, ex);
-            return MapRequestFailure<Dictionary<string, object?>>(ex, "An error occurred processing the OData request");
+            return MapReadFailure<Dictionary<string, object?>>(ex, "An error occurred processing the OData request");
         }
     }
 
@@ -561,6 +561,17 @@ internal sealed partial class ODataCrudService
             ["LayerId"] = layerId,
         };
 
+    private static ODataCrudResult<T> MapReadFailure<T>(Exception exception, string fallback)
+    {
+        if (!ExceptionMapper.IsRetryableServiceUnavailable(exception))
+        {
+            return MapRequestFailure<T>(exception, fallback);
+        }
+
+        var mapped = ExceptionMapper.Map(exception);
+        return ODataCrudResult<T>.Failed(mapped.StatusCode, mapped.Detail);
+    }
+
     private static ODataCrudResult<T> MapRequestFailure<T>(Exception exception, string fallback)
     {
         if (exception is ResourceAccessDeniedException)
@@ -568,9 +579,9 @@ internal sealed partial class ODataCrudService
             return ODataCrudResult<T>.Forbidden("The operation is not permitted for this resource.");
         }
 
-        if (ExceptionMapper.IsLayerSourceRefusal(exception))
+        if (ExceptionMapper.ExplainsFailedWrite(exception))
         {
-            var mapped = ExceptionMapper.Map(exception);
+            var mapped = ExceptionMapper.MapFailedWrite(exception);
             return ODataCrudResult<T>.Failed(mapped.StatusCode, mapped.Detail);
         }
 
@@ -707,6 +718,11 @@ internal sealed partial class ODataCrudService
     private static ODataCrudResult<T> FromFailedRow<T>(EditOperationResult row, string serverFailureMessage)
     {
         var status = EditOperationFailureStatus.Of(row);
+        if (status == EditOperationFailureStatus.DatabaseUnavailableStatus)
+        {
+            return ODataCrudResult<T>.Failed(status, ExceptionMapper.InterruptedWriteDetail);
+        }
+
         return EditOperationFailureStatus.IsServerFailure(status)
             ? ODataCrudResult<T>.Error(serverFailureMessage)
             : ODataCrudResult<T>.Failed(status, row.ErrorMessage ?? serverFailureMessage);

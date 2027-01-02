@@ -11,9 +11,9 @@ internal sealed partial class OpsFindingsService
     private const string UnchangedConditionsComponentId = "unchanged-conditions";
 
     // Bounds one pass by the events that yield a finding, so events that yield none never displace them.
-    private const int ExternalEventFindingLimit = 10_000;
+    internal const int ExternalEventFindingLimit = 10_000;
 
-    private static readonly TimeSpan ExternalEventWindow = TimeSpan.FromDays(14);
+    internal static readonly TimeSpan ExternalEventWindow = TimeSpan.FromDays(14);
 
     private async Task<EvidenceSourceEnvelope?> EvaluateExternalEventsAsync(
         DateTimeOffset now, List<OpsFinding> findings, CancellationToken cancellationToken)
@@ -36,10 +36,10 @@ internal sealed partial class OpsFindingsService
         return collection.Publish(_collectionLedger, SignalValidity);
     }
 
-    private async Task<List<OpsFinding>> ReadExternalEventFindingsAsync(
+    private async Task<List<OpsPlatformReport>> ReadExternalEventFindingsAsync(
         OpsFindingsStoreCollection collection, DateTimeOffset now, CancellationToken cancellationToken)
     {
-        var mapped = new List<OpsFinding>();
+        var mapped = new List<OpsPlatformReport>();
         var query = new OpsExternalEventQuery { Since = now - ExternalEventWindow, Kinds = OpsExternalEventMapper.FindingKinds };
         for (var page = 1; ; page++)
         {

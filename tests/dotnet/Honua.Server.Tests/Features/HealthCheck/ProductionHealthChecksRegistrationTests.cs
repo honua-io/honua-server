@@ -46,6 +46,19 @@ public sealed class ProductionHealthChecksRegistrationTests
     }
 
     [UnitTest]
+    public async Task PublishedLayersCheck_WhoseDependenciesAreMissing_DegradesItselfAndLeavesTheAnswer()
+    {
+        var services = new ServiceCollection().AddLogging();
+        services.AddHealthChecks()
+            .AddCheck<PublishedLayersHealthCheck>(PublishedLayersHealthCheck.CheckName, HealthStatus.Degraded);
+        using var provider = services.BuildServiceProvider();
+
+        var report = await provider.GetRequiredService<HealthCheckService>().CheckHealthAsync();
+
+        report.Entries[PublishedLayersHealthCheck.CheckName].Status.Should().Be(HealthStatus.Degraded);
+    }
+
+    [UnitTest]
     public void DatabaseHealthCheck_CreateProbeCommand_SetsExplicitFiveSecondTimeout()
     {
         using var connection = new NpgsqlConnection();

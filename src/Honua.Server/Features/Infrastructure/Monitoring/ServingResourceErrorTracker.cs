@@ -7,6 +7,11 @@ namespace Honua.Infrastructure.Monitoring;
 
 internal sealed record ServingResourceKey(string ServiceName, string? LayerId);
 
+internal readonly record struct ServingRequestOutcome(int StatusCode)
+{
+    public bool DatabaseUnreachable { get; init; }
+}
+
 internal sealed record ServingResourceErrorSnapshot
 {
     public required ServingResourceKey Resource { get; init; }
@@ -15,7 +20,18 @@ internal sealed record ServingResourceErrorSnapshot
 
     public required long ServerErrorCount { get; init; }
 
+    public long DatabaseOutageErrorCount { get; init; }
+
+    // A failover ends within about two minutes, and its report can arrive after the errors it caused.
+    public bool DatabaseOutageIsBrief { get; init; }
+
     public required DateTimeOffset LastObservedAt { get; init; }
+
+    public ServingResourceErrorSnapshot WithoutDatabaseOutage() => this with
+    {
+        RequestCount = RequestCount - DatabaseOutageErrorCount,
+        ServerErrorCount = ServerErrorCount - DatabaseOutageErrorCount,
+    };
 }
 
 // Bounded in-process tracker for per-service and per-layer 5xx errors so operations findings can
@@ -24,14 +40,15 @@ internal sealed class ServingResourceErrorTracker
 {
     private const int MaxTrackedResources = 256;
     private static readonly TimeSpan WindowDuration = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan BriefDatabaseOutage = TimeSpan.FromMinutes(3);
     private readonly ConcurrentDictionary<ServingResourceKey, Bucket> _buckets = new();
 
     internal static ServingResourceErrorTracker Shared { get; } = new();
 
-    internal void Record(PathString path, int statusCode, DateTimeOffset now)
+    internal void Record(PathString path, ServingRequestOutcome outcome, DateTimeOffset now)
     {
         // Ignore 4xx responses (especially 404 probes) so random invalid URLs cannot exhaust tracker slots.
-        if (statusCode is >= StatusCodes.Status400BadRequest and < StatusCodes.Status500InternalServerError)
+        if (outcome.StatusCode is >= StatusCodes.Status400BadRequest and < StatusCodes.Status500InternalServerError)
         {
             return;
         }
@@ -51,7 +68,7 @@ internal sealed class ServingResourceErrorTracker
             bucket = _buckets.GetOrAdd(key, _ => new Bucket(now));
         }
 
-        bucket.RecordStatus(statusCode, now);
+        bucket.Record(outcome, now);
     }
 
     internal IReadOnlyList<ServingResourceErrorSnapshot> ReadSnapshots(DateTimeOffset now)
@@ -152,8 +169,12 @@ internal sealed class ServingResourceErrorTracker
         private DateTimeOffset _lastObservedAt = startedAt;
         private long _requests;
         private long _errors;
+        private long _outageErrors;
+        private DateTimeOffset _firstOutageErrorAt;
+        private DateTimeOffset _lastOutageErrorAt;
+        private bool _answeredSinceOutage = true;
 
-        public void RecordStatus(int statusCode, DateTimeOffset now)
+        public void Record(ServingRequestOutcome outcome, DateTimeOffset now)
         {
             lock (_gate)
             {
@@ -162,12 +183,28 @@ internal sealed class ServingResourceErrorTracker
                     _windowStart = now;
                     _requests = 0;
                     _errors = 0;
+                    _outageErrors = 0;
                 }
 
                 _requests++;
-                if (statusCode >= StatusCodes.Status500InternalServerError)
+                if (outcome.StatusCode >= StatusCodes.Status500InternalServerError)
                 {
                     _errors++;
+                    if (outcome.DatabaseUnreachable)
+                    {
+                        _outageErrors++;
+                        if (_answeredSinceOutage && now - _lastOutageErrorAt > BriefDatabaseOutage)
+                        {
+                            _firstOutageErrorAt = now;
+                        }
+
+                        _lastOutageErrorAt = now;
+                        _answeredSinceOutage = false;
+                    }
+                }
+                else
+                {
+                    _answeredSinceOutage = true;
                 }
 
                 _lastObservedAt = now;
@@ -195,6 +232,8 @@ internal sealed class ServingResourceErrorTracker
                         Resource = new ServingResourceKey(string.Empty, null),
                         RequestCount = _requests,
                         ServerErrorCount = _errors,
+                        DatabaseOutageErrorCount = _outageErrors,
+                        DatabaseOutageIsBrief = _lastOutageErrorAt - _firstOutageErrorAt < BriefDatabaseOutage,
                         LastObservedAt = _lastObservedAt,
                     },
                 };

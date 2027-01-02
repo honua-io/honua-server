@@ -383,6 +383,8 @@ internal sealed class EditWriteOutcome
 {
     public bool MayHaveCommitted { get; set; }
 
+    public bool StoppedByUnavailableDatabase { get; set; }
+
     // Set when the edits were refused because another request holds or has used the key.
     public bool KeyConflict { get; set; }
 

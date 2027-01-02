@@ -169,8 +169,8 @@ internal static class CollectionsEndpoints
         {
             OgcTilesCollectionsEndpointLogging.LogCollectionsQueryFailed(logger, ex);
             HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateInternalServerError(
-                context,
+            return StandardErrorHelpers.CreateReadFailure(
+                context, ex,
                 "An error occurred while retrieving collections.");
         }
     }
@@ -358,8 +358,8 @@ internal static class CollectionsEndpoints
         {
             OgcTilesCollectionsEndpointLogging.LogCollectionQueryFailed(logger, collectionId, ex);
             HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateInternalServerError(
-                context,
+            return StandardErrorHelpers.CreateReadFailure(
+                context, ex,
                 "An error occurred while retrieving the collection.");
         }
     }

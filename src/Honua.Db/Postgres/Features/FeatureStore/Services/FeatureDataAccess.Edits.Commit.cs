@@ -10,6 +10,7 @@ using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Events.Outbox;
+using Honua.Core.Features.Infrastructure.Resilience;
 using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.Attachments;
 using NetTopologySuite.IO;
@@ -26,9 +27,14 @@ internal sealed partial class FeatureDataAccess
         ImmutableArray<EditOperationResult> updateResults,
         ImmutableArray<EditOperationResult> deleteResults) CreateFailedOperationResults(
         FeatureEditBatch editBatch,
-        string errorMessage,
-        bool commitOutcomeUnknown = false)
+        Exception failure,
+        string errorMessage)
     {
+        var commitOutcomeUnknown = failure is FeatureEditCommitOutcomeUnknownException;
+        var errorCode = FailureCodeOf(failure);
+        EditOperationResult Failed(long? objectId)
+            => CreateFailedOperationResult(errorMessage, objectId, commitOutcomeUnknown) with { ErrorCode = errorCode };
+
         if (!editBatch.Operations.IsDefaultOrEmpty)
         {
             var createResults = ImmutableArray.CreateBuilder<EditOperationResult>();
@@ -40,22 +46,13 @@ internal sealed partial class FeatureDataAccess
                 switch (operation.Kind)
                 {
                     case FeatureEditOperationKind.Create:
-                        createResults.Add(CreateFailedOperationResult(
-                            errorMessage,
-                            objectId: null,
-                            commitOutcomeUnknown: commitOutcomeUnknown));
+                        createResults.Add(Failed(null));
                         break;
                     case FeatureEditOperationKind.Update:
-                        updateResults.Add(CreateFailedOperationResult(
-                            errorMessage,
-                            operation.Feature?.Id,
-                            commitOutcomeUnknown));
+                        updateResults.Add(Failed(operation.Feature?.Id));
                         break;
                     case FeatureEditOperationKind.Delete:
-                        deleteResults.Add(CreateFailedOperationResult(
-                            errorMessage,
-                            operation.ObjectId,
-                            commitOutcomeUnknown));
+                        deleteResults.Add(Failed(operation.ObjectId));
                         break;
                 }
             }
@@ -67,13 +64,17 @@ internal sealed partial class FeatureDataAccess
         }
 
         return (
-            System.Linq.Enumerable.Select(editBatch.Creates, _ => CreateFailedOperationResult(
-                errorMessage,
-                objectId: null,
-                commitOutcomeUnknown: commitOutcomeUnknown)).ToImmutableArray(),
-            System.Linq.Enumerable.Select(editBatch.Updates, feature => CreateFailedOperationResult(errorMessage, feature.Id, commitOutcomeUnknown)).ToImmutableArray(),
-            System.Linq.Enumerable.Select(editBatch.Deletes, id => CreateFailedOperationResult(errorMessage, id, commitOutcomeUnknown)).ToImmutableArray());
+            System.Linq.Enumerable.Select(editBatch.Creates, _ => Failed(null)).ToImmutableArray(),
+            System.Linq.Enumerable.Select(editBatch.Updates, feature => Failed(feature.Id)).ToImmutableArray(),
+            System.Linq.Enumerable.Select(editBatch.Deletes, id => Failed(id)).ToImmutableArray());
     }
+
+    private const int GenericFailureCode = 1000;
+
+    private static int FailureCodeOf(Exception failure)
+        => StartupDatabaseResilience.IsTransientDatabaseConnectivityError(failure)
+            ? EditOperationResult.DatabaseUnavailableErrorCode
+            : GenericFailureCode;
 
     private static EditOperationResult CreateFailedOperationResult(
         string errorMessage,

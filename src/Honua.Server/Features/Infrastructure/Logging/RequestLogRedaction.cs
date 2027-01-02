@@ -13,7 +13,8 @@ namespace Honua.Infrastructure.Logging;
 internal static class RequestLogConfiguration
 {
     internal static LoggerConfiguration ConfigureHonuaRequestDiagnostics(this LoggerConfiguration configuration) =>
-        configuration.MinimumLevel.Override("Microsoft.AspNetCore.Hosting", LogEventLevel.Information)
+        // The request log already writes one line for each request, and none for a health probe.
+        configuration.MinimumLevel.Override("Microsoft.AspNetCore.Hosting", LogEventLevel.Warning)
             // Enrichment runs before every sink, including UseSerilog's forwarded providers.
             .Enrich.With(new RequestLogRedaction());
 }

@@ -144,8 +144,8 @@ internal sealed class ImageServerCatalogQueryHandler
         {
             ImageServerLog.CatalogQueryFailed(_logger, ex, layerId);
             scope.RecordException(ex);
-            return StandardErrorHelpers.CreateInternalServerError(
-                context,
+            return StandardErrorHelpers.CreateReadFailure(
+                context, ex,
                 "An error occurred while querying the raster catalog.");
         }
     }
@@ -212,8 +212,8 @@ internal sealed class ImageServerCatalogQueryHandler
         {
             ImageServerLog.CatalogQueryFailed(_logger, ex, layerId);
             scope.RecordException(ex);
-            return StandardErrorHelpers.CreateInternalServerError(
-                context,
+            return StandardErrorHelpers.CreateReadFailure(
+                context, ex,
                 "An error occurred while retrieving the raster catalog item.");
         }
     }

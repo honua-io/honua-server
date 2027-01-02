@@ -64,6 +64,6 @@ internal sealed partial class FeatureDataAccess
     {
         _cacheManager.RecordQueryMetrics("select_objectids", elapsedMilliseconds, count);
         RecordPerformanceQuery("select_objectids", layerId, elapsedMilliseconds, count);
-        LogSlowQuery("select_objectids", elapsedMilliseconds, layerId, count);
+        RecordSlowQuery("select_objectids", elapsedMilliseconds, layerId, count);
     }
 }

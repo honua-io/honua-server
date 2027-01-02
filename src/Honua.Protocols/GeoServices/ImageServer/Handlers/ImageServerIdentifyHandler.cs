@@ -325,7 +325,7 @@ internal sealed class ImageServerIdentifyHandler
         {
             ImageServerLog.IdentifyFailed(_logger, ex, layerId);
             scope.RecordException(ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while identifying pixel values.");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "An error occurred while identifying pixel values.");
         }
     }
 

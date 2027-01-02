@@ -46,17 +46,6 @@ internal static partial class Log
 
     #endregion
 
-    #region Performance Warnings (3000-3999)
-
-    [LoggerMessage(
-        EventId = 3001,
-        Level = LogLevel.Warning,
-        Message = "Slow query on layer {LayerId}: {ElapsedMs:F2}ms exceeded threshold of {ThresholdMs}ms")]
-    public static partial void SlowQuery(
-        ILogger logger, string layerId, double elapsedMs, int thresholdMs);
-
-    #endregion
-
     #region Infrastructure Operations (4000-4999)
 
     [LoggerMessage(
@@ -120,11 +109,30 @@ internal static partial class Log
         Message = "Applied migration script: {ScriptName}")]
     public static partial void MigrationScriptApplied(ILogger logger, string scriptName);
 
+    internal static void HealthCheckExecuted(ILogger logger, string checkName, (string Status, double ElapsedMs) result)
+    {
+        if (result.Status == "Unhealthy")
+        {
+            HealthCheckFailed(logger, checkName, result.Status, result.ElapsedMs);
+        }
+        else
+        {
+            HealthCheckPassed(logger, checkName, result.Status, result.ElapsedMs);
+        }
+    }
+
     [LoggerMessage(
         EventId = 4020,
-        Level = LogLevel.Information,
+        Level = LogLevel.Debug,
         Message = "Health check executed: {CheckName} = {Status} in {ElapsedMs:F2}ms")]
-    public static partial void HealthCheckExecuted(
+    private static partial void HealthCheckPassed(
+        ILogger logger, string checkName, string status, double elapsedMs);
+
+    [LoggerMessage(
+        EventId = 4021,
+        Level = LogLevel.Warning,
+        Message = "Health check failed: {CheckName} = {Status} in {ElapsedMs:F2}ms")]
+    private static partial void HealthCheckFailed(
         ILogger logger, string checkName, string status, double elapsedMs);
 
     [LoggerMessage(

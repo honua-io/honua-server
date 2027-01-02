@@ -8,6 +8,7 @@ using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Capabilities;
 using Honua.Geoprocessing;
+using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Progress;
 using Honua.Infrastructure.Services;
@@ -37,6 +38,30 @@ public sealed class McpErrorMappingTests
 
         error.Data!.Code.Should().Be(McpErrorMapper.Codes.InvalidArgument);
         error.Message.Should().Contain("parcels");
+    }
+
+    [UnitTest]
+    public void AddTo_ARefusedRequest_NamesTheRequestIdThatFindsItInTheLog()
+    {
+        var context = new DefaultHttpContext();
+        var refusal = new PublishedLayerNotNamedException("parcels");
+
+        var error = McpFailureTrace.AddTo(McpErrorMapper.Map(refusal), refusal, context);
+
+        error.Data!.CorrelationId.Should().Be(AuditContextResolver.ResolveCorrelationId(context)).And.NotBeNullOrEmpty();
+        error.Data.ExceptionType.Should().BeNull();
+    }
+
+    [UnitTest]
+    public async Task WriteSingleAsync_ATransportError_NamesTheRequestId()
+    {
+        var context = new DefaultHttpContext();
+        context.Response.Body = new MemoryStream();
+        var response = new McpJsonRpcResponse { Id = McpEndpointExtensions.JsonNullId, Error = McpErrorMapper.InvalidRequest("bad") };
+
+        await McpEndpointExtensions.WriteSingleAsync(context, response, CancellationToken.None, 400);
+
+        response.Error!.Data!.CorrelationId.Should().Be(AuditContextResolver.ResolveCorrelationId(context)).And.NotBeNullOrEmpty();
     }
 
     [UnitTest]

@@ -158,8 +158,8 @@ internal static partial class FeatureServerEndpoints
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             FeatureServerLog.ServiceMetadataFailed(logger, service.Metadata.Name, ex.Message, ex);
-            return StandardErrorHelpers.CreateInternalServerError(
-                context,
+            return StandardErrorHelpers.CreateReadFailure(
+                context, ex,
                 "Service metadata retrieval failed");
         }
     }
@@ -372,8 +372,8 @@ internal static partial class FeatureServerEndpoints
                 ?? snapshot.ResolveStorageLayerId(resource)
                 ?? -1;
             FeatureServerLog.LayerMetadataFailed(logger, serviceId, resolvedLayerId, ex.Message, ex);
-            return StandardErrorHelpers.CreateInternalServerError(
-                context,
+            return StandardErrorHelpers.CreateReadFailure(
+                context, ex,
                 "Layer metadata retrieval failed");
         }
     }

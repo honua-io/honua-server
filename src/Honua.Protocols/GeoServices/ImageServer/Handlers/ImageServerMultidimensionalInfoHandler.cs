@@ -83,8 +83,8 @@ internal sealed class ImageServerMultidimensionalInfoHandler
         {
             ImageServerLog.MultidimensionalInfoFailed(_logger, ex, layerId);
             HonuaTelemetry.RecordException(activity, ex);
-            return StandardErrorHelpers.CreateInternalServerError(
-                context,
+            return StandardErrorHelpers.CreateReadFailure(
+                context, ex,
                 "An error occurred while retrieving multidimensional information.");
         }
         finally

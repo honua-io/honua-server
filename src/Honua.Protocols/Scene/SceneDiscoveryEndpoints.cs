@@ -93,7 +93,7 @@ internal static partial class SceneDiscoveryEndpoints
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             Log.SceneDiscoveryFailed(logger, "list", ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "Failed to list scenes.");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "Failed to list scenes.");
         }
     }
 
@@ -186,7 +186,7 @@ internal static partial class SceneDiscoveryEndpoints
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             Log.SceneDiscoveryFailed(logger, "get", ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "Failed to get scene.");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "Failed to get scene.");
         }
     }
 
@@ -227,7 +227,7 @@ internal static partial class SceneDiscoveryEndpoints
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             Log.SceneDiscoveryFailed(logger, "resolve", ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "Failed to resolve scene.");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "Failed to resolve scene.");
         }
     }
 

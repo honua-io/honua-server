@@ -241,7 +241,7 @@ internal sealed class ImageServerSamplesHandler
         {
             ImageServerLog.IdentifyFailed(_logger, ex, layerId);
             scope.RecordException(ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while sampling pixel values.");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "An error occurred while sampling pixel values.");
         }
     }
 

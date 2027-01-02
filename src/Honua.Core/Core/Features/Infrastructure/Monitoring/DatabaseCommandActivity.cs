@@ -19,7 +19,7 @@ internal static partial class DatabaseCommandActivity
     private static readonly string[] OperationTags = ["db.operation.name", "db.operation"];
     private static readonly string[] QueryTextTags = ["db.query.text", "db.statement"];
     private static readonly string[] RowCountTags = ["db.npgsql.rows", "db.response.returned_rows"];
-    private static readonly string[] LayerIdTags = ["honua.layer.id", "honua.layer_id"];
+    private static readonly string[] LayerIdTags = ["honua.layer.id", "honua.layer_id", "layer.id"];
 
     // Null when the activity is not a command, for example a connection open, which
     // carries no operation or query text.
@@ -106,7 +106,7 @@ internal static partial class DatabaseCommandActivity
     {
         foreach (var name in names)
         {
-            if (activity.GetTagItem(name) is string { Length: > 0 } value)
+            if (Convert.ToString(activity.GetTagItem(name), CultureInfo.InvariantCulture) is { Length: > 0 } value)
                 return value;
         }
 

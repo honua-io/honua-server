@@ -16,12 +16,12 @@ internal static class OgcFeatureEditFailureMapper
 
     internal static IResult ToResult(HttpContext context, EditOperationResult result, string serverDetail)
     {
-        if (result.IsCommitOutcomeUnknown)
+        var status = DetermineStatus(result);
+        if (result.IsCommitOutcomeUnknown && status != EditOperationFailureStatus.DatabaseUnavailableStatus)
         {
-            return StandardErrorHelpers.CreateInternalServerError(context, CommitOutcomeUnknownMessage);
+            return CreateUnknownCommitOutcome(context);
         }
 
-        var status = DetermineStatus(result);
         var clientDetail = string.IsNullOrWhiteSpace(result.ErrorMessage) ? serverDetail : result.ErrorMessage;
         return status switch
         {
@@ -29,8 +29,15 @@ internal static class OgcFeatureEditFailureMapper
             409 => StandardErrorHelpers.CreateConflict(context, clientDetail),
             403 => StandardErrorHelpers.CreateForbidden(context, clientDetail),
             400 => StandardErrorHelpers.CreateBadRequest(context, clientDetail),
+            EditOperationFailureStatus.DatabaseUnavailableStatus => StandardErrorHelpers.CreateInterruptedWrite(context),
             _ => StandardErrorHelpers.CreateInternalServerError(context, serverDetail)
         };
+    }
+
+    internal static IResult CreateUnknownCommitOutcome(HttpContext context)
+    {
+        UnreachableDatabase.MarkWriteMayBeStored(context);
+        return StandardErrorHelpers.CreateInternalServerError(context, CommitOutcomeUnknownMessage);
     }
 
     internal static int DetermineStatus(EditOperationResult editResult)

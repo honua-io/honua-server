@@ -137,7 +137,7 @@ internal sealed class ImageServerComputeTiePointsHandler
         {
             ImageServerLog.ComputeTiePointsFailed(_logger, ex, layerId);
             scope.RecordException(ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "ImageServer computeTiePoints failed.");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "ImageServer computeTiePoints failed.");
         }
     }
 

@@ -40,7 +40,7 @@ internal static class OpsDatabaseEventTemplates
 
         if (Has("failover"))
         {
-            return new("rds-failover", "The database reported a failover", "Review the RDS event and confirm connections have recovered. Avoid configuration changes while recovery is still in progress.");
+            return new(OpsFailoverFindings.Rule, "The database reported a failover", "Review the RDS event and confirm connections have recovered. Avoid configuration changes while recovery is still in progress.");
         }
 
         if (Has("low storage"))
@@ -50,7 +50,7 @@ internal static class OpsDatabaseEventTemplates
 
         if (Has("availability"))
         {
-            return new("rds-availability", "The database restarted or shut down", "RDS reports the instance stopped, restarted or shut down. Confirm it is available and that connections have recovered.");
+            return new(OpsFailoverFindings.RestartRule, "The database restarted or shut down", "RDS reports the instance stopped, restarted or shut down. Confirm it is available and that connections have recovered.");
         }
 
         return Has("maintenance") || Has("notification") || Has("configuration change")

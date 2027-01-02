@@ -788,7 +788,7 @@ internal sealed partial class ODataBatchHandler
             {
                 foreach (var (requestId, _, _) in createList.Where(c => !responses.Any(r => r.Id == c.requestId)))
                 {
-                    responses.Add(CreateErrorResponse(requestId, 500, "TransactionFailed", "Atomic group transaction failed."));
+                    responses.Add(CreateAtomicGroupFailureResponse(requestId, ex));
                 }
             }
 
@@ -796,7 +796,7 @@ internal sealed partial class ODataBatchHandler
             {
                 foreach (var (requestId, _, _, _) in updateList.Where(u => !responses.Any(r => r.Id == u.requestId)))
                 {
-                    responses.Add(CreateErrorResponse(requestId, 500, "TransactionFailed", "Atomic group transaction failed."));
+                    responses.Add(CreateAtomicGroupFailureResponse(requestId, ex));
                 }
             }
 
@@ -804,13 +804,18 @@ internal sealed partial class ODataBatchHandler
             {
                 foreach (var (requestId, _, _) in deleteList.Where(d => !responses.Any(r => r.Id == d.requestId)))
                 {
-                    responses.Add(CreateErrorResponse(requestId, 500, "TransactionFailed", "Atomic group transaction failed."));
+                    responses.Add(CreateAtomicGroupFailureResponse(requestId, ex));
                 }
             }
         }
 
         return responses.ToImmutableArray();
     }
+
+    private static ODataBatchResponseItem CreateAtomicGroupFailureResponse(string requestId, Exception failure)
+        => ExceptionMapper.ExplainsFailedWrite(failure)
+            ? CreateExplainedFailureResponse(requestId, ExceptionMapper.MapFailedWrite(failure))
+            : CreateErrorResponse(requestId, 500, "TransactionFailed", "Atomic group transaction failed.");
 
     private static async Task<string?> EvaluateBatchFeatureLockAsync(
         HttpContext context,

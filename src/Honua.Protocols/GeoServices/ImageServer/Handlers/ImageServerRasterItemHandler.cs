@@ -155,7 +155,7 @@ internal sealed class ImageServerRasterItemHandler
         {
             ImageServerLog.ServiceInfoFailed(_logger, ex, layerId);
             scope.RecordException(ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while retrieving raster item metadata.");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "An error occurred while retrieving raster item metadata.");
         }
     }
 

@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Data;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.TestKit.Attributes;
 
@@ -31,6 +32,31 @@ public sealed partial class PostgresRowSecurityWriteCheckIntegrationTests
         operation.ErrorMessage.Should().NotContain("commit-failure");
         (await CountRowsAsync("north")).Should().Be(1);
     }
+
+    [IntegrationTest]
+    public async Task WriterTransaction_WhenTheConnectionIsLost_RollsBackWithoutHidingTheLoss()
+    {
+        await InstallConnectionLossAsync();
+        var transaction = await _store.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+
+        var result = await transaction.ApplyEditsAsync(LayerId, FeatureEditBatch.Create(creates: [Row(0, "north", "lost")]));
+        result.StoppedByUnavailableDatabase.Should().BeTrue();
+
+        var rollBackAndDispose = async () =>
+        {
+            await transaction.RollbackAsync();
+            await transaction.DisposeAsync();
+        };
+        await rollBackAndDispose.Should().NotThrowAsync();
+    }
+
+    private Task InstallConnectionLossAsync()
+        => fixture.ExecuteAsync($$"""
+            CREATE FUNCTION "{{_schema}}".end_connection() RETURNS trigger LANGUAGE plpgsql
+                AS $body$ BEGIN PERFORM pg_terminate_backend(pg_backend_pid()); RETURN NEW; END; $body$;
+            CREATE TRIGGER end_connection BEFORE INSERT ON "{{_schema}}".features
+                FOR EACH ROW EXECUTE FUNCTION "{{_schema}}".end_connection();
+            """);
 
     public enum ReplicaRowOrder { Unordered, Ordered }
 

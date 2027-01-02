@@ -105,8 +105,15 @@ internal sealed class FeatureServerReplicaConflictResolutionApplier : IReplicaCo
             });
         }
 
+        var writeOutcome = new EditWriteOutcome();
         var result = await _editsHandler
-            .HandleApplyEditsAsync(command.ServiceId, command.PublicLayerId, request, _editLimits, cancellationToken: cancellationToken)
+            .HandleApplyEditsAsync(
+                command.ServiceId,
+                command.PublicLayerId,
+                request,
+                _editLimits,
+                new ApplyEditsIdempotencyChoice(null) { WriteOutcome = writeOutcome },
+                cancellationToken: cancellationToken)
             .ConfigureAwait(false);
 
         // Anything other than a successful applyEdits payload is an error result from the shared
@@ -114,7 +121,8 @@ internal sealed class FeatureServerReplicaConflictResolutionApplier : IReplicaCo
         // than leaking the pipeline's internal problem detail through the conflict-review surface.
         if (result is not JsonHttpResult<ApplyEditsResponse> { Value: { } response })
         {
-            return new ReplicaConflictApplyResult(Applied: false, FailureMessage);
+            return new ReplicaConflictApplyResult(
+                Applied: false, FailureMessage, CommitOutcomeUnknown: writeOutcome.MayHaveCommitted);
         }
 
         // Only the result collection matching the dispatched effect is meaningful: an update request

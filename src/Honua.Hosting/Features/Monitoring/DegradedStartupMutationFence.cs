@@ -2,14 +2,17 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Infrastructure.Health;
+using Honua.Core.Features.Infrastructure.Logging;
 using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Infrastructure.Models;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
 
 namespace Honua.Infrastructure.Monitoring;
 
-internal sealed class DegradedStartupMutationFenceMiddleware(RequestDelegate next)
+internal sealed partial class DegradedStartupMutationFenceMiddleware(
+    RequestDelegate next, ILogger<DegradedStartupMutationFenceMiddleware> logger)
 {
     private const string UnreadableOperation = "\u0000";
 
@@ -26,11 +29,20 @@ internal sealed class DegradedStartupMutationFenceMiddleware(RequestDelegate nex
             var reasonCode = degraded.ReasonCode ?? ReadinessReasonCodes.DatabaseStartupDegraded;
             context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
             context.Response.Headers[ReadinessReasonCodes.HeaderName] = reasonCode;
+            var requestPath = LogValueRedactor.SanitizeForLog(context.Request.Path.Value);
+            LogWriteRefused(logger, context.Request.Method, requestPath, reasonCode);
             return;
         }
 
         await next(context).ConfigureAwait(false);
     }
+
+    // The refusal comes before the request log, so this is the only line about the request.
+    [LoggerMessage(
+        EventId = 9712,
+        Level = LogLevel.Information,
+        Message = "HTTP {RequestMethod} {RequestPath} responded 503: writes wait for the database ({ReasonCode})")]
+    private static partial void LogWriteRefused(ILogger logger, string requestMethod, string requestPath, string reasonCode);
 
     private static bool IsMutating(string method)
         => HttpMethods.IsPost(method)

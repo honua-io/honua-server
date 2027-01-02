@@ -301,7 +301,7 @@ internal sealed class ImageServerMetadataHandler
         {
             ImageServerLog.ServiceInfoFailed(_logger, ex, layerId);
             HonuaTelemetry.RecordException(featureActivity, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while retrieving service information.");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "An error occurred while retrieving service information.");
         }
         finally
         {

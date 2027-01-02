@@ -12,10 +12,14 @@ using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Monitoring;
 using Honua.Server.Features.Admin.Services;
+using Honua.Server.Features.HealthCheck;
 using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Npgsql;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Monitoring;
@@ -30,6 +34,7 @@ public sealed class LayerSourceDriftProbeTests
 
     private readonly ITableDiscoveryService _discovery = Substitute.For<ITableDiscoveryService>();
     private readonly ISecureConnectionResolver _connections = Substitute.For<ISecureConnectionResolver>();
+    private readonly ExternalFeatureReader _features = new();
     private readonly ManualTimerClock _clock = new();
     private readonly HashSet<int> _layersWithoutTable = [];
 
@@ -64,7 +69,7 @@ public sealed class LayerSourceDriftProbeTests
         _connections.ResolveConnectionStringAsync(unreachable, Arg.Any<CancellationToken>()).Returns(async call =>
         {
             var neverConnects = Task.Delay(Timeout.InfiniteTimeSpan, call.Arg<CancellationToken>());
-            _clock.ElapseTimersUpTo(LayerValidationSourceDriftProbe.LayerTimeLimit);
+            _clock.ElapseTimersUpTo(LayerValidationService.ConnectLimit);
             await neverConnects;
             return string.Empty;
         });
@@ -130,6 +135,103 @@ public sealed class LayerSourceDriftProbeTests
         {
             await database.DisposeAsync();
         }
+    }
+
+    [IntegrationTest]
+    public async Task ScanAsync_LockedOrEmptiedTable_IsReportedWithItsCauseUntilTheLayerAnswersAgain()
+    {
+        const int Roads = 913_001;
+        const int PublishedEmpty = 913_002;
+        var database = new DatabaseFixtureAdapter();
+        await database.InitializeAsync();
+        await using var session = new NpgsqlConnection(database.ConnectionString);
+        try
+        {
+            await session.OpenAsync();
+            await ExecuteAsync(session, $"CREATE TABLE public.layer_{Roads} (id integer); INSERT INTO public.layer_{Roads} VALUES (1); CREATE TABLE public.layer_{PublishedEmpty} (id integer)");
+            var connection = Guid.NewGuid();
+            _connections.ResolveConnectionStringAsync(connection, Arg.Any<CancellationToken>()).Returns(database.ConnectionString);
+            var probe = CreateProbe([new(Roads, connection) { HadFeatures = true }, new(PublishedEmpty, connection)]);
+
+            Assert.Empty((await probe.ScanAsync(CancellationToken.None)).DriftedLayers);
+
+            await using (var otherSession = await session.BeginTransactionAsync())
+            {
+                await ExecuteAsync(session, $"LOCK TABLE public.layer_{Roads} IN ACCESS EXCLUSIVE MODE");
+                await AssertReportedAsLockedAsync(probe, Roads);
+            }
+
+            Assert.Empty((await probe.ScanAsync(CancellationToken.None)).DriftedLayers);
+
+            await ExecuteAsync(session, $"TRUNCATE public.layer_{Roads}");
+            var emptied = Assert.Single((await probe.ScanAsync(CancellationToken.None)).DriftedLayers);
+            Assert.True(emptied is { LostItsFeatures: true, StorageLayerId: Roads });
+
+            await ExecuteAsync(session, $"INSERT INTO public.layer_{Roads} VALUES (2)");
+            Assert.Empty((await probe.ScanAsync(CancellationToken.None)).DriftedLayers);
+            Assert.Equal(HealthStatus.Healthy, (await HealthAsync(probe)).Status);
+        }
+        finally
+        {
+            await ExecuteAsync(session, $"DROP TABLE IF EXISTS public.layer_{Roads}, public.layer_{PublishedEmpty}");
+            await database.DisposeAsync();
+        }
+    }
+
+    private static async Task AssertReportedAsLockedAsync(LayerValidationSourceDriftProbe probe, int layerId)
+    {
+        var locked = Assert.Single((await probe.ScanAsync(CancellationToken.None)).DriftedLayers);
+        Assert.Equal(layerId, locked.StorageLayerId);
+        Assert.Contains("holds a lock", locked.ReadFailure, StringComparison.Ordinal);
+        Assert.False(locked.ReadRefused);
+        var health = await HealthAsync(probe);
+        Assert.Equal(HealthStatus.Degraded, health.Status);
+        Assert.Contains($"'layer_{layerId}'", health.Description, StringComparison.Ordinal);
+    }
+
+    [IntegrationTest]
+    public async Task ScanAsync_OneSlowLayer_DoesNotHoldUpTheOtherLayersOnItsConnection()
+    {
+        var database = new DatabaseFixtureAdapter();
+        await database.InitializeAsync();
+        try
+        {
+            var connection = Guid.NewGuid();
+            _connections.ResolveConnectionStringAsync(connection, Arg.Any<CancellationToken>()).Returns(database.ConnectionString);
+            _discovery.DiscoverTableAsync(
+                    Arg.Any<DbConnection>(), Arg.Is<TableDiscoveryLookup>(lookup => lookup.Table == "layer_1"), Arg.Any<CancellationToken>())
+                .Returns(call => NeverFinishesAsync(call.Arg<CancellationToken>()));
+            _layersWithoutTable.Add(2);
+
+            var scan = await CreateProbe([new(1, connection), new(2, connection)]).ScanAsync(CancellationToken.None);
+
+            Assert.Equal([1], scan.UncheckedLayerIds);
+            Assert.Equal(2, Assert.Single(scan.DriftedLayers).StorageLayerId);
+        }
+        finally
+        {
+            await database.DisposeAsync();
+        }
+
+        async Task<TableInfo?> NeverFinishesAsync(CancellationToken cancellationToken)
+        {
+            var neverFinishes = Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            _clock.ElapseTimersUpTo(LayerValidationSourceDriftProbe.LayerTimeLimit);
+            await neverFinishes;
+            return null;
+        }
+    }
+
+    private static Task<HealthCheckResult> HealthAsync(ILayerSourceDriftProbe probe)
+        => new PublishedLayersHealthCheck(new ServiceCollection()
+                .AddSingleton(new OpsFindingsExtendedSignals { LayerSourceDriftProbe = probe })
+                .BuildServiceProvider())
+            .CheckHealthAsync(new HealthCheckContext());
+
+    private static async Task ExecuteAsync(NpgsqlConnection connection, string sql)
+    {
+        await using var command = new NpgsqlCommand(sql, connection);
+        await command.ExecuteNonQueryAsync();
     }
 
     [UnitTest]
@@ -247,7 +349,7 @@ public sealed class LayerSourceDriftProbeTests
     private LayerValidationSourceDriftProbe CreateProbe(TestMetadataV2GraphProvider graph, LayerSourceDriftSweep? sweep = null)
     {
         var validation = new LayerValidationService(
-            new LayerValidationDependencies(_discovery, Substitute.For<IAdoNetDatabaseConnectionProvider>(), _connections),
+            new LayerValidationDependencies(_discovery, Substitute.For<IAdoNetDatabaseConnectionProvider>(), _connections) { FeatureReader = _features, Clock = _clock },
             Substitute.For<IFilterExpressionService>(),
             graph);
         return new LayerValidationSourceDriftProbe(graph, validation, sweep ?? new LayerSourceDriftSweep(_clock));
@@ -267,6 +369,7 @@ public sealed class LayerSourceDriftProbeTests
         Type = MetadataV2ObjectType.Table,
         Status = Active,
         StorageBindingIds = [BindingId(layer)],
+        Spatial = layer.HadFeatures ? new() { Bbox = new() { West = 0, South = 0, East = 1, North = 1 } } : null,
         SchemaFields = [new() { Name = "id", Type = MetadataV2FieldType.Integer, Nullable = false, SemanticRoles = ["id.primary"] }],
     };
 
@@ -315,7 +418,19 @@ public sealed class LayerSourceDriftProbeTests
     private static int LayerIdOf(TableDiscoveryLookup lookup)
         => int.Parse(lookup.Table.AsSpan("layer_".Length), CultureInfo.InvariantCulture);
 
-    private sealed record LayerSource(int LayerId, Guid? ConnectionId = null);
+    private sealed record LayerSource(int LayerId, Guid? ConnectionId = null)
+    {
+        public bool HadFeatures { get; init; }
+    }
+
+    // The server's own connection is a substitute here, so only real connections are read.
+    private sealed class ExternalFeatureReader : ILayerFeatureReader
+    {
+        private readonly PostgresLayerFeatureReader _reader = new();
+
+        public Task<LayerFeatureRead> ReadFirstAsync(DbConnection openConnection, LayerFeatureSource source, CancellationToken cancellationToken)
+            => openConnection is NpgsqlConnection ? _reader.ReadFirstAsync(openConnection, source, cancellationToken) : Task.FromResult(new LayerFeatureRead());
+    }
 
     private sealed class ManualTimerClock : TimeProvider
     {

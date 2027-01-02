@@ -106,7 +106,8 @@ internal static class McpBearerAuthenticationEndpointExtensions
             }
 
             var requestId = await ReadRequestIdAsync(httpContext).ConfigureAwait(false);
-            var error = apiKeyRefused ? McpErrorMapper.InvalidApiKey() : McpErrorMapper.InvalidToken();
+            var error = McpFailureTrace.AddRequestId(
+                apiKeyRefused ? McpErrorMapper.InvalidApiKey() : McpErrorMapper.InvalidToken(), httpContext);
             await BuildUnauthorizedResult(error, requestId).ExecuteAsync(httpContext).ConfigureAwait(false);
         });
     }
@@ -138,7 +139,7 @@ internal static class McpBearerAuthenticationEndpointExtensions
 
         if (bearer.HasMalformed || bearer.HasConflict || bearer.Token is null)
         {
-            return BuildInvalidTokenResult();
+            return BuildInvalidTokenResult(httpContext);
         }
 
         // The application middleware already validated this exact principal before
@@ -164,7 +165,7 @@ internal static class McpBearerAuthenticationEndpointExtensions
         // A presented-but-invalid token is an RFC 6750 invalid_token rejection. Answer 401
         // with the MCP-structured error envelope; the RFC 9728 WWW-Authenticate challenge is
         // stamped by the response hook the transport arms on every MCP route.
-        return BuildInvalidTokenResult();
+        return BuildInvalidTokenResult(httpContext);
     }
 
     private static async Task<bool> TryAuthenticateBearerAsync(
@@ -206,7 +207,7 @@ internal static class McpBearerAuthenticationEndpointExtensions
         if (options is { RequireAuthForDiscovery: true }
             && httpContext.User.Identity?.IsAuthenticated != true)
         {
-            return ValueTask.FromResult<object?>(BuildAuthenticationRequiredResult());
+            return ValueTask.FromResult<object?>(BuildAuthenticationRequiredResult(httpContext));
         }
 
         return next(context);
@@ -280,9 +281,11 @@ internal static class McpBearerAuthenticationEndpointExtensions
         || string.Equals(claimType, OwnerIdentityScope.SubjectIssuerClaim, StringComparison.Ordinal)
         || string.Equals(claimType, OwnerIdentityScope.OwnerClaim, StringComparison.Ordinal);
 
-    internal static IResult BuildInvalidTokenResult() => BuildUnauthorizedResult(McpErrorMapper.InvalidToken());
+    internal static IResult BuildInvalidTokenResult(HttpContext httpContext) =>
+        BuildUnauthorizedResult(McpFailureTrace.AddRequestId(McpErrorMapper.InvalidToken(), httpContext));
 
-    internal static IResult BuildAuthenticationRequiredResult() => BuildUnauthorizedResult(McpErrorMapper.Unauthenticated());
+    internal static IResult BuildAuthenticationRequiredResult(HttpContext httpContext) =>
+        BuildUnauthorizedResult(McpFailureTrace.AddRequestId(McpErrorMapper.Unauthenticated(), httpContext));
 
     // The client's pending JSON-RPC request resolves only when its id is echoed; a batch, oversized or unreadable body answers with a null id.
     private static async ValueTask<JsonElement> ReadRequestIdAsync(HttpContext context)

@@ -79,6 +79,11 @@ internal sealed partial class ODataBatchHandler
         AtomicWriteFailureSpec failure)
     {
         var status = EditOperationFailureStatus.Of(row);
+        if (status == EditOperationFailureStatus.DatabaseUnavailableStatus)
+        {
+            return CreateErrorResponse(requestId, status, "ServiceUnavailable", ExceptionMapper.InterruptedWriteDetail);
+        }
+
         var code = status switch
         {
             StatusCodes.Status403Forbidden => "Forbidden",
@@ -103,8 +108,8 @@ internal sealed partial class ODataBatchHandler
         }
 
         Log.BatchSingleRequestFailed(_logger, requestId, ex);
-        return ExceptionMapper.IsLayerSourceRefusal(ex)
-            ? CreateLayerSourceRefusalResponse(requestId, ex)
+        return ExceptionMapper.ExplainsFailedWrite(ex)
+            ? CreateExplainedFailureResponse(requestId, ExceptionMapper.Map(ex))
             : CreateErrorResponse(
                 requestId,
                 StatusCodes.Status500InternalServerError,

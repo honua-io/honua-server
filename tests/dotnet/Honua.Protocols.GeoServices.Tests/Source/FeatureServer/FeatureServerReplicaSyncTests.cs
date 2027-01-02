@@ -918,6 +918,17 @@ public sealed partial class FeatureServerReplicaSyncTests : IAsyncLifetime
 
     private async Task<JsonElement> SynchronizeUploadAsync(string replicaId, string editsJson)
     {
+        using var response = await PostUploadAsync(replicaId, editsJson);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var content = await response.Content.ReadAsStringAsync();
+        using var document = JsonDocument.Parse(content);
+        document.RootElement.TryGetProperty("error", out _).Should().BeFalse("upload must succeed: {0}", content);
+        return document.RootElement.Clone();
+    }
+
+    private async Task<HttpResponseMessage> PostUploadAsync(string replicaId, string editsJson)
+    {
         var payload = JsonSerializer.Serialize(new
         {
             replicaID = replicaId,
@@ -926,15 +937,9 @@ public sealed partial class FeatureServerReplicaSyncTests : IAsyncLifetime
             f = "json"
         });
         using var requestContent = new StringContent(payload, Encoding.UTF8, "application/json");
-        var response = await _fixture.Client.PostAsync(
+        return await _fixture.Client.PostAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/synchronizeReplica",
             requestContent);
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-
-        var content = await response.Content.ReadAsStringAsync();
-        using var document = JsonDocument.Parse(content);
-        document.RootElement.TryGetProperty("error", out _).Should().BeFalse("upload must succeed: {0}", content);
-        return document.RootElement.Clone();
     }
 
     private async Task<long> AddFeatureAsync(string name)

@@ -186,7 +186,7 @@ internal sealed class ImageServerMeasureHandler
         {
             ImageServerLog.MeasureFailed(_logger, ex, layerId);
             scope.RecordException(ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "ImageServer measure failed.");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "ImageServer measure failed.");
         }
     }
 

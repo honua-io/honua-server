@@ -93,8 +93,10 @@ public sealed class DatabaseQueryPerformanceMonitorTests
         Assert.Equal("SELECT name FROM layers", Assert.Single(monitor.GetRecentSlowQueries()).QueryText);
     }
 
-    [Fact]
-    public void Critical_slow_command_logs_once_with_layer_and_table()
+    [Theory]
+    [InlineData("honua.layer.id", "42")]
+    [InlineData("layer.id", 42)]
+    public void Critical_slow_command_logs_once_with_layer_and_table(string layerTag, object layerId)
     {
         var logger = new RecordingLogger<DatabaseQueryPerformanceMonitor>();
         var options = new QueryPerformanceMonitoringOptions
@@ -107,7 +109,7 @@ public sealed class DatabaseQueryPerformanceMonitorTests
         using var monitor = new DatabaseQueryPerformanceMonitor(logger, Options.Create(options));
         using var source = new ActivitySource(_sourceName);
 
-        RunCommand(source, ("db.query.text", "SELECT * FROM \"honua_data\".\"parcels\" WHERE id = $1"), ("honua.layer.id", "42"));
+        RunCommand(source, ("db.query.text", "SELECT * FROM \"honua_data\".\"parcels\" WHERE id = $1"), (layerTag, layerId));
 
         var entry = Assert.Single(logger.Messages);
         Assert.Contains("Layer=42", entry, StringComparison.Ordinal);

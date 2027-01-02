@@ -13,7 +13,8 @@ internal static class OpsTaskStopFindings
     private const string ErrorExitRule = "ecs-task-stopped";
     private const string OutOfMemoryRule = "ecs-task-oom";
     private const string StartFailedRule = "ecs-task-start-failed";
-    private const string FailedHealthChecksRule = "ecs-task-unhealthy";
+    internal const string ImagePullRule = "image-pull-failed";
+    internal const string FailedHealthChecksRule = "ecs-task-unhealthy";
 
     private const int CrashLoopTasks = 3;
     private const int RepeatedReplacements = 2;
@@ -22,6 +23,8 @@ internal static class OpsTaskStopFindings
 
     internal static bool Covers(string rule)
         => rule is ErrorExitRule or OutOfMemoryRule or StartFailedRule or FailedHealthChecksRule;
+
+    internal static bool StoppedWhileRunning(string rule) => rule is ErrorExitRule or OutOfMemoryRule;
 
     internal static OpsExternalEventTemplate? Template(JsonElement detail)
     {
@@ -38,7 +41,7 @@ internal static class OpsTaskStopFindings
 
         if (Mentions("CannotPullContainerError"))
         {
-            return new("image-pull-failed", "A server image could not be pulled", "Check the image digest, registry access and task execution-role permissions. Changing task capacity will not repair registry credentials.");
+            return new(ImagePullRule, "A server image could not be pulled", "Check the image digest, registry access and task execution-role permissions. Changing task capacity will not repair registry credentials.");
         }
 
         if (Mentions("OutOfMemory"))
@@ -53,13 +56,22 @@ internal static class OpsTaskStopFindings
 
         if (Text(detail, "stopCode") == "TaskFailedToStart" || Mentions("ResourceInitializationError"))
         {
-            return new(StartFailedRule, "A server task could not start", "Check that the task can reach the secrets, keys, log group and network it names. The service runs with fewer tasks until one starts.");
+            return new(StartFailedRule, "A server task could not start", "Check that the task can reach the secrets, keys, log group and network it names.");
         }
 
         return containers.Any(container => OpsPlatformEventReason.ExitCode(container) is { } code && code != 0)
             ? new(ErrorExitRule, "A server task stopped with an error", "Check the active deployment and the task's log. Repeated failures may indicate a crash loop.")
             : null;
     }
+
+    // A replacement for a lost task leaves a gap; a task of a deployment that has not completed runs beside the old ones.
+    internal static OpsFinding DescribeCapacity(OpsPlatformReport report, OpsReleaseFindings releases)
+        => report.Rule != StartFailedRule ? report.Finding : report.Finding with
+        {
+            Explanation = report.Finding.Explanation + (releases.HadCompleted(report.DeploymentId)
+                ? " The service runs with fewer tasks until one starts."
+                : " If the task belongs to a new release, the previous tasks may still be serving."),
+        };
 
     internal static IEnumerable<OpsFinding> Open(IEnumerable<OpsFinding> mapped, DateTimeOffset now)
         => mapped.Where(finding => Covers(finding.Rule))

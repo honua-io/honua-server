@@ -266,8 +266,8 @@ internal static class CollectionsEndpoints
         catch (InvalidOperationException ex)
         {
             CollectionsEndpointLogging.LogCollectionsQueryFailed(logger, ex);
-            return StandardErrorHelpers.CreateInternalServerError(
-                context,
+            return StandardErrorHelpers.CreateReadFailure(
+                context, ex,
                 "An error occurred while retrieving collections.");
         }
         catch (ResourceAccessDeniedException ex)
@@ -283,8 +283,8 @@ internal static class CollectionsEndpoints
         {
             CollectionsEndpointLogging.LogCollectionsQueryFailed(logger, ex);
             HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateInternalServerError(
-                context,
+            return StandardErrorHelpers.CreateReadFailure(
+                context, ex,
                 "An error occurred while retrieving collections.");
         }
     }
@@ -402,8 +402,8 @@ internal static class CollectionsEndpoints
         catch (InvalidOperationException ex)
         {
             CollectionsEndpointLogging.LogCollectionQueryFailed(logger, collectionId, ex);
-            return StandardErrorHelpers.CreateInternalServerError(
-                context,
+            return StandardErrorHelpers.CreateReadFailure(
+                context, ex,
                 "An error occurred while retrieving the collection.");
         }
         // Intentionally generic: this is the top-level request handler boundary; any
@@ -508,8 +508,8 @@ internal static class CollectionsEndpoints
         catch (InvalidOperationException ex)
         {
             CollectionsEndpointLogging.LogCollectionQueryFailed(logger, collectionId, ex);
-            return StandardErrorHelpers.CreateInternalServerError(
-                context,
+            return StandardErrorHelpers.CreateReadFailure(
+                context, ex,
                 "An error occurred while retrieving the queryables schema.");
         }
         // Intentionally generic: this is the top-level request handler boundary; any
@@ -519,8 +519,8 @@ internal static class CollectionsEndpoints
         {
             CollectionsEndpointLogging.LogCollectionQueryFailed(logger, collectionId, ex);
             HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateInternalServerError(
-                context,
+            return StandardErrorHelpers.CreateReadFailure(
+                context, ex,
                 "An error occurred while retrieving the queryables schema.");
         }
     }

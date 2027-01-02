@@ -94,18 +94,6 @@ internal sealed partial class FeatureDataAccess : IFeatureDataAccess
     private static partial class Log
     {
         [LoggerMessage(
-            EventId = 6120,
-            Level = LogLevel.Warning,
-            Message = "Slow {QueryType} query for layer {LayerId} (protocol {Protocol}) took {ElapsedMs}ms (rows: {RowCount}).")]
-        public static partial void SlowQuery(
-            ILogger logger,
-            string queryType,
-            int layerId,
-            long elapsedMs,
-            int? rowCount,
-            string? protocol);
-
-        [LoggerMessage(
             EventId = 6121,
             Level = LogLevel.Error,
             Message = "ApplyEdits failed for layer {LayerId} with {OperationCount} operations.")]
@@ -118,7 +106,8 @@ internal sealed partial class FeatureDataAccess : IFeatureDataAccess
         public static partial void SavepointRollbackFailed(ILogger logger, string savepoint, Exception exception);
     }
 
-    private void LogSlowQuery(string queryType, long elapsedMs, int layerId, int? rowCount)
+    // The query performance monitor writes the log line for the same command.
+    private void RecordSlowQuery(string queryType, long elapsedMs, int layerId, int? rowCount)
     {
         if (_slowQueryThresholdMs <= 0 || elapsedMs < _slowQueryThresholdMs)
         {
@@ -127,7 +116,6 @@ internal sealed partial class FeatureDataAccess : IFeatureDataAccess
 
         var activity = Activity.Current;
         var protocol = activity?.GetTagItem("honua.protocol")?.ToString();
-        Log.SlowQuery(_logger, queryType, layerId, elapsedMs, rowCount, protocol);
         _slowQueryRecorder?.Record(new SlowDatabaseQueryRecord
         {
             RecordedAt = DateTimeOffset.UtcNow,

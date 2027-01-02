@@ -570,7 +570,7 @@ internal static partial class MapServerEndpoints
         {
             MapServerLog.IdentifyFailed(logger, serviceId, ex.Message, ex);
             scope.RecordException(ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "MapServer identify failed.");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "MapServer identify failed.");
         }
     }
 

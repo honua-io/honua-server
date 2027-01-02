@@ -82,15 +82,19 @@ public sealed class OpsFindingsWave7Tests
         var findings = new List<OpsFinding>();
 
         health.RecordFailure(BaseMinute, nameof(InvalidOperationException));
-        var source = health.Evaluate(BaseMinute.AddSeconds(15), findings);
+        health.RecordFailure(BaseMinute.AddMinutes(4), nameof(InvalidOperationException));
+        health.Evaluate(BaseMinute.AddMinutes(4).AddSeconds(59), findings);
+        findings.Should().BeEmpty("a database failover interrupts the check for a minute or two");
+        var source = health.Evaluate(BaseMinute.AddMinutes(5), findings);
 
         source.SourceId.Should().Be(OpsNotificationCheckHealth.SourceId);
         findings.Should().ContainSingle(finding => finding.Rule == OpsNotificationCheckHealth.RuleFailed);
         findings[0].Explanation.Should().Contain(nameof(InvalidOperationException));
+        findings[0].DetectedAt.Should().Be(BaseMinute);
 
         var recovered = new List<OpsFinding>();
-        health.RecordSuccess(BaseMinute.AddMinutes(1));
-        health.Evaluate(BaseMinute.AddMinutes(1).AddSeconds(5), recovered);
+        health.RecordSuccess(BaseMinute.AddMinutes(6));
+        health.Evaluate(BaseMinute.AddMinutes(20), recovered);
 
         recovered.Should().BeEmpty();
     }

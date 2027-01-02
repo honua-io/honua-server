@@ -304,7 +304,7 @@ internal sealed partial class OgcCoveragesHandler
         {
             OgcCoveragesLog.RequestFailed(_logger, ex, "collections", null);
             HonuaTelemetry.RecordException(activity, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while retrieving coverage collections.");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "An error occurred while retrieving coverage collections.");
         }
     }
 
@@ -367,7 +367,7 @@ internal sealed partial class OgcCoveragesHandler
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             OgcCoveragesLog.RequestFailed(_logger, ex, "collection", collectionId);
-            return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while retrieving the coverage collection.");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "An error occurred while retrieving the coverage collection.");
         }
     }
 
@@ -427,7 +427,7 @@ internal sealed partial class OgcCoveragesHandler
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             OgcCoveragesLog.RequestFailed(_logger, ex, "schema", collectionId);
-            return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while retrieving the coverage schema.");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "An error occurred while retrieving the coverage schema.");
         }
     }
 
@@ -570,7 +570,7 @@ internal sealed partial class OgcCoveragesHandler
         {
             OgcCoveragesLog.RequestFailed(_logger, ex, "coverage", collectionId);
             telemetry.RecordException(ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while retrieving the coverage.");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "An error occurred while retrieving the coverage.");
         }
     }
 

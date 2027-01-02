@@ -165,7 +165,7 @@ internal sealed partial class OgcFeaturesCrudHandler(
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
         }
-        catch (Exception ex) when (ExceptionMapper.IsLayerSourceRefusal(ex) || ExceptionMapper.IsRetryableServiceUnavailable(ex))
+        catch (Exception ex) when (ExceptionMapper.IsLayerSourceRefusal(ex))
         {
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
@@ -177,7 +177,7 @@ internal sealed partial class OgcFeaturesCrudHandler(
         {
             Log.CreateFeatureFailed(_logger, collectionId, ex);
             HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while creating the feature.");
+            return StandardErrorHelpers.CreateWriteFailure(context, ex, "An error occurred while creating the feature.");
         }
     }
 
@@ -320,7 +320,7 @@ internal sealed partial class OgcFeaturesCrudHandler(
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
         }
-        catch (Exception ex) when (ExceptionMapper.IsLayerSourceRefusal(ex) || ExceptionMapper.IsRetryableServiceUnavailable(ex))
+        catch (Exception ex) when (ExceptionMapper.IsLayerSourceRefusal(ex))
         {
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
@@ -332,7 +332,7 @@ internal sealed partial class OgcFeaturesCrudHandler(
         {
             Log.DeleteFeatureFailed(_logger, collectionId, ex);
             HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while deleting the feature.");
+            return StandardErrorHelpers.CreateWriteFailure(context, ex, "An error occurred while deleting the feature.");
         }
     }
 
@@ -445,11 +445,14 @@ internal sealed partial class OgcFeaturesCrudHandler(
 
     internal static IResult MapDeleteFailure(HttpContext context, EditOperationResult deleteResult, string featureId)
     {
+        if (OgcFeatureEditFailureMapper.DetermineStatus(deleteResult) == EditOperationFailureStatus.DatabaseUnavailableStatus)
+        {
+            return StandardErrorHelpers.CreateInterruptedWrite(context);
+        }
+
         if (deleteResult.IsCommitOutcomeUnknown)
         {
-            return StandardErrorHelpers.CreateInternalServerError(
-                context,
-                OgcFeatureEditFailureMapper.CommitOutcomeUnknownMessage);
+            return OgcFeatureEditFailureMapper.CreateUnknownCommitOutcome(context);
         }
 
         if (deleteResult.IsPreconditionFailure)

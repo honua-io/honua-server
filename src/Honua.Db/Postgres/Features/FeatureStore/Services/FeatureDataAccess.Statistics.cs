@@ -78,7 +78,7 @@ internal sealed partial class FeatureDataAccess
             stopwatch.Stop();
             _cacheManager.RecordQueryMetrics("statistics", stopwatch.ElapsedMilliseconds, rows.Count);
             RecordPerformanceQuery("statistics", layerId, stopwatch.ElapsedMilliseconds, rows.Count);
-            LogSlowQuery("statistics", stopwatch.ElapsedMilliseconds, layerId, rows.Count);
+            RecordSlowQuery("statistics", stopwatch.ElapsedMilliseconds, layerId, rows.Count);
 
             return rows.ToImmutableArray();
         }

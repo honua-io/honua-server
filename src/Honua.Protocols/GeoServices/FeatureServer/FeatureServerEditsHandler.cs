@@ -436,6 +436,12 @@ internal sealed partial class FeatureServerEditsHandler(
                 AmbientTransaction = ambientTransaction
             }).ConfigureAwait(false);
 
+            if (editResult.StoppedByUnavailableDatabase)
+            {
+                writeOutcome.StoppedByUnavailableDatabase = true;
+                return StandardErrorHelpers.CreateInterruptedWrite(httpContext);
+            }
+
             // Build and return final response
             var featureCount = editResult.CreatedCount + editResult.UpdatedCount + editResult.DeletedCount;
             // The edit moment travels with the response that is recorded for the key, so a replayed
@@ -498,10 +504,11 @@ internal sealed partial class FeatureServerEditsHandler(
             scope.RecordException(ex);
             return StandardErrorHelpers.CreateFromException(httpContext, ex);
         }
-        catch (Exception ex) when (ex is ResourceAccessDeniedException || ExceptionMapper.IsRetryableServiceUnavailable(ex))
+        catch (Exception ex) when (ex is ResourceAccessDeniedException or ServiceUnavailableException)
         {
             FeatureServerLog.ApplyEditsFailed(_logger, serviceId, layerId, ex.Message, ex);
             scope.RecordException(ex);
+            writeOutcome.StoppedByUnavailableDatabase = ex is ServiceUnavailableException;
             return StandardErrorHelpers.CreateFromException(httpContext, ex);
         }
         catch (VersionLockedException ex)
@@ -519,7 +526,7 @@ internal sealed partial class FeatureServerEditsHandler(
         {
             FeatureServerLog.ApplyEditsFailed(_logger, serviceId, layerId, ex.Message, ex);
             scope.RecordException(ex);
-            return StandardErrorHelpers.CreateInternalServerError(httpContext, "Apply edits failed");
+            return StandardErrorHelpers.CreateWriteFailure(httpContext, ex, "Apply edits failed");
         }
         finally
         {
@@ -763,7 +770,7 @@ internal sealed partial class FeatureServerEditsHandler(
             }
             // Intentional catch-all: one add-slot's unexpected failure must not abort the whole
             // batch; it is logged and reported as a per-slot GeoServices edit failure.
-            catch (Exception ex) when (ex is not OutOfMemoryException)
+            catch (Exception ex) when (ex is not OutOfMemoryException && !ExceptionMapper.IsTransientDatabaseFailure(ex))
             {
                 FeatureServerLog.FeatureAddFailed(logger, i, ex.Message, ex);
                 context.HasValidationErrors = true;
@@ -940,7 +947,8 @@ internal sealed partial class FeatureServerEditsHandler(
             // Intentional catch-all: one update-slot's unexpected failure must not abort the whole
             // batch; it is logged and reported as a per-slot GeoServices edit failure.
             // A refused layer applies to the whole request and must propagate as 403.
-            catch (Exception ex) when (ex is not OutOfMemoryException and not ResourceAccessDeniedException)
+            catch (Exception ex) when (ex is not OutOfMemoryException and not ResourceAccessDeniedException
+                && !ExceptionMapper.IsTransientDatabaseFailure(ex))
             {
                 FeatureServerLog.FeatureUpdateFailed(logger, i, ex.Message, ex);
                 context.HasValidationErrors = true;
@@ -1273,7 +1281,8 @@ internal sealed partial class FeatureServerEditsHandler(
             writeOutcome.MayHaveCommitted = false;
             throw;
         }
-        catch (Exception ex) when (ex is VersionLockedException or ExpectedAbsenceException)
+        // The store opens its connection before it writes, so an unavailable one has written nothing.
+        catch (Exception ex) when (ex is VersionLockedException or ExpectedAbsenceException or ServiceUnavailableException)
         {
             writeOutcome.MayHaveCommitted = false;
             throw;

@@ -5,7 +5,9 @@ using Honua.Core.Features.Identity.Abstractions;
 
 namespace Honua.Server.Features.Admin.Services;
 
-internal sealed class ManagedUserPrincipalMembershipSource(IUserStore userStore)
+internal sealed partial class ManagedUserPrincipalMembershipSource(
+    IUserStore userStore,
+    ILogger<ManagedUserPrincipalMembershipSource> logger)
     : IPrincipalMembershipSource
 {
     public async Task<PrincipalMembership?> ResolveMembershipAsync(
@@ -18,14 +20,22 @@ internal sealed class ManagedUserPrincipalMembershipSource(IUserStore userStore)
         string? issuer,
         CancellationToken cancellationToken = default)
     {
-        var user = await userStore.GetUserByPrincipalIdAsync(principalId, issuer, cancellationToken).ConfigureAwait(false);
-        if (user is null)
+        try
         {
-            return null;
+            var user = await userStore.GetUserByPrincipalIdAsync(principalId, issuer, cancellationToken).ConfigureAwait(false);
+            return user is null ? null : new PrincipalMembership(user.IsActive, user.IsActive ? user.Roles : []);
         }
-
-        return new PrincipalMembership(
-            user.IsActive,
-            user.IsActive ? user.Roles : []);
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            LogMembershipUnavailable(logger, ex);
+            throw;
+        }
     }
+
+    // Callers refuse access when this fails, so without the line the refusal looks like a decision about the person.
+    [LoggerMessage(
+        EventId = 9710,
+        Level = LogLevel.Warning,
+        Message = "The membership store could not be read, so access that depends on it is refused until it answers again.")]
+    private static partial void LogMembershipUnavailable(ILogger logger, Exception exception);
 }

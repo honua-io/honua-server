@@ -15,6 +15,12 @@ internal sealed record LayerSourceDriftEntry(int StorageLayerId, string LayerNam
     public bool SourceMissing { get; init; }
 
     public IReadOnlyList<string> ChangedColumns { get; init; } = [];
+
+    public string? ReadFailure { get; init; }
+
+    public bool ReadRefused { get; init; }
+
+    public bool LostItsFeatures { get; init; }
 }
 
 internal sealed record LayerSourceDriftScanResult(IReadOnlyList<LayerSourceDriftEntry> DriftedLayers)
@@ -22,6 +28,8 @@ internal sealed record LayerSourceDriftScanResult(IReadOnlyList<LayerSourceDrift
     public bool Truncated { get; init; }
 
     public int FailedLayerChecks { get; init; }
+
+    public int UnsupportedLayers { get; init; }
 
     public IReadOnlyList<int> UncheckedLayerIds { get; init; } = [];
 
@@ -31,6 +39,8 @@ internal sealed record LayerSourceDriftScanResult(IReadOnlyList<LayerSourceDrift
 internal interface ILayerSourceDriftProbe
 {
     Task<LayerSourceDriftScanResult> ScanAsync(CancellationToken cancellationToken);
+
+    Task<LayerSourceDriftScanResult> ReadRecentAsync(CancellationToken cancellationToken);
 }
 
 internal sealed class LayerValidationSourceDriftProbe(
@@ -53,6 +63,9 @@ internal sealed class LayerValidationSourceDriftProbe(
         "layer-discriminator-column",
         "declared-field",
     };
+
+    public Task<LayerSourceDriftScanResult> ReadRecentAsync(CancellationToken cancellationToken)
+        => sweep.RecentSummary is { } recent ? Task.FromResult(recent) : ScanAsync(cancellationToken);
 
     public async Task<LayerSourceDriftScanResult> ScanAsync(CancellationToken cancellationToken)
     {
@@ -157,6 +170,11 @@ internal sealed class LayerValidationSourceDriftProbe(
                 return LayerSourceDriftCheck.Inconclusive;
             }
 
+            if (HasError(validation.Resource, LayerValidationService.UnsupportedConnectionCheckCode))
+            {
+                return LayerSourceDriftCheck.Unsupported;
+            }
+
             if (HasError(validation.Resource, LayerValidationService.ConnectionCheckCode))
             {
                 sweep.PostponeConnection(connectionId);
@@ -172,11 +190,6 @@ internal sealed class LayerValidationSourceDriftProbe(
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (layerLimit.IsCancellationRequested)
-            {
-                sweep.PostponeConnection(connectionId);
-            }
-
             return LayerSourceDriftCheck.Inconclusive;
         }
     }
@@ -193,7 +206,9 @@ internal sealed class LayerValidationSourceDriftProbe(
                 string.Equals(check.Severity, "error", StringComparison.OrdinalIgnoreCase)
                 && DriftCheckCodes.Contains(check.Code))
             .ToArray();
-        if (driftErrors.Length == 0)
+        var readFailure = response.Checks.FirstOrDefault(static check => check.Code == LayerValidationService.FeaturesReadableCheckCode);
+        var lostItsFeatures = response.Checks.Any(static check => check.Code == LayerValidationService.FeaturesPresentCheckCode);
+        if (driftErrors.Length == 0 && readFailure is null && !lostItsFeatures)
         {
             return null;
         }
@@ -215,6 +230,9 @@ internal sealed class LayerValidationSourceDriftProbe(
             QualifiedTableName = qualifiedTable,
             SourceMissing = sourceMissing,
             ChangedColumns = changedColumns,
+            ReadFailure = readFailure?.Message,
+            ReadRefused = string.Equals(readFailure?.Severity, "error", StringComparison.OrdinalIgnoreCase),
+            LostItsFeatures = lostItsFeatures,
         };
     }
 

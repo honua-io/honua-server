@@ -54,6 +54,7 @@ public sealed class ControlPlaneIamDefaultsTests
         // defaults for ALL THREE user contracts, or SCIM provisioning and the admin
         // surface would silently split across different record sets.
         var services = new ServiceCollection();
+        services.AddLogging();
 
         services.AddSingleton<IUserStore, FakeDurableUserStore>();
         services.AddSingleton<IScimUserStore, FakeDurableUserStore>();

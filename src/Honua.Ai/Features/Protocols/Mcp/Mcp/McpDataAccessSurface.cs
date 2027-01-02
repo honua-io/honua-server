@@ -1021,7 +1021,7 @@ internal sealed partial class McpDataAccessSurface
     {
         if (response.Error is not null)
         {
-            McpErrorMapper.WithCorrelationId(response.Error, AuditContextResolver.ResolveCorrelationId(httpContext));
+            McpFailureTrace.AddRequestId(response.Error, httpContext);
         }
 
         return response;

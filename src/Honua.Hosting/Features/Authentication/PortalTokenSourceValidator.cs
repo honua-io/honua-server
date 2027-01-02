@@ -15,10 +15,16 @@ internal interface IPortalTokenSourceValidator
 }
 
 // Every restore reads the credential authority; a prior successful read grants no grace period.
-internal sealed class PortalTokenSourceValidator(
+internal sealed partial class PortalTokenSourceValidator(
     IServiceProvider serviceProvider,
     TimeProvider? timeProvider = null) : IPortalTokenSourceValidator
 {
+    [LoggerMessage(
+        EventId = 9711,
+        Level = LogLevel.Warning,
+        Message = "The store behind a portal token's credential could not be read, so the token is refused until it answers again.")]
+    private static partial void LogCredentialStoreUnavailable(ILogger logger, Exception exception);
+
     private readonly IServiceProvider _serviceProvider = serviceProvider;
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
 
@@ -65,7 +71,7 @@ internal sealed class PortalTokenSourceValidator(
         }
     }
 
-    private static async ValueTask<bool> MatchesAsync(
+    private async ValueTask<bool> MatchesAsync(
         string? recordedVersion,
         Func<CancellationToken, Task<string?>> resolveLiveVersion,
         CancellationToken cancellationToken)
@@ -87,6 +93,11 @@ internal sealed class PortalTokenSourceValidator(
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             // An unavailable authority cannot validate the stored credential snapshot.
+            if (_serviceProvider.GetService<ILogger<PortalTokenSourceValidator>>() is { } logger)
+            {
+                LogCredentialStoreUnavailable(logger, exception);
+            }
+
             return false;
         }
 

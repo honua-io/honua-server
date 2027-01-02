@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Diagnostics;
+using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Monitoring;
 using Honua.ServiceDefaults;
 using Microsoft.AspNetCore.Routing;
@@ -164,7 +165,7 @@ internal sealed class CorrelationIdMiddleware(
         }
 
         Honua.Infrastructure.Monitoring.ServingResourceErrorTracker.Shared
-            .Record(context.Request.Path, statusCode, DateTimeOffset.UtcNow);
+            .Record(context.Request.Path, new(statusCode) { DatabaseUnreachable = UnreachableDatabase.Failed(context) }, DateTimeOffset.UtcNow);
     }
 
     private static bool TryGetRouteValue(

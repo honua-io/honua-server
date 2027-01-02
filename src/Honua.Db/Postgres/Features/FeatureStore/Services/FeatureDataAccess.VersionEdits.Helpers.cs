@@ -159,7 +159,7 @@ internal sealed partial class FeatureDataAccess
         var errorMessage = commitOutcomeUnknown
             ? "Versioned transaction commit outcome is unknown."
             : "Versioned edit batch failed.";
-        var (c, u, d) = CreateFailedOperationResults(editBatch, errorMessage, commitOutcomeUnknown);
+        var (c, u, d) = CreateFailedOperationResults(editBatch, ex, errorMessage);
         return commitOutcomeUnknown
             ? FeatureEditResult.FailureWithUnknownCommitOutcome(c, u, d)
             : FeatureEditResult.Rollback(c, u, d);

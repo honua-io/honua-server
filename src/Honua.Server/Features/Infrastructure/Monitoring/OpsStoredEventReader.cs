@@ -74,13 +74,16 @@ internal sealed class OpsStoredEventReader(IServiceProvider services, TimeProvid
             ?? throw new GeoprocessingPreconditionFailedException(
                 "Stored operations events need the PostgreSQL system database, which this server is not using.");
         var page = await store.ListStoredAsync(query, cancellationToken).ConfigureAwait(false);
+        var now = clock.GetUtcNow();
+        var shown = page.Events.Count == 0 ? OpsShownFindings.None
+            : await OpsShownFindings.ReadAsync(store, now, cancellationToken).ConfigureAwait(false);
         return new OpsStoredEventListResponse
         {
-            Items = [.. page.Events.Select(OpsStoredEventMapper.Map)],
+            Items = [.. page.Events.Select(stored => OpsStoredEventMapper.Map(stored, shown))],
             HasMore = page.Next is not null,
             NextCursor = page.Next?.Encode(),
             RetentionDays = OpsStoredEvent.RetentionDays,
-            KeptSince = clock.GetUtcNow().AddDays(-OpsStoredEvent.RetentionDays),
+            KeptSince = now.AddDays(-OpsStoredEvent.RetentionDays),
             Collecting = services.GetService<IOpsEventQueueClient>() is not null,
         };
     }
@@ -114,13 +117,15 @@ internal static partial class OpsStoredEventMapper
 {
     private const int ArnPartsBeforeResource = 5;
 
-    internal static OpsStoredEventResponse Map(OpsStoredEvent stored)
+    internal static OpsStoredEventResponse Map(OpsStoredEvent stored, OpsShownFindings shown)
     {
         using var document = JsonDocument.Parse(stored.Event.Body);
         var root = document.RootElement;
         var detail = root.GetProperty("detail");
         var source = OpsExternalEventMapper.Text(root, "source");
-        var finding = OpsExternalEventMapper.Map(stored.Event.Body);
+        var reported = OpsExternalEventMapper.Map(stored.Event.Body);
+        var shownFinding = shown.For(stored.Event, reported);
+        var title = (shownFinding ?? reported)?.Title;
         var resource = OpsExternalEventMapper.Resource(root, detail);
         return new OpsStoredEventResponse
         {
@@ -132,8 +137,8 @@ internal static partial class OpsStoredEventMapper
             Alarm = Name(OpsExternalEventMapper.Text(detail, "alarmName")),
             Deployment = Name(OpsExternalEventMapper.Text(detail, "deploymentId")),
             Resource = resource == source ? null : Name(resource),
-            FindingId = finding?.Id,
-            FindingTitle = finding is null ? null : Name(finding.Title),
+            FindingId = shownFinding?.Id,
+            FindingTitle = title is null ? null : Name(title),
         };
     }
 

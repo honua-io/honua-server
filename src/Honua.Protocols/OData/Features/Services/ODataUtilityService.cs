@@ -107,6 +107,11 @@ internal static class ODataUtilityService
         int statusCode = 400,
         ErrorDetail[]? details = null)
     {
+        if (statusCode == StatusCodes.Status503ServiceUnavailable)
+        {
+            context.Response.Headers.RetryAfter = ExceptionMapper.DatabaseUnavailableRetryAfterSeconds.ToString(CultureInfo.InvariantCulture);
+        }
+
         // Convert to standardized error response
         var additionalDetails = details?.Select(d => d.Message).ToList();
         var errorResponse = statusCode switch
@@ -117,7 +122,7 @@ internal static class ODataUtilityService
             StatusCodes.Status404NotFound => StandardErrorResponse.NotFound(message, additionalDetails),
             StatusCodes.Status409Conflict => StandardErrorResponse.Conflict(message, additionalDetails),
             StatusCodes.Status500InternalServerError => StandardErrorResponse.InternalServerError(message, additionalDetails),
-            StatusCodes.Status503ServiceUnavailable => StandardErrorResponse.ServiceUnavailable(message, null, additionalDetails),
+            StatusCodes.Status503ServiceUnavailable => StandardErrorResponse.ServiceUnavailable(message, ExceptionMapper.DatabaseUnavailableRetryAfterSeconds, additionalDetails),
             _ => new StandardErrorResponse(statusCode, code, message, additionalDetails)
         };
 

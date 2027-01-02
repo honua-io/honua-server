@@ -41,6 +41,23 @@ public sealed class DatabaseConnectivityExceptionMappingTests
     }
 
     [UnitTheory]
+    [InlineData("53100")]
+    [InlineData("53300")]
+    public void MarkWhenCausedBy_LackOfResources_IsNotAnOutage(string sqlState)
+        => FailedOnUnreachableDatabase(sqlState).Should().BeFalse();
+
+    [UnitTest]
+    public void MarkWhenCausedBy_DatabaseShutdown_IsAnOutage()
+        => FailedOnUnreachableDatabase("57P01").Should().BeTrue();
+
+    private static bool FailedOnUnreachableDatabase(string sqlState)
+    {
+        var context = new DefaultHttpContext();
+        UnreachableDatabase.MarkWhenCausedBy(context, BuildPostgresException(sqlState, "refused"));
+        return UnreachableDatabase.Failed(context);
+    }
+
+    [UnitTheory]
     [InlineData("42601")]
     [InlineData("42P01")]
     [InlineData("23505")]

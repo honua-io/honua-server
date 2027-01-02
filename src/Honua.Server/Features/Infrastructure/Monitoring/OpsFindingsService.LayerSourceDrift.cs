@@ -8,6 +8,8 @@ namespace Honua.Infrastructure.Monitoring;
 internal sealed partial class OpsFindingsService
 {
     internal const string RuleLayerSourceDrift = "layer-source-drift";
+    internal const string RuleLayerUnreadable = "layer-unreadable";
+    internal const string RuleLayerEmptied = "layer-emptied";
     internal const string LayerSourceDriftSourceId = EvidencePostureVocabulary.SourceIds.FindingsLayerSourceDrift;
     private const string LayerSourceDriftBackendId = "layer-validation-source-drift-probe";
 
@@ -45,13 +47,13 @@ internal sealed partial class OpsFindingsService
 
         foreach (var drift in scan.DriftedLayers)
         {
-            findings.Add(BuildLayerSourceDriftFinding(drift, now));
+            findings.AddRange(BuildLayerFindings(drift, now));
         }
 
         return new(
             BuildLayerSourceDriftPosture(scan, now),
             scan.UncheckedLayerIds
-                .Select(id => OpsFindingId.Create(RuleLayerSourceDrift, LayerSubject(id)))
+                .SelectMany(static _ => LayerRules, static (id, rule) => OpsFindingId.Create(rule, LayerSubject(id)))
                 .ToHashSet(StringComparer.Ordinal));
     }
 
@@ -79,6 +81,58 @@ internal sealed partial class OpsFindingsService
             LayerSourceDriftBackendId,
             observedAt,
             SignalValidity);
+    }
+
+    private static readonly string[] LayerRules = [RuleLayerSourceDrift, RuleLayerUnreadable, RuleLayerEmptied];
+
+    private static IEnumerable<OpsFinding> BuildLayerFindings(LayerSourceDriftEntry layer, DateTimeOffset now)
+    {
+        if (layer.SourceMissing || layer.ChangedColumns.Count > 0)
+        {
+            yield return BuildLayerSourceDriftFinding(layer, now);
+        }
+
+        var source = layer.QualifiedTableName is null ? "its table" : $"table '{layer.QualifiedTableName}'";
+        if (layer.ReadFailure is { } failure)
+        {
+            yield return ToFinding(layer, now, new LayerProblem(RuleLayerUnreadable, layer.ReadRefused ? OpsFindingSeverity.Critical : OpsFindingSeverity.Warning)
+            {
+                Title = layer.ReadRefused ? $"Layer '{layer.LayerName}' cannot be read" : $"Layer '{layer.LayerName}' did not answer in time",
+                Explanation = $"The server could not read one feature from {source}: {failure}. Requests for the layer fail or wait until this ends.",
+            });
+        }
+        else if (layer.LostItsFeatures)
+        {
+            yield return ToFinding(layer, now, new LayerProblem(RuleLayerEmptied, OpsFindingSeverity.Warning)
+            {
+                Title = $"Layer '{layer.LayerName}' has lost all its features",
+                Explanation = $"The layer had features, and {source} now has none. Users see an empty layer. Load the data again, or refresh the layer's extent if it is meant to be empty.",
+            });
+        }
+    }
+
+    private sealed record LayerProblem(string Rule, OpsFindingSeverity Severity)
+    {
+        public required string Title { get; init; }
+
+        public required string Explanation { get; init; }
+    }
+
+    private static OpsFinding ToFinding(LayerSourceDriftEntry layer, DateTimeOffset now, LayerProblem problem)
+    {
+        var subject = LayerSubject(layer.StorageLayerId);
+        string[] table = layer.QualifiedTableName is { } name ? [$"source-table:{name}"] : [];
+        return new OpsFinding
+        {
+            Id = OpsFindingId.Create(problem.Rule, subject),
+            Rule = problem.Rule,
+            Severity = problem.Severity,
+            Title = problem.Title,
+            Explanation = problem.Explanation,
+            DetectedAt = now,
+            Subject = subject,
+            EvidenceRefs = [$"layer:{layer.StorageLayerId}", .. table],
+        };
     }
 
     private static OpsFinding BuildLayerSourceDriftFinding(LayerSourceDriftEntry drift, DateTimeOffset now)

@@ -123,7 +123,13 @@ internal sealed partial class FeatureDataAccess
             }
 
             _owner.DiscardPendingAttachmentBlobs(_transaction);
-            await _transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
+
+            // The server rolled back when it lost the connection, and Npgsql throws for a rollback on a closed one.
+            if (_connection.State == ConnectionState.Open)
+            {
+                await _transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            }
+
             _completed = true;
         }
 

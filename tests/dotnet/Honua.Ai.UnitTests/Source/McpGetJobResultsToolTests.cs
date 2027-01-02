@@ -106,7 +106,11 @@ public sealed class McpGetJobResultsToolTests
         var structured = await ErrorContent(ToolCall("results-unavailable", """{"jobId":"gp-done"}"""));
         var expected = McpUntrustedDataFrame.MarkObject(McpToolHelpers.ErrorResult(new GeoprocessingStoreUnavailableException()).StructuredContent!.Value);
 
-        structured.GetRawText().Should().Be(expected.GetRawText());
+        structured.GetProperty("correlationId").GetString().Should().NotBeNullOrEmpty();
+        var withoutRequestId = System.Text.Json.Nodes.JsonNode.Parse(structured.GetRawText())!.AsObject();
+        withoutRequestId.Remove("correlationId");
+        System.Text.Json.Nodes.JsonNode.DeepEquals(withoutRequestId, System.Text.Json.Nodes.JsonNode.Parse(expected.GetRawText()))
+            .Should().BeTrue("only the request id is added to {0}", expected.GetRawText());
         structured.GetProperty("code").GetString().Should().Be(McpErrorMapper.Codes.Unavailable);
         structured.GetProperty("missingDependency").GetString().Should().Be(CapabilityUnavailableCodes.SystemDatabaseDependency);
         structured.GetProperty("retryable").GetBoolean().Should().BeFalse();

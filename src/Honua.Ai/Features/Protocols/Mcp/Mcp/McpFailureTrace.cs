@@ -8,7 +8,7 @@ using Microsoft.AspNetCore.Http;
 
 namespace Honua.Ai.Protocols.Mcp;
 
-// An internal failure keeps its text on the server, so the answer names what finds the matching log line.
+// Every error answer names the id that finds the matching log lines.
 internal static class McpFailureTrace
 {
     public static McpJsonRpcError AddTo(McpJsonRpcError error, Exception exception, HttpContext httpContext)
@@ -18,9 +18,11 @@ internal static class McpFailureTrace
         if (error.Data is { Code: McpErrorMapper.Codes.Internal } data)
         {
             data.ExceptionType = FailureText.KindOf(exception);
-            data.CorrelationId = AuditContextResolver.ResolveCorrelationId(httpContext);
         }
 
-        return error;
+        return AddRequestId(error, httpContext);
     }
+
+    public static McpJsonRpcError AddRequestId(McpJsonRpcError error, HttpContext httpContext)
+        => McpErrorMapper.WithCorrelationId(error, AuditContextResolver.ResolveCorrelationId(httpContext));
 }

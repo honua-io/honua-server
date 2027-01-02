@@ -53,6 +53,11 @@ internal static class ProductionHealthChecks
                 SavedSettingsHealthCheck.CheckName,
                 HealthStatus.Degraded,
                 SettingsTags);
+
+            healthChecksBuilder.AddCheck<PublishedLayersHealthCheck>(
+                PublishedLayersHealthCheck.CheckName,
+                HealthStatus.Degraded,
+                DatabaseTags);
         }
 
         // File upload service health check

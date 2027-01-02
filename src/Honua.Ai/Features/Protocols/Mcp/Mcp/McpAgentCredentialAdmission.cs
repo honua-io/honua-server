@@ -32,7 +32,9 @@ internal static class McpAgentCredentialAdmission
         var response = new McpJsonRpcResponse
         {
             Id = McpEndpointExtensions.JsonNullId,
-            Error = McpErrorMapper.Map(new GeoprocessingAuthorizationException(requiresAuthentication: false, RefusalMessage)),
+            Error = McpFailureTrace.AddRequestId(
+                McpErrorMapper.Map(new GeoprocessingAuthorizationException(requiresAuthentication: false, RefusalMessage)),
+                context.HttpContext),
         };
         return Results.Json(response, McpJsonContext.Default.McpJsonRpcResponse, statusCode: StatusCodes.Status403Forbidden);
     }

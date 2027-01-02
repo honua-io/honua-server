@@ -347,7 +347,7 @@ internal static partial class MapServerEndpoints
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             MapServerLog.GenerateKmlFailed(logger, serviceId, ex.Message, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "MapServer generateKml failed.");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "MapServer generateKml failed.");
         }
     }
 

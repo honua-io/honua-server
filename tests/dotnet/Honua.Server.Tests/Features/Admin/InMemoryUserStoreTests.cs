@@ -4,6 +4,7 @@
 using FluentAssertions;
 using Honua.Core.Features.Identity.Abstractions;
 using Honua.Server.Features.Admin.Services;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Server.Tests.Features.Admin;
 
@@ -36,7 +37,7 @@ public sealed class InMemoryUserStoreTests
         // so an identity keyed by userName must revalidate (and fail closed on
         // deactivation) when the deferred snapshot carries only the OIDC subject.
         var store = new InMemoryUserStore();
-        var source = new ManagedUserPrincipalMembershipSource(store);
+        var source = new ManagedUserPrincipalMembershipSource(store, NullLogger<ManagedUserPrincipalMembershipSource>.Instance);
 
         await store.CreateUserAsync(new ScimUserProvisioning
         {
@@ -62,7 +63,7 @@ public sealed class InMemoryUserStoreTests
     public async Task ResolveMembership_CrossColumnCollision_PrefersExternalSubjectOwner()
     {
         var store = new InMemoryUserStore();
-        var source = new ManagedUserPrincipalMembershipSource(store);
+        var source = new ManagedUserPrincipalMembershipSource(store, NullLogger<ManagedUserPrincipalMembershipSource>.Instance);
 
         await store.CreateUserAsync(new ScimUserProvisioning
         {
@@ -88,7 +89,7 @@ public sealed class InMemoryUserStoreTests
     public async Task ResolveMembership_SameSubjectFromDifferentIssuers_IsIssuerScopedAndCaseSensitive()
     {
         var store = new InMemoryUserStore();
-        var source = new ManagedUserPrincipalMembershipSource(store);
+        var source = new ManagedUserPrincipalMembershipSource(store, NullLogger<ManagedUserPrincipalMembershipSource>.Instance);
 
         await store.CreateUserAsync(new ScimUserProvisioning
         {

@@ -184,7 +184,7 @@ internal sealed partial class FeatureDataAccess
 
         return IsKnownNonCommitFailure(exception)
             ? EditOperationResult.Failure(errorMessage, objectId: objectId)
-            : EditOperationResult.FailureWithUnknownCommitOutcome(errorMessage, objectId: objectId);
+            : EditOperationResult.FailureWithUnknownCommitOutcome(errorMessage, FailureCodeOf(exception), objectId);
     }
 
     private static bool IsKnownNonCommitFailure(Exception exception)
