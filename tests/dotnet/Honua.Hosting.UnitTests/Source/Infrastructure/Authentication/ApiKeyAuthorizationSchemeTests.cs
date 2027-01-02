@@ -143,7 +143,7 @@ public sealed class ApiKeyAuthorizationSchemeTests
     public async Task AuthorizationApiKey_RestrictedKey_KeepsItsNetworkRestriction()
     {
         var store = new InMemoryAdminApiKeyStore();
-        var created = await store.CreateAsync("restricted", ["admin:read"], null, "test",
+        var created = await store.CreateAsync("restricted", ["admin:read"], null, new AdminApiKeyIssuer("test"),
             new AdminApiKeyRestrictions(null, ["203.0.113.0/24"]), CancellationToken.None);
         var allowed = ContextWithAuthorization($"ApiKey {created.Key}", "203.0.113.9");
         var refused = ContextWithAuthorization($"ApiKey {created.Key}", "198.51.100.1");

@@ -2,16 +2,11 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
-using Honua.Core.Features.Geometry.Abstractions;
-using Honua.Core.Features.Geometry.Domain;
-using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Geometries;
-using Honua.Infrastructure.Validation;
 using Honua.TestKit.Attributes;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
-using NSubstitute;
 
 namespace Honua.Server.Tests.Infrastructure.Validation;
 
@@ -174,70 +169,6 @@ public sealed class AntimeridianCutTests
     }
 
     [UnitTest]
-    public async Task ApplyEdits_InsertsTheSameCutImportWouldStore()
-    {
-        var validator = CreateValidator(GeometryValidationResult.Success());
-        var input = new WKBWriter().Write(new WKTReader().Read(Crossing));
-
-        var edited = await validator.ValidateGeometryAsync(
-            Resource(MetadataV2SpatialReference.Wgs84), input, CancellationToken.None);
-        var imported = AntimeridianCutter.Cut(Geographic(Crossing));
-
-        edited.IsValid.Should().BeTrue();
-        var stored = new WKBReader().Read(edited.Geometry!);
-        stored.Should().BeOfType<MultiPolygon>();
-        MaxLongitudeSpan(stored).Should().BeLessThanOrEqualTo(20d);
-        stored.Area.Should().BeApproximately(imported.Area, 1e-6);
-    }
-
-    [UnitTest]
-    public async Task ApplyEdits_LeavesANonCrossingPolygonUnchanged()
-    {
-        var validator = CreateValidator(GeometryValidationResult.Success());
-        var input = new WKBWriter().Write(new WKTReader().Read(Touching));
-
-        var result = await validator.ValidateGeometryAsync(
-            Resource(MetadataV2SpatialReference.Wgs84), input, CancellationToken.None);
-
-        result.IsValid.Should().BeTrue();
-        result.Geometry.Should().BeSameAs(input);
-    }
-
-    [UnitTest]
-    public async Task ApplyEdits_CutThatExceedsTheVertexLimit_IsRejected()
-    {
-        var geometryValidator = Substitute.For<IGeometryValidator>();
-        geometryValidator.ValidateCompleteAsync(Arg.Any<byte[]>(), Arg.Any<CancellationToken>())
-            .Returns(Task.FromResult(GeometryValidationResult.Success()));
-        geometryValidator.ValidateWkb(Arg.Any<byte[]?>())
-            .Returns(GeometryValidationResult.Failure(
-                ValidationErrorCode.TooManyVertices,
-                "Geometry has too many vertices"));
-        var validator = new FeatureMutationValidator(geometryValidator);
-        var input = new WKBWriter().Write(new WKTReader().Read(Crossing));
-
-        var result = await validator.ValidateGeometryAsync(
-            Resource(MetadataV2SpatialReference.Wgs84), input, CancellationToken.None);
-
-        result.IsValid.Should().BeFalse();
-        result.ErrorMessage.Should().Contain("too many vertices");
-        result.Geometry.Should().BeNull();
-        geometryValidator.Received(1).ValidateWkb(Arg.Any<byte[]?>());
-    }
-
-    [UnitTest]
-    public async Task ApplyEdits_ProjectedLayer_DoesNotCut()
-    {
-        var validator = CreateValidator(GeometryValidationResult.Success());
-        var input = new WKBWriter().Write(new WKTReader().Read(Crossing));
-
-        var result = await validator.ValidateGeometryAsync(
-            Resource(MetadataV2SpatialReference.WebMercator), input, CancellationToken.None);
-
-        result.Geometry.Should().BeSameAs(input);
-    }
-
-    [UnitTest]
     public void Cut_MultiPolygonWithCrossingAndGreenwichSibling_PreservesGreenwichPolygon()
     {
         var crossing = (Polygon)Geographic(Crossing);
@@ -268,32 +199,6 @@ public sealed class AntimeridianCutTests
         var preserved = (LineString)cut.GetGeometryN(2);
         preserved.GetCoordinateN(0).X.Should().Be(-5d);
         preserved.GetCoordinateN(1).X.Should().Be(5d);
-    }
-
-    [UnitTest]
-    public async Task ApplyEdits_CrossingPolygonWithZAndM_PreservesDimensionsAndSrid()
-    {
-        var validator = CreateValidator(GeometryValidationResult.Success());
-        var factory = new GeometryFactory(new PrecisionModel(), 4326);
-        var ring = factory.CreateLinearRing(
-        [
-            new CoordinateZM(170, 0, 15, 100),
-            new CoordinateZM(-170, 0, 15, 200),
-            new CoordinateZM(-170, 10, 25, 300),
-            new CoordinateZM(170, 10, 25, 400),
-            new CoordinateZM(170, 0, 15, 100)
-        ]);
-        var polygon = factory.CreatePolygon(ring);
-        var input = new WKBWriter(ByteOrder.LittleEndian, handleSRID: true, emitZ: true, emitM: true).Write(polygon);
-
-        var edited = await validator.ValidateGeometryAsync(
-            Resource(MetadataV2SpatialReference.Wgs84), input, CancellationToken.None);
-
-        edited.IsValid.Should().BeTrue();
-        var stored = new WKBReader().Read(edited.Geometry!);
-        stored.Should().BeOfType<MultiPolygon>();
-        stored.SRID.Should().Be(4326);
-        stored.Coordinates.Should().OnlyContain(c => !double.IsNaN(c.Z) && !double.IsNaN(c.M));
     }
 
     private static Geometry Geographic(string wkt)
@@ -380,24 +285,4 @@ public sealed class AntimeridianCutTests
         var coords = cut.Coordinates;
         coords.Should().Contain(c => Math.Abs(Math.Abs(c.X) - 180d) < 1e-6 && Math.Abs(c.Z - 150d) < 1e-6 && Math.Abs(c.M - 15d) < 1e-6);
     }
-
-    private static FeatureMutationValidator CreateValidator(GeometryValidationResult validationResult)
-    {
-        var geometryValidator = Substitute.For<IGeometryValidator>();
-        geometryValidator.ValidateCompleteAsync(Arg.Any<byte[]>(), Arg.Any<CancellationToken>())
-            .Returns(Task.FromResult(validationResult));
-        geometryValidator.ValidateWkb(Arg.Any<byte[]?>())
-            .Returns(GeometryValidationResult.Success());
-        return new FeatureMutationValidator(geometryValidator);
-    }
-
-    private static MetadataV2Object Resource(MetadataV2SpatialReference spatialReference) => new()
-    {
-        Metadata = new MetadataV2ObjectMetadata { Id = "layer", Name = "layer" },
-        Spatial = new MetadataV2ObjectSpatial
-        {
-            SpatialReference = spatialReference,
-            GeometryType = MetadataV2GeometryType.Polygon
-        }
-    };
 }

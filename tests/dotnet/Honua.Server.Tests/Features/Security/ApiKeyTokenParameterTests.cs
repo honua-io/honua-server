@@ -404,7 +404,7 @@ public sealed class ApiKeyTokenParameterTests : IClassFixture<ApiKeyTokenParamet
     {
         var store = _fixture.Services.GetRequiredService<IAdminApiKeyStore>();
         var created = await store.CreateAsync(ManagedKeyName, [ReadTestServiceGrant],
-            DateTimeOffset.UtcNow.AddMinutes(10), "test",
+            DateTimeOffset.UtcNow.AddMinutes(10), new AdminApiKeyIssuer("test"),
             new AdminApiKeyRestrictions(["https://maps.example.com"], null), CancellationToken.None);
         using var client = _fixture.CreateClient();
         var url = $"{ProtectedQueryPath}?{CountParameters}&token={Uri.EscapeDataString(created.Key)}";

@@ -23,13 +23,14 @@ internal interface IAdminApiKeyStore
         string name,
         IReadOnlyList<string> permissions,
         DateTimeOffset? expiresAt,
-        string? createdBy,
+        AdminApiKeyIssuer issuer,
         AdminApiKeyRestrictions? restrictions,
         CancellationToken cancellationToken);
 
     Task<AdminApiKeyRecord?> GetAsync(Guid id, CancellationToken cancellationToken);
 
-    Task<AdminApiKeyCreateResult?> RotateAsync(Guid id, CancellationToken cancellationToken);
+    // Rotation hands the new key material to the rotating people, so they join the people the key was issued to.
+    Task<AdminApiKeyCreateResult?> RotateAsync(Guid id, IReadOnlyList<string> rotatedBy, CancellationToken cancellationToken);
 
     Task<AdminApiKeyRecord?> RevokeAsync(Guid id, CancellationToken cancellationToken);
 
@@ -59,7 +60,23 @@ internal sealed record AdminApiKeyRecord(
     // record without restrictions serializes as it did before they existed.
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? AllowedReferrers = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? AllowedIpRanges = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] byte[]? KeySalt = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] byte[]? KeySalt = null)
+{
+    // Canonical actors of every person who received the key material; null = not known.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? IssuedTo { get; init; }
+}
+
+internal sealed record AdminApiKeyIssuer(string? CreatedBy, IReadOnlyList<string>? People = null)
+{
+    internal IReadOnlyList<string>? KnownPeople => People is { Count: > 0 } ? People.ToArray() : null;
+
+    // One unknown recipient makes the whole list unknown, so the key never looks safer than it is.
+    internal static IReadOnlyList<string>? AfterRotation(IReadOnlyList<string>? issuedTo, IReadOnlyList<string> rotatedBy)
+        => issuedTo is { Count: > 0 } && rotatedBy.Count > 0
+            ? issuedTo.Union(rotatedBy, StringComparer.Ordinal).ToArray()
+            : null;
+}
 
 internal sealed record AdminApiKeyRestrictions(
     IReadOnlyList<string>? AllowedReferrers,
@@ -98,13 +115,13 @@ internal sealed class InMemoryAdminApiKeyStore(TimeProvider? timeProvider = null
         DateTimeOffset? expiresAt,
         string? createdBy,
         CancellationToken cancellationToken)
-        => CreateAsync(name, permissions, expiresAt, createdBy, restrictions: null, cancellationToken);
+        => CreateAsync(name, permissions, expiresAt, new AdminApiKeyIssuer(createdBy), restrictions: null, cancellationToken);
 
     public Task<AdminApiKeyCreateResult> CreateAsync(
         string name,
         IReadOnlyList<string> permissions,
         DateTimeOffset? expiresAt,
-        string? createdBy,
+        AdminApiKeyIssuer issuer,
         AdminApiKeyRestrictions? restrictions,
         CancellationToken cancellationToken)
     {
@@ -125,10 +142,13 @@ internal sealed class InMemoryAdminApiKeyStore(TimeProvider? timeProvider = null
             LastUsedAt: null,
             RotatedAt: null,
             RevokedAt: null,
-            createdBy,
+            issuer.CreatedBy,
             AdminApiKeyRestrictions.Normalize(restrictions?.AllowedReferrers),
             AdminApiKeyRestrictions.Normalize(restrictions?.AllowedIpRanges),
-            salt);
+            salt)
+        {
+            IssuedTo = issuer.KnownPeople,
+        };
 
         if (!_keys.TryAdd(record.Id, record))
         {
@@ -145,7 +165,7 @@ internal sealed class InMemoryAdminApiKeyStore(TimeProvider? timeProvider = null
         return Task.FromResult(record);
     }
 
-    public Task<AdminApiKeyCreateResult?> RotateAsync(Guid id, CancellationToken cancellationToken)
+    public Task<AdminApiKeyCreateResult?> RotateAsync(Guid id, IReadOnlyList<string> rotatedBy, CancellationToken cancellationToken)
     {
         while (true)
         {
@@ -171,6 +191,7 @@ internal sealed class InMemoryAdminApiKeyStore(TimeProvider? timeProvider = null
                 UpdatedAt = now,
                 RotatedAt = now,
                 LastUsedAt = null,
+                IssuedTo = AdminApiKeyIssuer.AfterRotation(existing.IssuedTo, rotatedBy),
             };
 
             // Replace only the snapshot checked above. An unconditional write would put an

@@ -25,7 +25,13 @@ public sealed class PostgresAdminApiKeyStoreTests(DatabaseFixtureAdapter databas
     public async Task InitializeAsync()
     {
         await database.CreateSchemaUnderLockAsync(_schema);
-        foreach (var script in new[] { "136_CreateAdminApiKeys.sql", "139_AddAdminApiKeyRestrictions.sql", "200_ExpandAdminApiKeyStorage.sql" })
+        foreach (var script in new[]
+        {
+            "136_CreateAdminApiKeys.sql",
+            "139_AddAdminApiKeyRestrictions.sql",
+            "200_ExpandAdminApiKeyStorage.sql",
+            "310_RecordAdminApiKeyRecipients.sql",
+        })
         {
             await using var stream = typeof(PostgresAdminApiKeyStore).Assembly.GetManifestResourceStream(
                 "Honua.Server.Migrations." + script)
@@ -52,7 +58,7 @@ public sealed class PostgresAdminApiKeyStoreTests(DatabaseFixtureAdapter databas
         (await reader.ValidateAsync(created.Key, CancellationToken.None)).Should().NotBeNull();
         (await reader.ValidateAsync(created.Key + "different", CancellationToken.None)).Should().BeNull();
 
-        var rotated = await reader.RotateAsync(created.Record.Id, CancellationToken.None);
+        var rotated = await reader.RotateAsync(created.Record.Id, rotatedBy: [], CancellationToken.None);
         rotated.Should().NotBeNull();
         (await writer.ValidateAsync(created.Key, CancellationToken.None)).Should().BeNull();
         (await writer.ValidateAsync(rotated!.Key, CancellationToken.None)).Should().NotBeNull();
@@ -131,7 +137,7 @@ public sealed class PostgresAdminApiKeyStoreTests(DatabaseFixtureAdapter databas
         (await instanceB.ValidateAsync("hnua_not-a-minted-key", CancellationToken.None)).Should().BeNull();
 
         // Rotation on B retires the old secret on A.
-        var rotated = await instanceB.RotateAsync(created.Record.Id, CancellationToken.None);
+        var rotated = await instanceB.RotateAsync(created.Record.Id, rotatedBy: [], CancellationToken.None);
         rotated.Should().NotBeNull();
         (await instanceA.ValidateAsync(created.Key, CancellationToken.None)).Should().BeNull();
         (await instanceA.ValidateAsync(rotated!.Key, CancellationToken.None)).Should().NotBeNull();
@@ -140,7 +146,30 @@ public sealed class PostgresAdminApiKeyStoreTests(DatabaseFixtureAdapter databas
         var revoked = await instanceA.RevokeAsync(created.Record.Id, CancellationToken.None);
         revoked!.RevokedAt.Should().NotBeNull();
         (await instanceB.ValidateAsync(rotated.Key, CancellationToken.None)).Should().BeNull();
-        (await instanceB.RotateAsync(created.Record.Id, CancellationToken.None)).Should().BeNull();
+        (await instanceB.RotateAsync(created.Record.Id, rotatedBy: [], CancellationToken.None)).Should().BeNull();
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/api-keys")]
+    [Endpoint("POST /api/v1/admin/api-keys/{id}/rotate")]
+    public async Task IssuedTo_RoundTripsAcrossInstances_AndRotationAddsTheRotatingPerson()
+    {
+        var instanceA = new PostgresAdminApiKeyStore(database.DataSource, TimeProvider.System, _schema);
+        var instanceB = new PostgresAdminApiKeyStore(database.DataSource, TimeProvider.System, _schema);
+        var key = await instanceA.CreateAsync(
+            "agent", ["admin:read"], null, new AdminApiKeyIssuer("Person A", ["person-a"]), restrictions: null, CancellationToken.None);
+        var unrecorded = await instanceA.CreateAsync("unrecorded", ["admin:read"], null, "Person A", CancellationToken.None);
+
+        (await instanceB.GetAsync(key.Record.Id, CancellationToken.None))!.IssuedTo.Should().Equal("person-a");
+        (await instanceB.GetAsync(unrecorded.Record.Id, CancellationToken.None))!.IssuedTo.Should().BeNull();
+
+        await instanceB.RotateAsync(key.Record.Id, ["person-b"], CancellationToken.None);
+        await instanceB.RotateAsync(key.Record.Id, ["person-a"], CancellationToken.None);
+        await instanceB.RotateAsync(unrecorded.Record.Id, ["person-b"], CancellationToken.None);
+
+        (await instanceA.GetAsync(key.Record.Id, CancellationToken.None))!.IssuedTo.Should().BeEquivalentTo("person-a", "person-b");
+        (await instanceA.GetAsync(unrecorded.Record.Id, CancellationToken.None))!.IssuedTo.Should().BeNull(
+            "a rotation does not tell who received the key before");
     }
 
     [IntegrationTest]
@@ -152,7 +181,7 @@ public sealed class PostgresAdminApiKeyStoreTests(DatabaseFixtureAdapter databas
         var instanceB = new PostgresAdminApiKeyStore(database.DataSource, TimeProvider.System, _schema);
 
         var restricted = await instanceA.CreateAsync(
-            "browser-key", ["read:catalog"], null, "test",
+            "browser-key", ["read:catalog"], null, new AdminApiKeyIssuer("test"),
             new AdminApiKeyRestrictions(
                 ["https://*.example.com"], ["203.0.113.0/24", "2001:db8::/32"]),
             CancellationToken.None);
@@ -166,7 +195,7 @@ public sealed class PostgresAdminApiKeyStoreTests(DatabaseFixtureAdapter databas
         plain.AllowedReferrers.Should().BeNull("existing and unrestricted keys keep NULL columns");
         plain.AllowedIpRanges.Should().BeNull();
 
-        var rotated = await instanceB.RotateAsync(restricted.Record.Id, CancellationToken.None);
+        var rotated = await instanceB.RotateAsync(restricted.Record.Id, rotatedBy: [], CancellationToken.None);
         rotated!.Record.AllowedReferrers.Should().Equal("https://*.example.com");
         (await instanceA.ListAsync(CancellationToken.None))
             .Single(key => key.Id == restricted.Record.Id).AllowedIpRanges.Should().HaveCount(2);
@@ -182,7 +211,7 @@ public sealed class PostgresAdminApiKeyStoreTests(DatabaseFixtureAdapter databas
 
         var defaults = await store.CreateAsync("defaults", [], null, null, CancellationToken.None);
         defaults.Record.Permissions.Should().Equal("admin:*");
-        (await store.RotateAsync(expired.Record.Id, CancellationToken.None)).Should().BeNull("an expired key cannot be rotated");
+        (await store.RotateAsync(expired.Record.Id, rotatedBy: [], CancellationToken.None)).Should().BeNull("an expired key cannot be rotated");
     }
 
     private async Task WriteStoredDigestAsync(Guid id, byte[] digest, byte[]? salt)

@@ -69,6 +69,7 @@ internal sealed class OperationHumanApprovalTestHost : IDisposable
         ConfigureReplayStore(services, options);
         services.AddSingleton<OperationHumanApprovalAuthority>();
         services.AddScoped<IAuditLog>(_ => AuditLog);
+        services.AddSingleton<IAdminApiKeyStore>(ApiKeys);
         _services = services.BuildServiceProvider();
     }
 
@@ -81,6 +82,7 @@ internal sealed class OperationHumanApprovalTestHost : IDisposable
 
     public ApprovalTestClock Clock { get; }
     public RecordingApprovalAuditLog AuditLog { get; } = new();
+    public InMemoryAdminApiKeyStore ApiKeys { get; } = new();
     public IPermissionResolver Permissions { get; }
     public HttpContext Context => _requests.HttpContext!;
     public OperationHumanApprovalAuthority Authority => _services.GetRequiredService<OperationHumanApprovalAuthority>();
@@ -115,6 +117,21 @@ internal sealed class OperationHumanApprovalTestHost : IDisposable
             claims, OidcAuthenticationExtensions.AdminSessionScheme,
             origin == AdminAuthSessionOrigin.Builtin ? "admin" : "oidc"));
     }
+
+    // The requester id of a change made with a new agent key that was issued to these people.
+    public async Task<string> IssueKeyAsync(params ApprovalTestHuman[] people)
+    {
+        var key = await ApiKeys.CreateAsync(
+            "agent",
+            ["admin:read", AgentPrincipal.AgentGrant],
+            expiresAt: null,
+            new AdminApiKeyIssuer("Person", [.. people.Select(static person => person.ActorId)]),
+            restrictions: null,
+            CancellationToken.None);
+        return KeyActorId(key.Record.Id);
+    }
+
+    public static string KeyActorId(Guid keyId) => $"ApiKey:api-key:{keyId:D}";
 
     public void ReviewRequest(ApprovalTestHuman human) => SetRequest(human, AdminHumanApprovalEndpointMetadata.Review);
 
@@ -221,6 +238,7 @@ internal sealed class ApprovalTestHuman(string sessionId, ClaimsPrincipal princi
 {
     public string SessionId { get; } = sessionId;
     public ClaimsPrincipal Principal { get; } = principal;
+    public string ActorId => CanonicalSecurityActor.Resolve(Principal)!.ActorId;
 }
 
 internal sealed class ApprovalTestClock : TimeProvider

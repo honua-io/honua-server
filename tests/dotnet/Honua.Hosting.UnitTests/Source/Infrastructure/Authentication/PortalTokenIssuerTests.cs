@@ -447,7 +447,7 @@ public sealed class PortalTokenIssuerTests
 
         // Rotation keeps the key identifier and replaces the key material, so identity alone
         // is not enough: the recorded version marker is what detects it.
-        await context.KeyStore.RotateAsync(key.Record.Id, CancellationToken.None);
+        await context.KeyStore.RotateAsync(key.Record.Id, rotatedBy: [], CancellationToken.None);
 
         (await context.Issuer.ValidateAsync(issuance.Token, binding, CancellationToken.None))
             .Should().BeNull("the key material the token was minted from was replaced");

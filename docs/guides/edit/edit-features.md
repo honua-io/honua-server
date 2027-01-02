@@ -117,6 +117,7 @@ Open `http://localhost:8080/rest/services/parks/FeatureServer/{layerIndex}/query
 | `404` for the service or layer (FeatureServer: HTTP 200 with error code `404`) | Check the service name and layer id with `honua services` and `honua layers <service-id>`. The layer must be published and bound to a storage layer. |
 | Edits rejected on DuckDB / SQL Server / Oracle layers | Those providers are read-only in the current release. Move writable layers to the PostgreSQL provider. |
 | Geometry rejected | Vertex count and payload size are capped by `Limits__Geometry__*`; oversized or invalid geometries return a validation error naming the limit. |
+| `Edge (170, 0) to (-170, 0) spans 340 degrees of longitude; the limit is 180` | The server cannot tell whether such an edge goes the long way round or crosses the ±180° antimeridian, so it stores nothing. If the shape crosses, split it at the antimeridian into a multipart geometry. If the edge goes the long way round, add points along it so that no edge spans more than 180°. A box around the whole world needs such points too. Every editing protocol applies this rule to layers stored in WGS 84, another common longitude and latitude system, or Web Mercator. |
 | A valid row in a batch was not written | `applyEdits` rolls the whole batch back when one row fails (the other rows report code `1003`). Pass `rollbackOnFailure=false` to keep the rows that succeed. |
 
 More general failures: [Troubleshooting](../deploy/troubleshooting.md).

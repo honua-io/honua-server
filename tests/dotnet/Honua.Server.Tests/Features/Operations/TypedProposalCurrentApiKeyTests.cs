@@ -279,7 +279,7 @@ public sealed class TypedProposalCurrentApiKeyTests(TypedProposalCurrentApiKeyTe
     {
         var proposer = await CreateKeyAsync("rotate-proposer");
         OperationProposal proposal = await SubmitAsync(proposer);
-        var rotated = await _keys.RotateAsync(proposer.Record.Id, CancellationToken.None);
+        var rotated = await _keys.RotateAsync(proposer.Record.Id, rotatedBy: [], CancellationToken.None);
         rotated.Should().NotBeNull();
         rotated!.Record.Id.Should().Be(proposer.Record.Id);
         using HttpResponseMessage response = await _human.ApproveAsync(proposal.ProposalId);
@@ -446,9 +446,10 @@ public sealed class TypedProposalCurrentApiKeyTests(TypedProposalCurrentApiKeyTe
         public Task<AdminApiKeyCreateResult> CreateAsync(string name, IReadOnlyList<string> permissions, DateTimeOffset? expires,
             string? createdBy, CancellationToken token) => inner.CreateAsync(name, permissions, expires, createdBy, token);
         public Task<AdminApiKeyCreateResult> CreateAsync(string name, IReadOnlyList<string> permissions, DateTimeOffset? expires,
-            string? createdBy, AdminApiKeyRestrictions? restrictions, CancellationToken token) =>
-            inner.CreateAsync(name, permissions, expires, createdBy, restrictions, token);
-        public Task<AdminApiKeyCreateResult?> RotateAsync(Guid id, CancellationToken token) => inner.RotateAsync(id, token);
+            AdminApiKeyIssuer issuer, AdminApiKeyRestrictions? restrictions, CancellationToken token) =>
+            inner.CreateAsync(name, permissions, expires, issuer, restrictions, token);
+        public Task<AdminApiKeyCreateResult?> RotateAsync(Guid id, IReadOnlyList<string> rotatedBy, CancellationToken token) =>
+            inner.RotateAsync(id, rotatedBy, token);
         public Task<AdminApiKeyRecord?> RevokeAsync(Guid id, CancellationToken token) => inner.RevokeAsync(id, token);
         public Task<AdminApiKeyRecord?> UpdateRestrictionsAsync(Guid id, AdminApiKeyRestrictions restrictions, CancellationToken token) =>
             inner.UpdateRestrictionsAsync(id, restrictions, token);

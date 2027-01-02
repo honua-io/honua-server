@@ -166,7 +166,7 @@ A proposal needs one yes from a person signed in to Console with a live browser 
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `Operations__Approval__AllowSelfApproval` | `true` | Set `false` to require two people: the requester's own approval is then refused with a message asking for another approver. An empty value counts as unset; any other value than `true` or `false` refuses self-approval. |
+| `Operations__Approval__AllowSelfApproval` | `true` | Set `false` to require two people: the requester's own approval is then refused with a message asking for another approver. People who created or rotated an agent key count as the requester of changes made with that key. An empty value counts as unset; any other value than `true` or `false` refuses self-approval. |
 
 ## Licensing
 

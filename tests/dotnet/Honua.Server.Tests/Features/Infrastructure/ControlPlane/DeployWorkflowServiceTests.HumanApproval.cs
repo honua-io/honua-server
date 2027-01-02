@@ -111,6 +111,46 @@ public sealed partial class DeployWorkflowServiceTests
         host.AuditLog.ShouldHaveRecordedDenial(operation.OperationId, "second_approver_required");
     }
 
+    [UnitTheory]
+    [InlineData("submit", WorkflowOperationKind.Deploy, WorkflowOperationStatus.AwaitingApproval)]
+    [InlineData("promote", WorkflowOperationKind.Deploy, WorkflowOperationStatus.Reconciling)]
+    [InlineData(RestoreDeployAdmission.ReleaseCellAction, WorkflowOperationKind.PreMigrationRestore, WorkflowOperationStatus.Failed)]
+    public async Task VerifyDeployAsync_TwoPersonControlAndRequestFromAKey_RefusesItsCreatorAndAcceptsAnotherApprover(
+        string action, WorkflowOperationKind kind, WorkflowOperationStatus status)
+    {
+        using var host = new OperationHumanApprovalTestHost(options: new() { AllowSelfApproval = false });
+        var creator = await host.CreateHumanAsync(subject: "creator");
+        var another = await host.CreateHumanAsync(subject: "another");
+        var operation = CreateOperationRecord(status);
+        operation = operation with
+        {
+            Kind = kind,
+            Deploy = operation.Deploy! with { RequiresApproval = true },
+            Audit = operation.Audit with { RequestedByActorId = await host.IssueKeyAsync(creator), TenantId = "tenant-a" },
+        };
+
+        var decision = new DeployDecision(operation, action);
+
+        var refused = () => DecideDeployAsync(host, creator, decision);
+
+        (await refused.Should().ThrowAsync<SecondApproverRequiredException>())
+            .Which.Message.Should().EndWith(SecondApproverRequiredException.ApproverHoldsKey);
+        (await DecideDeployAsync(host, another, decision)).ApproverIsRequester.Should().BeFalse();
+    }
+
+    private sealed record DeployDecision(WorkflowOperationRecord Operation, string Action);
+
+    private static async Task<DeployHumanApproval> DecideDeployAsync(
+        OperationHumanApprovalTestHost host, ApprovalTestHuman human, DeployDecision decision)
+    {
+        var (operation, action) = decision;
+        host.DeployReviewRequest(human, operation, action);
+        var review = await host.Authority.OpenDeployReviewAsync(operation, action, host.Context);
+        host.DeployApproveRequest(human, operation, action, review);
+        return await host.Authority.VerifyDeployAsync(
+            operation, action, OperationHumanApprovalTestHost.Approval(human), CancellationToken.None);
+    }
+
     [UnitTest]
     public async Task SubmitAsync_ApproverWithoutActorIdentity_AuditsRefusal()
     {

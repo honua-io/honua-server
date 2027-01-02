@@ -138,7 +138,7 @@ public sealed class ApiKeyRequestRestrictionsTests
     {
         var store = new InMemoryAdminApiKeyStore();
         var open = await store.CreateAsync("open", ["read:test"], null, "test", CancellationToken.None);
-        var restricted = await store.CreateAsync("restricted", ["read:test"], null, "test",
+        var restricted = await store.CreateAsync("restricted", ["read:test"], null, new AdminApiKeyIssuer("test"),
             new AdminApiKeyRestrictions(null, ["10.0.0.0/8"]), CancellationToken.None);
 
         ApiKeyRequestRestrictions.Evaluate(open.Record, null).Should().Be(ApiKeyRestrictionViolation.None);
@@ -248,7 +248,7 @@ public sealed class ApiKeyRequestRestrictionsTests
     {
         var store = new InMemoryAdminApiKeyStore();
         var open = await store.CreateAsync("open", ["admin:*"], null, "test", CancellationToken.None);
-        var restricted = await store.CreateAsync("restricted", ["admin:*"], null, "test",
+        var restricted = await store.CreateAsync("restricted", ["admin:*"], null, new AdminApiKeyIssuer("test"),
             new AdminApiKeyRestrictions(["https://app.example.com"], null), CancellationToken.None);
 
         ManagedKeyExchangeAuthority.ResolveTokenRoles(open.Record).Should().Equal("admin");
@@ -261,7 +261,7 @@ public sealed class ApiKeyRequestRestrictionsTests
     {
         var store = new InMemoryAdminApiKeyStore();
         var open = await store.CreateAsync("open", ["write:parcels/0", "read:parcels"], null, "test", CancellationToken.None);
-        var restricted = await store.CreateAsync("restricted", ["write:parcels/0"], null, "test",
+        var restricted = await store.CreateAsync("restricted", ["write:parcels/0"], null, new AdminApiKeyIssuer("test"),
             new AdminApiKeyRestrictions(["https://app.example.com"], null), CancellationToken.None);
 
         var authority = ManagedKeyExchangeAuthority.ResolveTokenAuthority(open.Record);
@@ -287,11 +287,11 @@ public sealed class ApiKeyRequestRestrictionsTests
     public async Task InMemoryStore_RotateAndValidate_PreserveRestrictions()
     {
         var store = new InMemoryAdminApiKeyStore();
-        var created = await store.CreateAsync("restricted", ["read:test"], null, "test",
+        var created = await store.CreateAsync("restricted", ["read:test"], null, new AdminApiKeyIssuer("test"),
             new AdminApiKeyRestrictions(["https://app.example.com"], []), CancellationToken.None);
 
         created.Record.AllowedIpRanges.Should().BeNull("an empty list is stored as unrestricted");
-        var rotated = await store.RotateAsync(created.Record.Id, CancellationToken.None);
+        var rotated = await store.RotateAsync(created.Record.Id, rotatedBy: [], CancellationToken.None);
         var validated = await store.ValidateAsync(rotated!.Key, CancellationToken.None);
 
         validated!.Record.AllowedReferrers.Should().Equal("https://app.example.com");
@@ -299,7 +299,7 @@ public sealed class ApiKeyRequestRestrictionsTests
 
     private static async Task<string> CreateRestrictedKeyAsync(InMemoryAdminApiKeyStore store, string grant)
     {
-        var created = await store.CreateAsync("restricted-key", [grant], DateTimeOffset.UtcNow.AddMinutes(10), "test",
+        var created = await store.CreateAsync("restricted-key", [grant], DateTimeOffset.UtcNow.AddMinutes(10), new AdminApiKeyIssuer("test"),
             new AdminApiKeyRestrictions(["https://app.example.com"], ["203.0.113.0/24"]), CancellationToken.None);
         return created.Key;
     }

@@ -17,7 +17,7 @@ public sealed class AdminApiKeyRestrictionUpdateTests
             "viewer",
             ["admin:read"],
             expiresAt: null,
-            createdBy: "test",
+            issuer: new AdminApiKeyIssuer("test"),
             new AdminApiKeyRestrictions(["https://app.example.com"], ["203.0.113.0/24"]),
             CancellationToken.None);
 

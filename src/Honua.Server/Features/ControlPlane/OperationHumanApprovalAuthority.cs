@@ -30,7 +30,6 @@ internal sealed partial class OperationHumanApprovalAuthority(
     IHttpContextAccessor requestContext) : IOperationHumanApprovalVerifier
 {
     internal const string CapabilityHeader = AdminHumanApprovalEndpointMetadata.CapabilityHeaderName;
-    internal const string AllowSelfApprovalKey = "Operations:Approval:AllowSelfApproval";
     private const int MaximumCapabilityLength = 16384;
     private static readonly TimeSpan CapabilityLifetime = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan ReplayClockSkewBuffer = TimeSpan.FromMinutes(1);
@@ -185,7 +184,8 @@ internal sealed partial class OperationHumanApprovalAuthority(
             || capability.ExpiresAt > human.ExpiresAt
             || (target.ExpiresAt is { } targetExpiry && capability.ExpiresAt > targetExpiry))
             throw new HumanApprovalRequiredException();
-        var approverIsRequester = ResolveApproverIsRequester(target.RequestedBy, human.ActorId);
+        var approverIsRequester = await ResolveApproverIsRequesterAsync(
+            target.RequestedBy, human.ActorId, cancellationToken).ConfigureAwait(false);
         var capabilityReference = Hash(Encoding.UTF8.GetBytes(capability.Nonce));
         return new CheckedCapability(context, capability.ExpiresAt, new VerifiedHumanDecision
         {
@@ -262,41 +262,6 @@ internal sealed partial class OperationHumanApprovalAuthority(
             }, cancellationToken).ConfigureAwait(false);
             throw;
         }
-    }
-
-    private bool ResolveApproverIsRequester(string? requestedBy, string approverActorId)
-    {
-        var approverIsRequester = IsSameActor(requestedBy, approverActorId);
-        if (approverIsRequester && !IsSelfApprovalAllowed())
-        {
-            throw new SecondApproverRequiredException();
-        }
-
-        return approverIsRequester;
-    }
-
-    // The rule is one human yes, so a person may approve what they requested; two-person control is an operator opt-in.
-    private bool IsSelfApprovalAllowed()
-    {
-        var configured = configuration[AllowSelfApprovalKey];
-        return string.IsNullOrWhiteSpace(configured) || (bool.TryParse(configured, out var allowed) && allowed);
-    }
-
-    private static bool IsSameActor(string? requestedBy, string approverActorId)
-    {
-        if (string.IsNullOrWhiteSpace(requestedBy))
-        {
-            return false;
-        }
-
-        if (string.Equals(requestedBy, approverActorId, StringComparison.Ordinal))
-        {
-            return true;
-        }
-
-        var requestedKey = CanonicalSecurityActor.ResolveIdentityKey(requestedBy);
-        var approverKey = CanonicalSecurityActor.ResolveIdentityKey(approverActorId);
-        return requestedKey is not null && string.Equals(requestedKey, approverKey, StringComparison.Ordinal);
     }
 
     private static string? ResolveRequestTenant(HumanApprovalTarget target, HttpContext context)
@@ -472,6 +437,3 @@ internal sealed class HumanApprovalRefusedException(OperationApprovalDenialReaso
 }
 
 internal sealed class ProposalNotShownInFullException(string refusal) : InvalidOperationException(refusal);
-
-internal sealed class SecondApproverRequiredException() : HumanApprovalRequiredException(
-    "This server requires a second person to approve changes: you requested this one, so another approver must approve it in Console.");

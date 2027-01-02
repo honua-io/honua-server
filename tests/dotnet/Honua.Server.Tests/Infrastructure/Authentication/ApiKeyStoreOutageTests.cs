@@ -191,13 +191,13 @@ public sealed class ApiKeyStoreOutageTests
             => throw new NotSupportedException();
 
         public Task<AdminApiKeyCreateResult> CreateAsync(
-            string name, IReadOnlyList<string> permissions, DateTimeOffset? expiresAt, string? createdBy, AdminApiKeyRestrictions? restrictions, CancellationToken cancellationToken)
+            string name, IReadOnlyList<string> permissions, DateTimeOffset? expiresAt, AdminApiKeyIssuer issuer, AdminApiKeyRestrictions? restrictions, CancellationToken cancellationToken)
             => throw new NotSupportedException();
 
         public Task<AdminApiKeyRecord?> GetAsync(Guid id, CancellationToken cancellationToken)
             => throw new NotSupportedException();
 
-        public Task<AdminApiKeyCreateResult?> RotateAsync(Guid id, CancellationToken cancellationToken)
+        public Task<AdminApiKeyCreateResult?> RotateAsync(Guid id, IReadOnlyList<string> rotatedBy, CancellationToken cancellationToken)
             => throw new NotSupportedException();
 
         public Task<AdminApiKeyRecord?> RevokeAsync(Guid id, CancellationToken cancellationToken)

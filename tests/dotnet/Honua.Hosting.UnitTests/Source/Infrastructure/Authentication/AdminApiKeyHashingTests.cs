@@ -60,7 +60,7 @@ public sealed class AdminApiKeyHashingTests
     {
         var store = new InMemoryAdminApiKeyStore();
         var created = await store.CreateAsync("salted", ["admin:read"], null, null, CancellationToken.None);
-        var rotated = await store.RotateAsync(created.Record.Id, CancellationToken.None);
+        var rotated = await store.RotateAsync(created.Record.Id, rotatedBy: [], CancellationToken.None);
         var registered = store.RegisterKnownMaterial("hnua_known-test-material", "known", ["admin:read"], null, null);
 
         foreach (var result in new[] { created, rotated!, registered })

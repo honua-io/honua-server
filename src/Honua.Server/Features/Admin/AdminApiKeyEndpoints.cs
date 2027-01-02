@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Honua.Server.Features.Infrastructure.Validation;
+using Honua.ControlPlane;
 using Honua.Core.Features.AuditLog;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -96,11 +97,12 @@ internal static partial class AdminApiKeyEndpoints
             return TypedResults.BadRequest(ApiResponse<object>.Failure(refusal));
         }
 
+        var people = await new ApiKeyPeople(store).OfCallerAsync(context).ConfigureAwait(false);
         var result = await store.CreateAsync(
             request.Name.Trim(),
             kind.Permissions,
             request.ExpiresAt,
-            AdminPrincipalHelpers.ResolveCreator(context),
+            new AdminApiKeyIssuer(AdminPrincipalHelpers.ResolveCreator(context), people),
             restrictions,
             context.RequestAborted);
 
@@ -145,7 +147,8 @@ internal static partial class AdminApiKeyEndpoints
                 "Validation failed: an agent, or a proposal an agent made, may rotate only agent keys"));
         }
 
-        var result = await store.RotateAsync(id, context.RequestAborted);
+        var rotatedBy = await new ApiKeyPeople(store).OfCallerAsync(context).ConfigureAwait(false);
+        var result = await store.RotateAsync(id, rotatedBy, context.RequestAborted);
         if (result is null)
         {
             return TypedResults.NotFound(ApiResponse<object>.Failure("API key not found, expired, or revoked"));

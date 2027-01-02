@@ -11,6 +11,11 @@ second person is not required unless the operator sets
 `Operations__Approval__AllowSelfApproval=false`. The agent cannot approve on your
 behalf, and typing “yes” in a conversation is not a recorded server approval.
 
+With that setting at `false`, a change requested with an agent key counts as requested
+by the people who received the key: whoever created it and whoever rotated it. None
+of them can approve the change, even after their account is deleted; another
+approver must. With the setting at its default, `true`, they can approve it.
+
 **Version note:** human-session enforcement and requester approval are live in
 rc.2. Upgrade the server and Console together; older deployments can still
 reject approval by the requester or accept credential types that rc.2 rejects.
@@ -111,6 +116,12 @@ revision rather than transferring the old decision.
 - **Requester approval refused:** check that the installation includes the
   one-human model. Older separation-of-duties behavior needs the coordinated
   upgrade; do not create a second identity as a workaround.
+- **"This server requires a second person to approve changes":** the operator set
+  `Operations__Approval__AllowSelfApproval=false`, and you requested the change, or
+  created or rotated the API key that requested it. Ask another approver. If the
+  message says the server has no record of who received the key, nobody can approve
+  changes requested with it: create a new key and request the change again. Keys
+  created before the server kept this record need replacing in the same way.
 - **The proposal is stale, rejected or expired:** retain its outcome. Submit a
   fresh request only after reviewing the current resource and intended action.
 - **Approved but not completed:** inspect the operation's failure or pending
