@@ -4,6 +4,7 @@
 using FluentAssertions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.TestKit.Attributes;
+using Npgsql;
 
 namespace Honua.Db.Postgres.Tests.Features.Raster;
 
@@ -19,15 +20,7 @@ public sealed partial class PostgresRasterImportServiceTests
             await CreateRasterImportSchemaAsync(schemaName);
             await InsertLayerAsync(schemaName);
             await using var connection = await fixture.GetConnectionAsync(schemaName);
-            await using var command = connection.CreateCommand();
-            command.CommandText = """
-                SELECT ST_AsGDALRaster(
-                    ST_MapAlgebra(
-                        ST_AddBand(ST_MakeEmptyRaster(64, 64, -160, 80, 5, -2.5, 0, 0, 4326), '32BF'::text, 0, NULL),
-                        1, '32BF', '([rast.x] - 1) / 70.0'),
-                    'GTiff');
-                """;
-            await File.WriteAllBytesAsync(filePath, (byte[])(await command.ExecuteScalarAsync())!);
+            await WriteFloatUnitRangeGeoTiffAsync(connection, filePath);
 
             var importResult = await CreateService(schemaName).ImportAsync(new RasterImportRequest
             {
@@ -41,6 +34,7 @@ public sealed partial class PostgresRasterImportServiceTests
             });
 
             importResult.Success.Should().BeTrue(importResult.ErrorMessage);
+            await using var command = connection.CreateCommand();
             command.CommandText = "SELECT (ST_SummaryStats(ST_FromGDALRaster(@png), 1, FALSE)).max;";
             command.Parameters.AddWithValue("png", await ReadSeededTileAsync(schemaName));
             ((double)(await command.ExecuteScalarAsync())!).Should().Be(255d);
@@ -50,5 +44,18 @@ public sealed partial class PostgresRasterImportServiceTests
             TryDeleteFile(filePath);
             await fixture.DropSchemaAsync(schemaName);
         }
+    }
+
+    private static async Task WriteFloatUnitRangeGeoTiffAsync(NpgsqlConnection connection, string filePath)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT ST_AsGDALRaster(
+                ST_MapAlgebra(
+                    ST_AddBand(ST_MakeEmptyRaster(64, 64, -160, 80, 5, -2.5, 0, 0, 4326), '32BF'::text, 0, NULL),
+                    1, '32BF', '([rast.x] - 1) / 70.0'),
+                'GTiff');
+            """;
+        await File.WriteAllBytesAsync(filePath, (byte[])(await command.ExecuteScalarAsync())!);
     }
 }

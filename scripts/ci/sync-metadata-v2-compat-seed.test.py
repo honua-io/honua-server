@@ -84,17 +84,17 @@ class SyncMetadataV2CompatSeedTests(unittest.TestCase):
             source.parent.mkdir(parents=True, exist_ok=True)
             source.write_text(SAMPLE_CS, encoding="utf-8")
 
-            for rel_path, _ in MODULE.TARGETS:
-                target = root / rel_path
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text("SELECT 1;\n", encoding="utf-8")
+            for target in MODULE.TARGETS:
+                target_path = root / target.path
+                target_path.parent.mkdir(parents=True, exist_ok=True)
+                target_path.write_text("SELECT 1;\n", encoding="utf-8")
 
-            errors = MODULE.sync_repository(root, write=False)
+            errors = MODULE.check_repository(root)
             self.assertEqual(len(errors), len(MODULE.TARGETS))
 
     def test_repository_seeds_match_canonical_sql(self) -> None:
         repo_root = Path(__file__).resolve().parents[2]
-        errors = MODULE.sync_repository(repo_root, write=False)
+        errors = MODULE.check_repository(repo_root)
         self.assertEqual(errors, [], "\n".join(errors))
 
 

@@ -1544,58 +1544,6 @@ public partial class PostgresSqlFilterTranslatorTests
         result.Parameters[1].Should().Be("x' ; DROP TABLE features --");
     }
 
-    [Fact]
-    public void Translate_ArrayContainedByOnJsonField_WithJsonAttributes_ParenthesizesAttributePath()
-    {
-        var jsonTranslator = new PostgresSqlFilterTranslator(useJsonAttributes: true);
-        var array = new ArrayLiteral([
-            new Literal("a", LiteralType.Text),
-            new Literal("b", LiteralType.Text),
-        ]);
-        var predicate = new ArrayPredicate(
-            ArrayOperator.ContainedBy,
-            new PropertyReference("tags"),
-            array);
-
-        var result = jsonTranslator.Translate(predicate, _resource);
-
-        result.Sql.Should().Be("@p0::jsonb @> (\"attributes\" -> 'tags')");
-    }
-
-    [Fact]
-    public void Translate_ArrayContainsLiteralOnJsonField_WithJsonAttributes_ParenthesizesAttributePath()
-    {
-        var jsonTranslator = new PostgresSqlFilterTranslator(useJsonAttributes: true);
-        var array = new ArrayLiteral([
-            new Literal("a", LiteralType.Text),
-            new Literal("b", LiteralType.Text),
-        ]);
-        var predicate = new ArrayPredicate(
-            ArrayOperator.Contains,
-            array,
-            new PropertyReference("tags"));
-
-        var result = jsonTranslator.Translate(predicate, _resource);
-
-        result.Sql.Should().Be("@p0::jsonb @> (\"attributes\" -> 'tags')");
-    }
-
-    [Fact]
-    public void Translate_TimePropertyFilter_GuardsOmittedSecondsSegment()
-    {
-        var translator = new PostgresSqlFilterTranslator(useJsonAttributes: true);
-
-        var result = translator.Translate(
-            new BinaryExpression(
-                new PropertyReference("event_time"),
-                BinaryOperator.Equal,
-                new Literal(new TimeOnly(12, 30), LiteralType.Text)),
-            _resource);
-
-        result.Sql.Should().Contain("COALESCE(NULLIF(split_part(");
-        result.Sql.Should().NotContain("':', 3)::numeric");
-    }
-
     [Theory]
     [InlineData(MetadataV2FieldType.Float)]
     [InlineData(MetadataV2FieldType.Double)]

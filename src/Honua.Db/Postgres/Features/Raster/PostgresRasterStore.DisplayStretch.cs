@@ -262,34 +262,49 @@ internal sealed partial class PostgresRasterStore
 
         if (bounds.Count == 1)
         {
-            var gray = BuildStretchedRasterExpression("display_source.rast", bounds);
-            var opaqueGray = ClearBandNoData(gray, 1);
-            var masked = $"ST_AddBand({opaqueGray}, {BuildValidMaskAlphaBand("display_source.rast", 1)}, 1)";
-            var withRecordedAlpha = $"ST_AddBand({opaqueGray}, {ClearBandNoData(BuildByteAlphaExpression("display_source.rast", 2), 1)}, 1)";
-            return $"(WITH display_source AS MATERIALIZED (SELECT {rasterExpression} AS rast) "
-                + $"SELECT CASE WHEN ST_NumBands(display_source.rast) = 1 THEN {masked} "
-                + $"WHEN ST_NumBands(display_source.rast) = 2 THEN {withRecordedAlpha} ELSE {gray} END FROM display_source)";
+            return BuildSingleBandStretchedPngExpression(rasterExpression, bounds);
         }
 
         if (bounds.Count == DefaultDisplayStretch.ColorBands)
         {
-            var colors = ClearBandNoData("colors", DefaultDisplayStretch.ColorBands);
-            var recordedAlpha = $"ST_SetBandNoDataValue({BuildByteAlphaExpression("rast", 4)}, 1, NULL::double precision)";
-            var maskSource = options.SourceNoDataBands is { } declared ? ClearUndeclaredNoData("rast", declared) : "rast";
-            var validityAlpha = BuildValidMaskAlphaBand(maskSource, DefaultDisplayStretch.ColorBands);
-            var hasNoData = options.SourceNoDataBands is { } declaredBands
-                ? $"TRUE = ANY({declaredBands})"
-                : "ST_BandNoDataValue(rast, 1) IS NOT NULL "
-                    + "OR ST_BandNoDataValue(rast, 2) IS NOT NULL "
-                    + "OR ST_BandNoDataValue(rast, 3) IS NOT NULL";
-            return $"(WITH display_source AS MATERIALIZED (SELECT {rasterExpression} AS rast), "
-                + $"display_colors AS MATERIALIZED (SELECT rast, {BuildStretchedRasterExpression("display_source.rast", bounds)} AS colors FROM display_source) "
-                + $"SELECT CASE WHEN ST_NumBands(rast) = 4 THEN ST_AddBand({colors}, {recordedAlpha}) "
-                + $"WHEN {hasNoData} THEN ST_AddBand({colors}, {validityAlpha}) "
-                + $"ELSE {colors} END FROM display_colors)";
+            return BuildColorBandsStretchedPngExpression(rasterExpression, bounds, options);
         }
 
         return BuildStretchedRasterExpression(rasterExpression, bounds);
+    }
+
+    private static string BuildSingleBandStretchedPngExpression(
+        string rasterExpression,
+        IReadOnlyList<StretchBounds> bounds)
+    {
+        var gray = BuildStretchedRasterExpression("display_source.rast", bounds);
+        var opaqueGray = ClearBandNoData(gray, 1);
+        var masked = $"ST_AddBand({opaqueGray}, {BuildValidMaskAlphaBand("display_source.rast", 1)}, 1)";
+        var withRecordedAlpha = $"ST_AddBand({opaqueGray}, {ClearBandNoData(BuildByteAlphaExpression("display_source.rast", 2), 1)}, 1)";
+        return $"(WITH display_source AS MATERIALIZED (SELECT {rasterExpression} AS rast) "
+            + $"SELECT CASE WHEN ST_NumBands(display_source.rast) = 1 THEN {masked} "
+            + $"WHEN ST_NumBands(display_source.rast) = 2 THEN {withRecordedAlpha} ELSE {gray} END FROM display_source)";
+    }
+
+    private static string BuildColorBandsStretchedPngExpression(
+        string rasterExpression,
+        IReadOnlyList<StretchBounds> bounds,
+        DisplayStretchOptions options)
+    {
+        var colors = ClearBandNoData("colors", DefaultDisplayStretch.ColorBands);
+        var recordedAlpha = $"ST_SetBandNoDataValue({BuildByteAlphaExpression("rast", 4)}, 1, NULL::double precision)";
+        var maskSource = options.SourceNoDataBands is { } declared ? ClearUndeclaredNoData("rast", declared) : "rast";
+        var validityAlpha = BuildValidMaskAlphaBand(maskSource, DefaultDisplayStretch.ColorBands);
+        var hasNoData = options.SourceNoDataBands is { } declaredBands
+            ? $"TRUE = ANY({declaredBands})"
+            : "ST_BandNoDataValue(rast, 1) IS NOT NULL "
+                + "OR ST_BandNoDataValue(rast, 2) IS NOT NULL "
+                + "OR ST_BandNoDataValue(rast, 3) IS NOT NULL";
+        return $"(WITH display_source AS MATERIALIZED (SELECT {rasterExpression} AS rast), "
+            + $"display_colors AS MATERIALIZED (SELECT rast, {BuildStretchedRasterExpression("display_source.rast", bounds)} AS colors FROM display_source) "
+            + $"SELECT CASE WHEN ST_NumBands(rast) = 4 THEN ST_AddBand({colors}, {recordedAlpha}) "
+            + $"WHEN {hasNoData} THEN ST_AddBand({colors}, {validityAlpha}) "
+            + $"ELSE {colors} END FROM display_colors)";
     }
 
     private static string BuildByteAlphaExpression(string raster, int band)

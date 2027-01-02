@@ -9,14 +9,21 @@ from pathlib import Path
 import re
 import sys
 import textwrap
+from typing import NamedTuple
 
 SOURCE_REL_PATH = Path("src/Honua.Db/Postgres/Features/Metadata/MetadataV2CompatSnapshotSql.cs")
 BEGIN_MARKER = "-- BEGIN GENERATED FROM MetadataV2CompatSnapshotSql.BuildDocumentFromV1Catalog"
 END_MARKER = "-- END GENERATED FROM MetadataV2CompatSnapshotSql.BuildDocumentFromV1Catalog"
 
-TARGETS: tuple[tuple[Path, int], ...] = (
-    (Path("tests/seed/base-schema.sql"), 8),
-    (Path("tests/seed/server.yaml"), 14),
+
+class SeedTarget(NamedTuple):
+    path: Path
+    indent_spaces: int
+
+
+TARGETS: tuple[SeedTarget, ...] = (
+    SeedTarget(Path("tests/seed/base-schema.sql"), 8),
+    SeedTarget(Path("tests/seed/server.yaml"), 14),
 )
 
 RAW_STRING_HEADER = re.compile(
@@ -70,9 +77,9 @@ def render_seed_sql(canonical_sql: str, indent_spaces: int) -> str:
     return "\n".join(rendered)
 
 
-def apply_generated_block(target_text: str, generated_sql: str, indent_spaces: int, target_label: str) -> str:
+def apply_generated_block(target_text: str, generated_sql: str, target: SeedTarget) -> str:
     """Replace the generated marker block in target_text with generated_sql."""
-    prefix = " " * indent_spaces
+    prefix = " " * target.indent_spaces
     begin_line = f"{prefix}{BEGIN_MARKER}"
     end_line = f"{prefix}{END_MARKER}"
     pattern = re.compile(
@@ -82,7 +89,7 @@ def apply_generated_block(target_text: str, generated_sql: str, indent_spaces: i
     matches = list(pattern.finditer(target_text))
     if len(matches) != 1:
         raise ValueError(
-            f"{target_label}: expected exactly one generated block delimited by '{BEGIN_MARKER}' / '{END_MARKER}', "
+            f"{target.path}: expected exactly one generated block delimited by '{BEGIN_MARKER}' / '{END_MARKER}', "
             f"found {len(matches)}."
         )
     replacement = f"{begin_line}\n{generated_sql}\n{end_line}"
@@ -90,39 +97,50 @@ def apply_generated_block(target_text: str, generated_sql: str, indent_spaces: i
     return target_text[:start] + replacement + target_text[end:]
 
 
-def sync_repository(root: Path, write: bool) -> list[str]:
-    """Check or synchronize all seed targets under root. Returns error messages for any drift."""
-    source_path = root / SOURCE_REL_PATH
-    canonical_sql = extract_canonical_sql(source_path.read_text(encoding="utf-8"))
-    errors: list[str] = []
+def render_target_update(root: Path, canonical_sql: str, target: SeedTarget) -> tuple[str, str]:
+    """Read target file and return (original, updated) contents."""
+    original = (root / target.path).read_text(encoding="utf-8")
+    generated_sql = render_seed_sql(canonical_sql, target.indent_spaces)
+    updated = apply_generated_block(original, generated_sql, target)
+    return original, updated
 
-    for rel_path, indent_spaces in TARGETS:
-        target_path = root / rel_path
-        original = target_path.read_text(encoding="utf-8")
-        generated_sql = render_seed_sql(canonical_sql, indent_spaces)
+
+def check_repository(root: Path) -> list[str]:
+    """Verify all seed targets under root match MetadataV2CompatSnapshotSql.cs."""
+    canonical_sql = extract_canonical_sql((root / SOURCE_REL_PATH).read_text(encoding="utf-8"))
+    errors: list[str] = []
+    for target in TARGETS:
         try:
-            updated = apply_generated_block(original, generated_sql, indent_spaces, str(rel_path))
+            original, updated = render_target_update(root, canonical_sql, target)
         except ValueError as exc:
             errors.append(str(exc))
             continue
-
-        if updated == original:
-            continue
-
-        if write:
-            target_path.write_text(updated, encoding="utf-8")
-        else:
+        if updated != original:
             diff = "".join(
                 difflib.unified_diff(
                     original.splitlines(keepends=True),
                     updated.splitlines(keepends=True),
-                    fromfile=str(rel_path),
-                    tofile=f"{rel_path} (expected)",
+                    fromfile=str(target.path),
+                    tofile=f"{target.path} (expected)",
                     n=2,
                 )
             )
-            errors.append(f"{rel_path} is out of sync with {SOURCE_REL_PATH}:\n{diff}")
+            errors.append(f"{target.path} is out of sync with {SOURCE_REL_PATH}:\n{diff}")
+    return errors
 
+
+def write_repository(root: Path) -> list[str]:
+    """Rewrite all seed targets under root from MetadataV2CompatSnapshotSql.cs."""
+    canonical_sql = extract_canonical_sql((root / SOURCE_REL_PATH).read_text(encoding="utf-8"))
+    errors: list[str] = []
+    for target in TARGETS:
+        try:
+            original, updated = render_target_update(root, canonical_sql, target)
+        except ValueError as exc:
+            errors.append(str(exc))
+            continue
+        if updated != original:
+            (root / target.path).write_text(updated, encoding="utf-8")
     return errors
 
 
@@ -134,7 +152,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
     args = parser.parse_args(argv)
 
-    errors = sync_repository(args.root.resolve(), write=args.write)
+    root = args.root.resolve()
+    errors = write_repository(root) if args.write else check_repository(root)
     if errors:
         for message in errors:
             print(message, file=sys.stderr)
