@@ -5,12 +5,16 @@ using System.Data.Common;
 using System.Data;
 using System.Net.Sockets;
 using System.Net;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Security.Admission;
 using Honua.Db.Postgres.Features.Security.Admission;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Helpers;
 using Honua.TestKit;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Tests.Features.Security;
@@ -317,6 +321,87 @@ public sealed partial class PostgresAiExecutionAdmissionStoreTests(PostgresFixtu
             """);
         (await store.TryAcquireAsync(Context(), Guid.NewGuid(), CancellationToken.None)).Granted.Should().BeTrue();
         (await CountAttemptsAsync()).Should().Be(1);
+    }
+
+    [IntegrationTest]
+    public async Task TryAcquireAndIsCurrent_PolicyParseFailureAndDatabaseFailure_EmitWarningLogsWithContext()
+    {
+        var logs = new RecordingLogger<PostgresAiExecutionAdmissionStore>();
+        var services = new ServiceCollection();
+        services.AddSingleton<ILogger<PostgresAiExecutionAdmissionStore>>(logs);
+        await using var serviceProvider = services.BuildServiceProvider();
+
+        var source = NpgsqlDataSource.Create(fixture.ConnectionString);
+        _sources.Add(source);
+        var store = ActivatorUtilities.CreateInstance<PostgresAiExecutionAdmissionStore>(
+            serviceProvider, new TestConnections(source), _schema);
+
+        await InitializeAndResumeAsync(store, new AiAdmissionPolicy());
+        var reservation = (await store.TryAcquireAsync(Context(), Guid.NewGuid(), CancellationToken.None)).Reservation!;
+
+        await AssertPolicyParseFailureLogsAsync(store, reservation, logs);
+        await AssertDatabaseFailureLogsAsync(serviceProvider, reservation, logs);
+    }
+
+    private async Task AssertPolicyParseFailureLogsAsync(
+        PostgresAiExecutionAdmissionStore store,
+        AiAdmissionReservation reservation,
+        RecordingLogger<PostgresAiExecutionAdmissionStore> logs)
+    {
+        await ExecuteAsync($"UPDATE \"{_schema}\".ai_execution_policies SET policy_json = '\"not-a-policy\"'::jsonb");
+        var parseAttemptId = Guid.NewGuid();
+        (await store.TryAcquireAsync(Context(), parseAttemptId, CancellationToken.None)).Code.Should().Be("invalid_policy");
+        (await store.IsCurrentAsync(reservation, CancellationToken.None)).Should().BeFalse();
+
+        AssertFailureLogged(logs, parseAttemptId, typeof(JsonException));
+        AssertFailureLogged(logs, reservation.AttemptId, typeof(JsonException));
+        logs.Clear();
+    }
+
+    private async Task AssertDatabaseFailureLogsAsync(
+        IServiceProvider serviceProvider,
+        AiAdmissionReservation reservation,
+        RecordingLogger<PostgresAiExecutionAdmissionStore> logs)
+    {
+        await using var unavailableSource = CreateUnreachableDataSource();
+        var unavailable = ActivatorUtilities.CreateInstance<PostgresAiExecutionAdmissionStore>(
+            serviceProvider, new TestConnections(unavailableSource), _schema);
+
+        var dbAttemptId = Guid.NewGuid();
+        (await unavailable.TryAcquireAsync(Context(), dbAttemptId, CancellationToken.None)).Code.Should().Be("unavailable");
+        (await unavailable.IsCurrentAsync(reservation, CancellationToken.None)).Should().BeFalse();
+
+        AssertFailureLogged(logs, dbAttemptId, typeof(DbException), typeof(TimeoutException));
+        AssertFailureLogged(logs, reservation.AttemptId, typeof(DbException), typeof(TimeoutException));
+    }
+
+    private NpgsqlDataSource CreateUnreachableDataSource()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var config = new NpgsqlConnectionStringBuilder(fixture.DataSource.ConnectionString)
+        {
+            Host = "127.0.0.1",
+            Port = port,
+            Timeout = 1,
+            Pooling = false
+        };
+        listener.Stop();
+        return NpgsqlDataSource.Create(config.ConnectionString);
+    }
+
+    private static void AssertFailureLogged(
+        RecordingLogger<PostgresAiExecutionAdmissionStore> logs,
+        Guid attemptId,
+        params Type[] exceptionTypes)
+    {
+        logs.Entries.Should().Contain(entry =>
+            entry.Level >= LogLevel.Warning
+            && entry.Exception != null
+            && exceptionTypes.Any(type => type.IsInstanceOfType(entry.Exception))
+            && entry.Message.Contains("deployment", StringComparison.Ordinal)
+            && entry.Message.Contains(attemptId.ToString(), StringComparison.Ordinal));
     }
 
     private PostgresAiExecutionAdmissionStore Store()

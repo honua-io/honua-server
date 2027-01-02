@@ -231,7 +231,9 @@ internal static partial class ServiceCollectionExtensions
             serviceProvider.GetRequiredService<IChangeTracker>()));
         // One scoped store serves admission and the spend notice outboxes.
         services.AddScoped(provider => new Features.Security.Admission.PostgresAiExecutionAdmissionStore(
-            provider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(), configuration["Database:Schema"]));
+            provider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
+            configuration["Database:Schema"],
+            provider.GetService<ILogger<Features.Security.Admission.PostgresAiExecutionAdmissionStore>>()));
         services.AddScoped<Honua.Core.Features.Security.Admission.IAiExecutionAdmissionStore>(static provider =>
             provider.GetRequiredService<Features.Security.Admission.PostgresAiExecutionAdmissionStore>());
         services.AddScoped<Honua.Core.Features.Security.Admission.IAiMonthlyActorNoticeStore>(static provider =>

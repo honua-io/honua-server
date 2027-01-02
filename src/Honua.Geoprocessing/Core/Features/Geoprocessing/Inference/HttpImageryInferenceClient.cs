@@ -82,8 +82,9 @@ internal sealed partial class HttpImageryInferenceClient
         {
             permit = await _admission.AcquireAsync(executionContext, cancellationToken).ConfigureAwait(false);
         }
-        catch (AiAdmissionException)
+        catch (AiAdmissionException ex)
         {
+            Log.AdmissionDenied(_logger, endpoint.Host, ex.Code);
             throw new ImageryInferenceException("AI invocation admission is unavailable or denied.");
         }
         await using var ownedPermit = permit;
@@ -91,12 +92,22 @@ internal sealed partial class HttpImageryInferenceClient
         {
             await permit.BeginInvocationAsync(cancellationToken).ConfigureAwait(false);
         }
-        catch (AiAdmissionException)
+        catch (AiAdmissionException ex)
         {
+            Log.AdmissionDenied(_logger, endpoint.Host, ex.Code);
             throw new ImageryInferenceException("AI invocation admission is no longer current.");
         }
-        cancellationToken = permit.Token;
-        var apiKey = await ResolveApiKeyAsync(options, cancellationToken).ConfigureAwait(false);
+        var permitToken = permit.Token;
+        using var executionCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, permitToken);
+        string apiKey;
+        try
+        {
+            apiKey = await ResolveApiKeyAsync(options, executionCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && permitToken.IsCancellationRequested)
+        {
+            throw CreateAdmissionPermitExpiredException(endpoint.Host);
+        }
 
         using var message = new HttpRequestMessage(HttpMethod.Post, endpoint)
         {
@@ -117,28 +128,26 @@ internal sealed partial class HttpImageryInferenceClient
         }
 
         var timeout = TimeSpan.FromSeconds(Math.Clamp(options.TimeoutSeconds, 1, 3600));
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(executionCts.Token);
         timeoutCts.CancelAfter(timeout);
 
         HttpResponseMessage response;
         try
         {
             var client = _httpClientFactory.CreateClient(HttpClientName);
-            await permit.AuthorizeSendAsync(cancellationToken).ConfigureAwait(false);
+            await permit.AuthorizeSendAsync(executionCts.Token).ConfigureAwait(false);
             response = await client
                 .SendAsync(message, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
                 .ConfigureAwait(false);
         }
-        catch (AiAdmissionException)
+        catch (AiAdmissionException ex)
         {
+            Log.AdmissionDenied(_logger, endpoint.Host, ex.Code);
             throw new ImageryInferenceException("AI invocation admission is no longer current.");
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            Log.RequestTimedOut(_logger, endpoint.Host, (int)timeout.TotalSeconds);
-            throw new ImageryInferenceException(
-                $"the inference request timed out after {(int)timeout.TotalSeconds}s; " +
-                "increase the configured TimeoutSeconds or reduce the scene size.");
+            throw CreateRequestCancellationFailure(endpoint.Host, timeout, permitToken);
         }
         catch (HttpRequestException ex)
         {
@@ -179,14 +188,7 @@ internal sealed partial class HttpImageryInferenceClient
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                // The endpoint answered with headers inside the budget but then stalled
-                // mid-body. Without this translation the OperationCanceledException
-                // escapes and the job service misreports the failure as
-                // "Cancelled by operator" even though the caller never cancelled.
-                Log.RequestTimedOut(_logger, endpoint.Host, (int)timeout.TotalSeconds);
-                throw new ImageryInferenceException(
-                    $"the inference response body stalled and timed out after {(int)timeout.TotalSeconds}s; " +
-                    "increase the configured TimeoutSeconds or reduce the scene size.");
+                throw CreateBodyReadCancellationFailure(endpoint.Host, timeout, permitToken);
             }
             catch (HttpRequestException ex)
             {
@@ -363,6 +365,41 @@ internal sealed partial class HttpImageryInferenceClient
         }
     }
 
+    private ImageryInferenceException CreateAdmissionPermitExpiredException(string host)
+    {
+        Log.AdmissionPermitExpired(_logger, host);
+        return new ImageryInferenceException(
+            "AI invocation admission deadline expired or permit was invalidated.");
+    }
+
+    private ImageryInferenceException CreateRequestCancellationFailure(
+        string host, TimeSpan timeout, CancellationToken permitToken)
+    {
+        if (permitToken.IsCancellationRequested)
+        {
+            return CreateAdmissionPermitExpiredException(host);
+        }
+
+        Log.RequestTimedOut(_logger, host, (int)timeout.TotalSeconds);
+        return new ImageryInferenceException(
+            $"the inference request timed out after {(int)timeout.TotalSeconds}s; " +
+            "increase the configured TimeoutSeconds or reduce the scene size.");
+    }
+
+    private ImageryInferenceException CreateBodyReadCancellationFailure(
+        string host, TimeSpan timeout, CancellationToken permitToken)
+    {
+        if (permitToken.IsCancellationRequested)
+        {
+            return CreateAdmissionPermitExpiredException(host);
+        }
+
+        Log.RequestTimedOut(_logger, host, (int)timeout.TotalSeconds);
+        return new ImageryInferenceException(
+            $"the inference response body stalled and timed out after {(int)timeout.TotalSeconds}s; " +
+            "increase the configured TimeoutSeconds or reduce the scene size.");
+    }
+
     private static string Truncate(string? value)
     {
         const int MaxLength = 64;
@@ -392,5 +429,13 @@ internal sealed partial class HttpImageryInferenceClient
         [LoggerMessage(9312, LogLevel.Warning,
             "Imagery inference backend host {Host} returned HTTP {StatusCode}")]
         public static partial void BackendErrorStatus(ILogger logger, string host, int statusCode);
+
+        [LoggerMessage(9313, LogLevel.Warning,
+            "Imagery inference admission denied for backend host {Host} with code '{AdmissionCode}'")]
+        public static partial void AdmissionDenied(ILogger logger, string host, string admissionCode);
+
+        [LoggerMessage(9314, LogLevel.Warning,
+            "Imagery inference admission permit expired or was invalidated for backend host {Host}")]
+        public static partial void AdmissionPermitExpired(ILogger logger, string host);
     }
 }
