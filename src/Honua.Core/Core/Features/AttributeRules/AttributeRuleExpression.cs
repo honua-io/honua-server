@@ -668,8 +668,19 @@ public static class AttributeRuleExpression
                 return Fail();
             }
 
-            return _attributes.TryGetValue(fieldName, out var fieldValue) ? fieldValue : null;
+            return _attributes.TryGetValue(fieldName, out var fieldValue)
+                ? UnwrapJsonScalar(fieldValue)
+                : null;
         }
+
+        private static object? UnwrapJsonScalar(object? value) => value switch
+        {
+            System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.String } el => el.GetString(),
+            System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.True } => true,
+            System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.False } => false,
+            System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.Null or System.Text.Json.JsonValueKind.Undefined } => null,
+            _ => value
+        };
 
         private object? ParseString(char quote)
         {

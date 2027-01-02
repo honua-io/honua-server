@@ -555,4 +555,37 @@ public sealed class AttributeRuleEngineTests
         result.IsValid.Should().BeTrue();
         result.Attributes["label"].Should().Be("ID:12345678901234567890.123456789012");
     }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Evaluate_ScalarJsonElementOperands_HandlesStringsBooleansAndEmptyValues()
+    {
+        var attrs = Attributes(
+            ("jsonStr", System.Text.Json.JsonElement.Parse("\"hello\"")),
+            ("numTextA", System.Text.Json.JsonElement.Parse("\"10\"")),
+            ("numTextB", System.Text.Json.JsonElement.Parse("\"20\"")),
+            ("emptyStr", System.Text.Json.JsonElement.Parse("\"\"")),
+            ("flagTrue", System.Text.Json.JsonElement.Parse("true")),
+            ("flagFalse", System.Text.Json.JsonElement.Parse("false")),
+            ("nullVal", System.Text.Json.JsonElement.Parse("null")));
+
+        AttributeRuleExpression.Evaluate("$feature.jsonStr + '!'", attrs, expectBoolean: false)
+            .Should().Be(AttributeRuleExpressionResult.Computed("hello!"));
+        AttributeRuleExpression.Evaluate("$feature.numTextA + $feature.numTextB", attrs, expectBoolean: false)
+            .Should().Be(AttributeRuleExpressionResult.Computed("1020"));
+        AttributeRuleExpression.Evaluate("isempty($feature.emptyStr)", attrs, expectBoolean: true)
+            .Status.Should().Be(AttributeRuleExpressionStatus.Satisfied);
+        AttributeRuleExpression.Evaluate("isempty($feature.jsonStr)", attrs, expectBoolean: true)
+            .Status.Should().Be(AttributeRuleExpressionStatus.Violated);
+        AttributeRuleExpression.Evaluate("isempty($feature.nullVal)", attrs, expectBoolean: true)
+            .Status.Should().Be(AttributeRuleExpressionStatus.Satisfied);
+        AttributeRuleExpression.Evaluate("$feature.flagTrue && !$feature.flagFalse", attrs, expectBoolean: true)
+            .Status.Should().Be(AttributeRuleExpressionStatus.Satisfied);
+        AttributeRuleExpression.Evaluate("$feature.flagFalse", attrs, expectBoolean: true)
+            .Status.Should().Be(AttributeRuleExpressionStatus.Violated);
+        AttributeRuleExpression.Evaluate("text($feature.flagTrue) + ':' + text($feature.flagFalse)", attrs, expectBoolean: false)
+            .Should().Be(AttributeRuleExpressionResult.Computed("true:false"));
+        AttributeRuleExpression.Evaluate("$feature.flagTrue == true && $feature.nullVal == null", attrs, expectBoolean: true)
+            .Status.Should().Be(AttributeRuleExpressionStatus.Satisfied);
+    }
 }
