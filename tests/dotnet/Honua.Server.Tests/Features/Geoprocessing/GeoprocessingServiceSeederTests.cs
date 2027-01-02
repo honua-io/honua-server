@@ -89,6 +89,7 @@ public sealed class GeoprocessingServiceSeederTests
         var inner = new TestMetadataV2GraphProvider(new TestMetadataV2GraphBuilder().WithRevision(0).Build());
         var transientStore = new TransientFailureGraphStore(inner, failuresBeforeSuccess: 1);
         var services = new ServiceCollection();
+        services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         services.AddSingleton<IMetadataV2GraphStore>(transientStore);
         services.AddScoped<GeoprocessingServiceSeeder>();
         await using var provider = services.BuildServiceProvider();
