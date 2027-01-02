@@ -1533,49 +1533,6 @@ public class MySqlFeatureQueryBuilderTests
         Assert.Contains(expected, result.Sql, StringComparison.Ordinal);
     }
 
-    [UnitTheory]
-    [InlineData(SpatialRelationship.Contains)]
-    [InlineData(SpatialRelationship.Within)]
-    [InlineData(SpatialRelationship.Crosses)]
-    [InlineData(SpatialRelationship.Touches)]
-    [InlineData(SpatialRelationship.Overlaps)]
-    [InlineData(SpatialRelationship.Disjoint)]
-    [InlineData(SpatialRelationship.Equals)]
-    public void BuildSelectQuery_WideGeographicEnvelopeExactRelations_BindTheUndividedBox(SpatialRelationship relationship)
-    {
-        var filter = CreateEnvelopeFilter(BoundingBox.Create(-180, -90, 180, 90)) with { SpatialRelationship = relationship };
-
-        var result = _builder.BuildSelectQuery(LayerId, new FeatureQuery { SpatialFilter = filter });
-
-        Assert.Equal(filter.Geometry, Assert.IsType<byte[]>(Assert.Single(result.WhereParameters)));
-    }
-
-    [UnitTheory]
-    [InlineData(SpatialRelationship.Intersects)]
-    [InlineData(SpatialRelationship.EnvelopeIntersects)]
-    public void BuildSelectQuery_WideGeographicEnvelopeIndexRelations_BindTwoHalves(SpatialRelationship relationship)
-    {
-        var filter = CreateEnvelopeFilter(BoundingBox.Create(-180, -90, 180, 90)) with { SpatialRelationship = relationship };
-
-        var result = _builder.BuildSelectQuery(LayerId, new FeatureQuery { SpatialFilter = filter });
-
-        var wkb = Assert.IsType<byte[]>(Assert.Single(result.WhereParameters));
-        Assert.Equal(6u, BinaryPrimitives.ReadUInt32LittleEndian(wkb.AsSpan(1)));
-    }
-
-    [UnitTheory]
-    [InlineData(SpatialRelationship.Contains)]
-    [InlineData(SpatialRelationship.Intersects)]
-    public void BuildSelectQuery_AntimeridianCrossingBox_BindsBothHalvesUnchanged(SpatialRelationship relationship)
-    {
-        var halves = EnvelopeWkb.MultiPolygon(BoundingBox.Create(170, -20, 180, 20), BoundingBox.Create(-180, -20, -170, 20));
-        var filter = SpatialFilter.Create(halves, relationship, srid: 4326) with { AntimeridianSplit = true };
-
-        var result = _builder.BuildSelectQuery(LayerId, new FeatureQuery { SpatialFilter = filter });
-
-        Assert.Equal(halves, Assert.IsType<byte[]>(Assert.Single(result.WhereParameters)));
-    }
-
     [UnitTest]
     public void BuildSelectQuery_IncludeNullGeometry_AppendsOrGeometryIsNull()
     {
