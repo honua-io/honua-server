@@ -34,9 +34,15 @@ internal static class GdalReclassifyDataType
             return null;
         }
 
+        var preserveFloatingPoint = !hasDefaultValue && IsFloatingPoint(sourceType);
         var requiredSourceBounds = hasDefaultValue ? null : TypeBounds(sourceType);
         foreach (var candidate in Candidates)
         {
+            if (preserveFloatingPoint && !IsFloatingPoint(candidate))
+            {
+                continue;
+            }
+
             if (requiredSourceBounds is { } bounds
                 && (!CanHoldValue(candidate, bounds.Min) || !CanHoldValue(candidate, bounds.Max)))
             {
@@ -130,6 +136,9 @@ internal static class GdalReclassifyDataType
         return float.IsFinite(narrowed)
             && BitConverter.DoubleToInt64Bits(narrowed) == BitConverter.DoubleToInt64Bits(value);
     }
+
+    private static bool IsFloatingPoint(string bandType)
+        => bandType.ToUpperInvariant() is "FLOAT16" or "FLOAT32" or "FLOAT64";
 
     private static (double Min, double Max)? TypeBounds(string bandType) => bandType.ToUpperInvariant() switch
     {
