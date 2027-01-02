@@ -305,7 +305,8 @@ public sealed class DegradedStartupMutationFenceTests
         var body = Encoding.ASCII.GetBytes("service=WFS&request=GetFeature");
         var context = ContextWithBytes(Awaiting(null), null, (body, "application/x-www-form-urlencoded"));
         var middleware = new DegradedStartupMutationFenceMiddleware(
-            async ctx => operation = (await ctx.Request.ReadFormAsync())["request"]);
+            async ctx => operation = (await ctx.Request.ReadFormAsync())["request"],
+            NullLogger<DegradedStartupMutationFenceMiddleware>.Instance);
 
         await middleware.InvokeAsync(context);
 
