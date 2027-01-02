@@ -122,8 +122,8 @@ public sealed partial class OData401Wave3RegressionTests
         postgisProvider.Capabilities.Returns(FeatureProviderCapabilities.ReadWritePostgis);
         postgisProvider.Reader.Returns(reader);
         var writer = Substitute.For<IFeatureWriter>();
-        writer.ApplyEditsAsync(1, Arg.Any<FeatureEditBatch>(), Arg.Any<CancellationToken>())
-            .Returns(FeatureEditResult.Success(1, 0, 0, [9007199254740993L], [EditOperationResult.Success(9007199254740993L)]));
+        writer.ApplyEditsAsync(default, default, default)
+            .ReturnsForAnyArgs(FeatureEditResult.Success(1, 0, 0, [9007199254740993L], [EditOperationResult.Success(9007199254740993L)]));
         postgisProvider.Writer.Returns(writer);
         services.AddSingleton(new Honua.Core.Features.FeatureStore.Services.FeatureProviderQueryRouter(
             Substitute.For<ISecureConnectionRegistry>(),
