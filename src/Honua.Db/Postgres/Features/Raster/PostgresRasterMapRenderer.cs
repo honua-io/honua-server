@@ -222,7 +222,8 @@ internal sealed class PostgresRasterMapRenderer : IRasterMapRenderer
                 }
             }
 
-            return ResolveDisplayStretch(stats, hasRasterWithoutStatistics);
+            var colorBands = stats.Count > DefaultDisplayStretch.ColorBands ? stats[..DefaultDisplayStretch.ColorBands] : stats;
+            return hasRasterWithoutStatistics ? ResolvePartlyMeasuredStretch(colorBands) : ResolveMeasuredStretch(colorBands);
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UndefinedTable)
         {
@@ -230,17 +231,13 @@ internal sealed class PostgresRasterMapRenderer : IRasterMapRenderer
         }
     }
 
-    private static MapDisplayStretch ResolveDisplayStretch(List<RasterStatistics> stats, bool hasRasterWithoutStatistics)
+    // The range of the measured rasters would saturate one whose values were never measured.
+    private static MapDisplayStretch ResolvePartlyMeasuredStretch(List<RasterStatistics> colorBands)
+        => DefaultDisplayStretch.ExceedsByteRange(colorBands) ? ResolveMeasuredStretch(colorBands) : MapDisplayStretch.Unknown;
+
+    private static MapDisplayStretch ResolveMeasuredStretch(List<RasterStatistics> colorBands)
     {
-        if (stats.Count == 0)
-        {
-            return MapDisplayStretch.Unknown;
-        }
-
-        var colorBands = stats.Count > DefaultDisplayStretch.ColorBands ? stats[..DefaultDisplayStretch.ColorBands] : stats;
-
-        // The range of the other rasters would saturate one whose values were never measured.
-        if (hasRasterWithoutStatistics && !DefaultDisplayStretch.ExceedsByteRange(colorBands))
+        if (colorBands.Count == 0)
         {
             return MapDisplayStretch.Unknown;
         }
