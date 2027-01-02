@@ -992,6 +992,16 @@ public sealed class Fes20ParserTests
         outerOr.Right.Should().Be(new BinaryExpression(new PropertyReference("id"), BinaryOperator.Equal, new Literal("layer.3", LiteralType.Text)));
     }
 
+    private static LineString ParseLine(string gmlLineString)
+        => ParseGeometry($"""
+            <fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:gml="http://www.opengis.net/gml/3.2">
+              <fes:Intersects>
+                <fes:ValueReference>geom</fes:ValueReference>
+                {gmlLineString}
+              </fes:Intersects>
+            </fes:Filter>
+            """).Should().BeOfType<LineString>().Subject;
+
     [UnitTest]
     public void ParseFilter_OffsetLessTemporalValues_ParseAsUtc()
     {
@@ -1037,16 +1047,6 @@ public sealed class Fes20ParserTests
     private static Literal ParseTypedLiteral(string typeHint, string rawValue)
         => Fes20Parser.ParseFilter($"""<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0"><fes:PropertyIsEqualTo><fes:ValueReference>v</fes:ValueReference><fes:Literal type="{typeHint}">{rawValue}</fes:Literal></fes:PropertyIsEqualTo></fes:Filter>""")
             .Should().BeOfType<BinaryExpression>().Which.Right.Should().BeOfType<Literal>().Subject;
-
-    private static LineString ParseLine(string gmlLineString)
-        => ParseGeometry($"""
-            <fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:gml="http://www.opengis.net/gml/3.2">
-              <fes:Intersects>
-                <fes:ValueReference>geom</fes:ValueReference>
-                {gmlLineString}
-              </fes:Intersects>
-            </fes:Filter>
-            """).Should().BeOfType<LineString>().Subject;
 
     private static Geometry ParseGeometry(string filterXml)
     {
