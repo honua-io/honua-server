@@ -3,6 +3,8 @@
 
 using System.Globalization;
 using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Migration.Domain;
@@ -51,12 +53,13 @@ public sealed class MigrationPerformanceEvidenceEndpointTests : IAsyncLifetime
     {
         await _store.SaveAsync(NewRecord("sha256:latest-warn", "Warn", offsetSeconds: 0));
         await _store.SaveAsync(NewRecord("sha256:latest-pass", "Pass", offsetSeconds: 60));
+        await _store.SaveAsync(NewRecord("sha256:newest-fail", "Fail", offsetSeconds: 120));
 
         var response = await _client.GetAsync("/api/v1/admin/migration/performance-evidence/latest");
         response.StatusCode.Should().Be(HttpStatusCode.OK);
 
-        var body = await response.Content.ReadAsStringAsync();
-        body.Should().Contain("sha256:latest-pass");
+        using var payload = await response.Content.ReadFromJsonAsync<JsonDocument>();
+        payload!.RootElement.GetProperty("evidenceId").GetString().Should().Be("sha256:latest-pass");
     }
 
     [IntegrationTest]
@@ -66,17 +69,31 @@ public sealed class MigrationPerformanceEvidenceEndpointTests : IAsyncLifetime
         await _store.SaveAsync(NewRecord("sha256:hist-a", "Pass", offsetSeconds: 0));
         await _store.SaveAsync(NewRecord("sha256:hist-b", "Pass", offsetSeconds: 30));
         await _store.SaveAsync(NewRecord("sha256:hist-c", "Pass", offsetSeconds: 60));
+        await _store.SaveAsync(NewRecord(
+            "sha256:wrong-family",
+            "Pass",
+            offsetSeconds: 90,
+            sourceFamily: MigrationCostPerformanceSourceFamilies.GeoServicesRest));
+        await _store.SaveAsync(NewRecord(
+            "sha256:wrong-size",
+            "Pass",
+            offsetSeconds: 120,
+            size: MigrationCostPerformanceFixtureSizes.Medium));
 
         var response = await _client.GetAsync(
             $"/api/v1/admin/migration/performance-evidence/history?sourceFamily={MigrationCostPerformanceSourceFamilies.GeoServerRest}&size={MigrationCostPerformanceFixtureSizes.Small}&limit=10");
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
-        var body = await response.Content.ReadAsStringAsync();
-        body.Should().Contain("\"sourceFamily\":\"geoserver-rest\"");
-        body.Should().Contain("\"fixtureSize\":\"small\"");
-        body.Should().Contain("sha256:hist-c");
-        body.Should().Contain("sha256:hist-b");
-        body.Should().Contain("sha256:hist-a");
+        using var payload = await response.Content.ReadFromJsonAsync<JsonDocument>();
+        var root = payload!.RootElement;
+        root.GetProperty("sourceFamily").GetString().Should().Be(MigrationCostPerformanceSourceFamilies.GeoServerRest);
+        root.GetProperty("fixtureSize").GetString().Should().Be(MigrationCostPerformanceFixtureSizes.Small);
+        root.GetProperty("count").GetInt32().Should().Be(3);
+        var evidenceIds = root.GetProperty("items")
+            .EnumerateArray()
+            .Select(item => item.GetProperty("evidenceId").GetString())
+            .ToArray();
+        evidenceIds.Should().Equal("sha256:hist-c", "sha256:hist-b", "sha256:hist-a");
     }
 
     [IntegrationTest]
