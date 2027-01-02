@@ -657,10 +657,7 @@ internal sealed class CapabilityManifestService(
             Capability("deploy.rollback", "deploy", context,
                 configured: operationCapabilities.HasDurableOperationStore
                     && operationCapabilities.AnyExecutableRollbackTarget,
-                unavailableReasonOverride: operationCapabilities.HasDurableOperationStore
-                    && !operationCapabilities.AnyExecutableRollbackTarget
-                    ? RollbackNoExecutableTarget
-                    : null,
+                unavailableReasonOverride: RollbackUnavailableReason(operationCapabilities),
                 requiresAuthentication: true),
         ];
 
@@ -776,10 +773,16 @@ internal sealed class CapabilityManifestService(
             {
                 Configured = operationCapabilities.HasDurableOperationStore
                     && operationCapabilities.AnyExecutableRollbackTarget,
+                UnavailableReason = RollbackUnavailableReason(operationCapabilities),
                 RequiresAuthentication = true,
             },
         };
     }
+
+    private static string? RollbackUnavailableReason(OperationCapabilitySummary operationCapabilities)
+        => operationCapabilities.HasDurableOperationStore && !operationCapabilities.AnyExecutableRollbackTarget
+            ? RollbackNoExecutableTarget
+            : null;
 
     private ManifestCapabilitySpec ProposalStoreSpec()
         => new()

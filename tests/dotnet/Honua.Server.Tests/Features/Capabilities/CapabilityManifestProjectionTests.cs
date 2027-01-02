@@ -101,6 +101,19 @@ public sealed class CapabilityManifestProjectionTests
     }
 
     [Theory]
+    [InlineData("format.read.geoparquet")]
+    [InlineData("format.write.geoparquet")]
+    public void ApplyTo_FormatDirection_FollowsTheFormatCapability(string directionId)
+    {
+        var raw = RawCapability(directionId, "format", "implemented") with { EntitlementKey = "import.file" };
+
+        var projected = Projection.ApplyTo(raw);
+
+        projected.CapabilityKey.Should().Be("format.geoparquet");
+        projected.ReleaseMaturity.Should().Be(Projection.FindCapability("format.geoparquet")!.ReleaseMaturity);
+    }
+
+    [Theory]
     [InlineData("ops.findings")]
     [InlineData("ops.autonomy")]
     [InlineData("deploy.rollback")]

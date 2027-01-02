@@ -55,6 +55,12 @@ public sealed class DeploymentCapabilityProfileManifestTests
             "the feature-lock routes resolve to collaboration.map-sessions, which this profile omits");
         locks.GetProperty("reasonCode").GetString().Should().Be("deployment-profile-excluded");
 
+        foreach (var operationId in new[] { "ops.findings", "ops.autonomy", "deploy.rollback" })
+        {
+            Capability(root, operationId).GetProperty("reasonCode").GetString().Should().Be(
+                "deployment-profile-excluded", "{0} is served by admin.control-plane, which this profile omits", operationId);
+        }
+
         var filtering = Capability(root, "temporal.filtering");
         filtering.GetProperty("available").GetBoolean().Should().BeTrue(
             "the profile enables temporal.filtering and its other gates pass");

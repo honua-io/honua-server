@@ -4,6 +4,7 @@
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Honua.Core.Features.Capabilities;
 using Honua.Server.Features.Capabilities.Models;
 
 namespace Honua.Server.Features.Capabilities;
@@ -21,6 +22,12 @@ internal sealed class CapabilityProjectionCatalog
         ExpectedParityServices = [],
         RequiredInteropPairs = []
     };
+
+    private static readonly string[] FormatDirectionPrefixes =
+    [
+        CapabilityRegistry.DataFormatIdPrefix + "read.",
+        CapabilityRegistry.DataFormatIdPrefix + "write.",
+    ];
 
     private readonly Dictionary<string, CapabilityProjectionEntry> _capabilitiesByKey;
     private readonly Dictionary<string, ManifestProjectionEntry> _manifestEntriesById;
@@ -126,11 +133,30 @@ internal sealed class CapabilityProjectionCatalog
     private static string ToReleaseMaturity(string lifecycle)
         => string.Equals(lifecycle, "implemented", StringComparison.Ordinal) ? "ga" : lifecycle;
 
+    private static string? FormatKeyOfDirection(string capabilityId)
+    {
+        foreach (var directionPrefix in FormatDirectionPrefixes)
+        {
+            if (capabilityId.StartsWith(directionPrefix, StringComparison.Ordinal))
+            {
+                return CapabilityRegistry.DataFormatIdPrefix + capabilityId[directionPrefix.Length..];
+            }
+        }
+
+        return null;
+    }
+
     private CapabilityProjectionEntry? ResolveCapabilityFallback(CapabilityManifestCapability capability)
     {
         if (_capabilitiesByKey.TryGetValue(capability.Id, out var byId))
         {
             return byId;
+        }
+
+        if (FormatKeyOfDirection(capability.Id) is { } formatKey
+            && _capabilitiesByKey.TryGetValue(formatKey, out var byFormat))
+        {
+            return byFormat;
         }
 
         if (!string.IsNullOrWhiteSpace(capability.EntitlementKey)
