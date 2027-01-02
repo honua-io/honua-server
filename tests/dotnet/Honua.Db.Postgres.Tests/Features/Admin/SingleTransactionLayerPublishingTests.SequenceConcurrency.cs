@@ -13,14 +13,35 @@ public sealed partial class SingleTransactionLayerPublishingTests
     public async Task PublishLayerAsync_ConcurrentPublishesWithLaggingSequence_AssignDistinctMonotonicLayerIds()
     {
         const int tableCount = 6;
+        var seededId = await SeedLaggingSequenceScenarioAsync(tableCount);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tasks = Enumerable.Range(0, tableCount)
+            .Select(index => PublishSequenceRaceTableAsync(index, gate.Task))
+            .ToArray();
+
+        gate.SetResult();
+        var published = await Task.WhenAll(tasks);
+
+        try
+        {
+            var ids = published.Select(item => item.StorageLayerId).ToArray();
+            ids.Should().OnlyHaveUniqueItems();
+            ids.Should().OnlyContain(id => id > seededId);
+            var sequenceLast = await ReadScalarLongAsync("SELECT last_value FROM honua.layers_layer_id_seq", _ => { });
+            sequenceLast.Should().BeGreaterThanOrEqualTo(ids.Max());
+        }
+        finally
+        {
+            await CleanupSequenceRaceServicesAsync(tableCount);
+        }
+    }
+
+    private async Task<int> SeedLaggingSequenceScenarioAsync(int tableCount)
+    {
         for (var i = 0; i < tableCount; i++)
         {
             await fixture.ExecuteAsync($"""
-                CREATE TABLE "{_schema}".seq_race_{i} (
-                    id integer PRIMARY KEY,
-                    name text NOT NULL,
-                    geom geometry(Point, 4326)
-                );
+                CREATE TABLE "{_schema}".seq_race_{i} (id integer PRIMARY KEY, name text NOT NULL, geom geometry(Point, 4326));
                 INSERT INTO "{_schema}".seq_race_{i} VALUES (1, 'Row {i}', ST_SetSRID(ST_MakePoint(-157.8, 21.3), 4326));
                 """);
         }
@@ -40,45 +61,34 @@ public sealed partial class SingleTransactionLayerPublishingTests
             command.Parameters.AddWithValue("schema", _schema);
             command.Parameters.AddWithValue("rewindTo", Math.Max(1L, currentMax));
         });
+        return seededId;
+    }
 
-        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var tasks = Enumerable.Range(0, tableCount).Select(async index =>
+    private async Task<PublishedLayerSummary> PublishSequenceRaceTableAsync(int index, Task startGate)
+    {
+        var (publisher, _) = CreatePublisher();
+        await startGate;
+        return await publisher.PublishLayerAsync(ConnectionString(), new LayerPublishRequest
         {
-            var (publisher, _) = CreatePublisher();
-            await gate.Task;
-            return await publisher.PublishLayerAsync(ConnectionString(), new LayerPublishRequest
-            {
-                Schema = _schema,
-                Table = $"seq_race_{index}",
-                LayerName = $"SeqRace {index}",
-                ServiceName = $"{_serviceName}_{index}",
-                PrimaryKey = "id",
-                GeometryColumn = "geom",
-                GeometryType = "Point",
-                Srid = 4326,
-                Enabled = true
-            });
-        }).ToArray();
+            Schema = _schema,
+            Table = $"seq_race_{index}",
+            LayerName = $"SeqRace {index}",
+            ServiceName = $"{_serviceName}_{index}",
+            PrimaryKey = "id",
+            GeometryColumn = "geom",
+            GeometryType = "Point",
+            Srid = 4326,
+            Enabled = true
+        });
+    }
 
-        gate.SetResult();
-        var published = await Task.WhenAll(tasks);
-
-        try
-        {
-            var ids = published.Select(item => item.StorageLayerId).ToArray();
-            ids.Should().OnlyHaveUniqueItems();
-            ids.Should().OnlyContain(id => id > seededId);
-            var sequenceLast = await ReadScalarLongAsync("SELECT last_value FROM honua.layers_layer_id_seq", _ => { });
-            sequenceLast.Should().BeGreaterThanOrEqualTo(ids.Max());
-        }
-        finally
-        {
-            var services = Enumerable.Range(0, tableCount).Select(index => $"{_serviceName}_{index}").ToArray();
-            await fixture.ApplyGlobalSeedSqlAsync("""
-                DELETE FROM honua.layer_fields WHERE layer_id IN (SELECT layer_id FROM honua.service_layers WHERE service_name = ANY(@services));
-                DELETE FROM honua.service_layers WHERE service_name = ANY(@services);
-                DELETE FROM honua.services WHERE service_name = ANY(@services);
-                """, command => command.Parameters.AddWithValue("services", services));
-        }
+    private Task CleanupSequenceRaceServicesAsync(int tableCount)
+    {
+        var services = Enumerable.Range(0, tableCount).Select(index => $"{_serviceName}_{index}").ToArray();
+        return fixture.ApplyGlobalSeedSqlAsync("""
+            DELETE FROM honua.layer_fields WHERE layer_id IN (SELECT layer_id FROM honua.service_layers WHERE service_name = ANY(@services));
+            DELETE FROM honua.service_layers WHERE service_name = ANY(@services);
+            DELETE FROM honua.services WHERE service_name = ANY(@services);
+            """, command => command.Parameters.AddWithValue("services", services));
     }
 }

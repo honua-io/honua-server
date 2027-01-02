@@ -1,11 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Concurrent;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Db.Postgres.Features.FileImport;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using NSubstitute;
 
@@ -71,7 +69,8 @@ public partial class CrsDetectionServiceTests
     public async Task DetectFromWktAsync_WktDatabaseLookupFailure_LogsAtWarningLevel()
     {
         var provider = CreateFailingProvider(new NpgsqlException("connection pool exhausted"));
-        var logger = new CapturingLogger<CrsDetectionService>();
+        var logger = Substitute.For<ILogger<CrsDetectionService>>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
         var service = new CrsDetectionService(provider, logger);
         var wkt = """
             GEOGCS["Unlisted_Custom_CRS",
@@ -83,8 +82,10 @@ public partial class CrsDetectionServiceTests
         var result = await service.DetectFromWktAsync(wkt);
 
         result.Should().BeNull();
-        logger.Entries.Should().Contain(entry =>
-            entry.Level == LogLevel.Warning && entry.Exception is NpgsqlException);
+        logger.ReceivedCalls().Should().Contain(call =>
+            call.GetMethodInfo().Name == nameof(ILogger.Log)
+            && (LogLevel)call.GetArguments()[0]! == LogLevel.Warning
+            && call.GetArguments()[3] is NpgsqlException);
     }
 
     private static IAdoNetDatabaseConnectionProvider CreateFailingProvider(Exception exception)
@@ -93,22 +94,5 @@ public partial class CrsDetectionServiceTests
         provider.OpenConnectionAsync(Arg.Any<CancellationToken>())
             .Returns(_ => Task.FromException<IDatabaseConnectionLease>(exception));
         return provider;
-    }
-
-    private sealed class CapturingLogger<T> : ILogger<T>
-    {
-        public ConcurrentQueue<(LogLevel Level, string Message, Exception? Exception)> Entries { get; } = new();
-
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter)
-            => Entries.Enqueue((logLevel, formatter(state, exception), exception));
     }
 }

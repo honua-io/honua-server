@@ -78,8 +78,8 @@ public sealed class H3TileBoundaryIntegrationTests(PostgresFixture fixture)
                 """, connection);
             await command.ExecuteNonQueryAsync();
 
-            var westTile = await ReadTileAsync(connection, schema, new TileCoord(X: 0, Y: 0, Z: 1, Resolution: 1));
-            var eastTile = await ReadTileAsync(connection, schema, new TileCoord(X: 1, Y: 0, Z: 1, Resolution: 1));
+            var westTile = await ReadTileAsync(connection, schema, new TileCoord { X = 0, Y = 0, Z = 1, Resolution = 1 });
+            var eastTile = await ReadTileAsync(connection, schema, new TileCoord { X = 1, Y = 0, Z = 1, Resolution = 1 });
 
             var westCell = westTile.Layer("h3").Features.Single(feature => Equals(feature.Attributes["cell_index"], "0"));
             var eastCell = eastTile.Layer("h3").Features.Single(feature => Equals(feature.Attributes["cell_index"], "0"));
@@ -100,53 +100,9 @@ public sealed class H3TileBoundaryIntegrationTests(PostgresFixture fixture)
         {
             await using var connection = new NpgsqlConnection(fixture.ConnectionString);
             await connection.OpenAsync();
-            await using var setup = new NpgsqlCommand($"""
-                SET search_path TO {schema}, public;
-                CREATE DOMAIN h3index AS bigint;
-                {H3StandIn}
-                CREATE FUNCTION h3_grid_disk(cell h3index, k integer) RETURNS SETOF h3index
-                    LANGUAGE sql IMMUTABLE AS 'SELECT (cell + offset_val)::h3index FROM generate_series(-k, k) AS offset_val';
-                CREATE TABLE features (layer_id integer NOT NULL, objectid bigint NOT NULL, geometry geometry, attributes jsonb);
-                INSERT INTO features VALUES (1, 1, ST_SetSRID(ST_MakePoint(10, 0), 4326), jsonb_build_object('score', '100'));
-                INSERT INTO features
-                SELECT 1, 1 + g, ST_SetSRID(ST_MakePoint(11, 0), 4326), jsonb_build_object('score', '0')
-                FROM generate_series(1, 99) AS g;
-                INSERT INTO features VALUES (1, 200, ST_SetSRID(ST_MakePoint(30, 0), 4326), jsonb_build_object('score', '5'));
-                """, connection);
-            await setup.ExecuteNonQueryAsync();
+            await SeedKRingStatsSchemaAsync(connection, schema);
 
-            var pool = new DefaultObjectPoolProvider().Create(new FeatureStoreStringBuilderPooledObjectPolicy());
-            var query = new FeatureQueryBuilder(pool, new GeometryProcessor(), schema).BuildH3AggregationQuery(
-                1,
-                new FeatureQuery { SpatialReferenceSrid = 4326 },
-                new H3AggregationQuery
-                {
-                    Resolution = 4,
-                    KRingDistance = 1,
-                    MaxCells = 2,
-                    OutStatistics = ImmutableArray.Create(
-                        new StatisticDefinition { StatisticType = StatisticType.Avg, OnStatisticField = "score", OutStatisticFieldName = "avg_score" },
-                        new StatisticDefinition { StatisticType = StatisticType.Var, OnStatisticField = "score", OutStatisticFieldName = "var_score" },
-                        new StatisticDefinition { StatisticType = StatisticType.Stddev, OnStatisticField = "score", OutStatisticFieldName = "stddev_score" })
-                });
-
-            await using var cmd = new NpgsqlCommand(query.Sql, connection);
-            cmd.Parameters.AddWithValue(1);
-            foreach (var parameter in query.WhereParameters)
-            {
-                cmd.Parameters.AddWithValue(parameter);
-            }
-
-            var rows = new List<(string Cell, double Avg, double Var, double Stddev)>();
-            await using var reader = await cmd.ExecuteReaderAsync();
-            while (await reader.ReadAsync())
-            {
-                rows.Add((
-                    reader.GetString(0),
-                    Convert.ToDouble(reader.GetValue(2), CultureInfo.InvariantCulture),
-                    Convert.ToDouble(reader.GetValue(3), CultureInfo.InvariantCulture),
-                    Convert.ToDouble(reader.GetValue(4), CultureInfo.InvariantCulture)));
-            }
+            var rows = await ExecuteKRingStatsQueryAsync(connection, schema);
 
             rows.Select(row => row.Cell).Should().Equal("10", "11");
             rows[0].Avg.Should().BeApproximately(1d, 1e-6);
@@ -159,10 +115,76 @@ public sealed class H3TileBoundaryIntegrationTests(PostgresFixture fixture)
         }
     }
 
-    private readonly record struct TileCoord(int X, int Y, int Z, int Resolution);
+    private static async Task SeedKRingStatsSchemaAsync(NpgsqlConnection connection, string schema)
+    {
+        await using var setup = new NpgsqlCommand($"""
+            SET search_path TO {schema}, public;
+            CREATE DOMAIN h3index AS bigint;
+            {H3StandIn}
+            CREATE FUNCTION h3_grid_disk(cell h3index, k integer) RETURNS SETOF h3index
+                LANGUAGE sql IMMUTABLE AS 'SELECT (cell + offset_val)::h3index FROM generate_series(-k, k) AS offset_val';
+            CREATE TABLE features (layer_id integer NOT NULL, objectid bigint NOT NULL, geometry geometry, attributes jsonb);
+            INSERT INTO features VALUES (1, 1, ST_SetSRID(ST_MakePoint(10, 0), 4326), jsonb_build_object('score', '100'));
+            INSERT INTO features
+            SELECT 1, 1 + g, ST_SetSRID(ST_MakePoint(11, 0), 4326), jsonb_build_object('score', '0')
+            FROM generate_series(1, 99) AS g;
+            INSERT INTO features VALUES (1, 200, ST_SetSRID(ST_MakePoint(30, 0), 4326), jsonb_build_object('score', '5'));
+            """, connection);
+        await setup.ExecuteNonQueryAsync();
+    }
+
+    private static async Task<List<(string Cell, double Avg, double Var, double Stddev)>> ExecuteKRingStatsQueryAsync(
+        NpgsqlConnection connection, string schema)
+    {
+        var pool = new DefaultObjectPoolProvider().Create(new FeatureStoreStringBuilderPooledObjectPolicy());
+        var query = new FeatureQueryBuilder(pool, new GeometryProcessor(), schema).BuildH3AggregationQuery(
+            1,
+            new FeatureQuery { SpatialReferenceSrid = 4326 },
+            new H3AggregationQuery
+            {
+                Resolution = 4,
+                KRingDistance = 1,
+                MaxCells = 2,
+                OutStatistics = ImmutableArray.Create(
+                    new StatisticDefinition { StatisticType = StatisticType.Avg, OnStatisticField = "score", OutStatisticFieldName = "avg_score" },
+                    new StatisticDefinition { StatisticType = StatisticType.Var, OnStatisticField = "score", OutStatisticFieldName = "var_score" },
+                    new StatisticDefinition { StatisticType = StatisticType.Stddev, OnStatisticField = "score", OutStatisticFieldName = "stddev_score" })
+            });
+
+        await using var cmd = new NpgsqlCommand(query.Sql, connection);
+        cmd.Parameters.AddWithValue(1);
+        foreach (var parameter in query.WhereParameters)
+        {
+            cmd.Parameters.AddWithValue(parameter);
+        }
+
+        var rows = new List<(string Cell, double Avg, double Var, double Stddev)>();
+        await using var reader = await cmd.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            rows.Add((
+                reader.GetString(0),
+                Convert.ToDouble(reader.GetValue(2), CultureInfo.InvariantCulture),
+                Convert.ToDouble(reader.GetValue(3), CultureInfo.InvariantCulture),
+                Convert.ToDouble(reader.GetValue(4), CultureInfo.InvariantCulture)));
+        }
+
+        return rows;
+    }
+
+    private sealed class TileCoord
+    {
+        public int X { get; init; }
+
+        public int Y { get; init; }
+
+        public int Z { get; init; }
+
+        public int Resolution { get; init; }
+    }
 
     private static Task<MvtTile> ReadTileAsync(NpgsqlConnection connection, string schema)
-        => ReadTileAsync(connection, schema, new TileCoord(X: 0, Y: 0, Z: 0, Resolution: 4));
+        => ReadTileAsync(connection, schema, new TileCoord { X = 0, Y = 0, Z = 0, Resolution = 4 });
 
     private static async Task<MvtTile> ReadTileAsync(
         NpgsqlConnection connection, string schema, TileCoord tile)

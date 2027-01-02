@@ -20,32 +20,11 @@ public sealed partial class PostgresHonuaLayerSinkUpsertTests
         var freshSchema = $"sink_race_{Guid.NewGuid():N}";
         try
         {
-            var customerTablesOnly = new ServiceCollection()
-                .AddSingleton(Substitute.For<IServerOwnedTableCheck>())
-                .BuildServiceProvider()
-                .GetRequiredService<IServiceScopeFactory>();
-            var sink = new PostgresHonuaLayerSink(
-                fixture.DataSource,
-                customerTablesOnly,
-                new PostgresSchemaConfiguration("honua", freshSchema, [freshSchema]));
-
+            var sink = CreateSinkForSchema(freshSchema);
             var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var tasks = Enumerable.Range(0, 6).Select(async index =>
-            {
-                await gate.Task;
-                var request = new HonuaLayerSinkRequest(
-                    freshSchema,
-                    "new_append_target",
-                    "geom",
-                    4326,
-                    HonuaLayerLoadMode.Append,
-                    $"batch-{index}",
-                    []);
-                return await sink.LoadAsync(
-                    request,
-                    [Feature($$"""{"parcel_id":"P{{index}}"}""")],
-                    CancellationToken.None);
-            }).ToArray();
+            var tasks = Enumerable.Range(0, 6)
+                .Select(index => LoadConcurrentAppendRowAsync(sink, (freshSchema, index), gate.Task))
+                .ToArray();
 
             gate.SetResult();
             var outcomes = await Task.WhenAll(tasks);
@@ -58,5 +37,26 @@ public sealed partial class PostgresHonuaLayerSinkUpsertTests
         {
             await fixture.DropSchemaAsync(freshSchema);
         }
+    }
+
+    private PostgresHonuaLayerSink CreateSinkForSchema(string schema)
+    {
+        var customerTablesOnly = new ServiceCollection()
+            .AddSingleton(Substitute.For<IServerOwnedTableCheck>())
+            .BuildServiceProvider()
+            .GetRequiredService<IServiceScopeFactory>();
+        return new PostgresHonuaLayerSink(
+            fixture.DataSource,
+            customerTablesOnly,
+            new PostgresSchemaConfiguration("honua", schema, [schema]));
+    }
+
+    private static async Task<HonuaLayerSinkOutcome> LoadConcurrentAppendRowAsync(
+        PostgresHonuaLayerSink sink, (string Schema, int Index) target, Task startGate)
+    {
+        await startGate;
+        var request = new HonuaLayerSinkRequest(
+            target.Schema, "new_append_target", "geom", 4326, HonuaLayerLoadMode.Append, $"batch-{target.Index}", []);
+        return await sink.LoadAsync(request, [Feature($$"""{"parcel_id":"P{{target.Index}}"}""")], CancellationToken.None);
     }
 }

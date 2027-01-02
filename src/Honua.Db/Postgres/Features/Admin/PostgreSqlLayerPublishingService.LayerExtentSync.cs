@@ -197,9 +197,20 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
     private readonly record struct LayerExtentRefreshTarget(string ServiceName, int LayerId);
 
-    private readonly record struct SingleLayerRefreshOutcome(
-        (LayerExtentRefreshLayerResult Public, LayerExtentInsert? Extent, LayerExtentRefreshMetadata Source, bool ExtentChanged)? Result,
-        bool HoldBackCursor);
+    private sealed class SingleLayerRefreshOutcome
+    {
+        public (LayerExtentRefreshLayerResult Public, LayerExtentInsert? Extent, LayerExtentRefreshMetadata Source, bool ExtentChanged)? Result { get; init; }
+
+        public bool HoldBackCursor { get; init; }
+
+        public static SingleLayerRefreshOutcome Succeeded(
+            (LayerExtentRefreshLayerResult Public, LayerExtentInsert? Extent, LayerExtentRefreshMetadata Source, bool ExtentChanged)? result)
+            => new() { Result = result };
+
+        public static SingleLayerRefreshOutcome PermanentFailure() => new();
+
+        public static SingleLayerRefreshOutcome TransientFailure() => new() { HoldBackCursor = true };
+    }
 
     private async Task<RefreshedLayers> RefreshLayersAsync(
         PublicationTransactions transactions,
@@ -217,9 +228,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
         {
             var layerResult = refresh.IsolateLayerFailures
                 ? await TryRefreshSingleLayerAsync(transactions, new LayerExtentRefreshTarget(refresh.ServiceName, layerId), cancellationToken).ConfigureAwait(false)
-                : new SingleLayerRefreshOutcome(
-                    await RefreshLayerExtentAsync(transactions.Catalog, transactions.Source, layerId, cancellationToken).ConfigureAwait(false),
-                    HoldBackCursor: false);
+                : SingleLayerRefreshOutcome.Succeeded(
+                    await RefreshLayerExtentAsync(transactions.Catalog, transactions.Source, layerId, cancellationToken).ConfigureAwait(false));
             hasFailure |= layerResult.HoldBackCursor;
             if (layerResult.Result is { } refreshed)
             {
@@ -245,7 +255,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             var result = await RefreshLayerExtentAsync(transactions.Catalog, transactions.Source, target.LayerId, cancellationToken)
                 .ConfigureAwait(false);
             await transactions.Catalog.ReleaseAsync(savepoint, cancellationToken).ConfigureAwait(false);
-            return new SingleLayerRefreshOutcome(result, HoldBackCursor: false);
+            return SingleLayerRefreshOutcome.Succeeded(result);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -255,7 +265,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
         {
             Log.EditedLayerExtentRefreshFailed(_logger, target.ServiceName, target.LayerId, exception);
             await transactions.Catalog.RollbackAsync(savepoint, CancellationToken.None).ConfigureAwait(false);
-            return new SingleLayerRefreshOutcome(null, HoldBackCursor: !IsPermanentLayerExtentFailure(exception));
+            return IsPermanentLayerExtentFailure(exception)
+                ? SingleLayerRefreshOutcome.PermanentFailure()
+                : SingleLayerRefreshOutcome.TransientFailure();
         }
     }
 

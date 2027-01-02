@@ -125,43 +125,7 @@ public sealed class FeatureQueryBuilderDensityIntegrationTests(PostgresFixture f
                     (2, 1, ST_SetSRID(ST_MakePoint(500000, 500000), 3857), jsonb_build_object('mass', '5'));
                 """);
 
-            var pool = new DefaultObjectPoolProvider().Create(
-                new Honua.Db.Postgres.Features.FeatureStore.Services.StringBuilderPooledObjectPolicy());
-            var builder = new FeatureQueryBuilder(pool, new GeometryProcessor(), schema);
-            var query = builder.BuildDensityQuery(1, new FeatureQuery { SpatialReferenceSrid = 3857 },
-                new DensityQuery
-                {
-                    Mode = mode,
-                    CellSizeMeters = 10,
-                    WeightField = "mass",
-                    MaxCells = 100,
-                    MaxInputFeatures = 100
-                });
-
-            await using var connection = await fixture.DataSource.OpenConnectionAsync();
-            await using var tx = await connection.BeginTransactionAsync();
-            await using (var timeout = new Npgsql.NpgsqlCommand("SET LOCAL statement_timeout = '3000'", connection, tx))
-            {
-                await timeout.ExecuteNonQueryAsync();
-            }
-
-            await using var command = new Npgsql.NpgsqlCommand(query.Sql, connection, tx);
-            command.Parameters.AddWithValue(1);
-            foreach (var parameter in query.WhereParameters)
-            {
-                command.Parameters.AddWithValue(parameter);
-            }
-
-            await using var reader = await command.ExecuteReaderAsync();
-            var cells = 0;
-            long totalFeatures = 0;
-            double totalWeight = 0;
-            while (await reader.ReadAsync())
-            {
-                cells++;
-                totalFeatures += reader.GetInt64(2);
-                totalWeight += reader.GetDouble(3);
-            }
+            var (cells, totalFeatures, totalWeight) = await ExecuteBoundedDensityAsync(schema, mode);
 
             cells.Should().Be(2);
             totalFeatures.Should().Be(2);
@@ -171,5 +135,49 @@ public sealed class FeatureQueryBuilderDensityIntegrationTests(PostgresFixture f
         {
             await fixture.DropSchemaAsync(schema);
         }
+    }
+
+    private async Task<(int Cells, long TotalFeatures, double TotalWeight)> ExecuteBoundedDensityAsync(
+        string schema, DensityBinningMode mode)
+    {
+        var pool = new DefaultObjectPoolProvider().Create(
+            new Honua.Db.Postgres.Features.FeatureStore.Services.StringBuilderPooledObjectPolicy());
+        var builder = new FeatureQueryBuilder(pool, new GeometryProcessor(), schema);
+        var query = builder.BuildDensityQuery(1, new FeatureQuery { SpatialReferenceSrid = 3857 },
+            new DensityQuery
+            {
+                Mode = mode,
+                CellSizeMeters = 10,
+                WeightField = "mass",
+                MaxCells = 100,
+                MaxInputFeatures = 100
+            });
+
+        await using var connection = await fixture.DataSource.OpenConnectionAsync();
+        await using var tx = await connection.BeginTransactionAsync();
+        await using (var timeout = new Npgsql.NpgsqlCommand("SET LOCAL statement_timeout = '3000'", connection, tx))
+        {
+            await timeout.ExecuteNonQueryAsync();
+        }
+
+        await using var command = new Npgsql.NpgsqlCommand(query.Sql, connection, tx);
+        command.Parameters.AddWithValue(1);
+        foreach (var parameter in query.WhereParameters)
+        {
+            command.Parameters.AddWithValue(parameter);
+        }
+
+        var cells = 0;
+        long totalFeatures = 0;
+        double totalWeight = 0;
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            cells++;
+            totalFeatures += reader.GetInt64(2);
+            totalWeight += reader.GetDouble(3);
+        }
+
+        return (cells, totalFeatures, totalWeight);
     }
 }

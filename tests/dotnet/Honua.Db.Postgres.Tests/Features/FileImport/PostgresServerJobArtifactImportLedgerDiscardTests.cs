@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Concurrent;
 using FluentAssertions;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Import.Abstractions;
@@ -18,6 +17,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Npgsql;
+using NSubstitute;
 
 namespace Honua.Db.Postgres.Tests.Features.FileImport;
 
@@ -177,17 +177,14 @@ public sealed partial class PostgresServerJobArtifactImportLedgerDiscardTests(Po
         try
         {
             await CreateMetadataSchemaCatalogAsync(metaSchema);
-            var schemaConfig = new PostgresSchemaConfiguration(metaSchema, dataSchema, [dataSchema]);
-            var logger = new CapturingLogger<PostgresServerJobArtifactImportLedger>();
+            var logger = Substitute.For<ILogger<PostgresServerJobArtifactImportLedger>>();
+            logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
             await using var dataSource = NpgsqlDataSource.Create(fixture.ConnectionString);
-            var ledger = new PostgresServerJobArtifactImportLedger(dataSource, schemaConfig) { Logger = logger };
+            var ledger = new PostgresServerJobArtifactImportLedger(
+                dataSource, new PostgresSchemaConfiguration(metaSchema, dataSchema, [dataSchema]))
+            { Logger = logger };
             var scope = new ServerJobArtifactImportScope(
-                TenantId,
-                ActorId,
-                "intent-recovery-read-fail",
-                new string('b', 64),
-                dataSchema,
-                "staged_recovery_fail");
+                TenantId, ActorId, "intent-recovery-read-fail", new string('b', 64), dataSchema, "staged_recovery_fail");
             var callbackError = new InvalidOperationException("import callback failed");
 
             var act = () => ledger.GetOrImportAsync(
@@ -200,33 +197,17 @@ public sealed partial class PostgresServerJobArtifactImportLedgerDiscardTests(Po
                 CancellationToken.None);
 
             (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Should().BeSameAs(callbackError);
-            logger.Entries.Should().Contain(entry =>
-                entry.Level == LogLevel.Warning
-                && entry.Exception is PostgresException
-                && entry.Message.Contains(scope.IntentId, StringComparison.Ordinal));
+            logger.ReceivedCalls().Should().Contain(call =>
+                call.GetMethodInfo().Name == nameof(ILogger.Log)
+                && (LogLevel)call.GetArguments()[0]! == LogLevel.Warning
+                && call.GetArguments()[3] is PostgresException
+                && (call.GetArguments()[2]?.ToString() ?? string.Empty).Contains(scope.IntentId, StringComparison.Ordinal));
         }
         finally
         {
             await fixture.DropSchemaAsync(dataSchema);
             await fixture.DropSchemaAsync(metaSchema);
         }
-    }
-
-    private sealed class CapturingLogger<T> : ILogger<T>
-    {
-        public ConcurrentQueue<(LogLevel Level, string Message, Exception? Exception)> Entries { get; } = new();
-
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter)
-            => Entries.Enqueue((logLevel, formatter(state, exception), exception));
     }
 
     private async Task SeedOwnedStagedImportAsync(ReceiptSeed seed)

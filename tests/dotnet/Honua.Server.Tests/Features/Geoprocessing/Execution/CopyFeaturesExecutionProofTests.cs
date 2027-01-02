@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json;
@@ -217,7 +216,8 @@ public sealed partial class CopyFeaturesExecutionProofTests : IAsyncLifetime
                 return Task.FromException<MetadataV2GraphSnapshot>(saveCalls == 1 ? originalError : cleanupError);
             });
 
-        var logger = new CapturingLogger<PostgresFeatureLayerCopyService>();
+        var logger = Substitute.For<ILogger<PostgresFeatureLayerCopyService>>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
         var copyService = new PostgresFeatureLayerCopyService(new FeatureLayerCopyServices
         {
             Router = _fixture.GetService<FeatureProviderQueryRouter>(),
@@ -238,25 +238,10 @@ public sealed partial class CopyFeaturesExecutionProofTests : IAsyncLifetime
         var thrown = (await act.Should().ThrowAsync<InvalidOperationException>()).Which;
         thrown.Should().BeSameAs(originalError);
         saveCalls.Should().BeGreaterThanOrEqualTo(2);
-        logger.Entries.Should().Contain(entry =>
-            entry.Level == LogLevel.Warning && ReferenceEquals(entry.Exception, cleanupError));
-    }
-
-    private sealed class CapturingLogger<T> : ILogger<T>
-    {
-        public ConcurrentQueue<(LogLevel Level, string Message, Exception? Exception)> Entries { get; } = new();
-
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter)
-            => Entries.Enqueue((logLevel, formatter(state, exception), exception));
+        logger.ReceivedCalls().Should().Contain(call =>
+            call.GetMethodInfo().Name == nameof(ILogger.Log)
+            && (LogLevel)call.GetArguments()[0]! == LogLevel.Warning
+            && ReferenceEquals(call.GetArguments()[3], cleanupError));
     }
 
     private ExecutionJobRecord CreateCopyJob(string operationId, string targetLayerName)

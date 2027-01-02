@@ -209,27 +209,10 @@ public sealed partial class LayerPublishingIntegrationTests
     public async Task DeleteImportedTable_ExternalLayerSharingSameSchemaAndTableName_DropsLocalTable()
     {
         var imported = await ImportIntoSecureConnectionAsync(TwoPointSource, "local-unused.geojson");
-        var externalConnectionId = Guid.NewGuid();
         int? externalLayerId = null;
         try
         {
-            await using (var connection = new NpgsqlConnection(_fixture.Postgres.ConnectionString))
-            {
-                await connection.OpenAsync();
-                await using var insert = new NpgsqlCommand("""
-                    INSERT INTO honua.layers (
-                        layer_name, table_schema, table_name, primary_key_column,
-                        geometry_column, geometry_type, srid, storage_srid, enabled, source_connection_id)
-                    VALUES (
-                        'Remote Same Name', @schema, @table, 'id',
-                        'geometry', 'Point', 4326, 4326, true, @sourceConnectionId)
-                    RETURNING layer_id;
-                    """, connection);
-                insert.Parameters.AddWithValue("schema", imported.Schema);
-                insert.Parameters.AddWithValue("table", imported.PhysicalTableName);
-                insert.Parameters.AddWithValue("sourceConnectionId", externalConnectionId);
-                externalLayerId = Convert.ToInt32(await insert.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
-            }
+            externalLayerId = await InsertExternalLayerReferenceAsync(imported.Schema, imported.PhysicalTableName);
 
             using var response = await DeleteConnectionTableAsync(imported.Schema, imported.PhysicalTableName);
 
@@ -240,14 +223,37 @@ public sealed partial class LayerPublishingIntegrationTests
         {
             if (externalLayerId.HasValue)
             {
-                await using var cleanupConnection = new NpgsqlConnection(_fixture.Postgres.ConnectionString);
-                await cleanupConnection.OpenAsync();
-                await using var delete = new NpgsqlCommand(
-                    "DELETE FROM honua.layers WHERE layer_id = @layerId", cleanupConnection);
-                delete.Parameters.AddWithValue("layerId", externalLayerId.Value);
-                await delete.ExecuteNonQueryAsync();
+                await DeleteLayerReferenceAsync(externalLayerId.Value);
             }
         }
+    }
+
+    private async Task<int> InsertExternalLayerReferenceAsync(string schema, string table)
+    {
+        await using var connection = new NpgsqlConnection(_fixture.Postgres.ConnectionString);
+        await connection.OpenAsync();
+        await using var insert = new NpgsqlCommand("""
+            INSERT INTO honua.layers (
+                layer_name, table_schema, table_name, primary_key_column,
+                geometry_column, geometry_type, srid, storage_srid, enabled, source_connection_id)
+            VALUES (
+                'Remote Same Name', @schema, @table, 'id',
+                'geometry', 'Point', 4326, 4326, true, @sourceConnectionId)
+            RETURNING layer_id;
+            """, connection);
+        insert.Parameters.AddWithValue("schema", schema);
+        insert.Parameters.AddWithValue("table", table);
+        insert.Parameters.AddWithValue("sourceConnectionId", Guid.NewGuid());
+        return Convert.ToInt32(await insert.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    private async Task DeleteLayerReferenceAsync(int layerId)
+    {
+        await using var connection = new NpgsqlConnection(_fixture.Postgres.ConnectionString);
+        await connection.OpenAsync();
+        await using var delete = new NpgsqlCommand("DELETE FROM honua.layers WHERE layer_id = @layerId", connection);
+        delete.Parameters.AddWithValue("layerId", layerId);
+        await delete.ExecuteNonQueryAsync();
     }
 
     private async Task<(ImportedForPublishing Imported, string FamilyView)> PublishMixedTablePointsThenDeleteServiceAsync()
