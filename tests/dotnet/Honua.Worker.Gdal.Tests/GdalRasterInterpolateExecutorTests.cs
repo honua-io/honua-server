@@ -96,9 +96,14 @@ public sealed class GdalRasterInterpolateExecutorTests
         var executor = NewExecutor(runner, out var scratch);
         try
         {
+            const string points3D = """
+                {"type":"FeatureCollection","features":[
+                  {"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[0,0,10]}},
+                  {"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[1,1,20]}}]}
+                """;
             var job = GdalJobFactory.Job(
                 GdalRasterInterpolateJobExecutor.IdwProcessId,
-                ("points", Base64("points")),
+                ("points", Base64(points3D)),
                 ("power", "3"),
                 ("smoothing", "0.5"),
                 ("radius", "100"),
@@ -594,12 +599,13 @@ public sealed class GdalRasterInterpolateExecutorTests
         var executor = NewExecutor(runner, out var scratch);
         try
         {
-            var oversizedPoints = FormattableString.Invariant($$$"""
+            var maxVal = ((double)float.MaxValue).ToString("R", CultureInfo.InvariantCulture);
+            var oversizedPoints = $$"""
                 {"type":"FeatureCollection","features":[
                   {"type":"Feature","properties":{"value":0},"geometry":{"type":"Point","coordinates":[0,0]}},
-                  {"type":"Feature","properties":{"value":{{{(double)float.MaxValue}}}}},"geometry":{"type":"Point","coordinates":[0,1]}},
-                  {"type":"Feature","properties":{"value":{{{(double)float.MaxValue}}}}},"geometry":{"type":"Point","coordinates":[1,0]}}]}
-                """);
+                  {"type":"Feature","properties":{"value":{{maxVal}} },"geometry":{"type":"Point","coordinates":[0,1]}},
+                  {"type":"Feature","properties":{"value":{{maxVal}} },"geometry":{"type":"Point","coordinates":[1,0]}}]}
+                """;
             var job = GdalJobFactory.Job(
                 GdalRasterInterpolateJobExecutor.KrigingProcessId,
                 ("points", Base64(oversizedPoints)),

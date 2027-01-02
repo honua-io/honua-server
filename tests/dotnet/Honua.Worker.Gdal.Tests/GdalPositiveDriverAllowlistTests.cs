@@ -282,6 +282,7 @@ public sealed class GdalPositiveDriverAllowlistTests : IDisposable
         var job = GdalJobFactory.Job(
             GdalRasterInterpolateJobExecutor.IdwProcessId,
             ("points", GdalCli.Base64(GeoJson)),
+            ("zField", "value"),
             ("width", "16"),
             ("height", "16"));
 

@@ -23,24 +23,8 @@ internal static class KrigingGridInputs
     {
         ArgumentNullException.ThrowIfNull(geoJsonBytes);
         samples = [];
-        failure = "";
-
-        FeatureCollection features;
-        try
+        if (!TryReadFeatureCollection(geoJsonBytes, out var features, out failure))
         {
-            using var reader = new StringReader(Encoding.UTF8.GetString(geoJsonBytes));
-            features = new GeoJsonReader().Read<FeatureCollection>(reader.ReadToEnd())
-                ?? throw new InvalidOperationException("GeoJSON parser returned null.");
-        }
-        catch (Exception ex) when (ex is JsonException or Newtonsoft.Json.JsonException or ArgumentException or InvalidOperationException)
-        {
-            failure = "'points' is not a readable GeoJSON FeatureCollection";
-            return false;
-        }
-
-        if (features.Count == 0)
-        {
-            failure = "'points' contained no features";
             return false;
         }
 
@@ -71,6 +55,80 @@ internal static class KrigingGridInputs
         {
             failure = "'points' coordinate extent exceeds finite bounds";
             samples.Clear();
+            return false;
+        }
+
+        return true;
+    }
+
+    public static bool TryValidateIdwPointZ(byte[] geoJsonBytes, out string failure)
+    {
+        ArgumentNullException.ThrowIfNull(geoJsonBytes);
+        if (!TryReadFeatureCollection(geoJsonBytes, out var features, out failure))
+        {
+            return false;
+        }
+
+        foreach (var feature in features)
+        {
+            if (!TryValidateIdwFeatureZ(feature, out failure))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool TryValidateIdwFeatureZ(IFeature feature, out string failure)
+    {
+        failure = "";
+        if (feature.Geometry is not (Point or MultiPoint) || feature.Geometry.IsEmpty)
+        {
+            failure = "every 'points' feature must carry a non-empty Point geometry";
+            return false;
+        }
+
+        foreach (var coord in feature.Geometry.Coordinates)
+        {
+            if (!double.IsFinite(coord.X) || !double.IsFinite(coord.Y))
+            {
+                failure = "every 'points' feature must carry finite X and Y coordinates";
+                return false;
+            }
+
+            if (!double.IsFinite(coord.Z))
+            {
+                failure = "features carry no Z ordinate; supply 'zField' to name the attribute to interpolate";
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool TryReadFeatureCollection(
+        byte[] geoJsonBytes,
+        out FeatureCollection features,
+        out string failure)
+    {
+        features = null!;
+        failure = "";
+        try
+        {
+            using var reader = new StringReader(Encoding.UTF8.GetString(geoJsonBytes));
+            features = new GeoJsonReader().Read<FeatureCollection>(reader.ReadToEnd())
+                ?? throw new InvalidOperationException("GeoJSON parser returned null.");
+        }
+        catch (Exception ex) when (ex is JsonException or Newtonsoft.Json.JsonException or ArgumentException or InvalidOperationException)
+        {
+            failure = "'points' is not a readable GeoJSON FeatureCollection";
+            return false;
+        }
+
+        if (features.Count == 0)
+        {
+            failure = "'points' contained no features";
             return false;
         }
 

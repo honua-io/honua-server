@@ -93,6 +93,12 @@ internal sealed partial class GdalRasterInterpolateJobExecutor(
             return JobExecutionResult.InvalidInput($"Invalid interpolation inputs: {pointsError}");
         }
 
+        if (string.IsNullOrWhiteSpace(zField) && !KrigingGridInputs.TryValidateIdwPointZ(pointsBytes, out var zError))
+        {
+            Log.InvalidInputs(logger, job.OperationId, zError);
+            return JobExecutionResult.InvalidInput($"Invalid interpolation inputs: {zError}");
+        }
+
         var workspace = GdalScratch.CreateWorkspace(opts.ScratchRoot, job.OperationId);
         try
         {
@@ -294,7 +300,7 @@ internal sealed partial class GdalRasterInterpolateJobExecutor(
         if (!OrdinaryKriging.TrySolve(samples, variogram, out var kriging, out var solveError))
         {
             Log.InvalidInputs(logger, job.OperationId, solveError);
-            return JobExecutionResult.Failed($"Kriging failed: {solveError}.");
+            return JobExecutionResult.InvalidInput($"Kriging failed: {solveError}.");
         }
 
         await context.ReportProgressAsync(55, "Predicting the interpolated surface", cancellationToken)
@@ -316,7 +322,7 @@ internal sealed partial class GdalRasterInterpolateJobExecutor(
                     // numerically. Fail the job rather than writing a hole that reads as
                     // real data.
                     Log.KrigingPredictionDiverged(logger, job.OperationId, column, row);
-                    return JobExecutionResult.Failed(
+                    return JobExecutionResult.InvalidInput(
                         "Kriging failed: the fitted variogram produced a non-finite prediction; "
                         + "supply an explicit 'range'/'sill' or raise 'nugget'.");
                 }
@@ -326,7 +332,7 @@ internal sealed partial class GdalRasterInterpolateJobExecutor(
                 // Kriging can overshoot its samples; bound the serialized bands too.
                 if (Math.Abs(prediction) > KrigingGridInputs.MaxAbsValue || stdError > KrigingGridInputs.MaxAbsValue)
                 {
-                    return JobExecutionResult.Failed(
+                    return JobExecutionResult.InvalidInput(
                         "Kriging failed: prediction exceeds the supported Float32 magnitude; rescale the values.");
                 }
 
