@@ -250,7 +250,7 @@ internal static class MultidimCoverageScanJob
             {
                 LayerId = registration.LayerId,
                 Name = $"{registration.Name} (Zarr)",
-                Description = $"Derived from multidimensional coverage {registration.Id}.",
+                Description = SupersededDerivedZarrStores.DescribeDerivedFrom(registration.Id),
                 Provider = registration.Provider,
                 Bucket = registration.Bucket,
                 RootPath = input.ZarrRootPath,
@@ -317,6 +317,7 @@ internal static class MultidimCoverageScanJob
                     Metadata = metadata,
                 },
                 cancellationToken).ConfigureAwait(false);
+            await SupersededDerivedZarrStores.RetireAsync(input, zarr.Id, cancellationToken).ConfigureAwait(false);
 
             var reference = BuildReference(new DerivedReferenceBuildInput
             {

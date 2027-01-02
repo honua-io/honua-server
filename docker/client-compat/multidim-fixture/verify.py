@@ -48,8 +48,11 @@ def expected_temperature() -> np.ndarray:
     return expected
 
 
-def verify_zarr(s3, keys: set[str]) -> None:
-    prefix = "imageserver/sea-surface-temperature.zarr/"
+def derived_prefix(registration_id: int) -> str:
+    return f"{KEY}.honua-reg-{registration_id}.zarr/"
+
+
+def verify_zarr(s3, keys: set[str], prefix: str) -> None:
     with tempfile.TemporaryDirectory() as directory:
         for key in sorted(keys):
             if not key.startswith(prefix):
@@ -189,12 +192,13 @@ def main() -> None:
         "s3", endpoint_url=ENDPOINT, region_name="us-east-1",
         aws_access_key_id="test", aws_secret_access_key="test"
     )
-    derived = s3.list_objects_v2(Bucket=BUCKET, Prefix="imageserver/sea-surface-temperature.zarr/")
+    prefix = derived_prefix(registration["id"])
+    derived = s3.list_objects_v2(Bucket=BUCKET, Prefix=prefix)
     keys = {item["Key"] for item in derived.get("Contents", [])}
     if not any(key.endswith((".zarray", "zarr.json")) for key in keys):
         raise RuntimeError(f"derived Zarr catalog is absent; found keys: {sorted(keys)}")
 
-    verify_zarr(s3, keys)
+    verify_zarr(s3, keys, prefix)
 
     _, body, _ = request("/rest/services/browser_compat/ImageServer?f=json")
     metadata = json.loads(body)

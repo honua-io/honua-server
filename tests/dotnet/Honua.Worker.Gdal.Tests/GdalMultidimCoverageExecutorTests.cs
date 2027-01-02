@@ -13,7 +13,7 @@ using Xunit;
 
 namespace Honua.Worker.Gdal.Tests;
 
-public sealed class GdalMultidimCoverageExecutorTests
+public sealed partial class GdalMultidimCoverageExecutorTests
 {
     private const string GdalMdimInfoJson =
         """{"type":"group","driver":"netCDF","name":"/","arrays":{"sst":{"datatype":"Float32"}}}""";
@@ -34,8 +34,9 @@ public sealed class GdalMultidimCoverageExecutorTests
     [UnitTest]
     public async Task Execute_AwsS3Source_RunsGdalMdimInfoOnVsiPath_PublishesJson()
     {
-        var runner = new FakeGdalCommandRunner((_, _, _) =>
-            new GdalCommandResult { ExitCode = 0, StandardOutput = GdalMdimInfoJson });
+        var runner = new FakeGdalCommandRunner((tool, args, _) =>
+            TryHandleOwnershipScript(tool, args)
+            ?? new GdalCommandResult { ExitCode = 0, StandardOutput = GdalMdimInfoJson });
         var executor = NewExecutor(runner, out _);
 
         var job = GdalJobFactory.Job(
@@ -57,7 +58,7 @@ public sealed class GdalMultidimCoverageExecutorTests
         runner.Invocations.Should().Contain(i => i.Tool == "gdalinfo");
         var convert = runner.Invocations.Should().ContainSingle(i => i.Tool == "gdalmdimtranslate").Subject;
         convert.Arguments.Should().ContainInOrder(
-            "--overwrite", "-of", "Zarr", "-co", "ARRAY:COMPRESS=ZLIB", "/vsis3/honua-cubes/maui/sst.nc", "/vsis3/honua-cubes/maui/sst.zarr");
+            "--overwrite", "-of", "Zarr", "-co", "ARRAY:COMPRESS=ZLIB", "/vsis3/honua-cubes/maui/sst.nc", "/vsis3/honua-cubes/maui/sst.nc.zarr");
 
         context.Artifacts.Should().ContainSingle()
             .Which.Should().StartWith("data:application/json");
@@ -84,13 +85,15 @@ public sealed class GdalMultidimCoverageExecutorTests
                 var coordinates = ascending
                     ? "{\"values\":[37.70,\"[...]\",37.85]}"
                     : "{\"values\":[37.85,\"[...]\",37.70]}";
-                var runner = new FakeGdalCommandRunner((tool, args, _) => new GdalCommandResult
-                {
-                    ExitCode = 0,
-                    StandardOutput = tool == "gdalmdiminfo"
-                        ? args.Contains("-array") ? coordinates : structure
-                        : "{}",
-                });
+                var runner = new FakeGdalCommandRunner((tool, args, _) =>
+                    TryHandleOwnershipScript(tool, args)
+                    ?? new GdalCommandResult
+                    {
+                        ExitCode = 0,
+                        StandardOutput = tool == "gdalmdiminfo"
+                            ? args.Contains("-array") ? coordinates : structure
+                            : "{}",
+                    });
                 var executor = NewExecutor(runner, out _);
                 var job = GdalJobFactory.Job(GdalMultidimCoverageMetadataJobExecutor.HandledProcessId,
                     ("provider", "AwsS3"), ("bucket", "cubes"), ("objectKey", "sst.nc"));
@@ -115,6 +118,11 @@ public sealed class GdalMultidimCoverageExecutorTests
             """{"size":[4,4],"geoTransform":[-122.525,0.05,0,37.675,0,0.05],"bands":[{"metadata":{"":{"DIM_time_VALUE":"0","DIM_time_UNIT":"hours since 2024-01-01 00:00:00"}}}]}""";
         var runner = new FakeGdalCommandRunner((tool, args, _) =>
         {
+            if (TryHandleOwnershipScript(tool, args) is { } ownership)
+            {
+                return ownership;
+            }
+
             if (tool == "gdalinfo" && args.Any(argument => argument.EndsWith(".nc", StringComparison.Ordinal)))
             {
                 return new GdalCommandResult
@@ -148,7 +156,7 @@ public sealed class GdalMultidimCoverageExecutorTests
             invocation.Arguments.Any(argument => argument.EndsWith(".nc", StringComparison.Ordinal)));
         runner.Invocations.Should().Contain(invocation =>
             invocation.Tool == "gdalinfo" &&
-            invocation.Arguments.Contains("/vsis3/honua-multidim-fixtures/imageserver/sea-surface-temperature.zarr"));
+            invocation.Arguments.Contains("/vsis3/honua-multidim-fixtures/imageserver/sea-surface-temperature.nc.zarr"));
         runner.Invocations.Should().NotContain(invocation => invocation.Tool == "gdalmanage");
         DecodeDataUriJson(context.Artifacts.Should().ContainSingle().Subject).Should().Contain("DIM_time_VALUE");
         var coordinateInfo = runner.Invocations.Find(invocation => invocation.Tool == "gdalinfo");
@@ -159,11 +167,11 @@ public sealed class GdalMultidimCoverageExecutorTests
     [UnitTest]
     public async Task Execute_VsiNetCdfZarrRootListsSubdatasets_ReadsTheDataArray()
     {
-        const string zarrRoot = "/vsis3/honua-multidim-fixtures/imageserver/sea-surface-temperature.zarr";
+        const string zarrRoot = "/vsis3/honua-multidim-fixtures/imageserver/sea-surface-temperature.nc.zarr";
         const string dataArray = "ZARR:\"" + zarrRoot + "\":/sea_surface_temperature";
         const string latitude = "ZARR:\"" + zarrRoot + "\":/latitude";
         const string rootInfo = """
-            {"metadata":{"SUBDATASETS":{"SUBDATASET_1_NAME":"ZARR:\"/vsis3/honua-multidim-fixtures/imageserver/sea-surface-temperature.zarr\":/latitude","SUBDATASET_1_DESC":"[4] latitude (Float64)","SUBDATASET_2_NAME":"ZARR:\"/vsis3/honua-multidim-fixtures/imageserver/sea-surface-temperature.zarr\":/sea_surface_temperature","SUBDATASET_2_DESC":"[2x4x4] sea_surface_temperature (Float32)"}}}
+            {"metadata":{"SUBDATASETS":{"SUBDATASET_1_NAME":"ZARR:\"/vsis3/honua-multidim-fixtures/imageserver/sea-surface-temperature.nc.zarr\":/latitude","SUBDATASET_1_DESC":"[4] latitude (Float64)","SUBDATASET_2_NAME":"ZARR:\"/vsis3/honua-multidim-fixtures/imageserver/sea-surface-temperature.nc.zarr\":/sea_surface_temperature","SUBDATASET_2_DESC":"[2x4x4] sea_surface_temperature (Float32)"}}}
             """;
         const string arrayInfo =
             """{"geoTransform":[-122.525,0.05,0,37.675,0,0.05],"bands":[{"metadata":{"":{"DIM_time_VALUE":"0","DIM_time_UNIT":"hours since 2024-01-01 00:00:00"}}}]}""";
@@ -171,6 +179,11 @@ public sealed class GdalMultidimCoverageExecutorTests
             """{"arrays":{"sea_surface_temperature":{"datatype":"Float32"},"latitude":{"full_name":"/latitude"}},"dimensions":[{"indexing_variable":"/latitude"}]}""";
         var runner = new FakeGdalCommandRunner((tool, args, _) =>
         {
+            if (TryHandleOwnershipScript(tool, args) is { } ownership)
+            {
+                return ownership;
+            }
+
             if (tool == "gdalinfo" && args.Contains(dataArray))
             {
                 return new GdalCommandResult { ExitCode = 0, StandardOutput = arrayInfo };
@@ -204,7 +217,7 @@ public sealed class GdalMultidimCoverageExecutorTests
     [UnitTest]
     public async Task Execute_VsiNetCdfDerivedZarr_IsOpenedWithRemoteAccess()
     {
-        const string zarrRoot = "/vsis3/honua-multidim-fixtures/imageserver/sea-surface-temperature.zarr";
+        const string zarrRoot = "/vsis3/honua-multidim-fixtures/imageserver/sea-surface-temperature.nc.zarr";
         const string dataArray = "ZARR:\"" + zarrRoot + "\":/sea_surface_temperature";
         var runner = TrustEnforcingZarrRunner(dataArray);
         var executor = NewExecutor(runner, out _);
@@ -229,7 +242,7 @@ public sealed class GdalMultidimCoverageExecutorTests
     private static FakeGdalCommandRunner TrustEnforcingZarrRunner(string dataArray)
     {
         const string rootInfo = """
-            {"metadata":{"SUBDATASETS":{"SUBDATASET_1_NAME":"ZARR:\"/vsis3/honua-multidim-fixtures/imageserver/sea-surface-temperature.zarr\":/sea_surface_temperature","SUBDATASET_1_DESC":"[2x4x4] sea_surface_temperature (Float32)"}}}
+            {"metadata":{"SUBDATASETS":{"SUBDATASET_1_NAME":"ZARR:\"/vsis3/honua-multidim-fixtures/imageserver/sea-surface-temperature.nc.zarr\":/sea_surface_temperature","SUBDATASET_1_DESC":"[2x4x4] sea_surface_temperature (Float32)"}}}
             """;
         const string arrayInfo =
             """{"geoTransform":[-122.525,0.05,0,37.675,0,0.05],"bands":[{"metadata":{"":{"DIM_time_VALUE":"0","DIM_time_UNIT":"hours since 2024-01-01 00:00:00"}}}]}""";
@@ -241,6 +254,11 @@ public sealed class GdalMultidimCoverageExecutorTests
                 !GdalRemoteInputScope.Classify(args).S3)
             {
                 return new GdalCommandResult { ExitCode = 1, StandardError = "ERROR 4: No such file or directory" };
+            }
+
+            if (TryHandleOwnershipScript(tool, args) is { } ownership)
+            {
+                return ownership;
             }
 
             if (tool == "gdalinfo")
@@ -257,20 +275,7 @@ public sealed class GdalMultidimCoverageExecutorTests
     {
         const string coordinates =
             """{"geoTransform":[-122.525,0.05,0,37.675,0,0.05],"bands":[{"metadata":{"":{"DIM_time_VALUE":"0"}}}]}""";
-        var runner = new FakeGdalCommandRunner((tool, args, _) =>
-        {
-            if (tool == "gdalinfo" && args.Contains("-stats"))
-            {
-                throw new OperationCanceledException("statistics budget");
-            }
-
-            if (tool == "gdalinfo")
-            {
-                return new GdalCommandResult { ExitCode = 0, StandardOutput = coordinates };
-            }
-
-            return new GdalCommandResult { ExitCode = 0, StandardOutput = GdalMdimInfoJson };
-        });
+        var runner = BuildStatsTimeoutRunner(coordinates);
         var executor = NewExecutor(runner, out _);
         var job = GdalJobFactory.Job(
             GdalMultidimCoverageMetadataJobExecutor.HandledProcessId,
@@ -293,6 +298,21 @@ public sealed class GdalMultidimCoverageExecutorTests
         artifact.Should().Contain("DIM_time_VALUE");
     }
 
+    private static FakeGdalCommandRunner BuildStatsTimeoutRunner(string coordinates) => new((tool, args, _) =>
+    {
+        if (TryHandleOwnershipScript(tool, args) is { } ownership)
+        {
+            return ownership;
+        }
+
+        if (tool == "gdalinfo" && args.Contains("-stats"))
+        {
+            throw new OperationCanceledException("statistics budget");
+        }
+
+        return new GdalCommandResult { ExitCode = 0, StandardOutput = tool == "gdalinfo" ? coordinates : GdalMdimInfoJson };
+    });
+
     [UnitTest]
     public async Task Execute_VsiNetCdfZarrInfoUnavailable_EnrichesFromLocalScratchCopy()
     {
@@ -300,6 +320,11 @@ public sealed class GdalMultidimCoverageExecutorTests
             """{"geoTransform":[-122.525,0.05,0,37.675,0,0.05],"metadata":{"":{"NETCDF_DIM_EXTRA":"{time}","time#units":"hours since 2024-01-01 00:00:00","NETCDF_DIM_time_VALUES":"{0,24}"}}}""";
         var runner = new FakeGdalCommandRunner((tool, args, _) =>
         {
+            if (TryHandleOwnershipScript(tool, args) is { } ownership)
+            {
+                return ownership;
+            }
+
             if (tool == "gdalmdimtranslate")
             {
                 return new GdalCommandResult { ExitCode = 1, StandardError = "convert failed" };
@@ -395,8 +420,13 @@ public sealed class GdalMultidimCoverageExecutorTests
         runner.Invocations.Should().NotContain(invocation => invocation.Tool == "gdalmanage");
     }
 
-    private static FakeGdalCommandRunner BuildSizeProbeRunner(GdalCommandResult probeResult) => new((tool, _, _) =>
+    private static FakeGdalCommandRunner BuildSizeProbeRunner(GdalCommandResult probeResult) => new((tool, args, _) =>
     {
+        if (TryHandleOwnershipScript(tool, args) is { } ownership)
+        {
+            return ownership;
+        }
+
         if (tool == "gdalmdimtranslate")
         {
             return new GdalCommandResult { ExitCode = 1, StandardError = "convert failed" };
@@ -418,10 +448,11 @@ public sealed class GdalMultidimCoverageExecutorTests
     [UnitTest]
     public async Task Execute_VsiNetCdfEnrichmentFailure_IsVisibleOnTheJob()
     {
-        var runner = new FakeGdalCommandRunner((tool, _, _) =>
-            tool is "gdalmdimtranslate" or "gdalmanage" or "gdalinfo"
+        var runner = new FakeGdalCommandRunner((tool, args, _) =>
+            TryHandleOwnershipScript(tool, args)
+            ?? (tool is "gdalmdimtranslate" or "gdalmanage" or "gdalinfo"
                 ? new GdalCommandResult { ExitCode = 1, StandardError = "ERROR 1: userfaultfd is unavailable" }
-                : new GdalCommandResult { ExitCode = 0, StandardOutput = GdalMdimInfoJson });
+                : new GdalCommandResult { ExitCode = 0, StandardOutput = GdalMdimInfoJson }));
         var executor = NewExecutor(runner, out _);
         var job = GdalJobFactory.Job(
             GdalMultidimCoverageMetadataJobExecutor.HandledProcessId,
@@ -447,8 +478,9 @@ public sealed class GdalMultidimCoverageExecutorTests
         // The executor passes the source straight to gdalmdiminfo + gdalmdimtranslate
         // -of Zarr, so a .grib2 object is converted exactly like NetCDF — proving
         // GRIB needs no executor change.
-        var runner = new FakeGdalCommandRunner((_, _, _) =>
-            new GdalCommandResult { ExitCode = 0, StandardOutput = GdalMdimInfoJson });
+        var runner = new FakeGdalCommandRunner((tool, args, _) =>
+            TryHandleOwnershipScript(tool, args)
+            ?? new GdalCommandResult { ExitCode = 0, StandardOutput = GdalMdimInfoJson });
         var executor = NewExecutor(runner, out _);
 
         var job = GdalJobFactory.Job(
@@ -464,22 +496,24 @@ public sealed class GdalMultidimCoverageExecutorTests
 
         var convert = runner.Invocations.Should().ContainSingle(i => i.Tool == "gdalmdimtranslate").Subject;
         convert.Arguments.Should().ContainInOrder(
-            "-of", "Zarr", "-co", "ARRAY:COMPRESS=ZLIB", "/vsis3/noaa-gfs/gfs/wind.grib2", "/vsis3/noaa-gfs/gfs/wind.zarr");
+            "-of", "Zarr", "-co", "ARRAY:COMPRESS=ZLIB", "/vsis3/noaa-gfs/gfs/wind.grib2", "/vsis3/noaa-gfs/gfs/wind.grib2.zarr");
 
         // The artifact carries the derived Zarr root so the server can register it.
         var artifact = context.Artifacts.Should().ContainSingle().Subject;
         artifact.Should().StartWith("data:application/json");
-        DecodeDataUriJson(artifact).Should().Contain("\"rootPath\":\"gfs/wind.zarr\"");
+        DecodeDataUriJson(artifact).Should().Contain("\"rootPath\":\"gfs/wind.grib2.zarr\"");
     }
 
     [UnitTest]
-    public void DeriveZarrRootPath_ReplacesExtensionWithZarr()
+    public void DeriveZarrRootPath_PreservesFullFileNameAndRegistrationId()
     {
-        GdalMultidimCoverageMetadataJobExecutor.DeriveZarrRootPath("maui/sst.nc").Should().Be("maui/sst.zarr");
-        GdalMultidimCoverageMetadataJobExecutor.DeriveZarrRootPath("granule.nc4").Should().Be("granule.zarr");
-        GdalMultidimCoverageMetadataJobExecutor.DeriveZarrRootPath("/leading/slash.h5").Should().Be("leading/slash.zarr");
-        GdalMultidimCoverageMetadataJobExecutor.DeriveZarrRootPath("gfs/wind.grib2").Should().Be("gfs/wind.zarr");
+        GdalMultidimCoverageMetadataJobExecutor.DeriveZarrRootPath("maui/sst.nc").Should().Be("maui/sst.nc.zarr");
+        GdalMultidimCoverageMetadataJobExecutor.DeriveZarrRootPath("granule.nc4").Should().Be("granule.nc4.zarr");
+        GdalMultidimCoverageMetadataJobExecutor.DeriveZarrRootPath("/leading/slash.h5").Should().Be("leading/slash.h5.zarr");
+        GdalMultidimCoverageMetadataJobExecutor.DeriveZarrRootPath("gfs/wind.grib2").Should().Be("gfs/wind.grib2.zarr");
         GdalMultidimCoverageMetadataJobExecutor.DeriveZarrRootPath("noext").Should().Be("noext.zarr");
+        GdalMultidimCoverageMetadataJobExecutor.DeriveZarrRootPath("gfs/wind.grib2", "42").Should().Be("gfs/wind.grib2.honua-reg-42.zarr");
+        GdalMultidimCoverageMetadataJobExecutor.DeriveZarrRootPath("gfs/wind.nc", "42").Should().Be("gfs/wind.nc.honua-reg-42.zarr");
     }
 
     private static string DecodeDataUriJson(string dataUri)
@@ -714,12 +748,14 @@ public sealed class GdalMultidimCoverageExecutorTests
     public async Task Execute_Gdal38MdimInfoWithoutIndexingVariableFullName_DetectsAscendingYAxis()
     {
         const string latitudeDetailJson = """{"type":"array","name":"latitude","values":[37.7,"[...]",37.85]}""";
-        var runner = new FakeGdalCommandRunner((tool, args, _) => tool switch
-        {
-            "gdalmdiminfo" when args.Contains("-array") => new GdalCommandResult { ExitCode = 0, StandardOutput = latitudeDetailJson },
-            "gdalmdiminfo" => new GdalCommandResult { ExitCode = 0, StandardOutput = Gdal38MdimJson },
-            _ => new GdalCommandResult { ExitCode = 0, StandardOutput = "{}" },
-        });
+        var runner = new FakeGdalCommandRunner((tool, args, _) =>
+            TryHandleOwnershipScript(tool, args)
+            ?? (tool switch
+            {
+                "gdalmdiminfo" when args.Contains("-array") => new GdalCommandResult { ExitCode = 0, StandardOutput = latitudeDetailJson },
+                "gdalmdiminfo" => new GdalCommandResult { ExitCode = 0, StandardOutput = Gdal38MdimJson },
+                _ => new GdalCommandResult { ExitCode = 0, StandardOutput = "{}" },
+            }));
         var executor = NewExecutor(runner, out _);
         var job = GdalJobFactory.Job(
             GdalMultidimCoverageMetadataJobExecutor.HandledProcessId,
@@ -740,6 +776,11 @@ public sealed class GdalMultidimCoverageExecutorTests
     {
         var runner = new FakeGdalCommandRunner((tool, args, _) =>
         {
+            if (TryHandleOwnershipScript(tool, args) is { } ownership)
+            {
+                return ownership;
+            }
+
             if (tool == "gdalmdimtranslate" && args.Contains("--overwrite"))
             {
                 return new GdalCommandResult { ExitCode = 1, StandardError = "ERROR 6: Unknown option name '--overwrite'" };
@@ -761,8 +802,8 @@ public sealed class GdalMultidimCoverageExecutorTests
         translates[0].Arguments.Should().Contain("--overwrite");
         translates[1].Arguments.Should().NotContain("--overwrite");
         translates[1].Arguments.Should().ContainInOrder(
-            "-of", "Zarr", "-co", "ARRAY:COMPRESS=ZLIB", "/vsis3/honua-cubes/maui/sst.nc", "/vsis3/honua-cubes/maui/sst.zarr");
+            "-of", "Zarr", "-co", "ARRAY:COMPRESS=ZLIB", "/vsis3/honua-cubes/maui/sst.nc", "/vsis3/honua-cubes/maui/sst.nc.zarr");
         DecodeDataUriJson(context.Artifacts.Should().ContainSingle().Subject)
-            .Should().Contain("\"rootPath\":\"maui/sst.zarr\"");
+            .Should().Contain("\"rootPath\":\"maui/sst.nc.zarr\"");
     }
 }

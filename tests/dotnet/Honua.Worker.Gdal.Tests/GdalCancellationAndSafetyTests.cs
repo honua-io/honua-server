@@ -67,8 +67,13 @@ public sealed class GdalCancellationAndSafetyTests
     public async Task Execute_JobCancelledDuringConvert_PropagatesAndSkipsCoordinateInfo()
     {
         using var jobCts = new CancellationTokenSource();
-        var runner = new FakeGdalCommandRunner((tool, _, _) =>
+        var runner = new FakeGdalCommandRunner((tool, args, _) =>
         {
+            if (GdalMultidimCoverageExecutorTests.TryHandleOwnershipScript(tool, args) is { } ownership)
+            {
+                return ownership;
+            }
+
             if (tool == "gdalmdimtranslate")
             {
                 jobCts.Cancel();
@@ -134,8 +139,13 @@ public sealed class GdalCancellationAndSafetyTests
     }
 
     private static FakeGdalCommandRunner NewFallbackCancelRunner(string cancelOnTool, CancellationTokenSource jobCts)
-        => new((tool, _, _) =>
+        => new((tool, args, _) =>
         {
+            if (GdalMultidimCoverageExecutorTests.TryHandleOwnershipScript(tool, args) is { } ownership)
+            {
+                return ownership;
+            }
+
             if (tool == cancelOnTool)
             {
                 jobCts.Cancel();
