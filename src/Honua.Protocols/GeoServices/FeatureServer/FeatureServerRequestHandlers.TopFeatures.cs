@@ -316,7 +316,8 @@ internal static partial class FeatureServerEndpoints
                 OutputSrid = outputSrid,
                 ReturnZ = returnZ,
                 ReturnM = returnM,
-                OutFieldsRaw = GetValueString(values, "outFields")
+                OutFieldsRaw = GetValueString(values, "outFields"),
+                WritesPbfFeatures = topFeaturesIsPbf
             });
         query = scopedQuery;
 
@@ -402,8 +403,7 @@ internal static partial class FeatureServerEndpoints
                 ReturnM = returnM,
                 GeometryPrecision = geometryPrecision,
                 MaxAllowableOffset = maxAllowableOffset,
-                // The PBF writer declares every field for an empty list.
-                OutFields = requestedOutFields is { Length: 0 } ? [idsObjectIdField] : requestedOutFields
+                OutFields = requestedOutFields
             });
             return pbfPayload;
         }
@@ -447,6 +447,7 @@ internal static partial class FeatureServerEndpoints
         public required bool ReturnZ { get; init; }
         public required bool ReturnM { get; init; }
         public required string? OutFieldsRaw { get; init; }
+        public required bool WritesPbfFeatures { get; init; }
     }
 
     private enum TopFeaturesResponseFormat
@@ -523,7 +524,11 @@ internal static partial class FeatureServerEndpoints
         }
 
         var hiddenFields = options.Resource.HiddenSchemaFieldNames();
-        return [.. tokens.Where(field => !hiddenFields.Contains(field))];
+        var requestedFields = tokens.Where(field => !hiddenFields.Contains(field));
+        // The PBF writer always declares the object id and falls back to the storage id when it is not projected.
+        return options.WritesPbfFeatures
+            ? [.. requestedFields.Union([options.ObjectIdFieldName], StringComparer.OrdinalIgnoreCase)]
+            : [.. requestedFields];
     }
 
     [RequiresPublishedLayerScope]
