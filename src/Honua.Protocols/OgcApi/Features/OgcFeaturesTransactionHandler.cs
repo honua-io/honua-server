@@ -620,7 +620,9 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             var inputCrs = buildResult.InputCrs!.Value;
             var feature = buildResult.Feature
                 ?? throw new InvalidOperationException("Feature build result was missing the feature payload.");
-            if (EditProcessor.DescribeReplaceAttributeRejection(resource, feature.Attributes) is { } missingRequiredError)
+            var callerSchema = await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(context, resource, cancellationToken).ConfigureAwait(false);
+            if (callerSchema is not null &&
+                EditProcessor.DescribeReplaceAttributeRejection(callerSchema, feature.Attributes) is { } missingRequiredError)
             {
                 return StandardErrorHelpers.CreateBadRequest(context, missingRequiredError);
             }
@@ -687,7 +689,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 HonuaTelemetry.RecordException(Activity.Current, new ResourceNotFoundException($"Feature '{featureId}' not found."));
                 return StandardErrorHelpers.CreateNotFound(context, $"Feature '{featureId}' not found.");
             }
-            catch (InvalidOperationException ex)
+            catch (InvalidOperationException ex) when (ex is not ValidationException)
             {
                 Log.ReplaceFeatureFailed(_logger, collectionId, ex);
                 HonuaTelemetry.RecordException(Activity.Current, ex);
@@ -997,7 +999,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 HonuaTelemetry.RecordException(Activity.Current, new ResourceNotFoundException($"Feature '{featureId}' not found."));
                 return StandardErrorHelpers.CreateNotFound(context, $"Feature '{featureId}' not found.");
             }
-            catch (InvalidOperationException ex)
+            catch (InvalidOperationException ex) when (ex is not ValidationException)
             {
                 Log.PatchFeatureFailed(_logger, collectionId, ex);
                 HonuaTelemetry.RecordException(Activity.Current, ex);
@@ -1391,10 +1393,12 @@ internal sealed partial class OgcFeaturesTransactionHandler(
 
         var feature = buildResult.Feature
             ?? throw new InvalidOperationException("Feature build result was missing the feature payload.");
-        if (EditProcessor.DescribeReplaceAttributeRejection(resource, feature.Attributes) is { } missingRequiredError)
+        if (state.CallerSchema is { } callerSchema &&
+            EditProcessor.DescribeReplaceAttributeRejection(callerSchema, feature.Attributes) is { } missingRequiredError)
         {
             return PreparedBatchValidationResult.Failure(CreateBatchFailure(operation.Id, missingRequiredError, 400));
         }
+
         return PreparedBatchValidationResult.Success(new PreparedBatchOperation(
             OperationKind: BatchOperationKind.Update,
             Operation: operation,
@@ -1524,7 +1528,10 @@ internal sealed partial class OgcFeaturesTransactionHandler(
     {
         var preparedOperations = ImmutableArray.CreateBuilder<PreparedBatchOperation>(batchRequest.Operations.Count);
         var validationResults = new BatchOperationResult?[batchRequest.Operations.Count];
-        var validationState = new BatchPreparationState();
+        var validationState = new BatchPreparationState
+        {
+            CallerSchema = await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(context, resource, cancellationToken).ConfigureAwait(false)
+        };
         var processedCount = batchRequest.Operations.Count;
         var validationFailed = false;
 
@@ -2348,6 +2355,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
 
     private sealed class BatchPreparationState
     {
+        public required MetadataV2Object? CallerSchema { get; init; }
         public HashSet<long> DeletedObjectIds { get; } = [];
     }
 

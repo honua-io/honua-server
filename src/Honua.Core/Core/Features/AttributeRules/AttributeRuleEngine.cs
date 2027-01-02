@@ -177,7 +177,7 @@ public static class AttributeRuleEngine
             };
     }
 
-    private static bool ShouldApply(
+    internal static bool ShouldApply(
         MetadataV2AttributeRule rule, AttributeRulePass pass, AttributeRuleEditEvent editEvent)
         => rule.IsEnabled && rule.Batch == (pass == AttributeRulePass.Batch) && AppliesTo(rule, editEvent);
 

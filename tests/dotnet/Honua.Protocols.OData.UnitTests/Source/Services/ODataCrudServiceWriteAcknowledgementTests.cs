@@ -24,6 +24,8 @@ public sealed class ODataCrudServiceWriteAcknowledgementTests
     [UnitTheory]
     [InlineData(EditOperationResult.NotPermittedErrorCode, 403)]
     [InlineData(FeatureEditGate.RejectedErrorCode, 400)]
+    [InlineData(EditOperationResult.ConcurrentChangeErrorCode, 409)]
+    [InlineData(EditOperationResult.PreconditionFailedErrorCode, 412)]
     [InlineData(1000, 500)]
     public async Task UpdateFeatureAsync_WhenTheWriterFailsTheRow_ReturnsTheRowError(int rowErrorCode, int expectedStatus)
     {
@@ -58,18 +60,21 @@ public sealed class ODataCrudServiceWriteAcknowledgementTests
     public Task UpdateFeatureAsync_WhenTheCommittedRowReadBackThrows_AcknowledgesTheUpdate()
         => AssertUpdateAcknowledgedWhenReadBackFailsAsync(static () => throw new OperationCanceledException());
 
-    [UnitTest]
-    public async Task DeleteFeatureAsync_WhenRowSecurityRejectsTheRow_ReturnsForbidden()
+    [UnitTheory]
+    [InlineData(EditOperationResult.NotPermittedErrorCode, 403)]
+    [InlineData(EditOperationResult.ConcurrentChangeErrorCode, 409)]
+    [InlineData(EditOperationResult.PreconditionFailedErrorCode, 412)]
+    public async Task DeleteFeatureAsync_WhenTheWriterFailsTheRow_ReturnsTheRowError(int rowErrorCode, int expectedStatus)
     {
         var reader = ReaderWithStoredRow(new Dictionary<string, object?>());
         var service = CreateCommittedService(reader, new StubFeatureWriter(FeatureEditResult.Success(0, 0, 0,
-            deleteResults: [EditOperationResult.Failure(RowSecurityMessage, EditOperationResult.NotPermittedErrorCode, ObjectId)])));
+            deleteResults: [EditOperationResult.Failure(RowSecurityMessage, rowErrorCode, ObjectId)])));
 
         var result = await service.DeleteFeatureAsync(
             new ODataDeleteRequest(LayerId, ObjectId, null, null, LayerId, CreateNamedResource(), reader), CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();
-        result.StatusCode.Should().Be(403);
+        result.StatusCode.Should().Be(expectedStatus);
     }
 
     [UnitTest]
