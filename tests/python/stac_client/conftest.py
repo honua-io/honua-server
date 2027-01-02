@@ -540,7 +540,7 @@ def _record_cert_outcome(item: pytest.Item, report: TestReport) -> None:
     # package, including the pre-existing bespoke-report tests, so a marker the
     # collector does not accept must be ignored rather than take the session
     # down. Extension (NB-STAC-*) ids are accepted and routed to extensions[].
-    if report.when == "call" and report.failed:
+    if report.when in ("setup", "call") and report.failed:
         _cert_evidence.try_record(
             cert_id,
             "fail",
@@ -565,7 +565,7 @@ def pytest_runtest_makereport(item: pytest.Item, call):
     if _evidence is None:
         return
 
-    if report.when == "call" and report.failed:
+    if report.when in ("setup", "call") and report.failed:
         _evidence.record(
             item.name,
             "STAC compatibility assertion failed",

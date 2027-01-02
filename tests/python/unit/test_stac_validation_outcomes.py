@@ -167,5 +167,89 @@ class ExternalValidatorOutcomeTests(unittest.TestCase):
             thread.join(timeout=2)
 
 
+class StacPytestHookOutcomeTests(unittest.TestCase):
+    def _load_conftest(self):
+        import importlib
+
+        return importlib.import_module("stac_client.conftest")
+
+    def _make_item(self, name: str, cert_id: str):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(
+            name=name,
+            get_closest_marker=lambda marker_name: SimpleNamespace(args=(cert_id,)) if marker_name == "cert" else None,
+        )
+
+    def _make_report(self, when: str, failed: bool, skipped: bool, detail: str):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(
+            when=when,
+            failed=failed,
+            skipped=skipped,
+            longreprtext=detail,
+            longrepr=detail,
+        )
+
+    def _invoke_makereport(self, conftest, item, report):
+        from types import SimpleNamespace
+
+        hook = conftest.pytest_runtest_makereport(item, None)
+        next(hook)
+        with self.assertRaises(StopIteration):
+            hook.send(SimpleNamespace(get_result=lambda: report))
+
+    def test_setup_failure_is_recorded_as_fail_by_both_collectors(self):
+        conftest = self._load_conftest()
+        cert_records = []
+        evidence_records = []
+
+        class CertStub:
+            def try_record(self, cert_id, status, notes=""):
+                cert_records.append((cert_id, status, notes))
+
+        class EvidenceStub:
+            def record(self, test_name, summary, status, detail=""):
+                evidence_records.append((test_name, status, detail))
+
+        item = self._make_item("test_common_core", "CERT-CONN-01")
+        report = self._make_report("setup", failed=True, skipped=False, detail="RuntimeError: fixture boom")
+
+        with patch.object(conftest, "_cert_evidence", CertStub()), patch.object(conftest, "_evidence", EvidenceStub()):
+            self._invoke_makereport(conftest, item, report)
+
+        self.assertEqual([("CERT-CONN-01", "fail", "RuntimeError: fixture boom")], cert_records)
+        self.assertEqual([("test_common_core", "fail", "RuntimeError: fixture boom")], evidence_records)
+
+    def test_call_failure_and_setup_skip_are_recorded_and_teardown_failure_is_ignored(self):
+        conftest = self._load_conftest()
+        cert_records = []
+        evidence_records = []
+
+        class CertStub:
+            def try_record(self, cert_id, status, notes=""):
+                cert_records.append((cert_id, status, notes))
+
+        class EvidenceStub:
+            def record(self, test_name, summary, status, detail=""):
+                evidence_records.append((test_name, status, detail))
+
+        item = self._make_item("test_ext", "NB-STAC-CONF-04")
+        with patch.object(conftest, "_cert_evidence", CertStub()), patch.object(conftest, "_evidence", EvidenceStub()):
+            self._invoke_makereport(conftest, item, self._make_report("call", True, False, "call boom"))
+            self._invoke_makereport(conftest, item, self._make_report("setup", False, True, "skip reason"))
+            self._invoke_makereport(conftest, item, self._make_report("teardown", True, False, "teardown boom"))
+
+        self.assertEqual(
+            [("NB-STAC-CONF-04", "fail", "call boom"), ("NB-STAC-CONF-04", "skip", "skip reason")],
+            cert_records,
+        )
+        self.assertEqual(
+            [("test_ext", "fail", "call boom"), ("test_ext", "skip", "skip reason")],
+            evidence_records,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
