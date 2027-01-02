@@ -6,9 +6,13 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.AuditLog.Abstractions;
+using Honua.Infrastructure.Authentication;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Features.Admin;
 
@@ -119,13 +123,16 @@ public sealed class ComplianceAdminEndpointsTests : IAsyncLifetime
             .GetInt32();
 
         var rotateResponse = await _client.PostAsync("/api/v1/admin/compliance/encryption/rotate-key", null);
-        rotateResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        rotateResponse.StatusCode.Should().Be(HttpStatusCode.BadRequest);
 
         using var document = JsonDocument.Parse(await rotateResponse.Content.ReadAsStringAsync());
-        var data = document.RootElement.GetProperty("data");
-        data.GetProperty("succeeded").GetBoolean().Should().BeTrue();
+        var root = document.RootElement;
+        root.GetProperty("success").GetBoolean().Should().BeFalse();
+        var data = root.GetProperty("data");
+        data.GetProperty("succeeded").GetBoolean().Should().BeFalse();
+        data.GetProperty("auditRecorded").GetBoolean().Should().BeFalse();
         data.GetProperty("previousVersion").GetInt32().Should().Be(previousVersion);
-        data.GetProperty("newVersion").GetInt32().Should().Be(previousVersion + 1);
+        data.GetProperty("newVersion").GetInt32().Should().Be(previousVersion);
 
         var followupDashboard = await _client.GetFromJsonAsync<JsonElement>("/api/v1/admin/compliance/dashboard");
         followupDashboard
@@ -133,7 +140,40 @@ public sealed class ComplianceAdminEndpointsTests : IAsyncLifetime
             .GetProperty("encryption")
             .GetProperty("activeKeyVersion")
             .GetInt32()
-            .Should().Be(previousVersion + 1);
+            .Should().Be(previousVersion);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/compliance/residency/evaluate")]
+    public async Task PostResidencyEvaluate_WithManagedApiKey_AuditsApiKeyActorAndType()
+    {
+        await using var apiKeyFixture = new WebAppFixture()
+            .ConfigureWebHost(builder =>
+            {
+                builder.UseEnvironment("Test");
+                builder.UseSetting("HONUA_DEV_AUTH", "false");
+                builder.UseSetting("HONUA_ADMIN_PASSWORD", "compliance-audit-bootstrap");
+            });
+        await apiKeyFixture.InitializeAsync();
+        var key = await apiKeyFixture.Services.GetRequiredService<IAdminApiKeyStore>().CreateAsync(
+            "compliance-audit-key", ["admin"], null, "test", CancellationToken.None);
+        using var apiKeyClient = apiKeyFixture.CreateClient(c => c.DefaultRequestHeaders.Add("X-API-Key", key.Key));
+
+        var response = await apiKeyClient.PostAsJsonAsync(
+            "/api/v1/admin/compliance/residency/evaluate",
+            new { region = "us-east-1" });
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        await using var scope = apiKeyFixture.Services.CreateAsyncScope();
+        var reader = scope.ServiceProvider.GetRequiredService<IAuditLogReader>();
+        var page = await reader.ListAsync(new AuditLogFilter
+        {
+            Action = "compliance.residency.evaluate",
+            PageSize = 10,
+        });
+        var entry = page.Items.Should().ContainSingle(item => item.Action == "compliance.residency.evaluate").Subject;
+        entry.ActorType.Should().Be(AuditActorType.ApiKey);
+        entry.Actor.Should().NotBe("admin");
     }
 
     [IntegrationTest]

@@ -43,11 +43,9 @@ Run `POST /api/v1/admin/compliance/residency/evaluate` with `{"region":"us-east-
 
 The policy lives under `Compliance__DataResidency__*` (`Enforced`, `PrimaryRegion`, `AllowedRegions__0..n`); the primary region is implicitly allowed. **This is a policy check, not enforcement**: no production egress path currently consults the residency provider, so `Enforced=true` flips the policy view and this dry-run verdict only. Once you wire your own egress guards to the policy, attest it with `Compliance__DependencyOverrides__DataResidencyAttested=true`.
 
-### 5. Record a key-rotation event (posture only)
+### 5. Key rotation
 
-Run `POST /api/v1/admin/compliance/encryption/rotate-key`.
-
-This advances an auditor-facing key-version counter and writes an `encryption.key.rotate` audit event. To rotate the keys that wrap the Data Protection ring and saved connections, use your [managed wrapping provider](../deploy/configuration.md#managed-wrapping-keys) to rotate key material in place. The compliance counter resets on restart and the audit log keeps its durable history.
+`POST /api/v1/admin/compliance/encryption/rotate-key` returns `400 Bad Request` (`succeeded: false`) because in-memory compliance key-version rotation is disabled and does not rotate cryptographic material across tasks or restarts. To rotate the keys that wrap the Data Protection ring and saved connections, use your [managed wrapping provider](../deploy/configuration.md#managed-wrapping-keys) to rotate key material in place.
 
 ## Verify
 
@@ -108,7 +106,7 @@ The published head covers the rows up to the last check that passed. Rows writte
 |---|---|
 | Controls stuck at `PartiallyImplemented` | A dependency (audit log, SSO, RBAC) is missing or unattested; the evidence rows name the gap. |
 | Everything reports `NotApplicable` | `Compliance__Soc2ReadinessClaimed` / `FedRampReadinessClaimed` are still `false`. |
-| Key version reset to 1 | Expected after restart — the version timeline is in-memory; reconcile against `encryption.key.rotate` audit events. |
+| Key rotation returns `400 Bad Request` | In-memory compliance key-version rotation is disabled; rotate wrapping keys in your managed KMS or Vault Transit provider. |
 | Residency says allowed but data left the region | The dry-run endpoint evaluates policy only; enforcement is your egress guards' job until wired and attested. |
 
 More general failures: [Troubleshooting](../deploy/troubleshooting.md).

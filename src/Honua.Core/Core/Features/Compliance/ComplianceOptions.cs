@@ -34,26 +34,15 @@ public sealed class ComplianceResidencyOptions
 
 public sealed class ComplianceEncryptionOptions
 {
-    // The default algorithms match the connection-encryption service so the report describes the path that actually runs.
-    public List<string> Algorithms { get; set; } = new()
-    {
-        "aes-256-gcm",
-        "pbkdf2-sha256-100000",
-    };
+    public List<string> Algorithms { get; set; } = new();
 
     public bool FipsModeAttested { get; set; }
 
     public bool HybridTlsAttested { get; set; }
 
-    public List<string> PostQuantumSigningAlgorithms { get; set; } = new()
-    {
-        "ml-dsa-65",
-    };
+    public List<string> PostQuantumSigningAlgorithms { get; set; } = new();
 
-    public List<string> PostQuantumSigningSurfaces { get; set; } = new()
-    {
-        "licensing",
-    };
+    public List<string> PostQuantumSigningSurfaces { get; set; } = new();
 }
 
 public sealed class ComplianceDependencyOverrides

@@ -3,36 +3,31 @@
 
 using System.Collections.ObjectModel;
 using System.Security.Cryptography;
-using Honua.Core.Features.AuditLog.Abstractions;
-using Honua.Core.Features.Compliance.Abstractions;
 using Honua.Core.Features.Compliance.Domain;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Core.Features.Compliance.Services;
 
-// This provider stores key-version metadata only and does not re-encrypt data.
+// Reports configured encryption posture metadata without mutating cryptographic keys.
 public sealed partial class InMemoryEncryptionPostureProvider
 {
-    // Bounded timeout for the post-commit audit write. Kept short — the rotation has
-    // already mutated in-memory state, and we never want a slow audit sink to look
-    // like a hung rotation. Long enough to absorb a typical Postgres insert latency.
-    private static readonly TimeSpan AuditTimeout = TimeSpan.FromSeconds(5);
+    private static readonly ReadOnlyCollection<string> DefaultAlgorithms =
+        new List<string> { "aes-256-gcm", "pbkdf2-sha256-100000" }.AsReadOnly();
+
+    private static readonly ReadOnlyCollection<string> DefaultPostQuantumSigningAlgorithms =
+        new List<string> { "ml-dsa-65" }.AsReadOnly();
+
+    private static readonly ReadOnlyCollection<string> DefaultPostQuantumSigningSurfaces =
+        new List<string> { "licensing" }.AsReadOnly();
 
     private readonly IOptionsMonitor<ComplianceOptions> _options;
-    private readonly IServiceScopeFactory _scopeFactory;
     private readonly TimeProvider _timeProvider;
-    private readonly ILogger<InMemoryEncryptionPostureProvider> _logger;
-
-    private readonly object _gate = new();
-    private readonly List<KeyVersionEntry> _versions = new();
-    private int _activeVersion;
+    private readonly DateTimeOffset _initialIssuedAt;
 
     public InMemoryEncryptionPostureProvider(
         IOptionsMonitor<ComplianceOptions> options,
-        IServiceScopeFactory scopeFactory,
+        Microsoft.Extensions.DependencyInjection.IServiceScopeFactory scopeFactory,
         TimeProvider timeProvider,
         ILogger<InMemoryEncryptionPostureProvider> logger)
     {
@@ -41,65 +36,48 @@ public sealed partial class InMemoryEncryptionPostureProvider
         ArgumentNullException.ThrowIfNull(timeProvider);
         ArgumentNullException.ThrowIfNull(logger);
         _options = options;
-        _scopeFactory = scopeFactory;
         _timeProvider = timeProvider;
-        _logger = logger;
-
-        var now = _timeProvider.GetUtcNow();
-        _versions.Add(new KeyVersionEntry(1, now, RetiredAt: null));
-        _activeVersion = 1;
+        _initialIssuedAt = _timeProvider.GetUtcNow();
     }
-
-    [LoggerMessage(EventId = 4720, Level = LogLevel.Error,
-        Message = "Compliance key rotation v{Previous}->v{Next} committed but audit-log write failed; rotation state advanced without a persisted audit event.")]
-    private partial void LogAuditWriteFailed(int previous, int next, Exception exception);
 
     public EncryptionPosture GetPosture()
     {
         var opts = _options.CurrentValue;
 
-        lock (_gate)
+        return new EncryptionPosture
         {
-            var activeEntry = FindEntry(_activeVersion);
-            var lastRotation = _versions.Count > 1 ? activeEntry.IssuedAt : (DateTimeOffset?)null;
-
-            return new EncryptionPosture
-            {
-                FipsMode = ResolveFipsMode(opts),
-                FipsSource = ResolveFipsSource(opts),
-                Algorithms = opts.Encryption.Algorithms.AsReadOnly(),
-                ActiveKeyVersion = _activeVersion,
-                RetainedKeyVersions = _versions.Count,
-                ActiveKeyIssuedAt = activeEntry.IssuedAt,
-                LastRotationAt = lastRotation,
-                PostQuantum = BuildPostQuantumPosture(
-                    opts.Encryption,
-                    new PostQuantumRuntimeCapabilities
-                    {
-                        NativeMlDsaSupported = MLDsa.IsSupported,
-                        NativeMlKemSupported = MLKem.IsSupported,
-                    }),
-            };
-        }
+            FipsMode = ResolveFipsMode(opts),
+            FipsSource = ResolveFipsSource(opts),
+            Algorithms = ResolveList(opts.Encryption.Algorithms, DefaultAlgorithms),
+            ActiveKeyVersion = 1,
+            RetainedKeyVersions = 1,
+            ActiveKeyIssuedAt = _initialIssuedAt,
+            LastRotationAt = null,
+            PostQuantum = BuildPostQuantumPosture(
+                opts.Encryption,
+                new PostQuantumRuntimeCapabilities
+                {
+                    NativeMlDsaSupported = MLDsa.IsSupported,
+                    NativeMlKemSupported = MLKem.IsSupported,
+                }),
+        };
     }
 
     internal static PostQuantumPosture BuildPostQuantumPosture(
         ComplianceEncryptionOptions encryption,
         PostQuantumRuntimeCapabilities capabilities) => new()
         {
-            SigningAlgorithms = encryption.PostQuantumSigningAlgorithms.AsReadOnly(),
-            SigningSurfaces = ResolveSigningSurfaces(encryption, capabilities),
+            SigningAlgorithms = ResolveList(encryption.PostQuantumSigningAlgorithms, DefaultPostQuantumSigningAlgorithms),
+            SigningSurfaces = ResolveList(encryption.PostQuantumSigningSurfaces, DefaultPostQuantumSigningSurfaces),
             NativeMlDsaSupported = capabilities.NativeMlDsaSupported,
             NativeMlKemSupported = capabilities.NativeMlKemSupported,
             HybridTlsPosture = ResolveHybridTlsPosture(encryption, capabilities),
         };
 
-    private static ReadOnlyCollection<string> ResolveSigningSurfaces(
-        ComplianceEncryptionOptions encryption,
-        PostQuantumRuntimeCapabilities capabilities)
-    {
-        return new List<string>(encryption.PostQuantumSigningSurfaces).AsReadOnly();
-    }
+    private static ReadOnlyCollection<string> ResolveList(
+        List<string> configured,
+        ReadOnlyCollection<string> defaults)
+        => configured.Count > 0 ? new List<string>(configured).AsReadOnly() : defaults;
 
     private static string ResolveHybridTlsPosture(
         ComplianceEncryptionOptions encryption,
@@ -113,75 +91,19 @@ public sealed partial class InMemoryEncryptionPostureProvider
         return capabilities.NativeMlKemSupported ? "runtime-capable" : "unverified";
     }
 
-    public async Task<KeyRotationOutcome> RotateAsync(string requestedBy, CancellationToken cancellationToken = default)
+    public Task<KeyRotationOutcome> RotateAsync(string requestedBy, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        var now = _timeProvider.GetUtcNow();
-        int previous;
-        int next;
-
-        lock (_gate)
+        return Task.FromResult(new KeyRotationOutcome
         {
-            previous = _activeVersion;
-            next = previous + 1;
-
-            // Retire the previous version (still usable for decryption) and append the new active one.
-            var index = _versions.FindIndex(v => v.Version == previous);
-            if (index >= 0)
-            {
-                _versions[index] = _versions[index] with { RetiredAt = now };
-            }
-
-            _versions.Add(new KeyVersionEntry(next, now, RetiredAt: null));
-            _activeVersion = next;
-        }
-
-        // Rotation state is now committed. The audit write must NOT cancel just because
-        // the caller's request token did — that would leave the key version advanced
-        // with no persisted audit trail (SOC 2 CC6 / FedRAMP IR-4 violation). Use a
-        // bounded, request-independent token and treat failures as best-effort.
-        using var auditCts = new CancellationTokenSource(AuditTimeout);
-        var auditRecorded = true;
-        try
-        {
-            await using var scope = _scopeFactory.CreateAsyncScope();
-            var auditLog = scope.ServiceProvider.GetRequiredService<IAuditLog>();
-            await auditLog.RecordAsync(new AuditEvent
-            {
-                Timestamp = now,
-                EventType = AuditEventType.ConfigChange,
-                Actor = string.IsNullOrWhiteSpace(requestedBy) ? AuditEvent.AnonymousActor : requestedBy,
-                ActorType = AuditActorType.UserId,
-                ResourceType = "encryption-key",
-                ResourceId = next.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                Action = "encryption.key.rotate",
-                Outcome = AuditOutcome.Success,
-                CorrelationId = $"rotate-{next}",
-                Details = $"{{\"previousVersion\":{previous},\"newVersion\":{next},\"postureOnly\":true,\"cipherMaterialRotated\":false}}",
-            }, auditCts.Token).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
-        {
-            // Don't roll back the in-memory rotation — it's already visible to GetPosture.
-            // Surface the failure as a high-signal log line so operators can reconcile, and
-            // report it on the outcome (AuditRecorded = false) so callers can tell "rotated"
-            // apart from "rotated AND auditable" instead of seeing an unconditional success.
-            auditRecorded = false;
-            LogAuditWriteFailed(previous, next, ex);
-        }
-
-        return new KeyRotationOutcome
-        {
-            Succeeded = true,
-            PreviousVersion = previous,
-            NewVersion = next,
-            RotatedAt = now,
-            AuditRecorded = auditRecorded,
-            Message = auditRecorded
-                ? $"Compliance key-version posture advanced from v{previous} to v{next}. This records an auditor-facing rotation event; actual cipher key material is managed by IConnectionEncryptionService and is unaffected by this endpoint."
-                : $"Compliance key-version posture advanced from v{previous} to v{next}, but the audit-log write failed; this rotation event is not yet recorded for auditor traceability. See server logs and reconcile the missing audit event.",
-        };
+            Succeeded = false,
+            PreviousVersion = 1,
+            NewVersion = 1,
+            RotatedAt = _timeProvider.GetUtcNow(),
+            AuditRecorded = false,
+            Message = "In-memory compliance key-version rotation is disabled because it does not rotate cryptographic keys across tasks or restarts. Rotate wrapping keys in your managed KMS or Vault Transit provider.",
+        });
     }
 
     private static bool ResolveFipsMode(ComplianceOptions opts)
@@ -191,9 +113,6 @@ public sealed partial class InMemoryEncryptionPostureProvider
             return true;
         }
 
-        // .NET 8+: AesGcm / AesCcm wrap OpenSSL/CNG, both of which honour the OS FIPS
-        // mode. Direct probing through .NET requires reflection; the operator attests
-        // FIPS posture via configuration and the collector cross-checks runtime hints.
         var fipsEnabledHint = Environment.GetEnvironmentVariable("DOTNET_SYSTEM_SECURITY_CRYPTOGRAPHY_USEFIPS");
         return string.Equals(fipsEnabledHint, "1", StringComparison.Ordinal)
             || string.Equals(fipsEnabledHint, "true", StringComparison.OrdinalIgnoreCase);
@@ -215,21 +134,6 @@ public sealed partial class InMemoryEncryptionPostureProvider
 
         return "unverified";
     }
-
-    private KeyVersionEntry FindEntry(int version)
-    {
-        for (var i = 0; i < _versions.Count; i++)
-        {
-            if (_versions[i].Version == version)
-            {
-                return _versions[i];
-            }
-        }
-
-        return new KeyVersionEntry(version, _timeProvider.GetUtcNow(), RetiredAt: null);
-    }
-
-    private readonly record struct KeyVersionEntry(int Version, DateTimeOffset IssuedAt, DateTimeOffset? RetiredAt);
 
     internal readonly record struct PostQuantumRuntimeCapabilities
     {

@@ -8,6 +8,7 @@ using Honua.Core.Features.Compliance.Services;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Core.Tests.Features.Compliance;
 
@@ -15,7 +16,7 @@ public sealed class EncryptionPostureProviderTests
 {
     [Trait("Tier", "Fast")]
     [Fact]
-    public void InitialPosture_ReportsVersionOne()
+    public void InitialPosture_ReportsVersionOneAndDefaultAlgorithms()
     {
         var provider = CreateProvider();
         var posture = provider.GetPosture();
@@ -23,140 +24,68 @@ public sealed class EncryptionPostureProviderTests
         posture.ActiveKeyVersion.Should().Be(1);
         posture.RetainedKeyVersions.Should().Be(1);
         posture.LastRotationAt.Should().BeNull("no rotation has occurred yet");
-        posture.Algorithms.Should().Contain("aes-256-gcm");
+        posture.Algorithms.Should().Equal("aes-256-gcm", "pbkdf2-sha256-100000");
     }
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public async Task Rotate_AppendsVersion_AndRetainsPrevious()
-    {
-        var provider = CreateProvider();
-
-        var outcome = await provider.RotateAsync(requestedBy: "operator@honua.io", CancellationToken.None);
-
-        outcome.Succeeded.Should().BeTrue();
-        outcome.PreviousVersion.Should().Be(1);
-        outcome.NewVersion.Should().Be(2);
-        // The message must NOT claim real cipher rotation. Pin the posture-only framing
-        // so a future refactor can't quietly reintroduce the "new encryptions use the
-        // new version; existing ciphertext remains decryptable" overclaim.
-        outcome.Message.Should().Contain("posture advanced",
-            "the rotation endpoint advances the compliance posture counter, not cipher material");
-        outcome.Message.Should().Contain("IConnectionEncryptionService",
-            "the message must point operators at the service responsible for actual key-material rotation");
-        outcome.Message.Should().NotContain("new encryptions use the new version",
-            "the provider does not own encryption — that language belongs to IConnectionEncryptionService");
-        outcome.Message.Should().NotContain("existing ciphertext remains decryptable",
-            "no ciphertext is touched by this endpoint");
-        outcome.AuditRecorded.Should().BeTrue("the audit write succeeded");
-
-        var posture = provider.GetPosture();
-        posture.ActiveKeyVersion.Should().Be(2);
-        posture.RetainedKeyVersions.Should().Be(2,
-            "previous version is retained in the auditor-facing posture timeline");
-        posture.LastRotationAt.Should().NotBeNull();
-    }
-
-    [Trait("Tier", "Fast")]
-    [Fact]
-    public async Task Rotate_IsAuditLogged()
+    public async Task Rotate_IsDisabled_LeavesVersionUnchangedAndDoesNotAudit()
     {
         var audit = new CapturingAuditLog();
         var provider = CreateProvider(audit);
 
-        await provider.RotateAsync("alice", CancellationToken.None);
+        var outcome = await provider.RotateAsync(requestedBy: "operator@honua.io", CancellationToken.None);
 
-        audit.Events.Should().HaveCount(1);
-        var evt = audit.Events[0];
-        evt.EventType.Should().Be(AuditEventType.ConfigChange);
-        evt.Action.Should().Be("encryption.key.rotate");
-        evt.Actor.Should().Be("alice");
-        evt.ResourceType.Should().Be("encryption-key");
-        evt.Outcome.Should().Be(AuditOutcome.Success);
-        evt.Details.Should().Contain("\"postureOnly\":true");
-        evt.Details.Should().Contain("\"cipherMaterialRotated\":false");
-    }
-
-    [Trait("Tier", "Fast")]
-    [Fact]
-    public async Task Rotate_AuditTokenIsDecoupledFromCallerToken()
-    {
-        // SOC 2 CC6 / FedRAMP IR-4: a committed rotation must persist its audit event
-        // even if the caller disconnects mid-write. The audit token must be internal,
-        // independent of the request-aborted token.
-        var audit = new TokenCapturingAuditLog();
-        var provider = CreateProvider(audit);
-        using var cts = new CancellationTokenSource();
-
-        var outcome = await provider.RotateAsync("alice", cts.Token);
-
-        outcome.Succeeded.Should().BeTrue();
-        audit.CapturedTokens.Should().HaveCount(1);
-        cts.Cancel();
-        audit.CapturedTokens[0].IsCancellationRequested.Should().BeFalse(
-            "cancelling the caller token after RotateAsync returned must not retroactively cancel the audit token");
-    }
-
-    [Trait("Tier", "Fast")]
-    [Fact]
-    public async Task Rotate_TwiceQuickly_DoesNotDeadlockOrSkipVersions()
-    {
-        var provider = CreateProvider();
-
-        var first = await provider.RotateAsync("op", CancellationToken.None);
-        var second = await provider.RotateAsync("op", CancellationToken.None);
-
-        first.NewVersion.Should().Be(2);
-        second.PreviousVersion.Should().Be(2);
-        second.NewVersion.Should().Be(3);
+        outcome.Succeeded.Should().BeFalse("in-memory rotation must not claim to rotate cryptographic keys");
+        outcome.PreviousVersion.Should().Be(1);
+        outcome.NewVersion.Should().Be(1);
+        outcome.AuditRecorded.Should().BeFalse();
+        outcome.Message.Should().Contain("disabled");
+        audit.Events.Should().BeEmpty("a disabled rotation must not record an encryption.key.rotate success event");
 
         var posture = provider.GetPosture();
-        posture.ActiveKeyVersion.Should().Be(3);
-        posture.RetainedKeyVersions.Should().Be(3);
+        posture.ActiveKeyVersion.Should().Be(1);
+        posture.RetainedKeyVersions.Should().Be(1);
+        posture.LastRotationAt.Should().BeNull();
     }
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public async Task Rotate_Concurrent_AllVersionsUniqueAndContiguous()
+    public void AddCompliance_ConfiguredAlgorithmList_ReplacesDefaultsInsteadOfAppending()
     {
-        var provider = CreateProvider();
-        const int rotations = 32;
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Compliance:Encryption:Algorithms:0"] = "aes-256-gcm",
+            })
+            .Build();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddCompliance(configuration);
 
-        var tasks = new Task<Honua.Core.Features.Compliance.Domain.KeyRotationOutcome>[rotations];
-        for (var i = 0; i < rotations; i++)
-        {
-            tasks[i] = provider.RotateAsync($"op-{i}", CancellationToken.None);
-        }
-
-        var outcomes = await Task.WhenAll(tasks);
-
-        outcomes.Should().AllSatisfy(o => o.Succeeded.Should().BeTrue());
-        outcomes.Select(o => o.NewVersion).Should().OnlyHaveUniqueItems();
-        outcomes.Select(o => o.NewVersion).Should().BeEquivalentTo(Enumerable.Range(2, rotations));
-
+        using var sp = services.BuildServiceProvider();
+        var provider = sp.GetRequiredService<InMemoryEncryptionPostureProvider>();
         var posture = provider.GetPosture();
-        posture.ActiveKeyVersion.Should().Be(rotations + 1);
-        posture.RetainedKeyVersions.Should().Be(rotations + 1);
+
+        posture.Algorithms.Should().Equal("aes-256-gcm");
     }
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public async Task Rotate_WhenAuditWriteFails_StillSucceedsButReportsAuditNotRecorded()
+    public void AddCompliance_UnsetAlgorithmLists_UsesBuiltInDefaults()
     {
-        // the in-memory posture must still advance (Succeeded = true) even when the
-        // audit trail write fails, but the outcome must distinguish "rotated" from "rotated
-        // AND auditable" instead of unconditionally claiming the audit event was recorded.
-        var audit = new ThrowingAuditLog();
-        var provider = CreateProvider(audit);
+        var configuration = new ConfigurationBuilder().Build();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddCompliance(configuration);
 
-        var outcome = await provider.RotateAsync("alice", CancellationToken.None);
-
-        outcome.Succeeded.Should().BeTrue("the in-memory posture always advances once committed");
-        outcome.AuditRecorded.Should().BeFalse("the audit-log write threw");
-        outcome.Message.Should().Contain("audit-log write failed");
-
+        using var sp = services.BuildServiceProvider();
+        var provider = sp.GetRequiredService<InMemoryEncryptionPostureProvider>();
         var posture = provider.GetPosture();
-        posture.ActiveKeyVersion.Should().Be(2, "the posture advances independently of the audit write");
+
+        posture.Algorithms.Should().Equal("aes-256-gcm", "pbkdf2-sha256-100000");
+        posture.PostQuantum!.SigningAlgorithms.Should().Equal("ml-dsa-65");
+        posture.PostQuantum.SigningSurfaces.Should().Equal("licensing");
     }
 
     [Trait("Tier", "Fast")]
@@ -265,21 +194,4 @@ internal sealed class CapturingAuditLog : IAuditLog
         Events.Add(auditEvent);
         return Task.FromResult<string?>("audit-test");
     }
-}
-
-internal sealed class TokenCapturingAuditLog : IAuditLog
-{
-    public List<CancellationToken> CapturedTokens { get; } = new();
-
-    public Task<string?> RecordAsync(AuditEvent auditEvent, CancellationToken cancellationToken = default)
-    {
-        CapturedTokens.Add(cancellationToken);
-        return Task.FromResult<string?>("audit-test");
-    }
-}
-
-internal sealed class ThrowingAuditLog : IAuditLog
-{
-    public Task<string?> RecordAsync(AuditEvent auditEvent, CancellationToken cancellationToken = default)
-        => throw new InvalidOperationException("Simulated audit sink outage.");
 }

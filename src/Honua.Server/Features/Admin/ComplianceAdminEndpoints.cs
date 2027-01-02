@@ -37,10 +37,6 @@ internal static partial class ComplianceAdminEndpoints
             Message = "Compliance residency evaluation for region '{Region}' by {Actor}: allowed={Allowed}")]
         public static partial void ResidencyEvaluated(ILogger logger, string region, string actor, bool allowed);
 
-        [LoggerMessage(EventId = 4713, Level = LogLevel.Information,
-            Message = "Compliance key rotation requested by {Actor}: from v{Previous} to v{Next}")]
-        public static partial void KeyRotated(ILogger logger, string actor, int previous, int next);
-
         [LoggerMessage(EventId = 4714, Level = LogLevel.Warning,
             Message = "Compliance report requested in unsupported format '{Format}' by {Actor}")]
         public static partial void UnsupportedReportFormat(ILogger logger, string format, string actor);
@@ -135,12 +131,13 @@ internal static partial class ComplianceAdminEndpoints
         }
 
         ComplianceAdminLog.ReportExported(logger, formatName, actor);
+        var auditActor = AuditContextResolver.ResolveActor(context, out var actorType);
         await auditLog.RecordAsync(new AuditEvent
         {
             Timestamp = DateTimeOffset.UtcNow,
             EventType = AuditEventType.DataExport,
-            Actor = actor,
-            ActorType = AuditActorType.UserId,
+            Actor = auditActor,
+            ActorType = actorType,
             ResourceType = "compliance-report",
             ResourceId = formatName,
             Action = "compliance.report.export",
@@ -180,12 +177,13 @@ internal static partial class ComplianceAdminEndpoints
         var decision = provider.Evaluate(region);
 
         ComplianceAdminLog.ResidencyEvaluated(logger, region, actor, decision.Allowed);
+        var auditActor = AuditContextResolver.ResolveActor(context, out var actorType);
         await auditLog.RecordAsync(new AuditEvent
         {
             Timestamp = DateTimeOffset.UtcNow,
             EventType = AuditEventType.AdminAction,
-            Actor = actor,
-            ActorType = AuditActorType.UserId,
+            Actor = auditActor,
+            ActorType = actorType,
             ResourceType = "residency-policy",
             ResourceId = region,
             Action = "compliance.residency.evaluate",
@@ -209,12 +207,10 @@ internal static partial class ComplianceAdminEndpoints
 
     private static async Task<IResult> HandleRotateKey(
         [FromServices] InMemoryEncryptionPostureProvider posture,
-        [FromServices] ILogger<ComplianceAdminEndpointsLog> logger,
         HttpContext context)
     {
-        var actor = context.GetUserIdentity();
+        var actor = AuditContextResolver.ResolveActor(context, out _);
         var outcome = await posture.RotateAsync(actor, context.RequestAborted).ConfigureAwait(false);
-        ComplianceAdminLog.KeyRotated(logger, actor, outcome.PreviousVersion, outcome.NewVersion);
 
         var response = new ComplianceKeyRotationResponse
         {
@@ -227,8 +223,14 @@ internal static partial class ComplianceAdminEndpoints
         };
 
         return Results.Json(
-            ApiResponse<ComplianceKeyRotationResponse>.CreateSuccess(response),
-            ComplianceAdminJsonContext.Default.ApiResponseComplianceKeyRotationResponse);
+            new ApiResponse<ComplianceKeyRotationResponse>
+            {
+                Success = false,
+                Data = response,
+                Message = outcome.Message,
+            },
+            ComplianceAdminJsonContext.Default.ApiResponseComplianceKeyRotationResponse,
+            statusCode: StatusCodes.Status400BadRequest);
     }
 
     private static bool TryParseFormat(string? value, out ComplianceReportFormat parsed)
