@@ -320,8 +320,7 @@ internal static class InfrastructureCompositionRoot
         services.AddOptions<CacheOptions>()
             .Bind(configuration.GetSection(CacheOptions.SectionName))
             .ValidateOnStart();
-        services.TryAddEnumerable(
-            ServiceDescriptor.Singleton<IValidateOptions<CacheOptions>, Honua.Core.Features.Caching.CacheOptionsValidator>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<CacheOptions>, Honua.Core.Features.Caching.CacheOptionsValidator>());
 
         services.AddMemoryCache();
         services.AddDistributedMemoryCache();
