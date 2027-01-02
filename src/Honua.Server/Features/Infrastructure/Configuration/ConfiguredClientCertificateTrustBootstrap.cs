@@ -65,7 +65,7 @@ internal sealed partial class ConfiguredClientCertificateTrustBootstrap(
             var formerlyConfigured = previous?.Value.Profiles.GetValueOrDefault(key) ?? [];
             effective[key] = effective.TryGetValue(key, out var current)
                 ? PostgresClientCertificateTrustStore.ApplyConfigured(current, configured, formerlyConfigured)
-                : CreateProfile(configured, lostKeys.Contains(key));
+                : CreateProfile(configured, lostKeys);
         }
 
         DisableRemovedProfiles(effective, previous?.Value.Profiles.Keys.Except(configuredKeys) ?? []);
@@ -109,7 +109,7 @@ internal sealed partial class ConfiguredClientCertificateTrustBootstrap(
             var current = snapshot.Documents.FirstOrDefault(document => document.Key == key);
             var formerlyConfigured = previous?.Value.Profiles.GetValueOrDefault(key) ?? [];
             var merged = current is null
-                ? CreateProfile(configured, saved.LostKeys.Contains(key))
+                ? CreateProfile(configured, saved.LostKeys)
                 : PostgresClientCertificateTrustStore.ApplyConfigured(current.Value, configured, formerlyConfigured);
             if (!ReferenceEquals(merged, current?.Value))
             {
@@ -121,8 +121,10 @@ internal sealed partial class ConfiguredClientCertificateTrustBootstrap(
         return changes;
     }
 
-    private static ClientCertificateTrustProfile CreateProfile(ClientCertificateTrustProfile configured, bool wasLost)
-        => wasLost ? configured with { Enabled = false, AwaitsConfirmation = true } : configured;
+    private static ClientCertificateTrustProfile CreateProfile(ClientCertificateTrustProfile configured, IReadOnlySet<string> lostKeys)
+        => lostKeys.Contains(configured.ProfileId.ToUpperInvariant())
+            ? configured with { Enabled = false, AwaitsConfirmation = true }
+            : configured;
 
     private static void DisableRemovedProfiles(
         Dictionary<string, ClientCertificateTrustProfile> effective,
