@@ -41,7 +41,7 @@ internal static class DataEnrichmentRequestHandlers
     private const string LoggerCategory = "Honua.Server.Features.DataEnrichment";
 
     private static readonly FrozenSet<string> ReservedOutputNames =
-        FrozenSet.Create(StringComparer.OrdinalIgnoreCase, "objectId", "geometry", "matchCount");
+        FrozenSet.Create(StringComparer.OrdinalIgnoreCase, "objectId", "attributes", "geometry", "matchCount");
     private const string ProtocolName = "DataEnrichment";
 
     // Enrichment compute is a curated facade over spatial join, so every enrichment route shares

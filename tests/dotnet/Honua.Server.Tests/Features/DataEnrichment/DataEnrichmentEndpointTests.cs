@@ -614,6 +614,7 @@ public sealed class DataEnrichmentEndpointTests : IAsyncLifetime
     [InlineData("attributes", "objectid")]
     [InlineData("outputFields", "matchCount")]
     [InlineData("attributes", "geometry")]
+    [InlineData("outputFields", "attributes")]
     [Operation(Operations.Enrich)]
     [Endpoint("POST /api/enrich")]
     public async Task Enrich_CarriedFieldNamedLikeAnOutputField_IsRefusedInsteadOfReplacingIt(string surface, string fieldName)
@@ -627,6 +628,7 @@ public sealed class DataEnrichmentEndpointTests : IAsyncLifetime
     [IntegrationTheory]
     [InlineData("objectId")]
     [InlineData("MATCHCOUNT")]
+    [InlineData("attributes")]
     [InlineData(" geometry ")]
     [Operation(Operations.Enrich)]
     [Endpoint("POST /api/enrich")]
