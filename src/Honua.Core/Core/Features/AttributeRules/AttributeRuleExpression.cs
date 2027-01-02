@@ -103,6 +103,33 @@ public static class AttributeRuleExpression
         return trimmed;
     }
 
+    private static readonly string[] IsoTemporalFormats =
+    [
+        "yyyy'-'MM'-'dd",
+        "yyyy'-'MM'-'dd'T'HH':'mm':'ssK",
+        "yyyy'-'MM'-'dd'T'HH':'mm':'ss'.'FFFFFFFK"
+    ];
+
+    private static DateTimeOffset? TryParseTemporalInstant(object? value) => value switch
+    {
+        DateTimeOffset offset => offset.ToUniversalTime(),
+        DateTime dt => new DateTimeOffset(
+            dt.Kind == DateTimeKind.Local ? dt.ToUniversalTime() : DateTime.SpecifyKind(dt, DateTimeKind.Utc),
+            TimeSpan.Zero),
+        DateOnly d => new DateTimeOffset(d.Year, d.Month, d.Day, 0, 0, 0, TimeSpan.Zero),
+        string text => TryParseIsoTemporalText(text),
+        System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.String } el =>
+            TryParseIsoTemporalText(el.GetString()),
+        _ => null
+    };
+
+    private static DateTimeOffset? TryParseIsoTemporalText(string? text)
+        => text is not null && DateTimeOffset.TryParseExact(
+                text, IsoTemporalFormats, CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed)
+            ? parsed
+            : null;
+
     internal static decimal? TryParseDecimal(object? value) => value switch
     {
         decimal m => m,
@@ -810,22 +837,31 @@ public static class AttributeRuleExpression
                 return op == "==" ? equal : !equal;
             }
 
+            return CompareOrdered(left, right, op);
+        }
+
+        private object? CompareOrdered(object? left, object? right, string op)
+        {
+            if (TryParseTemporalInstant(left) is { } lt && TryParseTemporalInstant(right) is { } rt)
+            {
+                return EvaluateOrder(lt.CompareTo(rt), op);
+            }
+
             if (TryParseDecimal(left) is { } ld && TryParseDecimal(right) is { } rd)
             {
                 return EvaluateOrder(ld.CompareTo(rd), op);
             }
 
-            if (!TryToDouble(left, out var l) || !TryToDouble(right, out var r))
+            if (TryToDouble(left, out var l) && TryToDouble(right, out var r))
             {
-                return RuntimeFail();
+                return double.IsNaN(l) || double.IsNaN(r)
+                    ? (op is "<" or "<=" or ">" or ">=" ? false : Fail())
+                    : EvaluateOrder(l.CompareTo(r), op);
             }
 
-            if (double.IsNaN(l) || double.IsNaN(r))
-            {
-                return op is "<" or "<=" or ">" or ">=" ? false : Fail();
-            }
-
-            return EvaluateOrder(l.CompareTo(r), op);
+            return IsTextValue(left) && IsTextValue(right)
+                ? EvaluateOrder(string.CompareOrdinal(AsString(left), AsString(right)), op)
+                : RuntimeFail();
         }
 
         private object? EvaluateOrder(int comparison, string op) => op switch
@@ -845,6 +881,11 @@ public static class AttributeRuleExpression
             if (left is null || right is null)
             {
                 return left is null && right is null;
+            }
+
+            if (TryParseTemporalInstant(left) is { } lt && TryParseTemporalInstant(right) is { } rt)
+            {
+                return lt == rt;
             }
 
             if (IsTextValue(left) && IsTextValue(right))
