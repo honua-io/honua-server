@@ -1,11 +1,13 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using System.Net;
 using System.Text;
 using System.Xml.Linq;
 using FluentAssertions;
 using Honua.Core.Exceptions;
+using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -27,6 +29,8 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using NetTopologySuite.Geometries;
+using NetTopologySuite.IO;
 using NSubstitute;
 using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
 
@@ -191,6 +195,234 @@ public sealed class WfsLegacyEndpointsTests
         reader.QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
             .Returns(new QueryResult<Feature> { TotalCount = 1, Items = [Feature.Create(1, null)] });
         return Wfs20HandlerTestFactory.CreateWithGraph(graph, reader);
+    }
+
+    [UnitTheory]
+    [InlineData("1.0.0")]
+    [InlineData("1.1.0")]
+    public async Task HandleLegacyGetFeatureAsync_MultiQuerySameType_AppliesDistinctFilterPerQuery(string version)
+    {
+        var recordedQueries = new List<(int LayerId, FeatureQuery Query)>();
+        var handler = CreateMultiLayerHandler(recordedQueries);
+        var requestBody = $"""
+            <wfs:GetFeature service="WFS" version="{version}"
+                xmlns:wfs="http://www.opengis.net/wfs" xmlns:ogc="http://www.opengis.net/ogc">
+              <wfs:Query typeName="cities"><ogc:Filter><ogc:PropertyIsEqualTo>
+                <ogc:PropertyName>name</ogc:PropertyName><ogc:Literal>Honolulu</ogc:Literal>
+              </ogc:PropertyIsEqualTo></ogc:Filter></wfs:Query>
+              <wfs:Query typeName="cities"><ogc:Filter><ogc:PropertyIsEqualTo>
+                <ogc:PropertyName>name</ogc:PropertyName><ogc:Literal>Hilo</ogc:Literal>
+              </ogc:PropertyIsEqualTo></ogc:Filter></wfs:Query>
+            </wfs:GetFeature>
+            """;
+
+        var (status, body) = await PostWfsXmlAsync(handler, requestBody);
+
+        status.Should().Be(StatusCodes.Status200OK, body);
+        body.Should().Contain("Honolulu").And.Contain("Hilo");
+        recordedQueries.Select(q => q.Query.SqlFilter?.Sql).Should().Contain("name = 'Honolulu'");
+        recordedQueries.Select(q => q.Query.SqlFilter?.Sql).Should().Contain("name = 'Hilo'");
+    }
+
+    [UnitTheory]
+    [InlineData("1.0.0")]
+    [InlineData("1.1.0")]
+    public async Task HandleLegacyGetFeatureAsync_MultiQueryCrossType_AppliesDistinctFilterSortAndSrsPerQuery(string version)
+    {
+        var recordedQueries = new List<(int LayerId, FeatureQuery Query)>();
+        var handler = CreateMultiLayerHandler(recordedQueries);
+        var requestBody = $"""
+            <wfs:GetFeature service="WFS" version="{version}"
+                xmlns:wfs="http://www.opengis.net/wfs" xmlns:ogc="http://www.opengis.net/ogc">
+              <wfs:Query typeName="cities" srsName="EPSG:3857">
+                <ogc:Filter><ogc:PropertyIsEqualTo>
+                  <ogc:PropertyName>population</ogc:PropertyName><ogc:Literal>350000</ogc:Literal>
+                </ogc:PropertyIsEqualTo></ogc:Filter>
+                <ogc:SortBy><ogc:SortProperty>
+                  <ogc:PropertyName>population</ogc:PropertyName><ogc:SortOrder>DESC</ogc:SortOrder>
+                </ogc:SortProperty></ogc:SortBy>
+              </wfs:Query>
+              <wfs:Query typeName="parks" srsName="EPSG:4326">
+                <ogc:Filter><ogc:PropertyIsEqualTo>
+                  <ogc:PropertyName>title</ogc:PropertyName><ogc:Literal>Diamond Head</ogc:Literal>
+                </ogc:PropertyIsEqualTo></ogc:Filter>
+              </wfs:Query>
+            </wfs:GetFeature>
+            """;
+
+        var (status, body) = await PostWfsXmlAsync(handler, requestBody);
+
+        status.Should().Be(StatusCodes.Status200OK, body);
+        body.Should().Contain("Honolulu").And.Contain("Diamond Head");
+        var cityQuery = recordedQueries.First(q => q.LayerId == 1).Query;
+        var parkQuery = recordedQueries.First(q => q.LayerId == 2).Query;
+        (cityQuery.SqlFilter?.Sql).Should().Be("population = '350000'");
+        cityQuery.OrderBy.Should().NotBeNull();
+        cityQuery.OrderBy!.Value.Should().ContainSingle(clause => clause.Field == "population" && !clause.Ascending);
+        cityQuery.OutputSrid.Should().Be(3857);
+        (parkQuery.SqlFilter?.Sql).Should().Be("title = 'Diamond Head'");
+        parkQuery.OrderBy!.Value.Should().ContainSingle("a query without SortBy keeps the default key order")
+            .Which.Field.Should().Be("objectid");
+        parkQuery.OutputSrid.Should().Be(4326);
+    }
+
+    private static async Task<(int Status, string Body)> PostWfsXmlAsync(Wfs20Handler handler, string xmlBody)
+    {
+        await using var services = new ServiceCollection()
+            .AddLogging().AddOptions().AddValidationServices()
+            .AddSingleton<IConfiguration>(new ConfigurationBuilder().Build())
+            .BuildServiceProvider();
+        var bytes = Encoding.UTF8.GetBytes(xmlBody);
+        var context = new DefaultHttpContext { RequestServices = services };
+        context.Request.Method = HttpMethods.Post;
+        context.Request.Scheme = "https";
+        context.Request.Host = new HostString("example.test");
+        context.Request.Path = "/wfs";
+        context.Request.ContentType = "application/xml";
+        context.Request.Body = new MemoryStream(bytes);
+        context.Request.ContentLength = bytes.Length;
+        context.Response.Body = new MemoryStream();
+
+        var result = await Wfs20DispatcherEndpoint.HandleWfsRequest(
+            context, handler, NullLogger<Wfs20Endpoints.Wfs20EndpointsLog>.Instance);
+        await result.ExecuteAsync(context);
+        context.Response.Body.Position = 0;
+        using var reader = new StreamReader(context.Response.Body, Encoding.UTF8);
+        return (context.Response.StatusCode, await reader.ReadToEndAsync());
+    }
+
+    private static Wfs20Handler CreateMultiLayerHandler(List<(int LayerId, FeatureQuery Query)> recordedQueries)
+    {
+        var reader = CreateMultiLayerReader(recordedQueries);
+        var sql = Substitute.For<ISqlFilterTranslator>();
+        sql.Translate(Arg.Any<FilterExpression>(), Arg.Any<MetadataV2Object>())
+            .Returns(call => call.Arg<FilterExpression>() is BinaryExpression { Left: PropertyReference prop, Right: Literal lit }
+                ? new SqlFragment($"{prop.PropertyName} = '{lit.Value}'", [])
+                : new SqlFragment("1 = 1", []));
+
+        var graphProvider = new StaticGraphProvider(BuildMultiLayerSnapshot());
+        var translator = new FilterExpressionTranslator(sql);
+        var queryServices = new Wfs20QueryServices(
+            reader,
+            graphProvider,
+            new FilterExpressionService(translator),
+            new Wfs20QueryParameterAdapter(NullLogger<Wfs20QueryParameterAdapter>.Instance),
+            new QueryProcessor(translator, reader, NullLogger<QueryProcessor>.Instance, graphProvider),
+            Options.Create(new Wfs20Options()),
+            Substitute.For<IConfiguration>());
+        return Wfs20HandlerTestFactory.Create(queryServices, Substitute.For<IFeatureWriter>());
+    }
+
+    private static IFeatureReader CreateMultiLayerReader(List<(int LayerId, FeatureQuery Query)> recordedQueries)
+    {
+        var pointWkb = new WKBWriter().Write(new Point(-157.8583, 21.3069));
+        var honolulu = CreateFeature(1, pointWkb, ("objectid", 1L), ("name", "Honolulu"), ("population", 350000));
+        var hilo = CreateFeature(2, pointWkb, ("objectid", 2L), ("name", "Hilo"), ("population", 45000));
+        var park = CreateFeature(10, pointWkb, ("objectid", 10L), ("title", "Diamond Head"));
+        ImmutableArray<Feature> Match(int layerId, FeatureQuery query)
+        {
+            var sqlText = query.SqlFilter?.Sql ?? string.Empty;
+            if (layerId == 2)
+            {
+                return sqlText.Contains("Diamond Head", StringComparison.Ordinal) ? [park] : [];
+            }
+
+            return sqlText.Contains("Hilo", StringComparison.Ordinal)
+                ? [hilo]
+                : sqlText.Contains("Honolulu", StringComparison.Ordinal) || sqlText.Contains("350000", StringComparison.Ordinal)
+                    ? [honolulu]
+                    : [honolulu, hilo];
+        }
+
+        var reader = Substitute.For<IFeatureReader>();
+        reader.CountAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult((long)Match(call.Arg<int>(), call.Arg<FeatureQuery>()).Length));
+        reader.QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                var items = Match(call.Arg<int>(), call.Arg<FeatureQuery>());
+                recordedQueries.Add((call.Arg<int>(), call.Arg<FeatureQuery>()));
+                return Task.FromResult(new QueryResult<Feature> { Items = items, TotalCount = items.Length });
+            });
+        return reader;
+    }
+
+    private static Feature CreateFeature(long id, byte[] wkb, params (string Key, object? Value)[] fields)
+        => new()
+        {
+            Id = id,
+            Geometry = wkb,
+            Attributes = fields.ToImmutableDictionary(f => f.Key, f => f.Value)
+        };
+
+    private static MetadataV2GraphSnapshot BuildMultiLayerSnapshot()
+    {
+        var service = new MetadataV2Service
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "svc-1", Name = "default", Title = "Default" },
+            Protocols = [ServiceProtocols.Wfs20],
+            Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active },
+            AccessPolicy = new AccessPolicy { AllowAnonymous = true },
+            SpatialReference = new MetadataV2SpatialReference { Srid = 4326, Crs = "EPSG:4326", IsGeographic = true }
+        };
+        var cities = CreateLayerTuple("cities", 1, ["objectid", "name", "population"]);
+        var parks = CreateLayerTuple("parks", 2, ["objectid", "title"]);
+        return new MetadataV2GraphSnapshot(
+            new MetadataV2Graph
+            {
+                Services = [service],
+                Resources = [cities.Resource, parks.Resource],
+                StorageBindings = [cities.Binding, parks.Binding],
+                Publications = [cities.Publication, parks.Publication]
+            },
+            "\"test\"",
+            DateTimeOffset.UtcNow);
+    }
+
+    private static (MetadataV2Object Resource, MetadataV2StorageBinding Binding, MetadataV2Layer Publication) CreateLayerTuple(
+        string name, int storageLayerId, string[] fieldNames)
+    {
+        var active = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active };
+        var resource = new MetadataV2Object
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = $"res-{name}", Name = name, Title = name },
+            Type = MetadataV2ObjectType.FeatureDataset,
+            Status = active,
+            AccessPolicy = new AccessPolicy { AllowAnonymous = true },
+            Spatial = new MetadataV2ObjectSpatial
+            {
+                GeometryType = MetadataV2GeometryType.Point,
+                PrimaryGeometryField = "shape",
+                SpatialReference = new MetadataV2SpatialReference { Srid = 4326, Crs = "EPSG:4326", IsGeographic = true }
+            },
+            SchemaFields =
+            [
+                .. fieldNames.Select(field => new MetadataV2Field
+                {
+                    Name = field,
+                    Type = field is "objectid" or "population" ? MetadataV2FieldType.Integer : MetadataV2FieldType.String
+                }),
+                new MetadataV2Field { Name = "shape", Type = MetadataV2FieldType.Geometry }
+            ]
+        };
+        var binding = new MetadataV2StorageBinding
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = $"bind-{name}", Name = $"bind-{name}" },
+            ResourceId = resource.Metadata.Id,
+            StorageLayerId = storageLayerId,
+            Status = active
+        };
+        var publication = new MetadataV2Layer
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = name, Name = name },
+            ServiceId = "svc-1",
+            ResourceId = resource.Metadata.Id,
+            StorageBindingId = binding.Metadata.Id,
+            LayerIndex = storageLayerId,
+            ServiceLocalId = name,
+            Status = active
+        };
+        return (resource, binding, publication);
     }
 
     private static string[] ReadWfs10OperationNames(string xml)

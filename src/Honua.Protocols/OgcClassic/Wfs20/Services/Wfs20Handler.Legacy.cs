@@ -169,30 +169,30 @@ internal sealed partial class Wfs20Handler
 
         try
         {
-            var normalizedFilter = NormalizeLegacyFilterXml(filter);
             var publishedTypes = await GetPublishedFeatureTypesAsync(context, cancellationToken).ConfigureAwait(false);
+            if (TryGetMultiQueryXmlRequest(context, out var xmlQueries))
+            {
+                return await HandleLegacyMultiQueryGetFeatureAsync(
+                    new LegacyMultiQueryContext
+                    {
+                        HttpContext = context,
+                        Version = version,
+                        PublishedTypes = publishedTypes,
+                        XmlQueries = xmlQueries,
+                        Limit = limit,
+                        Bbox = bbox,
+                        FeatureId = featureId,
+                        IsHitsRequest = isHitsRequest
+                    },
+                    cancellationToken).ConfigureAwait(false);
+            }
+
+            var normalizedFilter = NormalizeLegacyFilterXml(filter);
             var unknownTypes = GetUnknownRequestedFeatureTypes(publishedTypes, requestedTypes);
             if (unknownTypes.Length > 0)
             {
-                if (await RequiresAuthenticationForWithheldTypesAsync(context, unknownTypes, cancellationToken)
-                    .ConfigureAwait(false))
-                {
-                    AccessPolicyHelpers.AppendAuthenticationChallenge(context);
-                    return CreateLegacyWfsException(
-                        version,
-                        "AccessDenied",
-                        AccessPolicyHelpers.AuthRequiredMessage,
-                        "typeName",
-                        StatusCodes.Status401Unauthorized);
-                }
-
-                return CreateLegacyWfsException(
-                    version,
-                    "InvalidParameterValue",
-                    unknownTypes.Length == 1
-                        ? $"Unknown feature type '{unknownTypes[0]}'."
-                        : $"Unknown feature types: {string.Join(", ", unknownTypes.Select(type => $"'{type}'"))}.",
-                    "typeName");
+                return await CreateLegacyUnknownTypesResultAsync((context, version), unknownTypes, cancellationToken)
+                    .ConfigureAwait(false);
             }
 
             var selectedTypes = await WithCallerMasksAsync(
@@ -669,7 +669,7 @@ internal sealed partial class Wfs20Handler
             .GroupBy(descriptor => descriptor.NamespaceUri)
             .OrderBy(group => group.Key, StringComparer.Ordinal))
         {
-            var typeNames = string.Join(",", group.Select(descriptor => descriptor.QualifiedName));
+            var typeNames = string.Join(",", group.Select(descriptor => descriptor.QualifiedName).Distinct(StringComparer.Ordinal));
             var schemaUrl = BaseUrlResolver.PreserveToken(
                 context.Request,
                 $"{wfsUrl}?service=WFS&version={Uri.EscapeDataString(version)}&request=DescribeFeatureType&typeName={Uri.EscapeDataString(typeNames)}");
