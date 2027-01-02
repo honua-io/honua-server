@@ -58,4 +58,33 @@ public sealed class LambdaJitDockerfileTests
         sourceLayer.Should().Contain("-p:SelfContained=true");
         sourceLayer.Should().Contain("--no-restore");
     }
+
+    [ArchitectureTest]
+    public void RuntimeStage_InstallsPinnedManagedDatabaseCaBundleIntoTrustStore()
+    {
+        var repositoryRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
+        var dockerfile = File.ReadAllText(ArchitectureTestHelpers.CombinePath(
+            repositoryRoot, "docker", "Dockerfile.lambda")).ReplaceLineEndings("\n");
+
+        var caStageStart = dockerfile.IndexOf("FROM ${DOTNET_SDK_IMAGE} AS managed-db-ca", StringComparison.Ordinal);
+        caStageStart.Should().BeGreaterThanOrEqualTo(0);
+        var buildStageStart = dockerfile.IndexOf("FROM ${DOTNET_SDK_IMAGE} AS build", caStageStart, StringComparison.Ordinal);
+        buildStageStart.Should().BeGreaterThan(caStageStart);
+        var caStage = dockerfile[caStageStart..buildStageStart];
+        caStage.Should().Contain("docker/runtime/install-managed-db-ca.sh");
+        caStage.Should().Contain("sh docker/runtime/install-managed-db-ca.sh --write /tmp/managed-db-ca.pem");
+
+        var runtimeStart = dockerfile.IndexOf("FROM ${LAMBDA_RUNTIME_IMAGE} AS runtime", StringComparison.Ordinal);
+        runtimeStart.Should().BeGreaterThanOrEqualTo(0);
+        var runtimeStage = dockerfile[runtimeStart..];
+        var copyIndex = runtimeStage.IndexOf(
+            "COPY --from=managed-db-ca /tmp/managed-db-ca.pem /etc/pki/ca-trust/source/anchors/managed-db-ca.pem",
+            StringComparison.Ordinal);
+        var installCaCertsIndex = runtimeStage.IndexOf("dnf install -y ca-certificates", StringComparison.Ordinal);
+        var extractIndex = runtimeStage.IndexOf("update-ca-trust extract", StringComparison.Ordinal);
+
+        copyIndex.Should().BeGreaterThanOrEqualTo(0);
+        installCaCertsIndex.Should().BeGreaterThan(copyIndex);
+        extractIndex.Should().BeGreaterThan(installCaCertsIndex);
+    }
 }

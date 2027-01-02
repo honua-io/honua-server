@@ -63,26 +63,16 @@ public sealed class RuntimeImageCveTests
         var aot = File.ReadAllText(Path.Join(repositoryRoot, "docker/Dockerfile.aot")).ReplaceLineEndings("\n");
         var cut = File.ReadAllText(Path.Join(repositoryRoot, "docker/runtime/cut-rootfs.sh"));
         var retry = File.ReadAllText(Path.Join(repositoryRoot, "docker/runtime/cut-rootfs-retry.sh"));
-
-        const string rdsCaCondition =
-            "if [ \"${HONUA_INCLUDE_SQLSERVER:-false}\" = true ] || { [ \"${HONUA_STORE_PROFILE:-postgis}\" = full ] && [ \"${HONUA_INCLUDE_SQLSERVER:-true}\" != false ]; }; then";
-        const string rdsCaPin =
-            "90a6f1a7978a1b1b096dca6c57511ca48d3b8cf052f8e704baf358f34ea2f21b  /tmp/rds-ca.pem";
+        var managedDbCa = File.ReadAllText(Path.Join(repositoryRoot, "docker/runtime/install-managed-db-ca.sh"));
 
         jit.Should().Contain("sh docker/runtime/cut-rootfs.sh /rootfs &&",
             "the JIT image recuts the aspnet-extra slice set");
-        jit.Should().Contain(rdsCaCondition,
-            "the JIT image must install the pinned RDS CA bundle whenever SQL Server is included by profile or opt-in");
-        jit.Should().Contain(rdsCaPin,
-            "the JIT image must pin the RDS CA bundle digest");
         aot.Should().Contain(
             "if [ \"${HONUA_STORE_PROFILE:-postgis}\" = postgis ] && [ \"${HONUA_INCLUDE_SQLSERVER:-false}\" = false ]; then slices=runtime-deps; else slices=runtime-deps-extra; fi",
             "SQL Server and the full profile require the extra runtime slices");
         aot.Should().Contain("sh docker/runtime/cut-rootfs.sh /rootfs \"$slices\"");
-        aot.Should().Contain(rdsCaCondition,
-            "the AOT image must install the pinned RDS CA bundle whenever SQL Server is included by profile or opt-in");
-        aot.Should().Contain(rdsCaPin,
-            "the AOT image must pin the RDS CA bundle digest");
+        AssertManagedDatabaseCaBundle(jit, managedDbCa);
+        AssertManagedDatabaseCaBundle(aot, managedDbCa);
         foreach (var profile in new[] { "postgis", "full" })
         {
             aot.Should().Contain($"FROM scratch AS chiseled-base-{profile}\nCOPY --from=chiseled-rootfs /rootfs/ /\n",
@@ -92,6 +82,22 @@ public sealed class RuntimeImageCveTests
         cut.Should().Contain("runtime-deps) extra_slices=\"\" ;;");
         cut.Should().Contain("cut-rootfs-retry.sh");
         retry.Should().Contain("--generate-dpkg-status");
+    }
+
+    private static void AssertManagedDatabaseCaBundle(string dockerfile, string managedDbCa)
+    {
+        const string rdsCaCondition =
+            "if [ \"${HONUA_INCLUDE_SQLSERVER:-false}\" = true ] || { [ \"${HONUA_STORE_PROFILE:-postgis}\" = full ] && [ \"${HONUA_INCLUDE_SQLSERVER:-true}\" != false ]; }; then";
+        const string rdsCaInvoke =
+            "sh docker/runtime/install-managed-db-ca.sh --append /rootfs/etc/ssl/certs/ca-certificates.crt";
+
+        dockerfile.Should().Contain(rdsCaCondition,
+            "the image must install the pinned RDS CA bundle whenever SQL Server is included by profile or opt-in");
+        dockerfile.Should().Contain(rdsCaInvoke,
+            "the image must install the pinned RDS CA bundle via the shared helper");
+        managedDbCa.Should().Contain(
+            "90a6f1a7978a1b1b096dca6c57511ca48d3b8cf052f8e704baf358f34ea2f21b",
+            "the shared managed-database CA helper must pin the RDS CA bundle digest");
     }
 
     [ArchitectureTest]
