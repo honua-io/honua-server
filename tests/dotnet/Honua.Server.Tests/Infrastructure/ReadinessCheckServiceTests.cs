@@ -38,7 +38,7 @@ public sealed class ReadinessCheckServiceTests
         result.Exception.Should().BeNull();
     }
 
-    [Theory]
+    [UnitTheory]
     [InlineData("Healthy", LogLevel.Debug)]
     [InlineData("Healthy (fallback)", LogLevel.Debug)]
     [InlineData("Unhealthy", LogLevel.Warning)]
