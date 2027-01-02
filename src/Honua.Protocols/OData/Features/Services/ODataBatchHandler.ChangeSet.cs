@@ -33,6 +33,7 @@ internal sealed partial class ODataBatchHandler
         var deleteRequests = new Dictionary<int, List<(string requestId, long objectId, Feature existingFeature)>>();
         var preconditionsByLayer = new Dictionary<int, List<FeatureEditPrecondition>>();
         var preparedFeatures = new Dictionary<(int LayerId, long ObjectId), Feature?>();
+        var stagedUpdates = new Dictionary<(int LayerId, long ObjectId), Feature>();
         var writeLayerIds = new HashSet<int>();
         var layerCache = new Dictionary<(int layerId, string normalizedMethod), ODataBatchLayerContext>();
         var layerMetaCache = new Dictionary<int, ODataBatchLayerContext>();
@@ -331,8 +332,12 @@ internal sealed partial class ODataBatchHandler
                                 updateRequests[canonicalLayerId] = updateList;
                             }
 
-                            updateList.Add((request.Id, objectId.Value, feature, requestGeometryChanged));
-                            preparedFeatures[target] = feature;
+                            var stagedFeature = isPatch && stagedUpdates.TryGetValue(target, out var priorUpdate)
+                                ? MergeCumulativeUpdate(priorUpdate, feature)
+                                : feature;
+                            updateList.Add((request.Id, objectId.Value, stagedFeature, requestGeometryChanged));
+                            stagedUpdates[target] = stagedFeature;
+                            preparedFeatures[target] = isPatch ? MergePreparedSnapshot(existing, feature) : feature;
                             // Only the first mutation depends on the external read snapshot.
                             // Earlier writes hold the row lock until this atomic group commits;
                             // later conditions were validated against their prepared results.
@@ -412,6 +417,7 @@ internal sealed partial class ODataBatchHandler
 
                             deleteList.Add((request.Id, deleteValidation.Batch.Value.Deletes[0], existing));
                             preparedFeatures[target] = null;
+                            stagedUpdates.Remove(target);
                             if (isFirstMutation)
                             {
                                 RegisterPrecondition(preconditionsByLayer, canonicalLayerId, deleteValidation.Batch.Value.Deletes[0], ConditionsOf(request), existing);
