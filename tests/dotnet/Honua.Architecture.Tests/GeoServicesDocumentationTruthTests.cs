@@ -197,6 +197,32 @@ public sealed class GeoServicesDocumentationTruthTests
         parity.Should().Contain("ranges 0-255, 256-511, 512-767, and 8192-8447");
     }
 
+    [ArchitectureTest]
+    public void ParityData_ImageServerAndVersionSessionClaims_MatchRuntimeBehavior()
+    {
+        var root = ArchitectureTestHelpers.ResolveRepositoryRoot();
+        var parity = File.ReadAllText(ArchitectureTestHelpers.CombinePath(root, "docs", "reference", "compatibility", "geoservices-parity.md"));
+
+        foreach (var file in new[] { "geoservices-parity-judgment.json", "geoservices-rest-parity.json" })
+        {
+            var text = File.ReadAllText(ArchitectureTestHelpers.CombinePath(root, "docs", "gis", "data", file));
+            text.Should().NotContain("Footprint geometry is NOT reprojected");
+            text.Should().NotContain("per-field projection, ordering, and pixel-size hints are not yet honoured");
+            text.Should().NotContain("JPEG/TIFF, reprojection, advanced interpolation, renderingRule, bandIds, noData, time, and mosaicRule combinations are rejected explicitly");
+            text.Should().NotContain("Coordinate-selected Zarr exportImage currently emits native-CRS grayscale PNG with nearest-neighbor sampling only");
+            text.Should().NotContain("start/stop Reading/Editing are stateless acknowledgements with no session token");
+            text.Should().NotContain("Stateless acknowledgements: Honua holds no");
+            text.Should().NotContain("stateless read/edit session limitation still applies");
+            text.Should().Contain("Reprojects footprint geometry and the aggregate extent into outSR");
+            text.Should().Contain("Parses, validates, and applies field projection (OBJECTID is always retained) and ordering before pagination.");
+            text.Should().Contain("Supports PNG, JPEG, and TIFF output, reprojection via imageSR/bboxSR");
+            text.Should().Contain("Durable leased multi-reader / single-writer sessions stored in honua.version_sessions");
+        }
+
+        parity.Should().NotContain("This first slice requires `format=png`, `interpolation=RSP_NearestNeighbor`");
+        parity.Should().Contain("supports PNG, JPEG, and TIFF output, reprojection via `bboxSR`/`imageSR`");
+    }
+
     private static System.Text.Json.JsonElement? FindProperty(System.Text.Json.JsonElement element, string name)
     {
         switch (element.ValueKind)

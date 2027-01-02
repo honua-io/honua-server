@@ -2413,7 +2413,7 @@
           {
             "name": "multidimensionalDefinition",
             "status": "partial",
-            "notes": "Registered Zarr coverages support a bounded native-CRS grayscale PNG slice for GET/POST numeric and service-name routes. Requires one coordinate per selected dimension, format=png, and RSP_NearestNeighbor; JPEG/TIFF, reprojection, advanced interpolation, renderingRule, bandIds, noData, time, and mosaicRule combinations are rejected explicitly and tracked by #2717."
+            "notes": "Registered Zarr coverages support bounded 2D slice reads for GET/POST numeric and service-name routes. Requires one coordinate per selected dimension. Supports PNG, JPEG, and TIFF output, reprojection via imageSR/bboxSR when a coordinate transform service is available, interpolation, and single-band Stretch/Colormap renderingRule functions; bandIds/ExtractBand, BandArithmetic, terrain functions, renderingRule Clip, noData, time, and mosaicRule combinations are rejected explicitly."
           }
         ],
         "identify": [
@@ -2471,8 +2471,8 @@
           },
           {
             "name": "outSR",
-            "status": "partial",
-            "notes": "Stamped onto the response spatialReference. Footprint geometry is NOT reprojected \u00E2\u20AC\u201D clients must inspect each feature\u0027s geometry-level spatialReference to detect that the rings remain in the raster\u0027s native SRID."
+            "status": "implemented",
+            "notes": "Reprojects footprint geometry and the aggregate extent into outSR when a coordinate transform is available, and stamps outSR onto the response spatialReference."
           },
           {
             "name": "resultOffset, resultRecordCount",
@@ -2490,9 +2490,19 @@
             "notes": "Only json and pjson are supported."
           },
           {
-            "name": "geometry, geometryType, inSR, spatialRel, outFields, orderByFields, pixelSize",
+            "name": "geometry, geometryType, inSR, spatialRel",
+            "status": "partial",
+            "notes": "Filters catalog items in-memory against raster footprints at envelope granularity."
+          },
+          {
+            "name": "outFields, orderByFields",
+            "status": "implemented",
+            "notes": "Parses, validates, and applies field projection (OBJECTID is always retained) and ordering before pagination."
+          },
+          {
+            "name": "pixelSize",
             "status": "ignored",
-            "notes": "Spatial filtering against arbitrary client geometries, per-field projection, ordering, and pixel-size hints are not yet honoured."
+            "notes": "Pixel-size hints are not yet honoured."
           },
           {
             "name": "time",
@@ -2571,7 +2581,7 @@
         "The route shape is layer-scoped: /rest/services/{id}/ImageServer.",
         "Metadata, export, identify, tile, and statistics operate on the selected raster mosaic rather than a single primary raster.",
         "Default exportImage responses return JSON with a temporary file URL; f=image returns rendered bytes inline.",
-        "Coordinate-selected Zarr exportImage currently emits native-CRS grayscale PNG with nearest-neighbor sampling only; transformed outputs are tracked by #2717.",
+        "Coordinate-selected Zarr exportImage supports PNG, JPEG, and TIFF output, reprojection, interpolation, and single-band Stretch/Colormap renderingRule functions; bandIds/ExtractBand, BandArithmetic, terrain functions, renderingRule Clip, noData, time, and mosaicRule combinations are rejected explicitly.",
         "Temporal mosaic uses newest-batch semantics: a time filter selects rasters from the single most-recent layer-wide effective acquisition batch (AcquisitionDate, falling back to CreatedAt) at or before the requested instant before applying request geometry, so mixed-date scenes can leave spatial coverage gaps until per-pixel temporal mosaicking is implemented.",
         "The query catalog reader applies WHERE/objectIds filters in-memory and reprojects footprint geometry to outSR when a coordinate transform is available.",
         "computeStatisticsHistograms clips analysis to the supplied geometry envelope and executes Stretch, Colormap, and Clip renderingRule chains; ExtractBand, BandArithmetic, and pixelSize remain deferred.",
@@ -4001,7 +4011,7 @@
         "async job polling"
       ],
       "knownGaps": [
-        "no Esri edit/read session model: start/stop Reading/Editing are stateless acknowledgements with no session token",
+        "stopEditing has no saveEdits commit/discard semantics because edits land per request via gdbVersion",
         "create ignores parentVersion, so versions branch only from DEFAULT",
         "service metadata hardcodes its capabilities and does not reflect provider versioning support",
         "branch versioning is backed by Postgres only; other providers return 501 on mutations"
@@ -4040,7 +4050,7 @@
             "capabilityMaturity": [
               "experimental"
             ],
-            "notes": "Alter updates name/access/description; delete removes the version and returns 409 rather than deleting mid-reconcile/post. Both are owner-or-admin gated. The returned moment is wall-clock time, not a branch generation. The service-level delete route resolves an owner-qualified versionName, or an unqualified name only under the authenticated owner, inside the served service; DEFAULT, malformed or ambiguous names and non-owner deletion remain rejected. It delegates to the same transactional GUID delete and overlay cascade; the stateless read/edit session limitation still applies."
+            "notes": "Alter updates name/access/description; delete removes the version and returns 409 rather than deleting mid-reconcile/post. Both are owner-or-admin gated. The returned moment is wall-clock time, not a branch generation. The service-level delete route resolves an owner-qualified versionName, or an unqualified name only under the authenticated owner, inside the served service; DEFAULT, malformed or ambiguous names and non-owner deletion remain rejected. It delegates to the same transactional GUID delete and overlay cascade; stopEditing still has no saveEdits semantics."
           },
           {
             "name": "List versions; version info",
@@ -4187,7 +4197,7 @@
             "capabilityMaturity": [
               "experimental"
             ],
-            "notes": "Stateless acknowledgements: Honua holds no Esri edit/read session and issues no session token, because edits land per-request via gdbVersion rather than inside a server-held session. startEditing does resolve the version, return its durable branch generation as moment, and return 409 mid-reconcile/post. Read sessions follow the read rule (service read access plus version visibility, the same rule as a gdbVersion read), so any reader can open one on DEFAULT or a public or protected version, while another owner\u0027s private version answers 404; edit sessions keep the owner-or-admin rule. stopEditing has no saveEdits semantics (there is nothing to commit or discard). A client that depends on session tokens will not get Esri\u0027s behaviour."
+            "notes": "Durable leased multi-reader / single-writer sessions stored in honua.version_sessions via PostgresVersionManager. Start calls return the session id (sessionId) and durable branch generation (moment), and renew an existing session when the caller supplies its sessionId. Read sessions follow the read rule (service read access plus version visibility, the same rule as a gdbVersion read); edit sessions require owner or admin and block other owners with 409 (and return 409 mid-reconcile/post). Stop calls release the matching session. stopEditing has no saveEdits semantics because edits land per request via gdbVersion."
           }
         ],
         "stub": [],
