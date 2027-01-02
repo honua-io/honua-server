@@ -80,12 +80,8 @@ def capacity_split_names(config, name):
 
 
 def rank_record():
+    """Measured ranks (gate-model.md, "Measured ranks") and the estimates of shards divided since."""
     return json.loads(MEASURED_RANKS_PATH.read_text())
-
-
-def measured_ranks():
-    """The recorded median passing job minutes per shard (gate-model.md, "Measured ranks")."""
-    return rank_record()["ranks"]
 
 
 def expected_rank(name, inherited, estimates=None):
