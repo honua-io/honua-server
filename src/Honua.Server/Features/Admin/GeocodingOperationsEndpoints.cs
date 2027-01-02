@@ -115,7 +115,8 @@ internal static class GeocodingOperationsEndpoints
     internal static (string? DefaultProvider, bool FailoverEnabled) ResolveProviderSummary(
         IGeocodeProviderCoordinator coordinator,
         GeocodingConfiguration config)
-        => (config.DefaultProvider ?? coordinator.GetProvider()?.Name, config.EnableFailover);
+        => (string.IsNullOrWhiteSpace(config.DefaultProvider) ? coordinator.GetProvider()?.Name : config.DefaultProvider,
+            config.EnableFailover);
 
     private static GeocodingOperationsCapabilitiesResponse MapCapabilities(GeocodeProviderCapabilities capabilities)
     {

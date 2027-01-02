@@ -79,7 +79,7 @@ public sealed class ExportAdminTenantIsolationTests
         ExtractIds(pastEnd).Should().BeEmpty();
     }
 
-    private static IReadOnlyList<string> ExtractIds(IResult result)
+    private static List<string> ExtractIds(IResult result)
         => ((IValueHttpResult)result).Value.Should().BeOfType<ApiResponse<ExportListResponse>>()
             .Subject.Data!.Items.Select(item => item.Id).ToList();
 

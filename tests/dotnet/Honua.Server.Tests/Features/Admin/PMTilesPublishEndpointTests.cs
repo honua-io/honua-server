@@ -524,8 +524,8 @@ public sealed class PMTilesPublishEndpointTests(PMTilesPublishEndpointTests.Tile
                 feature.Attributes.Keys.Should().NotContain(
                     key => string.Equals(key, "name", StringComparison.OrdinalIgnoreCase),
                     "hidden field 'name' must not be emitted into PMTiles vector tiles");
-                feature.Attributes.Values.Should().NotContain(
-                    value => value is string text && text.Contains("Feature", StringComparison.Ordinal),
+                feature.Attributes.Values.OfType<string>().Should().NotContain(
+                    text => text.Contains("Feature", StringComparison.Ordinal),
                     "values from the hidden 'name' field must not leak into PMTiles vector tiles");
                 sawVisibleAttribute |= feature.Attributes.Keys.Any(
                     key => string.Equals(key, "category", StringComparison.OrdinalIgnoreCase));

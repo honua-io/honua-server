@@ -117,7 +117,7 @@ public sealed class GeocodingOperationsEndpointsTests : IAsyncLifetime
                 services.AddSingleton(coordinator);
                 services.PostConfigure<Honua.Geocoding.Features.Geocoding.Domain.GeocodingConfiguration>(config =>
                 {
-                    config.DefaultProvider = null;
+                    config.DefaultProvider = string.Empty;
                     config.EnableFailover = false;
                 });
             });
@@ -149,8 +149,8 @@ public sealed class GeocodingOperationsEndpointsTests : IAsyncLifetime
         coordinator.GetProvider().Returns(providerA);
         coordinator.CheckAllProvidersHealthAsync(Arg.Any<CancellationToken>())
             .Returns([
-                new Honua.Geocoding.Features.Geocoding.Domain.GeocodeProviderHealth { ProviderName = "provider-a", IsHealthy = true },
-                new Honua.Geocoding.Features.Geocoding.Domain.GeocodeProviderHealth { ProviderName = "provider-b", IsHealthy = true },
+                new Honua.Geocoding.Features.Geocoding.Domain.GeocodeProviderHealth("provider-a", true),
+                new Honua.Geocoding.Features.Geocoding.Domain.GeocodeProviderHealth("provider-b", true),
             ]);
         return coordinator;
     }
