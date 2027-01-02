@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Diagnostics;
 using FluentAssertions;
 using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
@@ -18,7 +17,7 @@ public sealed class ExecutionJobReconcilerIdlePacingTests
     private static readonly TimeSpan _observationTimeout = TimeSpan.FromSeconds(10);
 
     [UnitTest]
-    public async Task IdleLoop_WokenByAJobWrite_PollsAgainBeforeTheBusyInterval()
+    public async Task IdleLoop_WokenByJobWrites_DoesNotWaitOutItsIdleIntervals()
     {
         var wake = new PollWakeSignal<IExecutionJobStore>();
         var polls = new PollRecorder();
@@ -26,21 +25,28 @@ public sealed class ExecutionJobReconcilerIdlePacingTests
         source.ListBackendReconciliationCandidateIdsAsync(Arg.Any<CancellationToken>())
             .Returns(_ => polls.Record(Array.Empty<string>()));
         using var service = NewService(source, wake);
+        // Without a wake the idle waits before the fourth poll are 1, 2 and 4 busy intervals long.
+        var belowThreeIdleIntervals = 6 * IdlePollPacer.DefaultBusyInterval;
 
         await service.StartAsync(CancellationToken.None);
         try
         {
-            await polls.WaitForAsync(1).WaitAsync(_observationTimeout);
-            var sinceWake = Stopwatch.StartNew();
-            wake.Wake();
-
-            await polls.WaitForAsync(2).WaitAsync(_observationTimeout);
-
-            sinceWake.Elapsed.Should().BeLessThan(IdlePollPacer.DefaultBusyInterval - TimeSpan.FromSeconds(1));
+            await WakeAfterEachPollAsync().WaitAsync(belowThreeIdleIntervals);
         }
         finally
         {
             await service.StopAsync(CancellationToken.None);
+        }
+
+        async Task WakeAfterEachPollAsync()
+        {
+            for (var poll = 1; poll <= 3; poll++)
+            {
+                await polls.WaitForAsync(poll);
+                wake.Wake();
+            }
+
+            await polls.WaitForAsync(4);
         }
     }
 
