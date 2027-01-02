@@ -65,13 +65,6 @@ internal sealed class ImageServerExportTilesHandler
         public required string ContentType { get; init; }
     }
 
-    private readonly record struct ExportTemporalMosaicSelection
-    {
-        public DateTimeOffset? Timestamp { get; init; }
-        public DateTimeOffset? TimeStart { get; init; }
-        public ImageServerMosaicRule MosaicRule { get; init; }
-    }
-
     private readonly record struct ExportTilesPlanRequest
     {
         public required int LayerId { get; init; }
@@ -504,7 +497,7 @@ internal sealed class ImageServerExportTilesHandler
             return (null, StandardErrorHelpers.CreateBadRequest(context, "Unsupported tile format."));
         }
 
-        var (temporalMosaic, temporalMosaicError) = await ResolveMosaicAndTimeAsync(
+        var (temporalMosaic, temporalMosaicError) = await ImageServerExportTilesMosaicSelection.ResolveAsync(
             context,
             (currentResource, values),
             cancellationToken).ConfigureAwait(false);
@@ -612,62 +605,6 @@ internal sealed class ImageServerExportTilesHandler
             StorageFormat = package.StorageFormat,
             ContentType = package.ContentType
         }, null);
-    }
-
-
-    private static async Task<(ExportTemporalMosaicSelection Selection, IResult? Error)> ResolveMosaicAndTimeAsync(
-        HttpContext context,
-        (MetadataV2Object Resource, IReadOnlyDictionary<string, StringValues> Values) input,
-        CancellationToken cancellationToken)
-    {
-        var rawTime = ImageServerRequestValues.GetString(input.Values, "time");
-        if (!ImageServerMosaicHelpers.TryParseTime(rawTime, out var timestamp, out var timeStart, out var timeError))
-        {
-            return (default, StandardErrorHelpers.CreateBadRequest(context, timeError ?? "Invalid time parameter."));
-        }
-
-        if (ImageServerMosaicHelpers.RequireTemporalMosaicAccess(context, timestamp, timeStart) is { } editionError)
-        {
-            return (default, editionError);
-        }
-
-        var rawMosaicRule = ImageServerRequestValues.GetString(input.Values, "mosaicRule");
-        var (parsedMosaicRule, mosaicRuleError) = ParseExportMosaicRule(context, rawMosaicRule);
-        if (mosaicRuleError is not null)
-        {
-            return (default, mosaicRuleError);
-        }
-
-        var maskError = await ImageServerCatalogSecurity.ValidateMosaicAndTimeAsync(
-            context,
-            input.Resource,
-            (timestamp, timeStart, parsedMosaicRule),
-            "Tile export references a masked catalog field.",
-            cancellationToken).ConfigureAwait(false);
-        return maskError is not null
-            ? (default, maskError)
-            : (new ExportTemporalMosaicSelection { Timestamp = timestamp, TimeStart = timeStart, MosaicRule = parsedMosaicRule }, null);
-    }
-
-    private static (ImageServerMosaicRule Rule, IResult? Error) ParseExportMosaicRule(
-        HttpContext context,
-        string? rawMosaicRule)
-    {
-        if (!ImageServerMosaicRule.TryParse(rawMosaicRule, out var rule, out var parseError, out var isNotImplemented))
-        {
-            return (default, isNotImplemented
-                ? StandardErrorHelpers.CreateNotImplemented(context, parseError)
-                : StandardErrorHelpers.CreateBadRequest(context, parseError));
-        }
-
-        if (!rule.IsSupportedByTileExport)
-        {
-            return (default, StandardErrorHelpers.CreateNotImplemented(
-                context,
-                ImageServerMosaicRule.TileExportUnsupportedMethodMessage));
-        }
-
-        return (rule, null);
     }
 
     private static string ResolveEsriCacheFormat(RasterFormat format)
@@ -1092,7 +1029,7 @@ internal sealed class ImageServerExportTilesHandler
                 context, "Compact Cache V2 tile export supports only png or jpeg tile formats."));
         }
 
-        var (durableMosaic, durableMosaicError) = await ResolveMosaicAndTimeAsync(
+        var (durableMosaic, durableMosaicError) = await ImageServerExportTilesMosaicSelection.ResolveAsync(
             context,
             (currentResource, values),
             cancellationToken).ConfigureAwait(false);
