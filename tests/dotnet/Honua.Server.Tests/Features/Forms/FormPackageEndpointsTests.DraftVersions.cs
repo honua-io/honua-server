@@ -21,18 +21,14 @@ public sealed partial class FormPackageEndpointsTests
         var draftV1 = await CreateDraftAsync(CreatePackage("Draft v1"));
         draftV1.Version.Should().Be(1);
 
-        var v2Document = CreatePackage("Draft v2");
-        v2Document.FormId = draftV1.FormId;
-        var draftV2 = await CreateDraftAsync(v2Document);
+        var draftV2 = await CreateDraftAsync(CreateRevision(draftV1.FormId, "Draft v2"));
         draftV2.Version.Should().Be(2);
 
-        var editedV1Document = CreatePackage("Draft v1 edited");
-        editedV1Document.FormId = draftV1.FormId;
         using var updateV1 = new HttpRequestMessage(
             HttpMethod.Put,
             $"/api/v1/admin/forms/{draftV1.FormId}/versions/1")
         {
-            Content = JsonContent(editedV1Document)
+            Content = JsonContent(CreateRevision(draftV1.FormId, "Draft v1 edited"))
         };
         updateV1.Headers.TryAddWithoutValidation("If-Match", draftV1.ETag);
         using var response = await _fixture.Client.SendAsync(updateV1);
@@ -48,5 +44,18 @@ public sealed partial class FormPackageEndpointsTests
         var currentDraft = await store.GetCurrentVersionAsync(draftV1.FormId, FormPackageStatus.Draft);
         currentDraft.Should().NotBeNull();
         currentDraft!.Version.Should().Be(2);
+    }
+
+    private static FormPackageDocument CreateRevision(string formId, string title)
+    {
+        var package = CreatePackage(title);
+        return new FormPackageDocument
+        {
+            FormId = formId,
+            Title = package.Title,
+            Target = package.Target,
+            Sections = package.Sections,
+            Fields = package.Fields
+        };
     }
 }

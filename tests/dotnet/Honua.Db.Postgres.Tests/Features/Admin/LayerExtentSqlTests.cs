@@ -178,8 +178,8 @@ public sealed class LayerExtentSqlTests(PostgresFixture fixture)
                 call.GetMethodInfo().Name == nameof(ILogger.Log)
                 && (LogLevel)call.GetArguments()[0]! >= LogLevel.Warning
                 && call.GetArguments()[3] is Exception
-                && (call.GetArguments()[2]?.ToString() ?? string.Empty).Contains(context.ServiceName, StringComparison.Ordinal)
-                && (call.GetArguments()[2]?.ToString() ?? string.Empty).Contains(expectedLayerId, StringComparison.Ordinal));
+                && Convert.ToString(call.GetArguments()[2], CultureInfo.InvariantCulture)!.Contains(context.ServiceName, StringComparison.Ordinal)
+                && Convert.ToString(call.GetArguments()[2], CultureInfo.InvariantCulture)!.Contains(expectedLayerId, StringComparison.Ordinal));
             (await ReadCursorGenerationAsync(context.Environment)).Should().BeGreaterThanOrEqualTo(generation);
         }
         finally

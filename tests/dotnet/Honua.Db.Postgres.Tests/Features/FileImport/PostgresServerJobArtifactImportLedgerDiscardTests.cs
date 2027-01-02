@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using FluentAssertions;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Import.Abstractions;
@@ -201,7 +202,7 @@ public sealed partial class PostgresServerJobArtifactImportLedgerDiscardTests(Po
                 call.GetMethodInfo().Name == nameof(ILogger.Log)
                 && (LogLevel)call.GetArguments()[0]! == LogLevel.Warning
                 && call.GetArguments()[3] is PostgresException
-                && (call.GetArguments()[2]?.ToString() ?? string.Empty).Contains(scope.IntentId, StringComparison.Ordinal));
+                && Convert.ToString(call.GetArguments()[2], CultureInfo.InvariantCulture)!.Contains(scope.IntentId, StringComparison.Ordinal));
         }
         finally
         {
