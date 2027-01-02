@@ -143,6 +143,21 @@ jobs:
           name="${{ steps.names.outputs.asset_name }}"
           python3 scripts/security/release_images.py verdict --unregistered --release "$RELEASE" \
             --identity existing-image-identity.json --trivy "$name.trivy.json" --output "$name.verdict.json"
+          python3 - "$name" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          name = sys.argv[1]
+          verdict = json.loads(Path(f"{name}.verdict.json").read_text(encoding="utf-8"))
+          summary = {
+              "status": verdict["status"],
+              "findingCount": verdict["findingCount"],
+              "suppressedCount": len(verdict["suppressedFindings"]),
+              "blockingCount": len(verdict["blockingFindings"]),
+          }
+          Path(f"{name}.summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+          PY
           {
             echo "## Release security assets: $name"
             echo "- Attestation-free platform manifest: \`$PLATFORM_REF\`"
@@ -157,8 +172,7 @@ jobs:
           path: |
             ${{ steps.names.outputs.asset_name }}.openvex.json
             ${{ steps.names.outputs.asset_name }}.spdx.json
-            ${{ steps.names.outputs.asset_name }}.trivy.json
-            ${{ steps.names.outputs.asset_name }}.verdict.json
+            ${{ steps.names.outputs.asset_name }}.summary.json
             ${{ steps.names.outputs.asset_name }}.attestation-free-ref.txt
             requested-manifest.json
           if-no-files-found: error

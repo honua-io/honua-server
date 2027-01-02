@@ -62,6 +62,7 @@ jobs:
     permissions:
       contents: read
       packages: read
+      security-events: write
     env:
       SCAN_IMAGE: ${{ inputs.existing_image }}
       SCAN_PLATFORM: ${{ inputs.existing_image_platform }}
@@ -101,6 +102,19 @@ jobs:
           ignore-unfixed: false
           trivyignores: ${{ runner.temp }}/existing-image-empty.trivyignore
           exit-code: '0'
+      - name: Write existing image SARIF
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: ${{ inputs.existing_image_platform }}
+        with:
+          scan-type: image
+          image-ref: ${{ env.RESOLVED_IMAGE }}
+          scanners: vuln
+          format: sarif
+          output: existing-image.sarif
+          ignore-unfixed: false
+          trivyignores: ${{ runner.temp }}/existing-image-empty.trivyignore
+          exit-code: '0'
       - name: Bind inventory and enforce fixed high severity findings
         run: |
           set -euo pipefail
@@ -120,8 +134,19 @@ jobs:
           }
           Path("existing-image-summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
           PY
+            {
+              echo "## Existing image scan"
+              jq -r '"- Status: \(.status)\n- Findings: \(.findingCount)\n- Fixable high/critical: \(.blockingCount)"' existing-image-summary.json
+              echo "- Finding detail is uploaded to GitHub Code Scanning under \`trivy-existing-image-${SCAN_PLATFORM#linux/}\`."
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
           exit "$status"
+      - name: Upload existing image SARIF to GitHub Code Scanning
+        if: ${{ !cancelled() && hashFiles('existing-image.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: existing-image.sarif
+          category: trivy-existing-image-${{ inputs.existing_image_platform == 'linux/arm64' && 'arm64' || 'amd64' }}
       - name: Retain immutable scan evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -703,6 +728,7 @@ jobs:
           set -euo pipefail
           python3 scripts/security/test-existing-image-scan.py
           python3 scripts/security/test-release-images.py
+          python3 scripts/security/test-monitor-targets.py
           python3 scripts/security/test-bind-platform-image.py
           node --test scripts/security/private-findings.test.js
           python3 scripts/security/release_images.py inventory-validate

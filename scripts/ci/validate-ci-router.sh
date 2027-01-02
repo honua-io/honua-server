@@ -140,6 +140,7 @@ if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture scripts/ci/fixtures/validate-gdal-driver-e2e.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-gdal-driver-e2e.py
   run_fixture scripts/ci/fixtures/validate-provider-http-smoke.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-provider-http-smoke.py
   run_fixture scripts/ci/fixtures/validate-scale-nightly-coverage.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-scale-nightly-coverage.py
+  run_fixture scripts/ci/fixtures/validate-security-workflows.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-security-workflows.py
   run_fixture scripts/ci/apt-update-retry.test.py "${PYTHON_BIN}" scripts/ci/apt-update-retry.test.py
   run_fixture scripts/ci/fixtures/validate-advisory-runner.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-advisory-runner.py
   run_fixture scripts/ci/fixtures/validate-heavy-runners.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-heavy-runners.py
