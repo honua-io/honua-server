@@ -75,7 +75,10 @@ internal sealed partial class PostgresHonuaLayerSink(
     {
         PostgresErrorCodes.CheckViolation => $"a feature violates check constraint \"{exception.ConstraintName}\"",
         PostgresErrorCodes.NotNullViolation => $"a feature has no value for required column \"{exception.ColumnName}\"",
-        PostgresErrorCodes.UniqueViolation => $"a feature repeats a value of unique constraint \"{exception.ConstraintName}\"",
+        PostgresErrorCodes.UniqueViolation
+            when !string.Equals(exception.SchemaName, "pg_catalog", StringComparison.Ordinal)
+                && !string.Equals(exception.TableName, ReceiptsTableName, StringComparison.Ordinal)
+            => $"a feature repeats a value of unique constraint \"{exception.ConstraintName}\"",
         PostgresErrorCodes.ForeignKeyViolation => $"a feature violates foreign key constraint \"{exception.ConstraintName}\"",
         PostgresErrorCodes.UndefinedColumn => "the destination is missing a column the load writes",
         _ when exception.SqlState.StartsWith("22", StringComparison.Ordinal) =>
@@ -89,8 +92,8 @@ internal sealed partial class PostgresHonuaLayerSink(
         await using var connection = await OpenCheckedWriterAsync(request, cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
 
-        await WaitForConflictingLoadsAsync(transaction, request, cancellationToken).ConfigureAwait(false);
         await EnsureReceiptsTableAsync(connection, transaction, request.Schema, cancellationToken).ConfigureAwait(false);
+        await WaitForConflictingLoadsAsync(transaction, request, cancellationToken).ConfigureAwait(false);
 
         // Resolve ambiguous commit outcomes using the durable receipt rather than blindly
         // repeating an operation whose prior commit status is unknown: a replay of the same
@@ -234,6 +237,16 @@ internal sealed partial class PostgresHonuaLayerSink(
             return existing;
         }
 
+        if (request.LoadMode == HonuaLayerLoadMode.Append)
+        {
+            await LockAsync(transaction, $"honua-layer-sink:{request.Schema}.{request.Table}:reconcile", cancellationToken)
+                .ConfigureAwait(false);
+            if (await LayerSinkTableReader.ReadAsync(transaction, request, cancellationToken).ConfigureAwait(false) is { } createdByPeer)
+            {
+                return createdByPeer;
+            }
+        }
+
         await LayerSinkTableCreation.CreateAsync(transaction, load, cancellationToken).ConfigureAwait(false);
         return await LayerSinkTableReader.ReadAsync(transaction, request, cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidOperationException("The new sink destination table was not created.");
@@ -245,6 +258,17 @@ internal sealed partial class PostgresHonuaLayerSink(
         string schema,
         CancellationToken cancellationToken)
     {
+        if (await ReceiptsTableExistsAsync(transaction, schema, cancellationToken).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        await LockAsync(transaction, $"honua-layer-sink:schema:{schema}:receipts", cancellationToken).ConfigureAwait(false);
+        if (await ReceiptsTableExistsAsync(transaction, schema, cancellationToken).ConfigureAwait(false))
+        {
+            return;
+        }
+
         var sql = $"""
             CREATE SCHEMA IF NOT EXISTS "{schema}";
             CREATE TABLE IF NOT EXISTS "{schema}"."{ReceiptsTableName}" (
@@ -259,6 +283,16 @@ internal sealed partial class PostgresHonuaLayerSink(
 
         await using var command = new NpgsqlCommand(sql, connection, transaction);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<bool> ReceiptsTableExistsAsync(
+        NpgsqlTransaction transaction, string schema, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            $"SELECT {LayerSinkTableReader.TableOidSql} IS NOT NULL", transaction.Connection, transaction);
+        command.Parameters.AddWithValue("schema", schema);
+        command.Parameters.AddWithValue("table", ReceiptsTableName);
+        return (bool)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
     }
 
     private static async Task<HonuaLayerSinkOutcome?> TryReadReceiptAsync(

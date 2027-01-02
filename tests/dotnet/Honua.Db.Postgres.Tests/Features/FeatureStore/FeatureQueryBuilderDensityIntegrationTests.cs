@@ -106,4 +106,72 @@ public sealed class FeatureQueryBuilderDensityIntegrationTests(PostgresFixture f
             await fixture.DropSchemaAsync(schema);
         }
     }
+
+    [Theory]
+    [InlineData(DensityBinningMode.SquareGrid)]
+    [InlineData(DensityBinningMode.HexGrid)]
+    public async Task BuildDensityQuery_FarApartPointsWithSmallCellSize_CompletesQuicklyWithBoundedWork(
+        DensityBinningMode mode)
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync("DensityFarApart");
+        try
+        {
+            await fixture.ExecuteAsync($"""
+                CREATE TABLE {schema}.features (
+                    objectid bigint PRIMARY KEY, layer_id integer, geometry geometry,
+                    attributes jsonb);
+                INSERT INTO {schema}.features VALUES
+                    (1, 1, ST_SetSRID(ST_MakePoint(0, 0), 3857), jsonb_build_object('mass', '')),
+                    (2, 1, ST_SetSRID(ST_MakePoint(500000, 500000), 3857), jsonb_build_object('mass', '5'));
+                """);
+
+            var (cells, totalFeatures, totalWeight) = await ExecuteBoundedDensityAsync(schema, mode);
+
+            cells.Should().Be(2);
+            totalFeatures.Should().Be(2);
+            totalWeight.Should().Be(5d);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    private async Task<(int Cells, long TotalFeatures, double TotalWeight)> ExecuteBoundedDensityAsync(
+        string schema, DensityBinningMode mode)
+    {
+        var pool = new DefaultObjectPoolProvider().Create(
+            new Honua.Db.Postgres.Features.FeatureStore.Services.StringBuilderPooledObjectPolicy());
+        var query = new FeatureQueryBuilder(pool, new GeometryProcessor(), schema).BuildDensityQuery(
+            1,
+            new FeatureQuery { SpatialReferenceSrid = 3857 },
+            new DensityQuery { Mode = mode, CellSizeMeters = 10, WeightField = "mass", MaxCells = 100, MaxInputFeatures = 100 });
+
+        await using var connection = await fixture.DataSource.OpenConnectionAsync();
+        await using var tx = await connection.BeginTransactionAsync();
+        await using (var timeout = new Npgsql.NpgsqlCommand("SET LOCAL statement_timeout = '3000'", connection, tx))
+        {
+            await timeout.ExecuteNonQueryAsync();
+        }
+
+        await using var command = new Npgsql.NpgsqlCommand(query.Sql, connection, tx);
+        command.Parameters.AddWithValue(1);
+        foreach (var parameter in query.WhereParameters)
+        {
+            command.Parameters.AddWithValue(parameter);
+        }
+
+        var cells = 0;
+        long totalFeatures = 0;
+        double totalWeight = 0;
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            cells++;
+            totalFeatures += reader.GetInt64(2);
+            totalWeight += reader.GetDouble(3);
+        }
+
+        return (cells, totalFeatures, totalWeight);
+    }
 }

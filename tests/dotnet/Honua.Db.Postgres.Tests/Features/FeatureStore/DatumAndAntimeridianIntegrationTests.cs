@@ -28,13 +28,6 @@ public sealed class DatumAndAntimeridianIntegrationTests(PostgresFixture fixture
         "MULTIPOLYGON(((170 0, 180 0, 180 10, 170 10, 170 0)),((-180 0, -170 0, -170 10, -180 10, -180 0)))";
 
     private const double WebMercatorExtent = 20037508.342789244;
-    // Returns a boolean, not the geometry: Honua registers no Npgsql geometry type handler,
-    // so a bare geometry column cannot be read. PROJ 7 images (PostGIS 16-3.4, 17-3.5) resolve
-    // us_noaa_conus.tif through the legacy NADCON "conus" file, so the probe succeeds there.
-    private const string NadconProbe =
-        "SELECT ST_TransformPipeline(ST_SetSRID(ST_MakePoint(-100, 40), 4267), " +
-        "'+proj=pipeline +step +proj=unitconvert +xy_in=deg +xy_out=rad +step +proj=hgridshift " +
-        "+grids=us_noaa_conus.tif +step +proj=unitconvert +xy_in=rad +xy_out=deg', 4269) IS NOT NULL";
 
     [IntegrationTest]
     public async Task PacificMultipolygon_IsOnlyInTilesThatMeetIt()
@@ -65,17 +58,16 @@ public sealed class DatumAndAntimeridianIntegrationTests(PostgresFixture fixture
     [IntegrationTest]
     public async Task Nad27Tile_MissingGrid_FailsInsteadOfNullTransform()
     {
-        if (await PipelineSucceedsAsync(fixture.ConnectionString))
+        // Use a grid-free container so the missing-grid ValidationException contract runs
+        // even on default PostGIS 16-3.4 images that ship legacy NADCON grids.
+        await using var grid = new DatumGridPostgresFixture();
+        await grid.InitializeAsync(includeNadconGrid: false);
+        const string schema = "datum_missing_grid";
+        await using (var connection = await grid.DataSource.OpenConnectionAsync())
         {
-            // The shared database already has us_noaa_conus.tif. The failure contract is
-            // the grid-absent case, matching DatumGridProvisioningTests.
-            return;
-        }
-
-        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(Nad27Tile_MissingGrid_FailsInsteadOfNullTransform));
-        try
-        {
-            await fixture.ExecuteAsync($"""
+            await using var command = connection.CreateCommand();
+            command.CommandText = $"""
+                CREATE SCHEMA {schema};
                 CREATE TABLE {schema}.features (
                     layer_id integer NOT NULL,
                     objectid bigint NOT NULL,
@@ -84,21 +76,18 @@ public sealed class DatumAndAntimeridianIntegrationTests(PostgresFixture fixture
                 );
                 INSERT INTO {schema}.features (layer_id, objectid, geometry, attributes)
                 VALUES (1, 1, ST_GeomFromText('POINT(-100 40)', 4267), jsonb_build_object());
-                """);
-
-            // Zoom 8 tile 56,101 is inside the CONUS NAD27 area, so the catalog selects
-            // us_noaa_conus.tif. A world tile matches no single area and stays on ST_Transform.
-            var act = () => ReadTileAsync(
-                fixture.ConnectionString, schema, geographic: false, zoom: 8, x: 56, y: 101, layerSrid: 4267);
-
-            var error = await act.Should().ThrowAsync<ValidationException>();
-            error.Which.Message.Should().Contain("grid");
-            error.Which.Message.Should().Contain("null transform");
+                """;
+            await command.ExecuteNonQueryAsync();
         }
-        finally
-        {
-            await fixture.DropSchemaAsync(schema);
-        }
+
+        // Zoom 8 tile 56,101 is inside the CONUS NAD27 area, so the catalog selects
+        // us_noaa_conus.tif. A world tile matches no single area and stays on ST_Transform.
+        var act = () => ReadTileAsync(
+            grid.ConnectionString, schema, geographic: false, zoom: 8, x: 56, y: 101, layerSrid: 4267);
+
+        var error = await act.Should().ThrowAsync<ValidationException>();
+        error.Which.Message.Should().Contain("grid");
+        error.Which.Message.Should().Contain("null transform");
     }
 
     [IntegrationTest]
@@ -133,7 +122,8 @@ public sealed class DatumAndAntimeridianIntegrationTests(PostgresFixture fixture
             await command.ExecuteNonQueryAsync();
         }
 
-        var selection = DatumOutputSelection.Resolve(GeoServicesDatumTransformationCatalog.Create(), 4267, 3857);
+        var selection = DatumOutputSelection.Resolve(
+            GeoServicesDatumTransformationCatalog.Create(), 4267, 3857, new DatumAreaEnvelope(-100, 40, -100, 40));
         selection.Should().NotBeNull();
         var pipeline = ProjPipelineInverter.Orient(selection!.ProjPipeline!, selection.TransformForward);
         double oracleX;
@@ -181,7 +171,11 @@ public sealed class DatumAndAntimeridianIntegrationTests(PostgresFixture fixture
 
         double identifiedX;
         double identifiedY;
-        var sample = DatumSamplePointSql.Build(3857, 4267);
+        var sample = DatumSamplePointSql.Build(
+            3857, 4267, DatumOutputSelection.AreaForTile(oracleX, oracleY, oracleX, oracleY, 3857));
+        DatumSamplePointSql.Build(4326, 4267, new DatumAreaEnvelope(-150, 62, -150, 62))
+            .Should().Contain("us_noaa_alaska.tif").And.NotContain("us_noaa_conus.tif");
+        DatumSamplePointSql.Build(4326, 4267).Should().NotContain("us_noaa_conus.tif");
         await using (var connection = await grid.DataSource.OpenConnectionAsync())
         {
             await using var command = connection.CreateCommand();
@@ -252,22 +246,6 @@ public sealed class DatumAndAntimeridianIntegrationTests(PostgresFixture fixture
         }
 
         return await PostgresMvtReader.ReadAsync(command, 1_000_000, CancellationToken.None);
-    }
-
-    private static async Task<bool> PipelineSucceedsAsync(string connectionString)
-    {
-        try
-        {
-            await using var connection = new NpgsqlConnection(connectionString);
-            await connection.OpenAsync();
-            await using var command = new NpgsqlCommand(NadconProbe, connection);
-            await command.ExecuteScalarAsync();
-            return true;
-        }
-        catch (PostgresException)
-        {
-            return false;
-        }
     }
 
     private sealed class GridConnectionProvider(NpgsqlDataSource dataSource) : IAdoNetDatabaseConnectionProvider

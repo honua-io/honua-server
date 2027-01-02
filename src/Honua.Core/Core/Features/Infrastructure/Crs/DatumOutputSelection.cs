@@ -10,7 +10,8 @@ internal static class DatumOutputSelection
     private const int Wgs84 = 4326;
     private const int Nad83 = 4269;
 
-    // No catalog entry, or more than one area of use, returns null so the caller keeps two-argument ST_Transform instead of the CONUS NAD27 grid.
+    // No catalog entry, no area for an area-scoped entry, or more than one area of use returns null
+    // so the caller keeps two-argument ST_Transform instead of guessing a regional NAD27 grid.
     public static DatumTransformationSelection? Resolve(
         IDatumTransformationCatalog catalog,
         int fromSrid,
@@ -28,7 +29,7 @@ internal static class DatumOutputSelection
             return direct;
         }
 
-        if (area is not null && catalog.HasAreaOfUse(fromSrid, toSrid))
+        if (catalog.HasAreaOfUse(fromSrid, toSrid))
         {
             return null;
         }
@@ -44,7 +45,7 @@ internal static class DatumOutputSelection
             return geographic;
         }
 
-        if (area is not null && catalog.HasAreaOfUse(fromSrid, geographicTarget))
+        if (catalog.HasAreaOfUse(fromSrid, geographicTarget))
         {
             return null;
         }
@@ -56,8 +57,7 @@ internal static class DatumOutputSelection
             return fromWgs84;
         }
 
-        if (area is not null
-            && SpatialReferenceExtensions.IsWebMercatorSrid(fromSrid)
+        if (SpatialReferenceExtensions.IsWebMercatorSrid(fromSrid)
             && catalog.HasAreaOfUse(Wgs84, toSrid))
         {
             return null;
@@ -114,9 +114,10 @@ internal static class DatumOutputSelection
         DatumAreaEnvelope? area,
         out DatumTransformationSelection? selection)
     {
-        if (area is { } envelope)
+        if (catalog.HasAreaOfUse(fromSrid, toSrid))
         {
-            if (catalog.TryGetForEnvelope(
+            if (area is { } envelope
+                && catalog.TryGetForEnvelope(
                     fromSrid,
                     toSrid,
                     envelope.West,
@@ -128,11 +129,8 @@ internal static class DatumOutputSelection
                 return true;
             }
 
-            if (catalog.HasAreaOfUse(fromSrid, toSrid))
-            {
-                selection = null;
-                return false;
-            }
+            selection = null;
+            return false;
         }
 
         return catalog.TryGetDefault(fromSrid, toSrid, out selection);
@@ -158,12 +156,12 @@ internal static class DatumOutputSelection
             return false;
         }
 
-        // A tile whose bounds are known must use the one grid that contains them.
-        // Several areas, or none, keep two-argument ST_Transform instead of CONUS.
+        // An area-scoped grid requires bounds that fall within one area of use.
+        // Unknown bounds, several areas, or none keep two-argument ST_Transform instead of CONUS.
         DatumTransformationSelection? toNad83;
-        if (area is not null && catalog.HasAreaOfUse(datumSrid, Nad83))
+        if (catalog.HasAreaOfUse(datumSrid, Nad83))
         {
-            if (!TryPair(catalog, datumSrid, Nad83, area, out toNad83))
+            if (area is null || !TryPair(catalog, datumSrid, Nad83, area, out toNad83))
             {
                 return false;
             }

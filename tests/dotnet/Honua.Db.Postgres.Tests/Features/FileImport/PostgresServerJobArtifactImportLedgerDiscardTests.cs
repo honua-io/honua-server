@@ -1,9 +1,11 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using FluentAssertions;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Import.Abstractions;
+using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Db.Postgres.Features.Admin;
@@ -12,9 +14,11 @@ using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Npgsql;
+using NSubstitute;
 
 namespace Honua.Db.Postgres.Tests.Features.FileImport;
 
@@ -157,6 +161,48 @@ public sealed partial class PostgresServerJobArtifactImportLedgerDiscardTests(Po
 
             await act.Should().ThrowAsync<ServerJobArtifactImportReferencedException>();
             (await TableExistsAsync(dataSchema, seed.PhysicalTable)).Should().BeTrue();
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(dataSchema);
+            await fixture.DropSchemaAsync(metaSchema);
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Import)]
+    public async Task GetOrImportAsync_WhenRecoveryReadThrows_LogsWarningWithIntentIdAndException()
+    {
+        var metaSchema = await fixture.CreateIsolatedSchemaAsync("meta_rec_log");
+        var dataSchema = await fixture.CreateIsolatedSchemaAsync("data_rec_log");
+        try
+        {
+            await CreateMetadataSchemaCatalogAsync(metaSchema);
+            var logger = Substitute.For<ILogger<PostgresServerJobArtifactImportLedger>>();
+            logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+            await using var dataSource = NpgsqlDataSource.Create(fixture.ConnectionString);
+            var ledger = new PostgresServerJobArtifactImportLedger(
+                dataSource, new PostgresSchemaConfiguration(metaSchema, dataSchema, [dataSchema]))
+            { Logger = logger };
+            var scope = new ServerJobArtifactImportScope(
+                TenantId, ActorId, "intent-recovery-read-fail", new string('b', 64), dataSchema, "staged_recovery_fail");
+            var callbackError = new InvalidOperationException("import callback failed");
+
+            var act = () => ledger.GetOrImportAsync(
+                scope,
+                async (_, _) =>
+                {
+                    await fixture.ExecuteAsync($"DROP TABLE \"{metaSchema}\".job_artifact_import_receipt;");
+                    throw callbackError;
+                },
+                CancellationToken.None);
+
+            (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Should().BeSameAs(callbackError);
+            logger.ReceivedCalls().Should().Contain(call =>
+                call.GetMethodInfo().Name == nameof(ILogger.Log)
+                && (LogLevel)call.GetArguments()[0]! == LogLevel.Warning
+                && call.GetArguments()[3] is PostgresException
+                && Convert.ToString(call.GetArguments()[2], CultureInfo.InvariantCulture)!.Contains(scope.IntentId, StringComparison.Ordinal));
         }
         finally
         {

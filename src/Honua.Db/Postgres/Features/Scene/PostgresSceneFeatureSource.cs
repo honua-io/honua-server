@@ -77,7 +77,7 @@ internal sealed partial class PostgresSceneFeatureSource : ISceneFeatureSource
         var selectColumns = new StringBuilder();
         selectColumns.Append(DatabaseSchema.ObjectIdColumn).Append(" AS pk, ");
         selectColumns.Append("ST_AsBinary(")
-            .Append(BuildPublishedGeometrySql(resource.ReadSrid()))
+            .Append(BuildPublishedGeometrySql(resource.ReadSrid(), DatumAreaFromResource(resource)))
             .Append(") AS geom_wkb");
         for (var i = 0; i < attributeFields.Count; i++)
         {
@@ -317,7 +317,12 @@ internal sealed partial class PostgresSceneFeatureSource : ISceneFeatureSource
         }
     }
 
-    internal static string BuildPublishedGeometrySql(int? layerSrid)
+    internal static DatumAreaEnvelope? DatumAreaFromResource(MetadataV2Object resource)
+        => resource.Spatial?.Bbox is { } bbox
+            ? new DatumAreaEnvelope(bbox.West, bbox.South, bbox.East, bbox.North)
+            : null;
+
+    internal static string BuildPublishedGeometrySql(int? layerSrid, DatumAreaEnvelope? area = null)
     {
         var column = DatabaseSchema.GeometryColumn;
         if (layerSrid is not int from || from == 4326)
@@ -328,7 +333,7 @@ internal sealed partial class PostgresSceneFeatureSource : ISceneFeatureSource
         return DatumTransformSql.BuildTransformExpression(
             column,
             4326,
-            DatumOutputSelection.Resolve(DatumCatalog.Shared, from, 4326),
+            DatumOutputSelection.Resolve(DatumCatalog.Shared, from, 4326, area),
             from);
     }
 

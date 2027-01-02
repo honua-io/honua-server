@@ -11,7 +11,7 @@ using FeatureStoreStringBuilderPooledObjectPolicy = Honua.Db.Postgres.Features.F
 namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
 [global::Xunit.Trait("Tier", "Fast")]
-public sealed class FeatureQueryBuilderH3SummaryTests
+public sealed partial class FeatureQueryBuilderH3SummaryTests
 {
     [Fact]
     public void BuildH3AggregationQuery_WithSdkSummaryDefinitions_EmitsMetricAndBucketSummaryColumns()
@@ -246,7 +246,7 @@ public sealed class FeatureQueryBuilderH3SummaryTests
 
         var result = queryBuilder.BuildH3AggregationQuery(layerId: 1, new FeatureQuery(), h3Query);
 
-        result.Sql.Should().Contain("jsonb_build_object('min', 5, 'max', 5, 'count', COUNT(*) FILTER (WHERE (attributes->>'rating')::numeric >= 5 AND (attributes->>'rating')::numeric <= 5), 'includeMin', true, 'includeMax', true)");
+        result.Sql.Should().Contain("jsonb_build_object('min', 5, 'max', 5, 'count', COUNT(*) FILTER (WHERE NULLIF((attributes->>'rating')::text, '')::numeric >= 5 AND NULLIF((attributes->>'rating')::text, '')::numeric <= 5), 'includeMin', true, 'includeMax', true)");
         result.Sql.Split("jsonb_build_object('min',").Should().HaveCount(2);
     }
 

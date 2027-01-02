@@ -633,7 +633,7 @@ internal sealed partial class PostgresFormPackageStore : IFormPackageStore
         CancellationToken cancellationToken)
     {
         var sql = $"""
-            INSERT INTO {_packagesTable} (
+            INSERT INTO {_packagesTable} AS package_family (
                 form_id, title, service_id, layer_id, current_draft_version, created_at, updated_at)
             VALUES (
                 @form_id, @title, @service_id, @layer_id, @current_draft_version, now(), now())
@@ -641,7 +641,7 @@ internal sealed partial class PostgresFormPackageStore : IFormPackageStore
             SET title = EXCLUDED.title,
                 service_id = EXCLUDED.service_id,
                 layer_id = EXCLUDED.layer_id,
-                current_draft_version = @current_draft_version,
+                current_draft_version = GREATEST(COALESCE(package_family.current_draft_version, 0), @current_draft_version),
                 updated_at = now()
             """;
         await using var command = new NpgsqlCommand(sql, connection, transaction);

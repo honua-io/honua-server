@@ -71,7 +71,11 @@ public sealed class DatumDrawPathSqlTests
     [UnitTest]
     public void Scene_Nad27_UsesCatalogGrid_AndUnknownPairDoesNot()
     {
-        PostgresSceneFeatureSource.BuildPublishedGeometrySql(4267).Should().Contain("us_noaa_conus.tif");
+        var conus = new DatumAreaEnvelope(-100, 40, -100, 40);
+        var alaska = new DatumAreaEnvelope(-150, 62, -150, 62);
+        PostgresSceneFeatureSource.BuildPublishedGeometrySql(4267, conus).Should().Contain("us_noaa_conus.tif");
+        PostgresSceneFeatureSource.BuildPublishedGeometrySql(4267, alaska).Should().Contain("us_noaa_alaska.tif");
+        PostgresSceneFeatureSource.BuildPublishedGeometrySql(4267, alaska).Should().NotContain("us_noaa_conus.tif");
         PostgresSceneFeatureSource.BuildPublishedGeometrySql(2154).Should().Be("ST_Transform(geometry, 4326)");
         PostgresSceneFeatureSource.BuildPublishedGeometrySql(4269).Should().Contain("ST_SetSRID(");
         PostgresSceneFeatureSource.BuildPublishedGeometrySql(4326).Should().Be("ST_Transform(geometry, 4326)");
@@ -80,8 +84,12 @@ public sealed class DatumDrawPathSqlTests
     [UnitTest]
     public void Identify_Nad27Raster_UsesCatalogGrid_AndUnknownPairDoesNot()
     {
-        DatumSamplePointSql.Build(3857, 4267).Should().Contain("us_noaa_conus.tif");
-        DatumSamplePointSql.Build(4326, 4267).Should().Contain("ST_TransformPipeline(");
+        var conus = new DatumAreaEnvelope(-100, 40, -100, 40);
+        var alaska = new DatumAreaEnvelope(-150, 62, -150, 62);
+        DatumSamplePointSql.Build(3857, 4267, conus).Should().Contain("us_noaa_conus.tif");
+        DatumSamplePointSql.Build(4326, 4267, conus).Should().Contain("ST_TransformPipeline(");
+        DatumSamplePointSql.Build(4326, 4267, alaska).Should().Contain("us_noaa_alaska.tif");
+        DatumSamplePointSql.Build(4326, 4267, alaska).Should().NotContain("us_noaa_conus.tif");
         DatumSamplePointSql.Build(3857, 2154).Should().Be(
             "ST_Transform(ST_SetSRID(ST_MakePoint(@x, @y), @pointSrid), 2154)");
         DatumSamplePointSql.Build(4326, 4326).Should().Be("ST_SetSRID(ST_MakePoint(@x, @y), @pointSrid)");
@@ -97,6 +105,56 @@ public sealed class DatumDrawPathSqlTests
         world.Should().Contain("ST_Intersects(ST_Transform(f.geometry, 3857), (SELECT ST_Intersection(");
         detail.Should().Contain("ST_Transform(ST_Segmentize(ST_Intersection(");
         detail.Should().Contain(", 3760)");
+    }
+
+    [UnitTest]
+    public void Resolve_AreaScopedPairWithoutArea_ReturnsNullInsteadOfConusGrid()
+    {
+        DatumOutputSelection.Resolve(Catalog, 4267, 4326).Should().BeNull();
+        DatumOutputSelection.Resolve(Catalog, 4267, 3857).Should().BeNull();
+        PostgresSceneFeatureSource.BuildPublishedGeometrySql(4267).Should().NotContain("us_noaa_conus.tif");
+        DatumSamplePointSql.Build(3857, 4267).Should().NotContain("us_noaa_conus.tif");
+    }
+
+    [UnitTest]
+    public void H3Aggregation_Nad27WithoutArea_DoesNotSelectConusGrid()
+    {
+        var pool = new DefaultObjectPoolProvider().Create(
+            new Honua.Db.Postgres.Features.FeatureStore.Services.StringBuilderPooledObjectPolicy());
+        var sql = new FeatureQueryBuilder(pool, new GeometryProcessor()).BuildH3AggregationQuery(
+            1,
+            new FeatureQuery { SpatialReferenceSrid = 4267 },
+            new H3AggregationQuery { Resolution = 6 }).Sql;
+
+        sql.Should().NotContain("us_noaa_conus.tif");
+
+        var alaskaTileSql = new FeatureQueryBuilder(pool, new GeometryProcessor()).BuildH3TileQuery(
+            1, 21, 68, 8, 4,
+            new FeatureQuery { SpatialReferenceSrid = 4267 },
+            new TileOptions { TileBuffer = 0, TileExtent = 4096 },
+            new TileLimits()).Sql;
+
+        alaskaTileSql.Should().Contain("us_noaa_alaska.tif");
+        alaskaTileSql.Should().NotContain("us_noaa_conus.tif");
+    }
+
+    [UnitTest]
+    public void H3Tile_Nad27TileAndItsCellsInsideConus_SelectsTheConusGrid()
+        => BuildConterminousNad27H3Tile(y: 96).Should().Contain("us_noaa_conus.tif");
+
+    [UnitTest]
+    public void H3Tile_Nad27TileWhoseCellsReachOutsideConus_DoesNotSelectTheConusGrid()
+        => BuildConterminousNad27H3Tile(y: 88).Should().NotContain("us_noaa_conus.tif");
+
+    private static string BuildConterminousNad27H3Tile(int y)
+    {
+        var pool = new DefaultObjectPoolProvider().Create(
+            new Honua.Db.Postgres.Features.FeatureStore.Services.StringBuilderPooledObjectPolicy());
+        return new FeatureQueryBuilder(pool, new GeometryProcessor()).BuildH3TileQuery(
+            1, 56, y, 8, 4,
+            new FeatureQuery { SpatialReferenceSrid = 4267 },
+            new TileOptions { TileBuffer = 0, TileExtent = 4096 },
+            new TileLimits()).Sql;
     }
 
     private static string BuildMvt(FeatureQuery query, int x, int y, int z)

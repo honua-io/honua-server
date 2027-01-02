@@ -13,7 +13,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace Honua.Db.Postgres.Tests.Features.Import;
 
 [Collection("Database")]
-public class CrsDetectionServiceTests : IAsyncLifetime
+public partial class CrsDetectionServiceTests : IAsyncLifetime
 {
     private readonly PostgresFixture _fixture = new();
     private CrsDetectionService? _service;

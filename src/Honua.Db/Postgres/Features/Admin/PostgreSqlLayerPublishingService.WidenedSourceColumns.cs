@@ -12,11 +12,13 @@ internal sealed partial class PostgreSqlLayerPublishingService
 {
     private sealed record RetypedField(int LayerId, string FieldName, MetadataV2FieldType Type);
 
-    private sealed record PublishedWholeNumberField
+    internal sealed record PublishedWholeNumberField
     {
         public required int LayerId { get; init; }
 
         public required string FieldName { get; init; }
+
+        public required string SourceColumn { get; init; }
 
         public required MetadataV2FieldType PublishedType { get; init; }
 
@@ -25,10 +27,14 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
     private async Task FollowWidenedSourceColumnsAsync(SourceRefresh refresh, CancellationToken cancellationToken)
     {
+        var sourceColumnsByLayer = await ReadSourceColumnsByLayerAsync(refresh, cancellationToken).ConfigureAwait(false);
         await using var databases = await OpenPublicationDatabasesAsync(refresh.ConnectionString, refresh.ConnectionId, cancellationToken)
             .ConfigureAwait(false);
         await using var transaction = await databases.Catalog.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        var wholeNumberFields = await ReadWholeNumberFieldsAsync(transaction, refresh.SourceLayerIds, cancellationToken).ConfigureAwait(false);
+        var wholeNumberFields = await ReadWholeNumberFieldsAsync(
+            transaction,
+            new WholeNumberFieldLookup(refresh.SourceLayerIds, sourceColumnsByLayer),
+            cancellationToken).ConfigureAwait(false);
         var widened = await ReadWidenedFieldsAsync(databases.Source, wholeNumberFields, cancellationToken).ConfigureAwait(false);
         if (widened.Count == 0)
         {
@@ -47,9 +53,31 @@ internal sealed partial class PostgreSqlLayerPublishingService
         await CommitLayerFieldsChangeAsync(transaction, change, cancellationToken).ConfigureAwait(false);
     }
 
+    private sealed record WholeNumberFieldLookup(
+        IReadOnlyCollection<int> LayerIds,
+        IReadOnlyDictionary<int, IReadOnlyDictionary<string, string>> SourceColumnsByLayer);
+
+    private async Task<IReadOnlyDictionary<int, IReadOnlyDictionary<string, string>>> ReadSourceColumnsByLayerAsync(
+        SourceRefresh refresh, CancellationToken cancellationToken)
+    {
+        var map = new Dictionary<int, IReadOnlyDictionary<string, string>>();
+        foreach (var layer in refresh.Layers)
+        {
+            map[layer.LayerId] = await ReadSourceColumnsAsync(refresh.SourceOf([layer]), cancellationToken).ConfigureAwait(false);
+        }
+
+        return map;
+    }
+
+    internal static string ResolveWidenedSourceColumnName(
+        IReadOnlyDictionary<string, string>? sourceColumns, string fieldName)
+        => sourceColumns is not null && sourceColumns.TryGetValue(fieldName, out var sourceColumn)
+            ? sourceColumn
+            : fieldName;
+
     private async Task<List<PublishedWholeNumberField>> ReadWholeNumberFieldsAsync(
         NpgsqlTransaction transaction,
-        IReadOnlyCollection<int> layerIds,
+        WholeNumberFieldLookup lookup,
         CancellationToken cancellationToken)
     {
         var sql = $"""
@@ -59,17 +87,21 @@ internal sealed partial class PostgreSqlLayerPublishingService
             WHERE field.layer_id = ANY(@layerIds);
             """;
         await using var command = new NpgsqlCommand(sql, transaction.Connection, transaction);
-        command.Parameters.AddWithValue("@layerIds", layerIds.ToArray());
+        command.Parameters.AddWithValue("@layerIds", lookup.LayerIds.ToArray());
         var fields = new List<PublishedWholeNumberField>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             if (ParseWholeNumber(reader.GetString(2)) is { } publishedType)
             {
+                var layerId = reader.GetInt32(0);
+                var fieldName = reader.GetString(1);
+                lookup.SourceColumnsByLayer.TryGetValue(layerId, out var sourceColumns);
                 fields.Add(new PublishedWholeNumberField
                 {
-                    LayerId = reader.GetInt32(0),
-                    FieldName = reader.GetString(1),
+                    LayerId = layerId,
+                    FieldName = fieldName,
+                    SourceColumn = ResolveWidenedSourceColumnName(sourceColumns, fieldName),
                     PublishedType = publishedType,
                     SourceTable = (reader.GetString(3), reader.GetString(4)),
                 });
@@ -79,10 +111,40 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return fields;
     }
 
-    // A whole-number field whose source column now stores doubles.
+    internal static NpgsqlCommand CreateWidenedFieldsCommand(
+        NpgsqlConnection? source, IReadOnlyList<PublishedWholeNumberField> fields)
+    {
+        const string sql = $"""
+            SELECT
+                field.ordinality::int,
+                {SourceRelationColumns.DataTypeSqlExpression} AS data_type
+            FROM unnest(@schemas, @tables, @columns) WITH ORDINALITY AS field(table_schema, table_name, column_name, ordinality)
+            INNER JOIN pg_catalog.pg_namespace AS n ON n.nspname = field.table_schema
+            INNER JOIN pg_catalog.pg_class AS c
+                ON c.relnamespace = n.oid
+               AND c.relname = field.table_name
+               AND c.relkind IN ('r', 'v', 'm', 'f', 'p')
+            INNER JOIN pg_catalog.pg_attribute AS a
+                ON a.attrelid = c.oid
+               AND a.attname = field.column_name
+               AND a.attnum > 0
+               AND NOT a.attisdropped
+            INNER JOIN pg_catalog.pg_type AS t ON t.oid = a.atttypid
+            INNER JOIN pg_catalog.pg_namespace AS nt ON nt.oid = t.typnamespace
+            LEFT JOIN pg_catalog.pg_type AS bt ON t.typtype = 'd' AND bt.oid = t.typbasetype
+            LEFT JOIN pg_catalog.pg_namespace AS nbt ON nbt.oid = bt.typnamespace;
+            """;
+        var command = new NpgsqlCommand(sql, source);
+        command.Parameters.AddWithValue("@schemas", fields.Select(static field => field.SourceTable.Schema).ToArray());
+        command.Parameters.AddWithValue("@tables", fields.Select(static field => field.SourceTable.Table).ToArray());
+        command.Parameters.AddWithValue("@columns", fields.Select(static field => field.SourceColumn).ToArray());
+        return command;
+    }
+
+    // A whole-number field whose source column now stores wider numbers.
     private static async Task<List<RetypedField>> ReadWidenedFieldsAsync(
         NpgsqlConnection source,
-        IReadOnlyList<PublishedWholeNumberField> fields,
+        List<PublishedWholeNumberField> fields,
         CancellationToken cancellationToken)
     {
         var widened = new List<RetypedField>();
@@ -91,18 +153,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             return widened;
         }
 
-        const string sql = """
-            SELECT field.ordinality::int, source.data_type::text
-            FROM unnest(@schemas, @tables, @columns) WITH ORDINALITY AS field(table_schema, table_name, column_name, ordinality)
-            INNER JOIN information_schema.columns source
-                ON source.table_schema = field.table_schema
-               AND source.table_name = field.table_name
-               AND source.column_name = field.column_name;
-            """;
-        await using var command = new NpgsqlCommand(sql, source);
-        command.Parameters.AddWithValue("@schemas", fields.Select(static field => field.SourceTable.Schema).ToArray());
-        command.Parameters.AddWithValue("@tables", fields.Select(static field => field.SourceTable.Table).ToArray());
-        command.Parameters.AddWithValue("@columns", fields.Select(static field => field.FieldName).ToArray());
+        await using var command = CreateWidenedFieldsCommand(source, fields);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {

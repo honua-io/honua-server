@@ -58,6 +58,15 @@ internal sealed class LayerSinkTable
 
 internal static partial class LayerSinkTableReader
 {
+    // Read from the catalog tables instead of to_regclass: a session remembers that a name was not found, and
+    // waiting for an advisory lock does not make it look again.
+    internal const string TableOidSql = """
+        (SELECT relation.oid
+           FROM pg_catalog.pg_class relation
+           JOIN pg_catalog.pg_namespace namespace ON namespace.oid = relation.relnamespace
+          WHERE namespace.nspname = @schema::name AND relation.relname = @table::name)
+        """;
+
     private const string ColumnsSql = $"""
         SELECT a.attname, t.typname,
                (a.attidentity <> '' OR a.attgenerated <> ''
@@ -67,7 +76,7 @@ internal static partial class LayerSinkTableReader
         FROM pg_attribute a
         JOIN pg_type t ON t.oid = a.atttypid
         LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
-        WHERE a.attrelid = to_regclass(format('%I.%I', @schema, @table))
+        WHERE a.attrelid = {TableOidSql}
           AND a.attnum > 0 AND NOT a.attisdropped
         ORDER BY a.attnum
         """;
@@ -77,10 +86,10 @@ internal static partial class LayerSinkTableReader
         WHERE f_table_schema = @schema AND f_table_name = @table AND f_geometry_column = @column
         """;
 
-    private const string CheckConstraintsSql = """
+    private const string CheckConstraintsSql = $"""
         SELECT pg_get_constraintdef(c.oid)
         FROM pg_constraint c
-        WHERE c.conrelid = to_regclass(format('%I.%I', @schema, @table))
+        WHERE c.conrelid = {TableOidSql}
           AND c.contype = 'c'
         """;
 

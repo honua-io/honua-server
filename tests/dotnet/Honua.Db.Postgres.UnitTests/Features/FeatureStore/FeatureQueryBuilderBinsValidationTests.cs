@@ -16,7 +16,7 @@ using Npgsql;
 
 namespace Honua.Postgres.Tests.Features.FeatureStore;
 
-public sealed class FeatureQueryBuilderBinsValidationTests
+public sealed partial class FeatureQueryBuilderBinsValidationTests
 {
     private static FeatureQueryBuilder CreateBuilder()
         => new(new DefaultObjectPoolProvider().CreateStringBuilderPool(), new GeometryProcessor());

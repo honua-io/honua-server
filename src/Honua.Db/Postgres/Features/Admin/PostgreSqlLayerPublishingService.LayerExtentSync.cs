@@ -5,6 +5,7 @@ using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
 using Honua.Db.Postgres.Features.Infrastructure;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Admin;
@@ -113,8 +114,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
         {
             throw;
         }
-        catch (Exception)
+        catch (Exception exception) when (exception is not OutOfMemoryException)
         {
+            Log.EditedServiceExtentRefreshFailed(_logger, editedService.Key, editedService.Value.Count, exception);
             return ServiceExtentOutcome.Failed();
         }
     }
@@ -193,6 +195,23 @@ internal sealed partial class PostgreSqlLayerPublishingService
         public bool HasFailure { get; init; }
     }
 
+    private readonly record struct LayerExtentRefreshTarget(string ServiceName, int LayerId);
+
+    private sealed class SingleLayerRefreshOutcome
+    {
+        public (LayerExtentRefreshLayerResult Public, LayerExtentInsert? Extent, LayerExtentRefreshMetadata Source, bool ExtentChanged)? Result { get; init; }
+
+        public bool HoldBackCursor { get; init; }
+
+        public static SingleLayerRefreshOutcome Succeeded(
+            (LayerExtentRefreshLayerResult Public, LayerExtentInsert? Extent, LayerExtentRefreshMetadata Source, bool ExtentChanged)? result)
+            => new() { Result = result };
+
+        public static SingleLayerRefreshOutcome PermanentFailure() => new();
+
+        public static SingleLayerRefreshOutcome TransientFailure() => new() { HoldBackCursor = true };
+    }
+
     private async Task<RefreshedLayers> RefreshLayersAsync(
         PublicationTransactions transactions,
         ServiceLayerExtentRefresh refresh,
@@ -208,14 +227,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
         foreach (var layerId in layerIds.Order())
         {
             var layerResult = refresh.IsolateLayerFailures
-                ? await TryRefreshSingleLayerAsync(transactions, layerId, cancellationToken).ConfigureAwait(false)
-                : (Result: await RefreshLayerExtentAsync(transactions.Catalog, transactions.Source, layerId, cancellationToken).ConfigureAwait(false), Failed: false);
-            if (layerResult.Failed)
-            {
-                hasFailure = true;
-                continue;
-            }
-
+                ? await TryRefreshSingleLayerAsync(transactions, new LayerExtentRefreshTarget(refresh.ServiceName, layerId), cancellationToken).ConfigureAwait(false)
+                : SingleLayerRefreshOutcome.Succeeded(
+                    await RefreshLayerExtentAsync(transactions.Catalog, transactions.Source, layerId, cancellationToken).ConfigureAwait(false));
+            hasFailure |= layerResult.HoldBackCursor;
             if (layerResult.Result is { } refreshed)
             {
                 layers.Add(refreshed.Public);
@@ -228,30 +243,41 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return new RefreshedLayers(layers, extents, sources) { AnyExtentChanged = anyExtentChanged, HasFailure = hasFailure };
     }
 
-    private async Task<((LayerExtentRefreshLayerResult Public, LayerExtentInsert? Extent, LayerExtentRefreshMetadata Source, bool ExtentChanged)? Result, bool Failed)> TryRefreshSingleLayerAsync(
+    private async Task<SingleLayerRefreshOutcome> TryRefreshSingleLayerAsync(
         PublicationTransactions transactions,
-        int layerId,
+        LayerExtentRefreshTarget target,
         CancellationToken cancellationToken)
     {
         const string savepoint = "honua_layer_extent_item";
         await transactions.Catalog.SaveAsync(savepoint, cancellationToken).ConfigureAwait(false);
         try
         {
-            var result = await RefreshLayerExtentAsync(transactions.Catalog, transactions.Source, layerId, cancellationToken)
+            var result = await RefreshLayerExtentAsync(transactions.Catalog, transactions.Source, target.LayerId, cancellationToken)
                 .ConfigureAwait(false);
             await transactions.Catalog.ReleaseAsync(savepoint, cancellationToken).ConfigureAwait(false);
-            return (result, false);
+            return SingleLayerRefreshOutcome.Succeeded(result);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
-        catch (Exception)
+        catch (Exception exception) when (exception is not OutOfMemoryException)
         {
+            Log.EditedLayerExtentRefreshFailed(_logger, target.ServiceName, target.LayerId, exception);
             await transactions.Catalog.RollbackAsync(savepoint, CancellationToken.None).ConfigureAwait(false);
-            return (null, true);
+            return IsPermanentLayerExtentFailure(exception)
+                ? SingleLayerRefreshOutcome.PermanentFailure()
+                : SingleLayerRefreshOutcome.TransientFailure();
         }
     }
+
+    private static bool IsPermanentLayerExtentFailure(Exception exception)
+        => exception is PostgresException pg
+           && pg.SqlState is PostgresErrorCodes.UndefinedTable
+               or PostgresErrorCodes.UndefinedColumn
+               or PostgresErrorCodes.InvalidSchemaName
+               or PostgresErrorCodes.InsufficientPrivilege
+               or PostgresErrorCodes.InvalidParameterValue;
 
     // A layer with no legacy service link still serves its own extent; there is no service extent to update.
     private async Task<(bool Linked, bool ExtentChanged)> UpdateLinkedServiceExtentAsync(
@@ -332,5 +358,22 @@ internal sealed partial class PostgreSqlLayerPublishingService
         command.Parameters.AddWithValue("@environment", window.Environment);
         command.Parameters.AddWithValue("@horizon", window.Horizon);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static partial class Log
+    {
+        [LoggerMessage(
+            EventId = 8222,
+            Level = LogLevel.Warning,
+            Message = "Edited layer extent refresh failed for service {ServiceName} ({LayerCount} layers)")]
+        public static partial void EditedServiceExtentRefreshFailed(
+            ILogger logger, string serviceName, int layerCount, Exception exception);
+
+        [LoggerMessage(
+            EventId = 8223,
+            Level = LogLevel.Warning,
+            Message = "Edited layer extent refresh failed for service {ServiceName} layer {LayerId}")]
+        public static partial void EditedLayerExtentRefreshFailed(
+            ILogger logger, string serviceName, int layerId, Exception exception);
     }
 }

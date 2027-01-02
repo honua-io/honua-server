@@ -146,11 +146,36 @@ internal sealed partial class PostgreSqlLayerPublishingService
         NpgsqlTransaction? transaction,
         CancellationToken cancellationToken)
     {
+        await using var localTransaction = transaction is null
+            ? await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false)
+            : null;
+        return await ReserveLayerIdInTransactionAsync(connection, transaction ?? localTransaction!, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    // Rolling back to the savepoint frees the lock at once, so a long row copy in this transaction does not hold up
+    // other publishes. PostgreSQL keeps the sequence changes across that rollback.
+    private async Task<int> ReserveLayerIdInTransactionAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        CancellationToken cancellationToken)
+    {
+        const string savepoint = "honua_reserve_layer_id";
+        await transaction.SaveAsync(savepoint, cancellationToken).ConfigureAwait(false);
+        await using (var lockCommand = new NpgsqlCommand(
+            "SELECT pg_advisory_xact_lock(hashtextextended(@lockKey, 0));", connection, transaction))
+        {
+            lockCommand.Parameters.AddWithValue("@lockKey", $"honua.layer_sequence:{LayersSequence}");
+            await lockCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+
         await EnsureLayerSequenceAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand(
             "SELECT nextval(pg_get_serial_sequence(@layersTable, 'layer_id'))::int;", connection, transaction);
         command.Parameters.AddWithValue("@layersTable", LayersTable);
-        return (int)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
+        var layerId = (int)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
+        await transaction.RollbackAsync(savepoint, cancellationToken).ConfigureAwait(false);
+        return layerId;
     }
 
     private async Task EnsureLayerSequenceAsync(

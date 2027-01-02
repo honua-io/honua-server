@@ -36,18 +36,34 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
         if (connection.Transaction is null && ShouldUseSerialSpatialPlan(query))
         {
             await using var batch = CreateRawPointSpatialReadBatch(connection, sql, query);
+            return await ReadRawPointSpatialBatchAsync(batch, GetRawPointPage(query, connection.Connection), cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        var readRequest = CreateCachedPlanReadRequest(connection, sql, "storage_mapped_raw_points");
+        await using var ownedReader = await ExecuteReaderWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
+        return await ReadRawPointRowsAsync(ownedReader.Reader, GetRawPointPage(query, connection.Connection), cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<PagedQueryResult<RawGeoServicesFeature>> ReadRawPointSpatialBatchAsync(
+        NpgsqlBatch batch, RawPointPage page, CancellationToken cancellationToken)
+    {
+        try
+        {
             await using var scoped = await batch.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             if (!await scoped.NextResultAsync(cancellationToken).ConfigureAwait(false))
             {
                 throw new InvalidOperationException("The scoped planner batch did not return raw point results.");
             }
 
-            return await ReadRawPointRowsAsync(scoped, GetRawPointPage(query, connection.Connection), cancellationToken).ConfigureAwait(false);
+            return await ReadRawPointRowsAsync(scoped, page, cancellationToken).ConfigureAwait(false);
         }
-
-        var readRequest = CreateCachedPlanReadRequest(connection, sql, "storage_mapped_raw_points");
-        await using var ownedReader = await ExecuteReaderWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
-        return await ReadRawPointRowsAsync(ownedReader.Reader, GetRawPointPage(query, connection.Connection), cancellationToken).ConfigureAwait(false);
+        catch (PostgresException exception) when (IsPossibleSchemaDrift(exception))
+        {
+            await ThrowIfSchemaDriftAsync(
+                exception, new SchemaDriftProbe(batch.Connection!, batch.Transaction), cancellationToken).ConfigureAwait(false);
+            throw;
+        }
     }
 
     private enum RawAttributeFormat { Text, Utf8 }

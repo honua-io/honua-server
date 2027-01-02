@@ -26,9 +26,6 @@ internal sealed partial class CrsDetectionService : ICrsDetectionService
     private readonly IAdoNetDatabaseConnectionProvider _connectionProvider;
     private readonly ILogger<CrsDetectionService> _logger;
 
-    private static readonly string[] _geographicBaseKeywords =
-        ["GEOGCS", "BASEGEOGCRS", "BASEGEODCRS", "GEOGRAPHICCRS", "GEODCRS", "GEOGCRS"];
-
     private static readonly FrozenDictionary<string, int> _wellKnownEpsgCodes =
         new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
         {
@@ -55,13 +52,10 @@ internal sealed partial class CrsDetectionService : ICrsDetectionService
             ["D_North_American_1983"] = 4269,
             ["EPSG:4269"] = 4269,
         }
-        .ToFrozenDictionary();
+        .ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
-    [GeneratedRegex(@"(?:EPSG:|AUTHORITY\[""EPSG"",""?)(\d{3,6})(?:""|])?", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"EPSG:(\d{3,6})", RegexOptions.IgnoreCase)]
     private static partial Regex EpsgCodeRegex();
-
-    [GeneratedRegex(@"(?:AUTHORITY|ID)\s*\[\s*""EPSG""\s*,\s*""?(\d{3,6})""?\s*\]", RegexOptions.IgnoreCase)]
-    private static partial Regex WktAuthorityNodeRegex();
 
     [GeneratedRegex(@"(?:PROJC(?:S|RS)|PROJECTEDCRS)\s*\[\s*""([^""]+)""", RegexOptions.IgnoreCase)]
     private static partial Regex ProjectedNameRegex();
@@ -76,7 +70,7 @@ internal sealed partial class CrsDetectionService : ICrsDetectionService
             ["WGS_1984_Web_Mercator"] = 3857,
             ["WGS_1984_World_Mercator"] = 3395,
         }
-        .ToFrozenDictionary();
+        .ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
     public CrsDetectionService(IAdoNetDatabaseConnectionProvider connectionProvider, ILogger<CrsDetectionService> logger)
     {
@@ -120,25 +114,13 @@ internal sealed partial class CrsDetectionService : ICrsDetectionService
                           WktCrsScope.StartsWithKeyword(cleanedContent, "PROJCS") ||
                           WktCrsScope.StartsWithKeyword(cleanedContent, "PROJCRS") ||
                           WktCrsScope.StartsWithKeyword(cleanedContent, "PROJECTEDCRS");
-        var geographicBlockEnd = isProjected ? FindGeographicBaseBlockEnd(cleanedContent) : -1;
 
-        // 1. Authority/ID node extraction. Take the LAST AUTHORITY["EPSG",...]/ID["EPSG",...]
-        //    match — the outermost node within the scoped CRS — so a projected CRS with an
-        //    authority node on both its base geographic CRS and itself resolves to the projected
-        //    code, and so WKT2 ID[] nodes (PROJ-6 .prj / FlatGeobuf) are honored. For projected
-        //    WKT, reject a last node that falls inside the base-geographic block: it is the base
-        //    geographic code, not the projected one, and must never be accepted for projected data.
-        var nodeMatches = WktAuthorityNodeRegex().Matches(cleanedContent);
-        if (nodeMatches.Count > 0)
+        // 1. Top-level CRS authority/ID node extraction (depth 1 only) so nested datum,
+        //    method, or parameter EPSG codes are never mistaken for the CRS code.
+        if (WktCrsScope.DeclaredEpsgCode(cleanedContent) is int nodeEpsg
+            && await ValidateSridAsync(nodeEpsg, cancellationToken))
         {
-            var lastNode = nodeMatches[^1];
-            var isBaseGeographicNode = isProjected && lastNode.Index <= geographicBlockEnd;
-            if (!isBaseGeographicNode
-                && int.TryParse(lastNode.Groups[1].Value, out var nodeEpsg)
-                && await ValidateSridAsync(nodeEpsg, cancellationToken))
-            {
-                return nodeEpsg;
-            }
+            return nodeEpsg;
         }
 
         // 2. Bare "EPSG:NNNN" reference (rare inside WKT but cheap to check). Only trusted for
@@ -235,9 +217,6 @@ internal sealed partial class CrsDetectionService : ICrsDetectionService
 
         return null;
     }
-
-    private static int FindGeographicBaseBlockEnd(string wkt)
-        => _geographicBaseKeywords.Select(keyword => WktCrsScope.FindMember(wkt, keyword)).FirstOrDefault(member => member is not null)?.End ?? -1;
 
     public int? DetectFromEpsgCode(string epsgCode)
     {
@@ -348,11 +327,8 @@ internal sealed partial class CrsDetectionService : ICrsDetectionService
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            // Intentionally broad: fail closed and reject unvalidated SRIDs to prevent data
-            // corruption. PostGIS would reject invalid SRIDs later anyway, but by then the
-            // geometry data may already be stored with the wrong SRID.
             CrsLog.SridValidationFailed(_logger, ex, srid);
-            return false;
+            throw;
         }
     }
 
@@ -445,7 +421,7 @@ internal sealed partial class CrsDetectionService : ICrsDetectionService
 
         [LoggerMessage(
             EventId = 7431,
-            Level = LogLevel.Debug,
+            Level = LogLevel.Warning,
             Message = "SRID detection by WKT match failed, returning null")]
         public static partial void SridDetectionByWktFailed(ILogger logger, Exception exception);
     }

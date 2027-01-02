@@ -191,6 +191,7 @@ internal static partial class ServiceCollectionExtensions
                 FieldMasks = serviceProvider.GetService<Honua.Core.Features.Authorization.Abstractions.IFieldMaskSource>(),
                 RlsPolicies = serviceProvider.GetService<Honua.Core.Features.Authorization.Abstractions.IRlsPolicyStore>(),
                 FieldMaskPolicies = serviceProvider.GetService<Honua.Core.Features.Authorization.Abstractions.IFieldMaskPolicyStore>(),
+                Logger = serviceProvider.GetService<ILogger<Features.Geoprocessing.PostgresFeatureLayerCopyService>>(),
             }));
         services.TryAddSingleton<Honua.Core.Features.Geoprocessing.Abstractions.IHonuaLayerSink>(
             serviceProvider => new Features.Geoprocessing.PostgresHonuaLayerSink(
@@ -831,7 +832,11 @@ internal static partial class ServiceCollectionExtensions
             new PostgresServerJobArtifactImportLedger(
                 serviceProvider.GetRequiredService<NpgsqlDataSource>(),
                 serviceProvider.GetRequiredService<PostgresSchemaConfiguration>(),
-                serviceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<PostgresSessionLockConnections>>()));
+                serviceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<PostgresSessionLockConnections>>())
+            {
+                Logger = serviceProvider.GetService<ILogger<PostgresServerJobArtifactImportLedger>>()
+                    ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<PostgresServerJobArtifactImportLedger>.Instance,
+            });
 
         // Register universal import job service using unified progress store
         // This replaces the in-memory job service with one that uses centralized progress tracking

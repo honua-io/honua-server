@@ -36,7 +36,7 @@ internal sealed partial class FeatureQueryBuilder
         };
     }
 
-    private static string BuildNullableBinNumericExpression(string fieldExpr)
+    private static string BuildNullableNumericExpression(string fieldExpr)
         => $"NULLIF(({fieldExpr})::text, '')::numeric";
 
     private readonly record struct FixedIntervalSpec
@@ -110,7 +110,7 @@ internal sealed partial class FeatureQueryBuilder
         {
             var paramIndex = 2;
             var parameters = new List<object>();
-            var numericExpr = BuildNullableBinNumericExpression(GetFieldExpression(bin.Field));
+            var numericExpr = BuildNullableNumericExpression(GetFieldExpression(bin.Field));
             var (startLiteral, sizeLiteral, bucketExpr) = BuildFixedIntervalBucketExpression(numericExpr, spec);
 
             sql.Append(CultureInfo.InvariantCulture,
@@ -181,7 +181,7 @@ internal sealed partial class FeatureQueryBuilder
             var paramIndex = 2;
             var parameters = new List<object>();
             var fieldExpr = GetFieldExpression(bin.Field);
-            var numericExpr = BuildNullableBinNumericExpression(fieldExpr);
+            var numericExpr = BuildNullableNumericExpression(fieldExpr);
 
             // CTE to compute min/max, then width_bucket
             sql.Append("WITH range AS (");
@@ -200,11 +200,15 @@ internal sealed partial class FeatureQueryBuilder
             AppendTemporalFilter(sql, query, ref cteParamIndex, cteParameters);
             AppendSpatialFilter(sql, query, geometryStorageType, ref cteParamIndex, cteParameters);
 
+            var bucketExpr = string.Create(
+                CultureInfo.InvariantCulture,
+                $"CASE WHEN range.min_val = range.max_val THEN 1 ELSE LEAST(width_bucket({numericExpr}, range.min_val, range.max_val, {numBins}), {numBins}) END");
+
             sql.Append(") SELECT ");
             sql.Append(CultureInfo.InvariantCulture,
-                $"(range.min_val + (width_bucket({numericExpr}, range.min_val, range.max_val + 0.0001, {numBins}) - 1) * ((range.max_val - range.min_val) / {numBins}))::numeric AS \"lowerBoundary\"");
+                $"(range.min_val + ({bucketExpr} - 1) * ((range.max_val - range.min_val) / {numBins}))::numeric AS \"lowerBoundary\"");
             sql.Append(CultureInfo.InvariantCulture,
-                $", (range.min_val + width_bucket({numericExpr}, range.min_val, range.max_val + 0.0001, {numBins}) * ((range.max_val - range.min_val) / {numBins}))::numeric AS \"upperBoundary\"");
+                $", (range.min_val + ({bucketExpr}) * ((range.max_val - range.min_val) / {numBins}))::numeric AS \"upperBoundary\"");
 
             AppendBinStatisticsColumns(sql, bin);
 
@@ -219,9 +223,9 @@ internal sealed partial class FeatureQueryBuilder
             AppendSpatialFilter(sql, query, geometryStorageType, ref paramIndex, parameters);
 
             sql.Append(CultureInfo.InvariantCulture,
-                $" GROUP BY width_bucket({numericExpr}, range.min_val, range.max_val + 0.0001, {numBins}), range.min_val, range.max_val");
+                $" GROUP BY {bucketExpr}, range.min_val, range.max_val");
             sql.Append(CultureInfo.InvariantCulture,
-                $" ORDER BY width_bucket({numericExpr}, range.min_val, range.max_val + 0.0001, {numBins})");
+                $" ORDER BY {bucketExpr}");
             AppendBinLimit(sql, query);
             return new CoreParameterizedQuery(sql.ToString(), parameters);
         }
@@ -306,7 +310,7 @@ internal sealed partial class FeatureQueryBuilder
             var paramIndex = 2;
             var parameters = new List<object>();
             var fieldExpr = GetFieldExpression(bin.Field);
-            var numericExpr = BuildNullableBinNumericExpression(fieldExpr);
+            var numericExpr = BuildNullableNumericExpression(fieldExpr);
 
             AppendFixedBoundaryCases(sql, numericExpr, boundaries);
             AppendBinStatisticsColumns(sql, bin);

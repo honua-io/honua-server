@@ -7,6 +7,7 @@ using Honua.Db.Postgres.Features.Attachments;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
+using Npgsql;
 
 namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
@@ -14,6 +15,7 @@ namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 public sealed class FeatureDataAccessWave3RegressionTests(PostgresFixture fixture) : IAsyncLifetime
 {
     private const int LayerId = 61033;
+    private const long LockedObjectId = 7101;
     private string _schema = null!;
 
     public async Task InitializeAsync()
@@ -135,5 +137,59 @@ public sealed class FeatureDataAccessWave3RegressionTests(PostgresFixture fixtur
             CancellationToken.None);
 
         await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("original mutation failure");
+    }
+
+    [IntegrationTest]
+    public async Task ApplyOrderedEditOperation_CancelledDuringDelete_PropagatesCancellationAndKeepsTheRow()
+    {
+        await fixture.ExecuteAsync($"INSERT INTO \"{_schema}\".features (objectid, layer_id) VALUES ({LockedObjectId}, {LayerId})");
+        await using var blocker = await fixture.DataSource.OpenConnectionAsync();
+        await using var blockingTransaction = await blocker.BeginTransactionAsync();
+        await using var lockRow = new NpgsqlCommand(
+            $"SELECT objectid FROM \"{_schema}\".features FOR UPDATE", blocker, blockingTransaction);
+        await lockRow.ExecuteScalarAsync();
+
+        await using var connection = await fixture.DataSource.OpenConnectionAsync();
+        var deletingProcessId = connection.ProcessID;
+        using var cancellation = new CancellationTokenSource();
+        var deleteResults = ImmutableArray.CreateBuilder<EditOperationResult>();
+        var delete = DeleteLockedRowInOrderAsync(connection, deleteResults, cancellation.Token);
+        await WaitUntilBlockedAsync(deletingProcessId);
+        await cancellation.CancelAsync();
+
+        await FluentActions.Awaiting(() => delete).Should().ThrowAsync<OperationCanceledException>();
+        deleteResults.Should().BeEmpty();
+        (await lockRow.ExecuteScalarAsync()).Should().Be(LockedObjectId);
+    }
+
+    private async Task DeleteLockedRowInOrderAsync(
+        NpgsqlConnection connection,
+        ImmutableArray<EditOperationResult>.Builder deleteResults,
+        CancellationToken cancellationToken)
+        => await PostgresRowSecurityWriteCheckIntegrationTests.CreateDataAccessContext(fixture, _schema).DataAccess
+            .ApplyOrderedEditOperationAsync(
+                LayerId,
+                FeatureEditOperation.Delete(LockedObjectId),
+                connection,
+                transaction: null,
+                preconditions: null,
+                writeCheck: null,
+                ImmutableArray.CreateBuilder<long>(),
+                ImmutableArray.CreateBuilder<EditOperationResult>(),
+                ImmutableArray.CreateBuilder<EditOperationResult>(),
+                deleteResults,
+                ImmutableArray<OwnerEditGuard>.Empty,
+                cancellationToken);
+
+    private async Task WaitUntilBlockedAsync(int processId)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        await using var monitor = await fixture.DataSource.OpenConnectionAsync(timeout.Token);
+        await using var blocked = new NpgsqlCommand("SELECT cardinality(pg_blocking_pids(@processId)) > 0", monitor);
+        blocked.Parameters.AddWithValue("processId", processId);
+        while (!(bool)(await blocked.ExecuteScalarAsync(timeout.Token))!)
+        {
+            await Task.Delay(20, timeout.Token);
+        }
     }
 }
