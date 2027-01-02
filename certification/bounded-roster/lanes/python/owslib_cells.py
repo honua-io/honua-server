@@ -214,26 +214,45 @@ def _wcs_negative(cell: Cell) -> None:
         c.detail = f"OWS exception codes {codes}"
 
 
+def _http_error_status(error: Exception) -> int | None:
+    response = getattr(error, "response", None)
+    status = getattr(response, "status_code", None)
+    if isinstance(status, int) and not isinstance(status, bool):
+        return status
+    code = getattr(error, "code", None)
+    return code if isinstance(code, int) and not isinstance(code, bool) else None
+
+
 def _wcs_auth(cell: Cell) -> None:
     with cell.check("auth", "protected coverage service challenges and admits credentials") as c:
         statuses = {}
-        for label, headers in (("anonymous", {}), ("wrong-api-key", WRONG_API_KEY),
-                               ("expired-bearer", EXPIRED_BEARER)):
+        http_statuses = {}
+        ows_exceptions = set()
+        denied = (("anonymous", {}), ("wrong-api-key", WRONG_API_KEY), ("expired-bearer", EXPIRED_BEARER))
+        capabilities_url = WCS_PROTECTED + "?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCapabilities"
+        for label, headers in denied:
             try:
                 WebCoverageService(WCS_PROTECTED, version="2.0.1", headers=headers)
                 statuses[label] = "parsed"
             except ServiceException as error:
                 statuses[label] = _ows_exception(str(error).encode())
-            except Exception as error:  # noqa: BLE001 - OWSLib raises HTTPError subclasses here
-                statuses[label] = f"{type(error).__name__}"
-        status, _, payload = _status_of(WCS_PROTECTED + "?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCapabilities")
+                ows_exceptions.add(label)
+            except Exception as error:  # noqa: BLE001 - inspect HTTP status code or fail closed on non-HTTP errors
+                status_code = _http_error_status(error)
+                statuses[label] = status_code if status_code is not None else type(error).__name__
+            http_status, _, _ = _status_of(capabilities_url, headers=headers)
+            http_statuses[label] = http_status
         for label, headers in (("api-key", api_key_headers()), ("oidc-bearer", bearer_headers())):
             WebCoverageService(WCS_PROTECTED, version="2.0.1", headers=headers)
             statuses[label] = "parsed"
-        expect(status == 401, f"anonymous GetCapabilities status {status}")
-        expect(all(statuses[label] != "parsed" for label in ("anonymous", "wrong-api-key", "expired-bearer")), statuses)
+        expect(all(http_statuses[label] == 401 for label, _ in denied),
+               f"denied GetCapabilities HTTP statuses {http_statuses}")
+        for label, _ in denied:
+            outcome = statuses[label]
+            expect(outcome == 401 or label in ows_exceptions,
+                   f"{label}: expected HTTP 401 or OWS ExceptionReport, got {outcome!r}")
         expect(statuses["api-key"] == "parsed" and statuses["oidc-bearer"] == "parsed", statuses)
-        c.detail = f"anonymous GetCapabilities HTTP {status}; client outcomes {statuses}"
+        c.detail = f"denied GetCapabilities HTTP {http_statuses}; client outcomes {statuses}"
 
 
 def _wcs_crs_axis(cell: Cell) -> None:

@@ -334,7 +334,7 @@ def maps_service() -> None:
                 outcome = session.render(_raster_style(_map_tiles("2010")), center=CENTER, zoom=ZOOM, headers=headers,
                                          probes=_probes(pixel=True))
                 outcomes[label] = (outcome["probes"]["alpha"]["painted"], _statuses(outcome, "/collections/2010/"))
-            expect(all(outcomes[label][0] == 0 and outcomes[label][1] and 200 not in outcomes[label][1] for label in DENIED), outcomes)
+            expect(all(outcomes[label][0] == 0 and set(outcomes[label][1]) == {401} for label in DENIED), outcomes)
             expect(all(outcomes[label][0] > 0 and 200 in outcomes[label][1] for label in ADMITTED), outcomes)
             c.detail = f"(painted, statuses) {outcomes}"
         _crs_raster_check(cell, session, _raster_style(_map_tiles()))
