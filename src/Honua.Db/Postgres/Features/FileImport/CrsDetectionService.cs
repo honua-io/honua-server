@@ -330,11 +330,8 @@ internal sealed partial class CrsDetectionService : ICrsDetectionService
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            // Intentionally broad: fail closed and reject unvalidated SRIDs to prevent data
-            // corruption. PostGIS would reject invalid SRIDs later anyway, but by then the
-            // geometry data may already be stored with the wrong SRID.
             CrsLog.SridValidationFailed(_logger, ex, srid);
-            return false;
+            throw;
         }
     }
 
