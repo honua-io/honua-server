@@ -48,7 +48,7 @@
       "description": "Members of each server-authored workflow view, projected over static and projectedAdmin.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["access", "analyze", "configure", "default", "exports", "folders", "metadata", "operate", "review", "setup"],
+      "required": ["access", "analyze", "configure", "default", "exports", "folders", "metadata", "operate", "setup"],
       "properties": {
         "access": { "$ref": "#/$defs/toolNames" },
         "analyze": { "$ref": "#/$defs/toolNames" },
@@ -58,7 +58,6 @@
         "folders": { "$ref": "#/$defs/toolNames" },
         "metadata": { "$ref": "#/$defs/toolNames" },
         "operate": { "$ref": "#/$defs/toolNames" },
-        "review": { "$ref": "#/$defs/toolNames" },
         "setup": { "$ref": "#/$defs/toolNames" }
       }
     },

@@ -157,6 +157,8 @@ public sealed class ExportCollectionSchemaTests
         var description = JObject.Parse(File.ReadAllText(SchemaPath)).Value<string>("description")!;
 
         ExportVersionRules.All.Should().OnlyContain(rule => description.Contains($") {rule}:", StringComparison.Ordinal));
+        description.Should().Contain("west <= east and south <= north");
+        description.Should().NotContain("west < east and south < north");
     }
 
     [UnitTest]

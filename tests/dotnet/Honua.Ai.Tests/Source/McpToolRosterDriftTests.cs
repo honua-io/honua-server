@@ -55,6 +55,20 @@ public sealed class McpToolRosterDriftTests
     }
 
     [UnitTest]
+    public void SchemaViews_MatchTheEmittedRosterViewKeys()
+    {
+        var roster = Generate();
+        using var schema = JsonDocument.Parse(
+            File.ReadAllText(RepositoryPaths.Resolve("docs", "gis", "data", "mcp-tool-roster.v1.schema.json")));
+        var views = schema.RootElement.GetProperty("properties").GetProperty("views");
+        var required = views.GetProperty("required").EnumerateArray().Select(static item => item.GetString()!).ToArray();
+        var properties = views.GetProperty("properties").EnumerateObject().Select(static property => property.Name).ToArray();
+
+        required.Should().BeEquivalentTo(roster.Views.Keys, "views.required in the schema must match the emitted roster views");
+        properties.Should().BeEquivalentTo(roster.Views.Keys, "views.properties in the schema must match the emitted roster views");
+    }
+
+    [UnitTest]
     public void ConnectionDiscovery_IsInPublishingAndMetadataViews_AndRosterHas157Tools()
     {
         var roster = Generate();

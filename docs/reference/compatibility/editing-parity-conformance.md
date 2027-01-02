@@ -32,9 +32,9 @@ conformance matrix so a regression fails CI.
 | Attribute rules — triggeringEvents | Fire only on configured events | insert/update/delete gating | Supported |
 | Attribute rules — exclusion | Matching edit excluded/aborted | Exclusion (inverse-of-constraint) aborts with error | Supported |
 | Attribute rules — safe Arcade | Calculation/constraint Arcade | Documented safe subset + allow-list functions; unsupported routed out of scope | Partial (safe subset only; full Arcade is a non-goal) |
-| VersionManagementServer — reconcile conflictDetection byObject | byObject conflict set | Object-level conflict detection | Partial (byAttribute mode pending #2135) |
-| VersionManagementServer — reconcile withPost | Post after clean reconcile | Separate reconcile + post operations | Partial (withPost auto-post pending #2135) |
-| VersionManagementServer — inspect/resolveConflicts shapes | Esri conflict descriptors + resolution echo | Per-object/per-field descriptors served | Partial (resolution echo + byAttribute pending #2135) |
+| VersionManagementServer — reconcile conflictDetection byObject | byObject conflict set | Object-level conflict detection; `byAttribute` is also implemented and is the default | Supported |
+| VersionManagementServer — reconcile withPost | Post after clean reconcile | Supported inline via `withPost=true` as well as separate reconcile + post operations | Supported |
+| VersionManagementServer — inspect/resolveConflicts shapes | Esri conflict descriptors + resolution echo | Per-object/per-field descriptors served; `conflictDetection=byAttribute` is implemented | Partial (resolution echo pending #2135) |
 | Replica sync — directional sync | Bidirectional/up/down sync | Branch-versioned sync via VersionManagementServer | See branch-versioning evidence |
 | applyEdits per-feature conflict codes (#2251) | Per-edit `error.code` lets clients classify failures | Stable `GeoServicesEditErrorCodes` taxonomy on the HTTP-200 envelope | Supported |
 
@@ -54,7 +54,7 @@ never by parsing the message.
 | `1011` | Object is missing | `update` or `delete` target row absent (or RLS-hidden) |
 | `3001` | Invalid object id | Missing/non-numeric object id or unresolvable object-id field |
 | `3002` | Update conflict (update-update) | Optimistic-concurrency / version mismatch (writer precondition failure) |
-| `3003` | Locked | Feature locked by another editor/session (HTTP 423; reserved for lock-aware providers) |
+| `3003` | Locked | Feature locked by another editor/session (returned on collaborative feature-lease conflicts; see [feature locks](../collaboration/feature-locks.md)) |
 | `3004` | Validation failed | Invalid attributes/geometry, attribute-rule or contingent-value violation |
 | `3005` | Commit outcome unknown | Commit acknowledgement lost; caller must treat the row as possibly written |
 
@@ -112,9 +112,9 @@ never by parsing the message.
 
 - **Supported:** owner policies (#2132), contingent values (#2133), attribute-rule depth (#2134),
   attribute rules, contingent values and plugin edit hooks on OGC API Features and gRPC edits
-  (#7855). The shared edit core also prepares attribute rules, omits and stamps server-maintained
+  (#7855), and VersionManagementServer `conflictDetection=byAttribute` and `withPost` auto-post.
+  The shared edit core also prepares attribute rules, omits and stamps server-maintained
   tracking fields, and validates normalized attributes across protocol adapters. Shared receipt
   storage and replay coordination preserve each protocol's existing idempotency contract;
   OGC API Features does not gain an idempotency-key contract.
-- **Partial / deferred to #2135:** VersionManagementServer `conflictDetection=byAttribute`,
-  `withPost` auto-post, and the `resolveConflicts` accepted-resolution echo.
+- **Partial / deferred to #2135:** VersionManagementServer `resolveConflicts` accepted-resolution echo.
