@@ -25,13 +25,13 @@ internal static class AreaOfUseSql
         var margin = Text(marginDegrees);
         const string East = "(u.e + CASE WHEN u.w > u.e THEN 360 ELSE 0 END)";
         return BoxFrom(
-            sridSql,
+            $"' || ({sridSql})::integer || '",
             marginDegrees,
             ($"CASE WHEN {East} - u.w + 2 * {margin} >= 360 THEN -180 ELSE u.w - {margin} END",
              $"CASE WHEN {East} - u.w + 2 * {margin} >= 360 THEN 180 ELSE {East} + {margin} END"));
     }
 
-    private static string BoxFrom(string sridSql, double marginDegrees, (string West, string East) longitudes)
+    private static string BoxFrom(string sridInLookup, double marginDegrees, (string West, string East) longitudes)
     {
         var margin = Text(marginDegrees);
         var polar = Text(DatumTransformSql.PolarLatitudeLimit);
@@ -39,19 +39,19 @@ internal static class AreaOfUseSql
             + $"GREATEST(u.s - {margin}, LEAST(u.s, -{polar})), "
             + $"{longitudes.East}, "
             + $"LEAST(u.n + {margin}, GREATEST(u.n, {polar}))) AS box "
-            + $"FROM ({Bounds(sridSql)}) u WHERE u.w IS NOT NULL";
+            + $"FROM ({Bounds(sridInLookup)}) u WHERE u.w IS NOT NULL";
     }
 
     // PostGIS 3.4 and later read the area of use from the PROJ database through postgis_srs. Older
     // PostGIS lacks the function, and a direct call would fail the whole statement while it is parsed, so
     // the lookup runs as a dynamic query only when the function exists; otherwise there is no box and the
     // plain transform applies. A null SRID skips the lookup.
-    private static string Bounds(string sridSql)
+    private static string Bounds(string sridInLookup)
         => $"SELECT {Ordinate("w")}, {Ordinate("s")}, {Ordinate("e")}, {Ordinate("n")} "
             + "FROM (SELECT query_to_xml("
             + "'SELECT ST_X(p.point_sw) AS w, ST_Y(p.point_sw) AS s, ST_X(p.point_ne) AS e, ST_Y(p.point_ne) AS n "
             + "FROM spatial_ref_sys r CROSS JOIN LATERAL postgis_srs(r.auth_name::text, r.auth_srid::text) p "
-            + $"WHERE r.srid = ' || ({sridSql})::integer || ' AND r.auth_name IS NOT NULL "
+            + $"WHERE r.srid = {sridInLookup} AND r.auth_name IS NOT NULL "
             + "AND p.point_sw IS NOT NULL AND p.point_ne IS NOT NULL LIMIT 1', false, false, '') AS doc "
             + "WHERE to_regproc('postgis_srs') IS NOT NULL) x";
 
