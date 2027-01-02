@@ -66,12 +66,12 @@ internal static class GeocodingOperationsEndpoints
 
             AdminLog.GeocodingProviderHealthChecked(logger, providerStatuses.Length);
 
-            var config = geocodingConfig.Value;
+            var (defaultProviderName, failoverEnabled) = ResolveProviderSummary(coordinator, geocodingConfig.Value);
             var response = new GeocodingOperationsProvidersResponse
             {
                 Providers = providerStatuses,
-                DefaultProvider = config.DefaultProvider,
-                FailoverEnabled = config.EnableFailover,
+                DefaultProvider = defaultProviderName,
+                FailoverEnabled = failoverEnabled,
                 GeneratedAt = DateTimeOffset.UtcNow
             };
 
@@ -111,6 +111,11 @@ internal static class GeocodingOperationsEndpoints
             ApiResponse<GeocodingConfigurationResponse>.CreateSuccess(response),
             GeocodingOperationsJsonContext.Default.ApiResponseGeocodingConfigurationResponse);
     }
+
+    internal static (string? DefaultProvider, bool FailoverEnabled) ResolveProviderSummary(
+        IGeocodeProviderCoordinator coordinator,
+        GeocodingConfiguration config)
+        => (config.DefaultProvider ?? coordinator.GetProvider()?.Name, config.EnableFailover);
 
     private static GeocodingOperationsCapabilitiesResponse MapCapabilities(GeocodeProviderCapabilities capabilities)
     {

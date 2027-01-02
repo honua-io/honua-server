@@ -103,4 +103,50 @@ public sealed class GeocodingOperationsEndpointsTests : IAsyncLifetime
             await fixture.DisposeAsync();
         }
     }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/geocoding/providers")]
+    [Endpoint("GET /api/v1/admin/operations/geocoding/providers")]
+    public async Task GetProviders_WithTwoProvidersAndFailoverDisabled_MatchesAcrossAdminAndOperationsEndpoints()
+    {
+        var providerA = Substitute.For<IGeocodeProvider>();
+        providerA.Name.Returns("provider-a");
+        providerA.Capabilities.Returns(new Honua.Geocoding.Features.Geocoding.Domain.GeocodeProviderCapabilities());
+        var providerB = Substitute.For<IGeocodeProvider>();
+        providerB.Name.Returns("provider-b");
+        providerB.Capabilities.Returns(new Honua.Geocoding.Features.Geocoding.Domain.GeocodeProviderCapabilities());
+
+        var coordinator = Substitute.For<IGeocodeProviderCoordinator>();
+        coordinator.GetAllProviders().Returns([providerA, providerB]);
+        coordinator.GetProvider().Returns(providerA);
+        coordinator.CheckAllProvidersHealthAsync(Arg.Any<CancellationToken>())
+            .Returns([
+                new Honua.Geocoding.Features.Geocoding.Domain.GeocodeProviderHealth { ProviderName = "provider-a", IsHealthy = true },
+                new Honua.Geocoding.Features.Geocoding.Domain.GeocodeProviderHealth { ProviderName = "provider-b", IsHealthy = true },
+            ]);
+
+        await using var fixture = new WebAppFixture()
+            .ConfigureServices(services =>
+            {
+                services.RemoveAll<IGeocodeProviderCoordinator>();
+                services.AddSingleton(coordinator);
+                services.PostConfigure<Honua.Geocoding.Features.Geocoding.Domain.GeocodingConfiguration>(config =>
+                {
+                    config.DefaultProvider = null;
+                    config.EnableFailover = false;
+                });
+            });
+        await fixture.InitializeAsync();
+        using var adminClient = fixture.CreateAdminClient();
+
+        using var adminDoc = JsonDocument.Parse(await adminClient.GetStringAsync("/api/v1/admin/geocoding/providers"));
+        using var opsDoc = JsonDocument.Parse(await adminClient.GetStringAsync("/api/v1/admin/operations/geocoding/providers"));
+
+        var adminData = adminDoc.RootElement.GetProperty("data");
+        var opsData = opsDoc.RootElement.GetProperty("data");
+        adminData.GetProperty("failoverEnabled").GetBoolean().Should().BeFalse();
+        opsData.GetProperty("failoverEnabled").GetBoolean().Should().BeFalse();
+        adminData.GetProperty("defaultProvider").GetString().Should().Be("provider-a");
+        opsData.GetProperty("defaultProvider").GetString().Should().Be("provider-a");
+    }
 }

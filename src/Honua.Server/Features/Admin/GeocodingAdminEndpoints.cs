@@ -2,11 +2,13 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Geocoding.Features.Geocoding.Abstractions;
+using Honua.Geocoding.Features.Geocoding.Domain;
 using Honua.Server.Features.Admin.Models;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Features.Admin;
 
@@ -32,6 +34,7 @@ internal static class GeocodingAdminEndpoints
 
     private static async Task<IResult> HandleGetProviders(
         [FromServices] IGeocodeProviderCoordinator coordinator,
+        [FromServices] IOptions<GeocodingConfiguration> geocodingConfig,
         [FromServices] ILogger<GeocodingAdminEndpointsLog> logger,
         CancellationToken cancellationToken)
     {
@@ -41,7 +44,8 @@ internal static class GeocodingAdminEndpoints
         var healthResults = await coordinator.CheckAllProvidersHealthAsync(cancellationToken).ConfigureAwait(false);
         var healthLookup = healthResults.ToDictionary(h => h.ProviderName, StringComparer.OrdinalIgnoreCase);
 
-        var defaultProvider = coordinator.GetProvider();
+        var (defaultProviderName, failoverEnabled) = GeocodingOperationsEndpoints.ResolveProviderSummary(
+            coordinator, geocodingConfig.Value);
 
         var details = providers.Select(p =>
         {
@@ -70,8 +74,8 @@ internal static class GeocodingAdminEndpoints
 
         var response = new GeocodingProvidersResponse
         {
-            DefaultProvider = defaultProvider?.Name,
-            FailoverEnabled = providers.Count > 1,
+            DefaultProvider = defaultProviderName,
+            FailoverEnabled = failoverEnabled,
             Providers = details
         };
 
