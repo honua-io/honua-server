@@ -249,30 +249,59 @@ public sealed class GeoprocessingDispatchJobExecutorTests
     [UnitTest]
     public async Task ExecuteAsync_WorkspaceRequested_InnerPublishRejected_DoesNotWriteWorkspaceLedger()
     {
-        // The durable publish is the gate: if the real JobExecutionService rejects/
-        // throws on PublishArtifactAsync (lost lease, cancellation won, job no longer
-        // owned), the workspace ledger must NOT record an artifact that was never
-        // durably published. Proves the inner publish runs before — and gates — the
-        // workspace write.
-        var workspaceLifecycle = Substitute.For<IWorkspaceLifecycleService>();
-        ConfigurePublication(workspaceLifecycle);
-        workspaceLifecycle
-            .GetOrCreateNamedWorkspaceAsync("admin", "ws-1", Arg.Any<CancellationToken>())
-            .Returns(new Workspace
+        // PublishArtifactAsync invokes the inner durable publish callback before committing
+        // the workspace ledger entry. When the callback throws (lost lease, cancellation won,
+        // job no longer owned), no artifact must be persisted to the workspace store.
+        var workspaceStore = Substitute.For<IWorkspaceStore, IAtomicWorkspaceStore>();
+        var workspace = new Workspace
+        {
+            WorkspaceId = "ws-1-resolved",
+            Kind = WorkspaceKind.Scratch,
+            Label = "ws-1",
+            OwnerId = "admin",
+            State = WorkspaceLifecycleState.Active,
+            CreatedAt = DateTimeOffset.UtcNow
+        };
+        ((IAtomicWorkspaceStore)workspaceStore)
+            .GetOrCreateNamedAsync(Arg.Any<Workspace>(), Arg.Any<int?>(), Arg.Any<CancellationToken>())
+            .Returns(workspace);
+
+        var storedArtifacts = new List<Artifact>();
+        var callbackInvoked = false;
+        var artifactStore = Substitute.For<IArtifactStore, IAtomicWorkspaceStore>();
+        ((IAtomicWorkspaceStore)artifactStore)
+            .PublishAsync(
+                Arg.Any<Artifact>(),
+                Arg.Any<bool>(),
+                Arg.Any<WorkspaceQuota>(),
+                Arg.Any<Func<CancellationToken, Task<bool>>>(),
+                Arg.Any<CancellationToken>())
+            .Returns(async call =>
             {
-                WorkspaceId = "ws-1-resolved",
-                Kind = WorkspaceKind.Scratch,
-                Label = "ws-1",
-                OwnerId = "admin",
-                State = WorkspaceLifecycleState.Active,
-                CreatedAt = DateTimeOffset.UtcNow
+                callbackInvoked = true;
+                var artifact = call.ArgAt<Artifact>(0);
+                var committed = await call.ArgAt<Func<CancellationToken, Task<bool>>>(3)(call.ArgAt<CancellationToken>(4));
+                if (!committed)
+                {
+                    return null;
+                }
+
+                storedArtifacts.Add(artifact);
+                return artifact;
             });
+
+        var retention = Substitute.For<IRetentionPolicyEvaluator>();
+        var workspaceLifecycle = new WorkspaceLifecycleService(
+            workspaceStore,
+            artifactStore,
+            retention,
+            Options.Create(new WorkspaceOptions()),
+            TimeProvider.System,
+            NullLogger<WorkspaceLifecycleService>.Instance);
 
         var dispatcher = CreateFakeExecutorDispatcher(BuildScopeFactory(workspaceLifecycle));
         var context = Substitute.For<IJobExecutionContext>();
-        context.TryPublishArtifactAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(true);
         context.OperationId.Returns("op-inner-rejected");
-        // The durable publish is rejected/throws (e.g. lease lost / job cancelled).
         context.TryPublishArtifactAsync("data:fake-artifact", Arg.Any<CancellationToken>())
             .ThrowsAsync(new InvalidOperationException("job no longer owns its lease"));
 
@@ -281,9 +310,13 @@ public sealed class GeoprocessingDispatchJobExecutorTests
         var act = async () => await dispatcher.ExecuteAsync(record, context, CancellationToken.None);
 
         await act.Should().ThrowAsync<InvalidOperationException>();
-        // The ledger write must never have run once the inner publish failed.
-        await workspaceLifecycle.DidNotReceiveWithAnyArgs().AddOrReplaceArtifactAsync(
-            default!, default, default!, default, cancellationToken: default);
+        callbackInvoked.Should().BeTrue();
+        storedArtifacts.Should().BeEmpty();
+        await artifactStore.DidNotReceiveWithAnyArgs().CreateAsync(default!, default);
+        await ((IAtomicWorkspaceStore)artifactStore).DidNotReceiveWithAnyArgs()
+            .CreateArtifactWithQuotaAsync(default!, default!, default);
+        await ((IAtomicWorkspaceStore)artifactStore).DidNotReceiveWithAnyArgs()
+            .AddOrReplaceWithQuotaAsync(default!, default, default!, default);
     }
 
     [UnitTest]
