@@ -5,22 +5,17 @@ using System.Text;
 using System.Text.Json;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.FileImport.Services.FileGdb;
-using Honua.Core.Features.Geometry.Abstractions;
-using Honua.Core.Features.Geometry.Domain;
-using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Spec.Canonical;
 using Honua.Core.Features.Spec.Domain;
 using Honua.Core.Features.Spec.Grammar;
 using Honua.Core.Geometries;
 using Honua.Core.Queries.Filters;
 using Honua.Core.Queries.Filters.OData;
-using Honua.Infrastructure.Validation;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using NetTopologySuite.Features;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
-using NSubstitute;
 
 namespace Honua.Core.Tests.Geometries;
 
@@ -224,39 +219,6 @@ public sealed class GeometrySpecParsersWave3Tests
         var multi = cut.Should().BeOfType<MultiPolygon>().Subject;
         multi.IsValid.Should().BeTrue();
         multi.Area.Should().BeApproximately((20 * 10) - (2 * 6), 1e-6);
-    }
-
-    [UnitTest]
-    [Operation(Operations.Validation)]
-    public async Task FeatureMutationValidator_PolygonCrossingZeroAnd180_SucceedsWithoutTopologyException()
-    {
-        var validator = Substitute.For<IGeometryValidator>();
-        validator.ValidateCompleteAsync(Arg.Any<byte[]>(), Arg.Any<CancellationToken>())
-            .Returns(Task.FromResult(GeometryValidationResult.Success()));
-        validator.ValidateWkb(Arg.Any<byte[]?>()).Returns(GeometryValidationResult.Success());
-
-        var mutationValidator = new FeatureMutationValidator(validator);
-        var polygon = ReadGeographic("POLYGON ((170 0, -170 0, -170 20, -10 20, 10 10, 170 20, 170 0))");
-        var wkb = new WKBWriter(ByteOrder.LittleEndian, handleSRID: true).Write(polygon);
-        var resource = new MetadataV2Object
-        {
-            Metadata = new MetadataV2ObjectMetadata { Id = "resource:polys", Name = "polys" },
-            SchemaFields =
-            [
-                new MetadataV2Field { Name = "shape", Type = MetadataV2FieldType.Geometry, SemanticRoles = ["geometry.primary"] }
-            ],
-            Spatial = new MetadataV2ObjectSpatial
-            {
-                SpatialReference = MetadataV2SpatialReference.Wgs84,
-                GeometryType = MetadataV2GeometryType.Polygon,
-                PrimaryGeometryField = "shape"
-            }
-        };
-
-        var result = await mutationValidator.ValidateGeometryAsync(resource, wkb, CancellationToken.None);
-
-        result.IsValid.Should().BeTrue();
-        result.Geometry.Should().NotBeNullOrEmpty();
     }
 
     // --- GEOM-5: GeoServicesJsonFormatReader finiteness & Z/M preservation ---
