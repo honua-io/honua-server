@@ -40,7 +40,7 @@ internal sealed partial class Wfs20Handler
         string? resultType,
         CancellationToken cancellationToken = default)
     {
-        using var cqlScope = WfsCqlFilterHelper.BeginScope(WfsCqlFilterHelper.GetRequestCqlFilter(context));
+        var requestFilters = WfsCqlFilterHelper.ReadRequestFilters(context);
         using var activity = HonuaTelemetry.ActivitySource.StartActivity(
             "wfs20.get_feature", ActivityKind.Internal);
         activity?.SetTag(HonuaTelemetry.Tags.Protocol, HonuaTelemetry.Protocols.Wfs20);
@@ -138,7 +138,7 @@ internal sealed partial class Wfs20Handler
             {
                 if (resolvedMultiQuery.IsXml)
                 {
-                    WfsCqlFilterHelper.EnsureSingleExpressionForXmlQueries(WfsCqlFilterHelper.Current);
+                    WfsCqlFilterHelper.EnsureSingleExpressionForXmlQueries(requestFilters.CqlFilter);
                 }
 
                 var multiQuery = new MultiQueryRequest(publishedTypes, resolvedMultiQuery.Queries, normalizedFormat)
@@ -151,7 +151,8 @@ internal sealed partial class Wfs20Handler
                     ResourceId = resourceId,
                     FallbackSrsName = resolvedMultiQuery.IsXml ? srsName : null,
                     NormalizedResultType = normalizedResultType,
-                    IsHitsRequest = isHitsRequest
+                    IsHitsRequest = isHitsRequest,
+                    RequestFilters = requestFilters
                 };
                 return await HandleGetFeatureXmlQueriesAsync(context, multiQuery, cancellationToken);
             }
@@ -177,6 +178,25 @@ internal sealed partial class Wfs20Handler
                         : CreateEmptyFeatureCollectionResult(normalizedFormat);
             }
 
+            var basePagingRequest = new WfsPagingRequest
+            {
+                WfsUrl = wfsUrl,
+                SelectedTypes = selectedTypes,
+                OutputFormat = outputFormat,
+                SortBy = sortBy,
+                Bbox = bbox,
+                Filter = filter,
+                CqlFilter = requestFilters.CqlFilter,
+                ViewParams = requestFilters.ViewParams,
+                ResourceId = resourceId,
+                PropertyName = propertyName,
+                SrsName = srsName,
+                ResultType = normalizedResultType,
+                Offset = offset,
+                PageSize = maxFeatures,
+                TotalMatched = 0
+            };
+
             IFeatureReader? resolvedReader = null;
             if (canPage)
             {
@@ -186,8 +206,7 @@ internal sealed partial class Wfs20Handler
                 resolvedReader = await ResolveQueryReaderAsync(descriptor, cancellationToken, registration).ConfigureAwait(false);
                 if (ReaderSupportsPagedGetFeatureFastPath(resolvedReader, normalizedFormat))
                 {
-                    using var singleCqlScope = WfsCqlFilterHelper.BeginScope(
-                        WfsCqlFilterHelper.ResolveSingleTypeFilter(WfsCqlFilterHelper.Current, filter));
+                    var singleCqlFilter = WfsCqlFilterHelper.ResolveSingleTypeFilter(requestFilters.CqlFilter, filter);
                     var builtQuery = await BuildFeatureQueryWithProjectionAsync(
                         new WfsFeatureQueryRequest
                         {
@@ -196,6 +215,7 @@ internal sealed partial class Wfs20Handler
                             SortBy = sortBy,
                             Bbox = bbox,
                             Filter = filter,
+                            RequestFilters = requestFilters with { CqlFilter = singleCqlFilter },
                             ResourceId = resourceId,
                             SrsName = srsName,
                             OutputFormat = normalizedFormat,
@@ -210,22 +230,6 @@ internal sealed partial class Wfs20Handler
                         Limit = maxFeatures
                     };
 
-                    var pagingRequest = new WfsPagingRequest
-                    {
-                        WfsUrl = wfsUrl,
-                        SelectedTypes = selectedTypes,
-                        OutputFormat = outputFormat,
-                        SortBy = sortBy,
-                        Bbox = bbox,
-                        Filter = filter,
-                        ResourceId = resourceId,
-                        PropertyName = propertyName,
-                        SrsName = srsName,
-                        ResultType = normalizedResultType,
-                        Offset = offset,
-                        PageSize = maxFeatures,
-                        TotalMatched = 0
-                    };
                     var pagedResult = await BuildPagedGetFeatureResultAsync(
                         new PagedGetFeatureInput
                         {
@@ -233,7 +237,7 @@ internal sealed partial class Wfs20Handler
                             Query = query,
                             NormalizedFormat = normalizedFormat,
                             Reader = resolvedReader,
-                            PagingRequest = pagingRequest,
+                            PagingRequest = basePagingRequest,
                             RequestedOutFields = builtQuery.RequestedOutFields
                         },
                         cancellationToken);
@@ -259,28 +263,14 @@ internal sealed partial class Wfs20Handler
                     Bbox = bbox,
                     Filter = filter,
                     ResourceId = resourceId,
-                    SrsName = srsName
+                    SrsName = srsName,
+                    RequestFilters = requestFilters
                 },
                 cancellationToken);
 
             if (planSet.TotalMatched == 0)
             {
-                var emptyMetadata = BuildFeatureCollectionResponseMetadata(
-                    wfsUrl,
-                    selectedTypes,
-                    outputFormat,
-                    count,
-                    sortBy,
-                    bbox,
-                    filter,
-                    resourceId,
-                    propertyName,
-                    srsName,
-                    normalizedResultType,
-                    offset,
-                    maxFeatures,
-                    0,
-                    0);
+                var emptyMetadata = BuildFeatureCollectionResponseMetadata(basePagingRequest);
                 return isHitsRequest
                     ? CreateHitsFeatureCollectionResult(0, emptyMetadata.SchemaLocation)
                     : await CreateEmptyCollectionOrBinaryAsync(
@@ -289,24 +279,11 @@ internal sealed partial class Wfs20Handler
                         cancellationToken);
             }
 
+            var responseMetadata = BuildFeatureCollectionResponseMetadata(
+                basePagingRequest with { TotalMatched = planSet.TotalMatched });
+
             if (isHitsRequest)
             {
-                var hitsMetadata = BuildFeatureCollectionResponseMetadata(
-                    wfsUrl,
-                    selectedTypes,
-                    outputFormat,
-                    count,
-                    sortBy,
-                    bbox,
-                    filter,
-                    resourceId,
-                    propertyName,
-                    srsName,
-                    normalizedResultType,
-                    offset,
-                    maxFeatures,
-                    planSet.TotalMatched,
-                    0);
                 if (_logger.IsEnabled(LogLevel.Information))
                 {
                     var matchedSummary = planSet.TotalMatched.ToString(CultureInfo.InvariantCulture);
@@ -314,27 +291,9 @@ internal sealed partial class Wfs20Handler
                 }
                 return CreateHitsFeatureCollectionResult(
                     planSet.TotalMatched,
-                    hitsMetadata.SchemaLocation,
-                    hitsMetadata.PagingLinks.Next);
+                    responseMetadata.SchemaLocation,
+                    responseMetadata.PagingLinks.Next);
             }
-
-            var expectedReturnedCount = planSet.Plans.Sum(plan => plan.Query.Limit ?? 0);
-            var responseMetadata = BuildFeatureCollectionResponseMetadata(
-                wfsUrl,
-                selectedTypes,
-                outputFormat,
-                count,
-                sortBy,
-                bbox,
-                filter,
-                resourceId,
-                propertyName,
-                srsName,
-                normalizedResultType,
-                offset,
-                maxFeatures,
-                planSet.TotalMatched,
-                expectedReturnedCount);
 
             return await FormatPlanSetResultAsync(planSet, CreatePlanOptions(context, (normalizedFormat, responseMetadata, selectedTypes, sortBy)), cancellationToken);
         }
@@ -386,6 +345,7 @@ internal sealed partial class Wfs20Handler
         public string? FallbackSrsName { get; init; }
         public string? NormalizedResultType { get; init; }
         public required bool IsHitsRequest { get; init; }
+        public WfsRequestFilters RequestFilters { get; init; }
     }
 
     private async Task<IResult> HandleGetFeatureXmlQueriesAsync(
@@ -441,50 +401,36 @@ internal sealed partial class Wfs20Handler
             ? ExpandMultiQueryPagingParameters(publishedTypes, request)
             : new MultiQueryPagingParameters { TypeNames = [] };
 
+        var pagingRequest = new WfsPagingRequest
+        {
+            WfsUrl = wfsUrl,
+            SelectedTypes = selectedTypes,
+            OutputFormat = request.OutputFormat,
+            SortBy = pagingParams.SortBy,
+            Bbox = request.Bbox,
+            Filter = pagingParams.Filter,
+            CqlFilter = pagingParams.CqlFilter,
+            ViewParams = request.RequestFilters.ViewParams,
+            ResourceId = request.ResourceId,
+            PropertyName = pagingParams.PropertyName,
+            SrsName = pagingParams.SrsName,
+            ResultType = request.NormalizedResultType,
+            Offset = request.Offset,
+            PageSize = request.MaxFeatures,
+            TotalMatched = planSet.TotalMatched,
+            PagingTypeNames = pagingParams.TypeNames
+        };
+
+        var responseMetadata = BuildFeatureCollectionResponseMetadata(pagingRequest);
         if (planSet.TotalMatched == 0)
         {
-            var emptyMetadata = BuildFeatureCollectionResponseMetadata(
-                wfsUrl,
-                selectedTypes,
-                request.OutputFormat,
-                request.MaxFeatures.ToString(CultureInfo.InvariantCulture),
-                pagingParams.SortBy,
-                request.Bbox,
-                pagingParams.Filter,
-                request.ResourceId,
-                pagingParams.PropertyName,
-                pagingParams.SrsName,
-                request.NormalizedResultType,
-                request.Offset,
-                request.MaxFeatures,
-                0,
-                0,
-                pagingParams.TypeNames);
             return request.IsHitsRequest
-                ? CreateHitsFeatureCollectionResult(0, emptyMetadata.SchemaLocation)
+                ? CreateHitsFeatureCollectionResult(0, responseMetadata.SchemaLocation)
                 : await CreateEmptyCollectionOrBinaryAsync(
                     context,
-                    (request.NormalizedFormat, [.. selectedTypes], emptyMetadata, planSet.CsvColumns),
+                    (request.NormalizedFormat, [.. selectedTypes], responseMetadata, planSet.CsvColumns),
                     cancellationToken);
         }
-
-        var responseMetadata = BuildFeatureCollectionResponseMetadata(
-            wfsUrl,
-            selectedTypes,
-            request.OutputFormat,
-            request.MaxFeatures.ToString(CultureInfo.InvariantCulture),
-            pagingParams.SortBy,
-            request.Bbox,
-            pagingParams.Filter,
-            request.ResourceId,
-            pagingParams.PropertyName,
-            pagingParams.SrsName,
-            request.NormalizedResultType,
-            request.Offset,
-            request.MaxFeatures,
-            planSet.TotalMatched,
-            request.IsHitsRequest ? 0 : planSet.Plans.Sum(plan => plan.Query.Limit ?? 0),
-            pagingParams.TypeNames);
 
         if (request.IsHitsRequest)
         {
@@ -614,7 +560,7 @@ internal sealed partial class Wfs20Handler
         var xmlQueries = request.Queries;
         var firstFesFilter = xmlQueries.FirstOrDefault(q => !string.IsNullOrWhiteSpace(q.Filter))?.Filter;
         var perQueryCqlFilters = WfsCqlFilterHelper.ResolvePerTypeFilters(
-            WfsCqlFilterHelper.Current, firstFesFilter, xmlQueries.Count);
+            request.RequestFilters.CqlFilter, firstFesFilter, xmlQueries.Count);
         var budget = new PagingBudget { RemainingOffset = request.Offset, RemainingCount = request.MaxFeatures };
         var csvProjections = new List<WfsCsvProjection>();
         long totalMatched = 0;
@@ -622,7 +568,6 @@ internal sealed partial class Wfs20Handler
         for (var queryIndex = 0; queryIndex < xmlQueries.Count; queryIndex++)
         {
             var xmlQuery = xmlQueries[queryIndex];
-            using var queryCqlScope = WfsCqlFilterHelper.BeginScope(perQueryCqlFilters?[queryIndex]);
             var selectedTypes = ResolveRequestedFeatureTypes(
                 publishedTypes,
                 Wfs20Utilities.ParseTypeNames(xmlQuery.TypeNames));
@@ -636,6 +581,7 @@ internal sealed partial class Wfs20Handler
                         SortBy = xmlQuery.SortBy ?? request.SortBy,
                         Bbox = request.Bbox,
                         Filter = xmlQuery.Filter,
+                        RequestFilters = request.RequestFilters with { CqlFilter = perQueryCqlFilters?[queryIndex] },
                         ResourceId = request.ResourceId,
                         SrsName = xmlQuery.SrsName ?? request.FallbackSrsName,
                         OutputFormat = request.NormalizedFormat,

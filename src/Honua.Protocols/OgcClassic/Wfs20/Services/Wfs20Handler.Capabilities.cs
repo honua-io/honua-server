@@ -751,6 +751,7 @@ internal sealed partial class Wfs20Handler
                     CreateParameter("count", allowAnyValue: true),
                     CreateParameter("startIndex", allowAnyValue: true),
                     CreateParameter("filter", allowAnyValue: true),
+                    CreateParameter("cql_filter", allowAnyValue: true),
                     CreateParameter("bbox", allowAnyValue: true),
                     CreateParameter("resourceId", allowAnyValue: true),
                     CreateParameter("srsName", allowAnyValue: true),

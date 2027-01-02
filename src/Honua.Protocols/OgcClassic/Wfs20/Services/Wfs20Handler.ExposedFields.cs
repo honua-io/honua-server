@@ -35,6 +35,7 @@ internal sealed partial class Wfs20Handler
         public string? SrsName { get; init; }
         public string? WfsVersion { get; init; }
         public string? OutputFormat { get; init; }
+        public WfsRequestFilters RequestFilters { get; init; }
         public ResourceIdMatchingMode ResourceIdMode { get; init; }
     }
 
@@ -121,15 +122,17 @@ internal sealed partial class Wfs20Handler
         public SqlQueryParameterValues? SqlQueryParameters { get; init; }
     }
 
-    private static SqlQueryParameterValues? ResolveWfsSqlQueryParameters(WfsFeatureTypeDescriptor descriptor)
+    private static SqlQueryParameterValues? ResolveWfsSqlQueryParameters(
+        WfsFeatureTypeDescriptor descriptor,
+        WfsRequestFilters filters)
     {
-        if (WfsCqlFilterHelper.CurrentViewParamsError is { } requestError)
+        if (filters.ViewParamsError is { } requestError)
         {
             throw new WfsQueryException("InvalidParameterValue", requestError, "viewparams");
         }
 
         var binding = descriptor.Snapshot.ResolveStorageBinding(descriptor.Publication);
-        var resolution = SqlQueryRequestParameters.ResolveViewParams(binding, WfsCqlFilterHelper.CurrentViewParams);
+        var resolution = SqlQueryRequestParameters.ResolveViewParams(binding, filters.ViewParams);
         if (!resolution.IsValid)
         {
             throw new WfsQueryException(
@@ -165,7 +168,7 @@ internal sealed partial class Wfs20Handler
         sqlFilter = resourceIds.MatchesNothing
             ? SqlFragmentHelpers.CombineSqlFilters(sqlFilter, FalseSqlFilter)
             : sqlFilter;
-        var sqlQueryParameters = ResolveWfsSqlQueryParameters(descriptor);
+        var sqlQueryParameters = ResolveWfsSqlQueryParameters(descriptor, request.RequestFilters);
         return await ConvertAndBuildFeatureQueryAsync(new ResolvedWfsQueryParts
         {
             Resource = resource,
@@ -222,7 +225,7 @@ internal sealed partial class Wfs20Handler
         string? normalizedFilter,
         CancellationToken cancellationToken)
     {
-        var cqlFilter = WfsCqlFilterHelper.Current;
+        var cqlFilter = request.RequestFilters.CqlFilter;
         if (!string.IsNullOrWhiteSpace(cqlFilter))
         {
             var fields = new OgcClassicFilterFields(request.Descriptor.Resource, request.Descriptor.Publication.FieldAliases);

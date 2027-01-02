@@ -12,6 +12,7 @@ internal sealed partial class Wfs20Handler
     {
         public required string[] TypeNames { get; init; }
         public string? Filter { get; init; }
+        public string? CqlFilter { get; init; }
         public string? PropertyName { get; init; }
         public string? SortBy { get; init; }
         public string? SrsName { get; init; }
@@ -50,11 +51,14 @@ internal sealed partial class Wfs20Handler
         ImmutableArray<WfsFeatureTypeDescriptor> publishedTypes,
         MultiQueryRequest request)
     {
+        var cqlFilters = WfsCqlFilterHelper.ResolvePerTypeFilters(
+            request.RequestFilters.CqlFilter, fesFilter: null, request.Queries.Count);
         var expanded = request.Queries
-            .SelectMany(query => ResolveRequestedFeatureTypes(publishedTypes, Wfs20Utilities.ParseTypeNames(query.TypeNames))
+            .SelectMany((query, index) => ResolveRequestedFeatureTypes(publishedTypes, Wfs20Utilities.ParseTypeNames(query.TypeNames))
                 .Select(featureType => (
                     TypeName: featureType.QualifiedName,
                     query.Filter,
+                    CqlFilter: cqlFilters?[index],
                     query.PropertyName,
                     SortBy: query.SortBy ?? request.SortBy,
                     SrsName: query.SrsName ?? request.FallbackSrsName)))
@@ -64,6 +68,7 @@ internal sealed partial class Wfs20Handler
         {
             TypeNames = expanded.Select(static entry => entry.TypeName).ToArray(),
             Filter = JoinMultiQueryValues(expanded.Select(static entry => entry.Filter)),
+            CqlFilter = FormatMultiQueryScalar(expanded.Select(static entry => entry.CqlFilter)),
             PropertyName = JoinMultiQueryValues(expanded.Select(static entry => entry.PropertyName)),
             SortBy = FormatMultiQueryScalar(expanded.Select(static entry => entry.SortBy)),
             SrsName = FormatMultiQueryScalar(expanded.Select(static entry => entry.SrsName))

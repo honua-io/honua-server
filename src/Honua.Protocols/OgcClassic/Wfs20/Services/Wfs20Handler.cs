@@ -579,48 +579,15 @@ internal sealed partial class Wfs20Handler
         };
     }
 
-    private static FeatureCollectionResponseMetadata BuildFeatureCollectionResponseMetadata(
-        string wfsUrl,
-        IReadOnlyList<WfsFeatureTypeDescriptor> selectedTypes,
-        string? outputFormat,
-        string? count,
-        string? sortBy,
-        string? bbox,
-        string? filter,
-        string? resourceId,
-        string? propertyName,
-        string? srsName,
-        string? resultType,
-        int offset,
-        int pageSize,
-        long totalMatched,
-        int returnedCount,
-        IReadOnlyList<string>? pagingTypeNames = null)
+    private static FeatureCollectionResponseMetadata BuildFeatureCollectionResponseMetadata(WfsPagingRequest pagingRequest)
     {
-        var isHitsRequest = string.Equals(resultType, "hits", StringComparison.OrdinalIgnoreCase);
-        var pagingRequest = new WfsPagingRequest
-        {
-            WfsUrl = wfsUrl,
-            SelectedTypes = selectedTypes,
-            OutputFormat = outputFormat,
-            SortBy = sortBy,
-            Bbox = bbox,
-            Filter = filter,
-            ResourceId = resourceId,
-            PropertyName = propertyName,
-            SrsName = srsName,
-            ResultType = isHitsRequest ? null : resultType,
-            Offset = offset,
-            PageSize = pageSize,
-            TotalMatched = totalMatched,
-            PagingTypeNames = pagingTypeNames
-        };
-
+        var isHitsRequest = string.Equals(pagingRequest.ResultType, "hits", StringComparison.OrdinalIgnoreCase);
+        var normalized = isHitsRequest ? pagingRequest with { ResultType = null } : pagingRequest;
         return new FeatureCollectionResponseMetadata(
-            BuildFeatureCollectionSchemaLocation(wfsUrl, selectedTypes),
+            BuildFeatureCollectionSchemaLocation(pagingRequest.WfsUrl, pagingRequest.SelectedTypes),
             isHitsRequest
-                ? BuildHitsPagingLinks(pagingRequest)
-                : BuildResultsPagingLinks(pagingRequest));
+                ? BuildHitsPagingLinks(normalized)
+                : BuildResultsPagingLinks(normalized));
     }
 
     private static string BuildFeatureCollectionSchemaLocation(
@@ -701,8 +668,8 @@ internal sealed partial class Wfs20Handler
         AppendQueryPart(queryParts, "SORTBY", request.SortBy);
         AppendQueryPart(queryParts, "BBOX", request.Bbox);
         AppendQueryPart(queryParts, "FILTER", request.Filter);
-        AppendQueryPart(queryParts, "CQL_FILTER", WfsCqlFilterHelper.Current);
-        AppendQueryPart(queryParts, "VIEWPARAMS", WfsCqlFilterHelper.CurrentViewParams);
+        AppendQueryPart(queryParts, "CQL_FILTER", request.CqlFilter);
+        AppendQueryPart(queryParts, "VIEWPARAMS", request.ViewParams);
         AppendQueryPart(queryParts, "RESOURCEID", request.ResourceId);
         AppendQueryPart(queryParts, "PROPERTYNAME", request.PropertyName);
         AppendQueryPart(queryParts, "SRSNAME", request.SrsName);
@@ -728,6 +695,8 @@ internal sealed partial class Wfs20Handler
         public string? SortBy { get; init; }
         public string? Bbox { get; init; }
         public string? Filter { get; init; }
+        public string? CqlFilter { get; init; }
+        public string? ViewParams { get; init; }
         public string? ResourceId { get; init; }
         public string? PropertyName { get; init; }
         public string? SrsName { get; init; }

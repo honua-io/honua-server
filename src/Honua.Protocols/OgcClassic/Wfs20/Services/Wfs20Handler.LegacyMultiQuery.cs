@@ -22,6 +22,7 @@ internal sealed partial class Wfs20Handler
         public string? Bbox { get; init; }
         public string? FeatureId { get; init; }
         public bool IsHitsRequest { get; init; }
+        public WfsRequestFilters RequestFilters { get; init; }
     }
 
     private async Task<IResult> CreateLegacyUnknownTypesResultAsync(
@@ -119,19 +120,19 @@ internal sealed partial class Wfs20Handler
         LegacyMultiQueryContext request,
         CancellationToken cancellationToken)
     {
-        WfsCqlFilterHelper.EnsureSingleExpressionForXmlQueries(WfsCqlFilterHelper.Current);
+        WfsCqlFilterHelper.EnsureSingleExpressionForXmlQueries(request.RequestFilters.CqlFilter);
         var firstFilter = request.XmlQueries
             .Select(query => NormalizeLegacyFilterXml(query.Filter))
             .FirstOrDefault(filter => !string.IsNullOrWhiteSpace(filter));
         var perQueryCqlFilters = WfsCqlFilterHelper.ResolvePerTypeFilters(
-            WfsCqlFilterHelper.Current, firstFilter, request.XmlQueries.Length);
+            request.RequestFilters.CqlFilter, firstFilter, request.XmlQueries.Length);
         var budget = new PagingBudget { RemainingOffset = 0, RemainingCount = request.Limit };
         long totalMatched = 0;
 
         for (var queryIndex = 0; queryIndex < request.XmlQueries.Length; queryIndex++)
         {
             var xmlQuery = request.XmlQueries[queryIndex];
-            using var queryCqlScope = WfsCqlFilterHelper.BeginScope(perQueryCqlFilters?[queryIndex]);
+            var requestFilters = request.RequestFilters with { CqlFilter = perQueryCqlFilters?[queryIndex] };
             var normalizedFilter = NormalizeLegacyFilterXml(xmlQuery.Filter);
             var queryTypes = SelectRequestedFeatureTypes(
                 publishedTypes,
@@ -140,7 +141,7 @@ internal sealed partial class Wfs20Handler
             foreach (var featureType in queryTypes)
             {
                 totalMatched += await AppendLegacyFeatureTypePlanAsync(
-                    (featureType, queryTypes.Length > 1, xmlQuery, normalizedFilter, request),
+                    (featureType, queryTypes.Length > 1, xmlQuery, normalizedFilter, requestFilters, request),
                     budget,
                     cancellationToken).ConfigureAwait(false);
             }
@@ -150,7 +151,7 @@ internal sealed partial class Wfs20Handler
     }
 
     private async Task<long> AppendLegacyFeatureTypePlanAsync(
-        (WfsFeatureTypeDescriptor FeatureType, bool MultiType, Wfs20XmlQueryParameters Query, string? NormalizedFilter, LegacyMultiQueryContext Request) input,
+        (WfsFeatureTypeDescriptor FeatureType, bool MultiType, Wfs20XmlQueryParameters Query, string? NormalizedFilter, WfsRequestFilters RequestFilters, LegacyMultiQueryContext Request) input,
         PagingBudget budget,
         CancellationToken cancellationToken)
     {
@@ -165,6 +166,7 @@ internal sealed partial class Wfs20Handler
                 ResourceId = input.Request.FeatureId,
                 SrsName = input.Query.SrsName,
                 WfsVersion = input.Request.Version,
+                RequestFilters = input.RequestFilters,
                 ResourceIdMode = input.MultiType
                     ? ResourceIdMatchingMode.MultiTypeQualified
                     : ResourceIdMatchingMode.SingleType

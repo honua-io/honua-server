@@ -128,6 +128,7 @@ internal static class Wfs20Utilities
         public const string SortBy = "SORTBY";
         public const string Filter = "FILTER";
         public const string CqlFilter = "CQL_FILTER";
+        public const string ViewParams = "VIEWPARAMS";
         public const string BBox = "BBOX";
         public const string ResourceId = "RESOURCEID";
         public const string FeatureId = "FEATUREID";
@@ -208,6 +209,7 @@ internal static class Wfs20Utilities
             ParameterNames.MaxFeatures,
             ParameterNames.StartIndex,
             ParameterNames.Filter,
+            ParameterNames.CqlFilter,
             ParameterNames.BBox,
             ParameterNames.ResourceId,
             ParameterNames.FeatureId,

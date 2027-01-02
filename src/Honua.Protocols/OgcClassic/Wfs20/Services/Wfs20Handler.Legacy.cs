@@ -138,7 +138,7 @@ internal sealed partial class Wfs20Handler
         string? resultType,
         CancellationToken cancellationToken = default)
     {
-        using var cqlScope = WfsCqlFilterHelper.BeginScope(WfsCqlFilterHelper.GetRequestCqlFilter(context));
+        var requestFilters = WfsCqlFilterHelper.ReadRequestFilters(context);
         using var activity = HonuaTelemetry.ActivitySource.StartActivity(
             IsWfs10(version) ? "wfs10.get_feature" : "wfs11.get_feature",
             ActivityKind.Internal);
@@ -182,7 +182,8 @@ internal sealed partial class Wfs20Handler
                         Limit = limit,
                         Bbox = bbox,
                         FeatureId = featureId,
-                        IsHitsRequest = isHitsRequest
+                        IsHitsRequest = isHitsRequest,
+                        RequestFilters = requestFilters
                     },
                     cancellationToken).ConfigureAwait(false);
             }
@@ -210,7 +211,8 @@ internal sealed partial class Wfs20Handler
                     Filter = normalizedFilter,
                     ResourceId = featureId,
                     SrsName = srsName,
-                    WfsVersion = version
+                    WfsVersion = version,
+                    RequestFilters = requestFilters
                 },
                 cancellationToken).ConfigureAwait(false);
 

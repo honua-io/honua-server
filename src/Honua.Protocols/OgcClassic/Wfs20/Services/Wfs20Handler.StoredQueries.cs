@@ -473,9 +473,10 @@ internal sealed partial class Wfs20Handler
         FeatureQuery query;
         try
         {
-            using var cqlScope = WfsCqlFilterHelper.BeginScope(
-                WfsCqlFilterHelper.ResolveSingleTypeFilter(WfsCqlFilterHelper.GetRequestCqlFilter(context), null));
-            query = await BuildStoredFeatureQueryAsync(descriptor, featureId, cancellationToken).ConfigureAwait(false);
+            var requestFilters = WfsCqlFilterHelper.ReadRequestFilters(context);
+            var singleCql = WfsCqlFilterHelper.ResolveSingleTypeFilter(requestFilters.CqlFilter, null);
+            query = await BuildStoredFeatureQueryAsync(
+                descriptor, (featureId, requestFilters with { CqlFilter = singleCql }), cancellationToken).ConfigureAwait(false);
         }
         catch (WfsQueryException ex)
         {
@@ -545,14 +546,15 @@ internal sealed partial class Wfs20Handler
 
     private async ValueTask<FeatureQuery> BuildStoredFeatureQueryAsync(
         WfsFeatureTypeDescriptor descriptor,
-        string featureId,
+        (string FeatureId, WfsRequestFilters Filters) input,
         CancellationToken cancellationToken)
     {
         return (await BuildFeatureQueryWithProjectionAsync(
             new WfsFeatureQueryRequest
             {
                 Descriptor = descriptor,
-                ResourceId = featureId,
+                ResourceId = input.FeatureId,
+                RequestFilters = input.Filters,
                 ResourceIdMode = ResourceIdMatchingMode.SingleType
             },
             cancellationToken).ConfigureAwait(false)).Query;
@@ -614,7 +616,7 @@ internal sealed partial class Wfs20Handler
     private static IResult? RejectCqlOnFilteredStoredQuery(HttpContext context, string storedQueryId, string? storedQueryFilter)
     {
         if (string.IsNullOrWhiteSpace(storedQueryFilter) ||
-            string.IsNullOrWhiteSpace(WfsCqlFilterHelper.GetRequestCqlFilter(context)))
+            string.IsNullOrWhiteSpace(WfsCqlFilterHelper.ReadRequestFilters(context).CqlFilter))
         {
             return null;
         }
