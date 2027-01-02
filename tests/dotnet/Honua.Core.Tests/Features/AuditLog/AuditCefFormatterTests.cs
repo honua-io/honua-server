@@ -81,4 +81,19 @@ public sealed class AuditCefFormatterTests
         line.Should().Contain("externalId=42");
         line.Should().NotContain("msg=");
     }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Format_EmitsEpochMillisecondsReceiptTimeAndLabelledActorType()
+    {
+        var record = SampleRecord();
+        var expectedEpochMs = record.Timestamp.ToUnixTimeMilliseconds();
+
+        var line = AuditCefFormatter.Format(record);
+
+        line.Should().Contain($"rt={expectedEpochMs}");
+        line.Should().NotContain("rt=2026-");
+        line.Should().NotContain("suid=UserId");
+        line.Should().Contain("cs5Label=actorType cs5=UserId");
+    }
 }
