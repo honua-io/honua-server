@@ -24,17 +24,8 @@ internal sealed class PostgresImportedTableDeletionService(
     public async Task<ImportedTableDeletionResult> DeleteAsync(
         ImportedTableDeletionRequest request, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(request);
-        ArgumentException.ThrowIfNullOrWhiteSpace(request.ConnectionString);
-        ArgumentException.ThrowIfNullOrWhiteSpace(request.Schema);
-        ArgumentException.ThrowIfNullOrWhiteSpace(request.Table);
-        var target = new ImportedTableDeletionResult
-        {
-            Schema = request.Schema,
-            Table = request.Table,
-            Outcome = ImportedTableDeletionOutcome.NotFound,
-        };
-        if (!CommittedSinkSchemaGate.Allows(schemaConfiguration, schemaContext?.CurrentSchema, request.Schema))
+        var target = CreateTarget(request);
+        if (!MayHoldImports(request.Schema))
         {
             return target;
         }
@@ -48,32 +39,73 @@ internal sealed class PostgresImportedTableDeletionService(
             : await DeleteUnderImportLockAsync(connection, target, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<ImportedTableDeletionResult> DeleteUnderImportLockAsync(
-        NpgsqlConnection connection, ImportedTableDeletionResult target, CancellationToken cancellationToken)
+    public async Task<ImportedTableDeletionResult?> FindRefusalAsync(
+        ImportedTableDeletionRequest request, CancellationToken cancellationToken = default)
     {
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        if (await ReadTableOidAsync(transaction, target, cancellationToken).ConfigureAwait(false) is not { } tableOid)
+        var target = CreateTarget(request);
+        if (!MayHoldImports(request.Schema))
         {
             return target;
+        }
+
+        await using var connection = new NpgsqlConnection(request.ConnectionString);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        return (await InspectAsync(transaction, target, cancellationToken).ConfigureAwait(false)).Refusal;
+    }
+
+    private bool MayHoldImports(string schema)
+        => CommittedSinkSchemaGate.Allows(schemaConfiguration, schemaContext?.CurrentSchema, schema);
+
+    private static ImportedTableDeletionResult CreateTarget(ImportedTableDeletionRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.ConnectionString);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.Schema);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.Table);
+        return new ImportedTableDeletionResult
+        {
+            Schema = request.Schema,
+            Table = request.Table,
+            Outcome = ImportedTableDeletionOutcome.NotFound,
+        };
+    }
+
+    private async Task<(ImportedTable? Table, ImportedTableDeletionResult? Refusal)> InspectAsync(
+        NpgsqlTransaction transaction, ImportedTableDeletionResult target, CancellationToken cancellationToken)
+    {
+        if (await ReadTableOidAsync(transaction, target, cancellationToken).ConfigureAwait(false) is not { } tableOid)
+        {
+            return (null, target);
         }
 
         var table = new ImportedTable(target.Schema, target.Table, tableOid);
         if (!await IsRegisteredImportAsync(transaction, table, cancellationToken).ConfigureAwait(false))
         {
-            return target with { Outcome = ImportedTableDeletionOutcome.NotImported };
+            return (table, target with { Outcome = ImportedTableDeletionOutcome.NotImported });
         }
 
-        if (await ReadUseAsync(transaction, table, cancellationToken).ConfigureAwait(false) is { } use)
-        {
-            return target with
+        return await ReadUseAsync(transaction, table, cancellationToken).ConfigureAwait(false) is { } use
+            ? (table, target with
             {
                 Outcome = ImportedTableDeletionOutcome.InUse,
                 References = use.References,
                 DependentObjects = use.DependentObjects
-            };
+            })
+            : (table, null);
+    }
+
+    private async Task<ImportedTableDeletionResult> DeleteUnderImportLockAsync(
+        NpgsqlConnection connection, ImportedTableDeletionResult target, CancellationToken cancellationToken)
+    {
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        var (table, refusal) = await InspectAsync(transaction, target, cancellationToken).ConfigureAwait(false);
+        if (refusal is not null)
+        {
+            return refusal;
         }
 
-        if (!await DropWithFamilyViewsAsync(transaction, table, cancellationToken).ConfigureAwait(false))
+        if (!await DropWithFamilyViewsAsync(transaction, table!, cancellationToken).ConfigureAwait(false))
         {
             return target with { Outcome = ImportedTableDeletionOutcome.InUse };
         }

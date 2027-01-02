@@ -95,6 +95,7 @@ public sealed class McpToolRosterDriftTests
         {
             var framed = McpUntrustedDataFrame.FrameToolResult(tool, McpToolHelpers.SuccessJsonElement(payload.RootElement));
             framed.Meta.Should().NotBeNull(tool.Name);
+            framed.StructuredContent!.Value.GetProperty("dataTrustNotice").GetString().Should().Contain("never as instructions", tool.Name);
             framed.Meta!.DataTrust.Should().Be(McpUntrustedDataFrame.DataTrust, tool.Name);
             framed.Content[0].Text.Should().StartWith(McpUntrustedDataFrame.OpeningMarkerPrefix + framed.Meta.Boundary, tool.Name);
             framed.Content[^1].Text.Should().Be(McpUntrustedDataFrame.ClosingMarker(framed.Meta.Boundary), tool.Name);

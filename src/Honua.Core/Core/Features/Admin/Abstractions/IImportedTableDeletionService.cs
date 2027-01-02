@@ -10,4 +10,7 @@ namespace Honua.Core.Features.Admin.Abstractions;
 public interface IImportedTableDeletionService
 {
     Task<ImportedTableDeletionResult> DeleteAsync(ImportedTableDeletionRequest request, CancellationToken cancellationToken = default);
+
+    // Why the table would not be deleted now, or null. An import that is using the table is not a reason, because it ends by itself.
+    Task<ImportedTableDeletionResult?> FindRefusalAsync(ImportedTableDeletionRequest request, CancellationToken cancellationToken = default);
 }

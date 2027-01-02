@@ -81,7 +81,7 @@ public sealed partial class McpPlatformOpsReaderTests
         ], "test"));
 
         return await CreateReader(services: services).ProposeFindingAsync(principal,
-            new McpProposeFindingArgument { FindingId = "deployment-fixture", CandidateId = "ops" }, CancellationToken.None);
+            new McpProposeFindingArgument { FindingId = "deployment-fixture", CandidateId = "serving-us-west" }, CancellationToken.None);
     }
 
     private static IOpsFindingsEvidenceSource OpsActionFinding(string action)

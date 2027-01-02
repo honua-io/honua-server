@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text.Json;
+using Honua.Ai.Protocols.Mcp.MapTools;
 using Honua.Ai.Protocols.Mcp.Models;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -22,8 +23,8 @@ internal sealed class OpsHealthTool(ILogger<OpsHealthTool> logger) : IMcpTool
         Name = ToolName,
         Title = "Ops health",
         Description =
-            "Read-only deterministic ops-health snapshot. Mirrors the admin ops-health GET surface and "
-            + "returns the honua://ops/health resource projection with no side effects.",
+            "Health of the server itself: health checks, serving latency, the job queue, alert delivery, the release, and the database and cache. "
+            + $"It reads no layer, so a healthy answer does not show that layers work. To know that a layer answers, read a feature with {QueryFeaturesTool.ToolName}.",
         InputSchema = McpOpsObservabilitySchemas.OpsHealthInputSchema,
         OutputSchema = McpOpsObservabilitySchemas.OpsHealthOutputSchema,
         Annotations = McpToolAnnotationSets.ReadOnly("Ops health")
@@ -67,8 +68,8 @@ internal sealed class OpsFindingsTool(ILogger<OpsFindingsTool> logger) : IMcpToo
         Name = ToolName,
         Title = "Ops findings",
         Description =
-            "Read-only deterministic ops-findings query. Mirrors the admin findings GET surface; "
-            + "omit findingId to list active findings or provide findingId to fetch one. "
+            "Problems the server has found in its own operation. They include a layer whose columns no longer match its table, "
+            + "but no feature is read. Omit findingId to list active findings, or send findingId to read one. "
             + "Recommended actions are descriptive only and must be proposed separately.",
         InputSchema = McpOpsObservabilitySchemas.OpsFindingsInputSchema,
         OutputSchema = McpOpsObservabilitySchemas.OpsFindingsOutputSchema,

@@ -50,6 +50,11 @@ internal static class ExportReadme
         yield return ("Updated", descriptor.Capture.CapturedAt.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture));
         yield return ("Version", ExportMarkdown.Inline(descriptor.Version));
         yield return ("Features", descriptor.Capture.FeatureCount.ToString("N0", CultureInfo.InvariantCulture));
+        if (descriptor.IsPartOfLayer)
+        {
+            yield return ("Coverage", ExportCompanionFiles.PartOfLayerNote);
+        }
+
         yield return ("Extent (WGS 84)", ExportMarkdown.Bounds(descriptor.Bounds));
     }
 

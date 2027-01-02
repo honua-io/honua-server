@@ -5,6 +5,8 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Security.Cryptography;
 using Honua.Core.Configuration;
+using Honua.Core.Features.Authorization;
+using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -38,7 +40,9 @@ internal sealed partial class TileOperationExecutionCore
 
         public required ExportLayerOwnership Ownership { get; init; }
 
-        public string? ReadScope { get; init; }
+        public JobSecurityContext? Requester { get; init; }
+
+        public required ExportReadScope Scope { get; init; }
 
         public string? PointerETag { get; init; }
 
@@ -71,13 +75,16 @@ internal sealed partial class TileOperationExecutionCore
     {
         try
         {
+            var requester = await ExportRequester.ResolveCurrentAsync(Audit, services, cancellationToken).ConfigureAwait(false);
+            using var requesterRead = requester is null ? null : JobSecurityScope.Begin(requester);
             var inputs = new ExportRunInputs
             {
                 Progress = progress,
                 Request = request,
                 TileSources = tileSources,
                 GraphProvider = services.GetRequiredService<IMetadataV2GraphProvider>(),
-                Services = services
+                Services = services,
+                Requester = requester
             };
             return await PublishExportAsync(inputs, cancellationToken).ConfigureAwait(false);
         }
@@ -95,11 +102,11 @@ internal sealed partial class TileOperationExecutionCore
         ExportRunInputs inputs,
         CancellationToken cancellationToken)
     {
-        var context = await OpenExportAsync(inputs.Request, inputs.GraphProvider, inputs.Services, cancellationToken).ConfigureAwait(false);
+        var context = await OpenExportAsync(inputs, cancellationToken).ConfigureAwait(false);
         using var layerScope = LayerDefinitionFilterScope.Push(context.Source.Published.Publication);
         var tileSource = inputs.TileSources[inputs.Request.LayerId!.Value];
-        if (tileSource.StorageLayerId != context.Source.StorageLayerId || context.ReadScope != (await ImmutableArchiveReadPolicy
-                .CaptureBuildScopeAsync(inputs.Services, tileSource.Resource, cancellationToken).ConfigureAwait(false)).ReadScope)
+        if (tileSource.StorageLayerId != context.Source.StorageLayerId || context.Scope.WholeLayer.Rules != (await ImmutableArchiveReadPolicy
+                .CaptureBuildScopeAsync(inputs.Services, tileSource.Resource, cancellationToken).ConfigureAwait(false)).Rules)
         {
             throw new ExportException("The layer was rebound or changed while the publish started; retry the publish.");
         }
@@ -132,6 +139,8 @@ internal sealed partial class TileOperationExecutionCore
         public required IMetadataV2GraphProvider GraphProvider { get; init; }
 
         public required IServiceProvider Services { get; init; }
+
+        public JobSecurityContext? Requester { get; init; }
     }
 
     [RequiresPublishedLayerScope]
@@ -149,7 +158,8 @@ internal sealed partial class TileOperationExecutionCore
             Resource = context.Source.Resource,
             Fields = context.Fields,
             Limits = runInputs.Services.GetRequiredService<IOptions<LimitsOptions>>().Value,
-            FileMetadata = extensions
+            FileMetadata = extensions,
+            IsPartOfLayer = context.Scope.IsPartOfLayer
         }, cancellationToken).ConfigureAwait(false);
         var inputs = new PMTilesBuildInputs(extensions, [.. context.Fields.Hidden, .. capture.UndeclaredAttributes])
         {
@@ -170,6 +180,7 @@ internal sealed partial class TileOperationExecutionCore
         return await StoreValidateAndActivateAsync(context, (build, capture, runInputs.Services), cancellationToken).ConfigureAwait(false);
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<TileOperationProgress> StoreValidateAndActivateAsync(
         ExportPublishContext context,
         (PMTilesBuildResult Build, ExportFeatureCapture Capture, IServiceProvider Services) run,
@@ -180,10 +191,9 @@ internal sealed partial class TileOperationExecutionCore
         var artifacts = new ExportArtifactFiles(
             run.Build.ArchiveStream!, await Sha256Async(run.Build.ArchiveStream!, cancellationToken).ConfigureAwait(false),
             run.Capture.GeoParquet, run.Capture.GeoParquetSha256);
-        var graphProvider = run.Services.GetRequiredService<IMetadataV2GraphProvider>();
         // Describe before storing: S3 storage closes the archive stream once it has uploaded it.
         var described = Describe(context, artifacts, run.Build);
-        var checks = await StoreAndCheckAsync(context, artifacts, current.JobId, graphProvider, cancellationToken).ConfigureAwait(false);
+        var checks = await StoreAndCheckAsync(context, artifacts, current.JobId, run.Services, cancellationToken).ConfigureAwait(false);
         var descriptor = Validated(context, run.Capture, described, checks);
         var layer = await LayerFactsAsync(context, run.Services, cancellationToken).ConfigureAwait(false);
         var companions = new ExportCompanionInput(descriptor, layer);
@@ -191,12 +201,9 @@ internal sealed partial class TileOperationExecutionCore
         return await ActivateAsync(current, context, companions, run.Build, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<ExportPublishContext> OpenExportAsync(
-        TileOperationStartRequest request,
-        IMetadataV2GraphProvider graphProvider,
-        IServiceProvider services,
-        CancellationToken cancellationToken)
+    private async Task<ExportPublishContext> OpenExportAsync(ExportRunInputs inputs, CancellationToken cancellationToken)
     {
+        var (request, graphProvider, services) = (inputs.Request, inputs.GraphProvider, inputs.Services);
         RequireSupportedTileMatrixSet(request);
 
         var store = OpenExportStore(services, request.ExportId!);
@@ -214,20 +221,54 @@ internal sealed partial class TileOperationExecutionCore
             cancellationToken).ConfigureAwait(false);
 
         using var layerScope = LayerDefinitionFilterScope.Push(source.Published.Publication);
+        var scope = await RequireReadScopeAsync(inputs, source, cancellationToken).ConfigureAwait(false);
+        await RequireWholeVersionIsNotReplacedAsync(store, (scope, pointerETag), cancellationToken).ConfigureAwait(false);
         return new ExportPublishContext
         {
             Run = NewExportRun(request.ExportId!),
             Source = source,
-            Fields = ExportFields.Resolve(source.Resource, request.IdentityField!),
+            Fields = ExportFields.Resolve(source.Resource, request.IdentityField!, scope.WithheldFields),
             Store = store,
             Ownership = ownership,
-            ReadScope = (await ImmutableArchiveReadPolicy.CaptureBuildScopeAsync(
-                services, source.Resource, cancellationToken).ConfigureAwait(false)).ReadScope,
+            Requester = inputs.Requester,
+            Scope = scope,
             PointerETag = pointerETag,
             UnpublishedETag = unpublishedETag,
             PublicPromoter = services.GetService<PublicExportPromoter>(),
             PublicRevocation = services.GetService<PublicExportRevocationService>()
         };
+    }
+
+    [RequiresPublishedLayerScope]
+    private static async Task<ExportReadScope> RequireReadScopeAsync(
+        ExportRunInputs inputs, ExportLayerSource source, CancellationToken cancellationToken)
+    {
+        if (inputs.Requester is not null)
+        {
+            await ExportRequester.RequireLayerAccessAsync(
+                (inputs.Requester, source.Published), inputs.Services, cancellationToken).ConfigureAwait(false);
+        }
+
+        return await ExportReadScope.CaptureAsync(
+            inputs.Services, (source.Resource, inputs.Requester), cancellationToken).ConfigureAwait(false);
+    }
+
+    // Readers of a Version that holds the whole Layer would lose it to one that only its requester may read.
+    private static async Task RequireWholeVersionIsNotReplacedAsync(
+        ExportStore store, (ExportReadScope Scope, string? PointerETag) export, CancellationToken cancellationToken)
+    {
+        if (!export.Scope.IsPartOfLayer || export.PointerETag is null)
+        {
+            return;
+        }
+
+        var pointer = await store.ReadPointerAsync(cancellationToken).ConfigureAwait(false);
+        var current = pointer is null ? null : await store.ReadCollectionAsync(pointer, cancellationToken).ConfigureAwait(false);
+        if (current is { IsPartOfLayer: false })
+        {
+            throw new ExportException(
+                "The current Version of this Export holds the whole Layer, and its requester may read only a part of it. Choose another export id.");
+        }
     }
 
     private static void RequireSupportedTileMatrixSet(TileOperationStartRequest request)
@@ -332,19 +373,20 @@ internal sealed partial class TileOperationExecutionCore
         }
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<List<ExportValidationCheck>> StoreAndCheckAsync(
         ExportPublishContext context,
         ExportArtifactFiles artifacts,
         string jobId,
-        IMetadataV2GraphProvider graphProvider,
+        IServiceProvider services,
         CancellationToken cancellationToken)
     {
         var run = context.Run;
         var pmtilesKey = context.Store.VersionKey(run.Version, ExportVersionFactory.PmtilesFileName(run));
         var parquetKey = context.Store.VersionKey(run.Version, ExportVersionFactory.GeoparquetFileName(run));
-        var tags = ImmutableArchiveReadPolicy.StampReadScope(ImmutableDictionary<string, string>.Empty
+        var tags = context.Scope.Stamp(ImmutableDictionary<string, string>.Empty
             .Add("jobId", jobId)
-            .Add("layerId", context.Source.StorageLayerId.ToString(CultureInfo.InvariantCulture)), context.ReadScope);
+            .Add("layerId", context.Source.StorageLayerId.ToString(CultureInfo.InvariantCulture)));
 
         // The paired operation tag keeps these archives out of the generic PMTiles range proxy, which
         // serves only "publish" objects and cannot apply the publication read policy.
@@ -355,19 +397,27 @@ internal sealed partial class TileOperationExecutionCore
         await context.Store.PutOnceAsync(parquetKey, artifacts.Parquet, GeoparquetExportArtifact.MediaTypeValue,
             tags.Add("operation", TileCacheExecutionSpecBuilder.ExportOperation), cancellationToken).ConfigureAwait(false);
 
-        var unchanged = await context.Source.IsUnchangedAsync(graphProvider, cancellationToken).ConfigureAwait(false);
+        var unchanged = await context.Source.IsUnchangedAsync(
+            services.GetRequiredService<IMetadataV2GraphProvider>(), cancellationToken).ConfigureAwait(false);
+        var scopeNow = await ExportReadScope.CaptureAsync(
+            services, (context.Source.Resource, context.Requester), cancellationToken).ConfigureAwait(false);
         return
         [
             await StoredCopyCheckAsync(context.Store, (pmtilesKey, artifacts.ArchiveSha256), "pmtiles-stored", cancellationToken).ConfigureAwait(false),
             await StoredCopyCheckAsync(context.Store, (parquetKey, artifacts.ParquetSha256), "geoparquet-stored", cancellationToken).ConfigureAwait(false),
-            unchanged
-                ? new ExportValidationCheck("source-unchanged", ExportValidation.Passed)
-                : new ExportValidationCheck("source-unchanged", ExportValidation.Failed)
-                {
-                    Detail = "The layer or its metadata changed during capture; retry the publish."
-                }
+            UnchangedCheck("source-unchanged", unchanged ? null : "The layer or its metadata changed during capture; retry the publish."),
+            UnchangedCheck(
+                "read-rules-unchanged",
+                scopeNow.Requester.Rules == context.Scope.Requester.Rules
+                    ? null
+                    : "A row rule or a hidden field of the layer changed during capture; start the Export again.")
         ];
     }
+
+    private static ExportValidationCheck UnchangedCheck(string name, string? change)
+        => change is null
+            ? new ExportValidationCheck(name, ExportValidation.Passed)
+            : new ExportValidationCheck(name, ExportValidation.Failed) { Detail = change };
 
     private static StoredPair Describe(ExportPublishContext context, ExportArtifactFiles artifacts, PMTilesBuildResult build)
     {
@@ -401,7 +451,9 @@ internal sealed partial class TileOperationExecutionCore
         List<ExportValidationCheck> checks)
     {
         var draft = ExportVersionFactory.Create(context.Run, context.Source, capture, context.Fields,
-            (artifacts, context.Fields.IdentityField, new ExportValidation(ExportValidation.Passed, DateTimeOffset.UtcNow, checks)));
+            (artifacts, context.Fields.IdentityField, new ExportValidation(ExportValidation.Passed, DateTimeOffset.UtcNow, checks)))
+            with
+        { IsPartOfLayer = context.Scope.IsPartOfLayer };
         var violations = ExportVersionRules.Violations(draft);
         checks.Add(violations.Count == 0
             ? new ExportValidationCheck("descriptor-rules", ExportValidation.Passed)
@@ -516,6 +568,11 @@ internal sealed partial class TileOperationExecutionCore
             return null;
         }
 
+        if (descriptor.IsPartOfLayer)
+        {
+            return StaysSignedIn("stays on signed-in routes: this Version holds only a part of the Layer");
+        }
+
         var input = new PublicExportPromotionInput
         {
             Descriptor = descriptor,
@@ -535,14 +592,14 @@ internal sealed partial class TileOperationExecutionCore
         catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
         {
             TileOperationLog.ExportPublicPromotionFailed(_logger, VersionLabel(context.Run), ex);
-            return new PublicExportDeliveryStatus(PublicExportDeliveryStatus.StaysSignedIn)
-            {
-                Reason = "Public promotion failed; Export remains on signed-in routes."
-            };
+            return StaysSignedIn("Public promotion failed; Export remains on signed-in routes.");
         }
 
         return await FencePromotedAsync(context, result, cancellationToken).ConfigureAwait(false);
     }
+
+    private static PublicExportDeliveryStatus StaysSignedIn(string reason)
+        => new(PublicExportDeliveryStatus.StaysSignedIn) { Reason = reason };
 
     private async Task<PublicExportDeliveryStatus> FencePromotedAsync(
         ExportPublishContext context,

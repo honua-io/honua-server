@@ -12,11 +12,14 @@ namespace Honua.Server.Tests.Features.Admin;
 public class ClosingUploadStorage : DispatchProxy
 {
     private ICloudFileStorage _inner = null!;
+    private Func<Task> _afterUpload = null!;
 
-    public static ICloudFileStorage Wrap(ICloudFileStorage inner)
+    public static ICloudFileStorage Wrap(ICloudFileStorage inner, Func<Task>? afterUpload = null)
     {
         var proxy = Create<ICloudFileStorage, ClosingUploadStorage>();
-        ((ClosingUploadStorage)(object)proxy)._inner = inner;
+        var storage = (ClosingUploadStorage)(object)proxy;
+        storage._inner = inner;
+        storage._afterUpload = afterUpload ?? (static () => Task.CompletedTask);
         return proxy;
     }
 
@@ -42,11 +45,13 @@ public class ClosingUploadStorage : DispatchProxy
         }
     }
 
-    private static async Task<UploadResult> CloseAfterAsync(Task<UploadResult> upload, Stream content)
+    private async Task<UploadResult> CloseAfterAsync(Task<UploadResult> upload, Stream content)
     {
         try
         {
-            return await upload.ConfigureAwait(false);
+            var uploaded = await upload.ConfigureAwait(false);
+            await _afterUpload().ConfigureAwait(false);
+            return uploaded;
         }
         finally
         {

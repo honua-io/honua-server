@@ -72,6 +72,11 @@ public static class ExportCollectionDocument
         collection["honua:captured_at"] = Timestamp(export.Capture.CapturedAt);
         collection["honua:source_revision"] = export.Capture.SourceRevision;
         collection["honua:feature_count"] = export.Capture.FeatureCount;
+        if (export.IsPartOfLayer)
+        {
+            collection["honua:part_of_layer"] = true;
+        }
+
         collection["honua:source"] = Source(export);
         collection["honua:source_crs"] = export.Crs.Source;
         collection["honua:identity"] = new JsonObject
@@ -135,7 +140,8 @@ public static class ExportCollectionDocument
             },
             Geometry = ReadGeometry(Node(collection, "honua:geometry").AsObject()),
             Artifacts = new ExportArtifacts(ReadVisual(collection, visual), ReadData(data)),
-            Validation = ReadValidation(Node(collection, "honua:validation").AsObject())
+            Validation = ReadValidation(Node(collection, "honua:validation").AsObject()),
+            IsPartOfLayer = collection["honua:part_of_layer"]?.GetValue<bool>() == true
         };
     }
 

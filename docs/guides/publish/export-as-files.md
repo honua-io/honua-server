@@ -105,7 +105,7 @@ When `status` is `ready`, inspect the returned fields:
 - `currentVersion`: the immutable Version identifier that the `current` pointer now targets.
 - `collectionUrl`: the signed-in pointer URL (`/api/v1/exports/{exportId}/current.json`).
 - `publicUrl`: the public CDN `collection.json` URL when `FileStorage:PublicData` is enabled and the Layer passed the anonymous-safety gate; otherwise omitted, with `notPublicReason` explaining why.
-- `versions`: immutable Versions with `createdAt`, `featureCount`, and `artifacts` (kind, relative `href`, and byte size).
+- `versions`: immutable Versions with `createdAt`, `featureCount`, and `artifacts` (kind, relative `href`, and byte size). `isPartOfLayer` is `true` when the Version holds only what its requester may read, because a row filter or field mask applied to them.
 
 Each completed Version contains:
 
@@ -164,7 +164,7 @@ print(gdf.shape)
 
 - **`publicUrl` is empty and `notPublicReason` is set** — either `FileStorage:PublicData` is disabled, or the Layer failed the anonymous-safety gate (multi-tenancy enabled, anonymous access off, row filter active, hidden field, or field mask). Fix the underlying condition and re-export if public delivery is intended; do not bypass access policy.
 - **`409 Conflict` when starting an Export** — an export job is already running for that `exportId`. Poll `GET /api/v1/admin/exports/{exportId}` until it finishes instead of submitting a duplicate job.
-- **`403 Forbidden` on signed-in `/api/v1/exports/{exportId}/...` reads** — the source Layer now has a row filter or field mask that an immutable archive cannot enforce, or the caller lacks export permission.
+- **`403 Forbidden` on signed-in `/api/v1/exports/{exportId}/...` reads** — the caller lacks export permission, or may not read everything that the archive holds because of a row filter or field mask. A caller whose filters and masks are the same as those of the Version, or who may read the whole Layer, gets the files.
 - **Export refused for an unsupported storage binding** — Exports support Layers backed by Honua's managed feature table as well as supported PostgreSQL/PostGIS source tables and views. Layers backed by other external stores or incomplete bindings are refused; import unsupported sources into managed storage first.
 - **Tile-operations `paired-publish` rejected** — `paired-publish` has been retired from `/api/v1/admin/tile-operations`; use `POST /api/v1/admin/exports` instead.
 

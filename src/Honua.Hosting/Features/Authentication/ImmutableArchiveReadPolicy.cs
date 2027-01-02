@@ -24,12 +24,18 @@ namespace Honua.Infrastructure.Authentication;
 // the archive is treated as built unrestricted.
 internal sealed record ImmutableArchive(MetadataV2Object Resource, string? ReadScope)
 {
+    // Set on an archive that holds only a part of the layer: the scope of a caller who may read all of it.
+    public string? WholeLayerScope { get; init; }
+
     internal static ImmutableArchive Unscoped(MetadataV2Object resource) => new(resource, null);
 }
 
 // Query is the layer state the build must read with on every feature read; ReadScope fingerprints it.
 internal sealed record ArchiveBuildScope(FeatureQuery? Query, string? ReadScope)
 {
+    // Identifies the same filter and fields as ReadScope, but is also set when they have no lasting scope.
+    public string? Rules { get; init; }
+
     internal static readonly ArchiveBuildScope None = new(null, null);
 }
 
@@ -39,6 +45,7 @@ internal static class ImmutableArchiveReadPolicy
 {
     internal const string RefusalMessage = "This archive cannot satisfy the current read policy.";
     internal const string ReadScopeMetadataKey = "readScope";
+    internal const string WholeLayerScopeMetadataKey = "wholeLayerScope";
 
     private static readonly string UnrestrictedScope = Fingerprint(new FeatureQuery());
 
@@ -47,27 +54,41 @@ internal static class ImmutableArchiveReadPolicy
     // Capture before the build reads features and pass Query to every read, so the archive holds exactly
     // the rows and fields its fingerprint describes even if the layer changes during the build.
     [RequiresPublishedLayerScope]
-    internal static async Task<ArchiveBuildScope> CaptureBuildScopeAsync(
+    internal static Task<ArchiveBuildScope> CaptureBuildScopeAsync(
         IServiceProvider services, MetadataV2Object? resource, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(services);
+        var layerPolicy = new LayerReadSecurityResolver(
+            services.GetService<IMetadataV2GraphProvider>(), services.GetService<IFilterExpressionService>(), null, null);
+        return CaptureScopeAsync(layerPolicy, resource, cancellationToken);
+    }
+
+    // The scope of the caller whose rights the current job holds: the layer's own state and the caller's row rules and field masks.
+    [RequiresPublishedLayerScope]
+    internal static Task<ArchiveBuildScope> CaptureJobCallerScopeAsync(
+        IServiceProvider services, MetadataV2Object resource, CancellationToken cancellationToken)
+        => CaptureScopeAsync(LayerReadSecurityResolver.FromServices(services), resource, cancellationToken);
+
+    [RequiresPublishedLayerScope]
+    private static async Task<ArchiveBuildScope> CaptureScopeAsync(
+        LayerReadSecurityResolver buildPolicy, MetadataV2Object? resource, CancellationToken cancellationToken)
+    {
         if (resource is null)
         {
             return ArchiveBuildScope.None;
         }
 
-        var buildPolicy = new LayerReadSecurityResolver(
-            services.GetService<IMetadataV2GraphProvider>(), services.GetService<IFilterExpressionService>(), null, null);
         var query = await buildPolicy.ApplyAsync(resource, new FeatureQuery(), cancellationToken).ConfigureAwait(false);
+        var withheld = query with { EnforcedMaskedFields = WithheldByArchive(resource, query.EnforcedMaskedFields) };
+        var rules = Fingerprint(withheld);
         // A filter that reads the clock selects different rows later than at the build, so it has no lasting scope.
         if (query.EnforcedSqlFilter is { } filter &&
             ClockFunctions.Any(function => filter.Sql.Contains(function, StringComparison.OrdinalIgnoreCase)))
         {
-            return new ArchiveBuildScope(query, null);
+            return new ArchiveBuildScope(query, null) { Rules = rules };
         }
 
-        var withheld = query with { EnforcedMaskedFields = WithheldByArchive(resource, query.EnforcedMaskedFields) };
-        return new ArchiveBuildScope(query, Fingerprint(withheld));
+        return new ArchiveBuildScope(query, rules) { Rules = rules };
     }
 
     // Tiles always carry the object id, so an archive never withholds it even when the schema hides it.
@@ -79,17 +100,31 @@ internal static class ImmutableArchiveReadPolicy
 
     internal static ImmutableDictionary<string, string> StampReadScope(
         ImmutableDictionary<string, string> metadata, string? readScope)
+        => Stamp(metadata, (ReadScopeMetadataKey, readScope));
+
+    internal static ImmutableDictionary<string, string> StampWholeLayerScope(
+        ImmutableDictionary<string, string> metadata, string? wholeLayerScope)
+        => Stamp(metadata, (WholeLayerScopeMetadataKey, wholeLayerScope));
+
+    private static ImmutableDictionary<string, string> Stamp(
+        ImmutableDictionary<string, string> metadata, (string Key, string? Scope) stamp)
     {
         ArgumentNullException.ThrowIfNull(metadata);
-        return readScope is null ? metadata : metadata.SetItem(ReadScopeMetadataKey, readScope);
+        return stamp.Scope is null ? metadata : metadata.SetItem(stamp.Key, stamp.Scope);
     }
 
     // Storage providers may change the key's case. Two spellings of the key leave the scope unknown.
     internal static string? ReadScope(IEnumerable<KeyValuePair<string, string>> metadata)
+        => ReadStamp(metadata, ReadScopeMetadataKey);
+
+    internal static string? WholeLayerScope(IEnumerable<KeyValuePair<string, string>> metadata)
+        => ReadStamp(metadata, WholeLayerScopeMetadataKey);
+
+    private static string? ReadStamp(IEnumerable<KeyValuePair<string, string>> metadata, string key)
     {
         ArgumentNullException.ThrowIfNull(metadata);
         var values = metadata
-            .Where(pair => string.Equals(pair.Key, ReadScopeMetadataKey, StringComparison.OrdinalIgnoreCase))
+            .Where(pair => string.Equals(pair.Key, key, StringComparison.OrdinalIgnoreCase))
             .Select(pair => pair.Value)
             .ToList();
         return values is [{ Length: > 0 } value] ? value : null;
@@ -109,7 +144,9 @@ internal static class ImmutableArchiveReadPolicy
             services.GetRequiredService<IRowLevelSecurityFilterSource>(),
             services.GetRequiredService<IFieldMaskSource>());
         var query = await callerPolicy.ApplyAsync(archive.Resource, new FeatureQuery(), cancellationToken).ConfigureAwait(false);
-        return string.Equals(Fingerprint(query), archive.ReadScope ?? UnrestrictedScope, StringComparison.Ordinal);
+        var callerScope = Fingerprint(query);
+        return string.Equals(callerScope, archive.ReadScope ?? UnrestrictedScope, StringComparison.Ordinal)
+            || string.Equals(callerScope, archive.WholeLayerScope, StringComparison.Ordinal);
     }
 
     [RequiresPublishedLayerScope]

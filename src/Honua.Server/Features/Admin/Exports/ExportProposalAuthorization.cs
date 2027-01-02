@@ -5,10 +5,7 @@ using System.Text.Json;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
-using Honua.Infrastructure.Authentication;
-using Honua.Infrastructure.Security;
 using Honua.Server.Features.Operations;
-using Microsoft.AspNetCore.Authorization;
 
 namespace Honua.Server.Features.Admin.Exports;
 
@@ -16,7 +13,6 @@ namespace Honua.Server.Features.Admin.Exports;
 internal static class ExportProposalAuthorization
 {
     internal const string AuthenticatedRequesterRequired = "An Export can only be proposed by a signed-in requester.";
-    internal const string ExchangedTokenRefused = "An Export cannot be proposed with a token that was exchanged for another credential. Use that credential itself.";
     internal const string RequesterRefused = "The Layer is not published, or the requester does not have permission to export it.";
 
     // Returns why the proposal is refused, or null when the requester may export the Layer.
@@ -24,25 +20,18 @@ internal static class ExportProposalAuthorization
     internal static async Task<string?> RefusalAsync(
         OperationGatewayRequest request, HttpContext? context, CancellationToken cancellationToken)
     {
-        if (context is null || SignedInRequester(request, context) is not { } actor)
+        if (!ApprovedOperationRequester.IsSignedIn(request, context))
         {
             return AuthenticatedRequesterRequired;
         }
 
-        // The requester's credential is read again when the Export runs, and a token's subject does not identify one.
-        if (string.Equals(actor.AuthenticationScheme, PortalTokenAuthenticationExtensions.PortalTokenScheme, StringComparison.OrdinalIgnoreCase))
+        if (ApprovedOperationRequester.HasExchangedToken(context))
         {
-            return ExchangedTokenRefused;
+            return ApprovedOperationRequester.ExchangedTokenRefused;
         }
 
-        if (ReadRequest(request.Plan?.ExecutionPayload ?? request.ExecutionPayload) is not { } export)
-        {
-            return RequesterRefused;
-        }
-
-        var admitted = await context.RequestServices.GetRequiredService<IAuthorizationService>()
-            .AuthorizeAsync(context.User, context, AuthenticationExtensions.AdminPolicy).ConfigureAwait(false);
-        if (!admitted.Succeeded)
+        if (ReadRequest(request.Plan?.ExecutionPayload ?? request.ExecutionPayload) is not { } export
+            || !await ApprovedOperationRequester.MayAdministerAsync(context.User, context).ConfigureAwait(false))
         {
             return RequesterRefused;
         }
@@ -60,29 +49,15 @@ internal static class ExportProposalAuthorization
             : RequesterRefused;
     }
 
-    private static CanonicalSecurityActorIdentity? SignedInRequester(OperationGatewayRequest request, HttpContext context)
-        => context.User.Identity?.IsAuthenticated == true
-            && !context.User.IsInRole(AdminApiKeyPermission.ApprovedOperationRole)
-            && CanonicalSecurityActor.Resolve(context.User) is { IsDurablyRevalidatable: true } actor
-            && actor.ActorId == request.RequestedBy
-            ? actor
-            : null;
-
     internal static bool MatchesPlan(EndpointFilterInvocationContext invocation, OperationProposalPlan plan)
         => ReadRequest(plan.ExecutionPayload) is { } approved
             && invocation.Arguments.OfType<ExportCreateRequest>().SingleOrDefault() == approved;
 
     private static ExportCreateRequest? ReadRequest(string? executionPayload)
     {
-        if (executionPayload is null)
-        {
-            return null;
-        }
-
         try
         {
-            var parameters = JsonSerializer.Deserialize(
-                executionPayload, AdminApiOperationApprovalJsonContext.Default.AdminApiOperationApprovalPayload)?.Parameters;
+            var parameters = ApprovedOperationRequester.ReadParameters(executionPayload);
             return parameters is null ? null : new ExportCreateRequest
             {
                 Source = ReadSource(parameters.GetValueOrDefault("source")),

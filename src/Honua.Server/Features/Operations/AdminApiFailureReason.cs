@@ -54,8 +54,8 @@ internal static partial class AdminApiFailureReason
     // Linear-time patterns: a regex timeout here could only be met by dropping the reason, and a stalled thread, not the
     // text, would decide when that happens.
     //
-    // Admin API refusals are sentences of words, numbers, ids and single-quoted names. Addresses, paths, connection
-    // settings and most database messages need other characters.
+    // Admin API refusals are sentences of words, numbers, ids and single-quoted names, and may name a table with its schema.
+    // Addresses, paths, connection settings and most database messages need other characters.
     [GeneratedRegex(
         """
         \A
@@ -63,6 +63,7 @@ internal static partial class AdminApiFailureReason
             (?: [0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}
               | \p{L}[\p{L}'’-]{0,39}\d{0,3}
               | '[\p{L}\p{N}\ _*-]{1,128}'
+              | table\ '[\p{L}\p{N}_]{1,63}\.[\p{L}\p{N}\ _-]{1,63}'
               | \d{1,12}(?:\.\d{1,6})?%? )
             (?:\(s\))? \)? [.,;:!?]* (?: \ + | \z )
         )+ \z

@@ -297,7 +297,7 @@ internal sealed class AdminApiOperationExecutor : IOperationExecutor, IOperation
     private string[] CreateExecutionGrants(Uri uri, OperationPolicyContext context)
     {
         var grants = AdminApiKeyPermission.CreateApprovedOperationGrants(_definition.Method.Method, AdminApiKeyPermission.ReceivedPath(uri.AbsolutePath), context.TenantId);
-        return FolderOperationCredential.IsFolderMutation(OperationId)
+        return FolderOperationCredential.IsFolderMutation(OperationId) || ApprovedOperationRequester.ChecksRequesterRights(OperationId)
             ? [.. grants, FolderOperationCredential.ProposalGrant(context.ApprovedProposalId!)]
             : grants;
     }

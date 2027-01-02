@@ -139,8 +139,12 @@ internal static class McpToolOutputSchemas
                     successOverlapProperties[propertyName]?.DeepClone() ?? new JsonObject();
             }
 
-            allowedSuccessProperties["dataTrust"] ??= new JsonObject { ["type"] = "string" };
-            successProperties["dataTrust"] ??= new JsonObject { ["type"] = "string" };
+            foreach (var marker in (string[])["dataTrust", McpUntrustedDataFrame.NoticeProperty])
+            {
+                allowedSuccessProperties[marker] ??= new JsonObject { ["type"] = "string" };
+                successProperties[marker] ??= new JsonObject { ["type"] = "string" };
+            }
+
             successBranch["properties"] = allowedSuccessProperties;
             successBranch["additionalProperties"] = false;
         }
@@ -810,6 +814,7 @@ internal static class McpToolOutputSchemas
             "payloadBytes": { "type": "integer" },
             "maxPayloadBytes": { "type": "integer" },
             "dataTrust": { "type": "string" },
+            "dataTrustNotice": { "type": "string" },
             "features": {
               "type": "array",
               "description": "Feature list with attributes under features[].attributes.",

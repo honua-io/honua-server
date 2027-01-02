@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
@@ -10,6 +11,7 @@ using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Identity.Domain;
+using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Db.Postgres.Features.Identity;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Security;
@@ -53,6 +55,7 @@ public sealed partial class AgentProposalReplayIntegrationTests
 
     [IntegrationTheory]
     [InlineData("the Layer does not exist", ExportProposalAuthorization.RequesterRefused)]
+    [InlineData("the Service does not exist", ExportProposalAuthorization.RequesterRefused)]
     [InlineData("the key may not change administration settings", "Caller is not authorized to invoke admin operations.")]
     [Protocol(TestProtocols.Admin, TestProtocols.Mcp)]
     [Operation(Operations.Create)]
@@ -60,11 +63,12 @@ public sealed partial class AgentProposalReplayIntegrationTests
     public async Task Export_RequesterThatMayNotExportTheLayer_IsRefusedBeforeAPersonIsAsked(string reason, string refusal)
     {
         var exportId = NewExportId();
-        var layerIsMissing = reason == "the Layer does not exist";
-        using var agent = ApiKeyClient(await CreateKeyAsync(layerIsMissing ? ReaderAgent : ["agent", "ops:propose", "read:*"]));
-        var layerId = layerIsMissing ? WebAppFixture.TestLayerId + 1000 : WebAppFixture.TestLayerId;
+        var sourceIsMissing = reason.EndsWith("does not exist", StringComparison.Ordinal);
+        using var agent = ApiKeyClient(await CreateKeyAsync(sourceIsMissing ? ReaderAgent : ["agent", "ops:propose", "read:*"]));
+        var layerId = reason == "the Layer does not exist" ? WebAppFixture.TestLayerId + 1000 : WebAppFixture.TestLayerId;
+        var serviceId = reason == "the Service does not exist" ? "svc-missing" : WebAppFixture.TestServiceId;
 
-        var answer = await CallMcpAsync(agent, ExportArguments(exportId, layerId));
+        var answer = await CallMcpAsync(agent, "honua_admin_exports_create", ExportArguments(exportId, layerId, serviceId));
 
         answer.Should().Contain(refusal, reason);
         (await _proposals.ListActiveAsync()).Should().NotContain(
@@ -81,7 +85,7 @@ public sealed partial class AgentProposalReplayIntegrationTests
         using var agent = ApiKeyClient(await CreateKeyAsync(ReaderAgent));
         _layerAccess.IsRefused = static caller => ApiKeyActorOf(caller) is not null;
 
-        var answer = await CallMcpAsync(agent, ExportArguments(exportId));
+        var answer = await CallMcpAsync(agent, "honua_admin_exports_create", ExportArguments(exportId));
 
         answer.Should().Contain(ExportProposalAuthorization.RequesterRefused);
         (await _proposals.ListActiveAsync()).Should().NotContain(
@@ -99,9 +103,9 @@ public sealed partial class AgentProposalReplayIntegrationTests
         using var agent = _fixture.CreateClient(
             client => client.DefaultRequestHeaders.Add(PortalTokenAuthenticationHandler.GeoServicesAuthorizationHeader, $"Bearer {token}"));
 
-        var answer = await CallMcpAsync(agent, ExportArguments(exportId));
+        var answer = await CallMcpAsync(agent, "honua_admin_exports_create", ExportArguments(exportId));
 
-        answer.Should().Contain(ExportProposalAuthorization.ExchangedTokenRefused);
+        answer.Should().Contain(ApprovedOperationRequester.ExchangedTokenRefused);
         (await _proposals.ListActiveAsync()).Should().NotContain(
             proposal => proposal.Plan!.ExecutionPayload!.Contains(exportId, StringComparison.Ordinal), "nobody is asked to approve it");
     }
@@ -229,12 +233,11 @@ public sealed partial class AgentProposalReplayIntegrationTests
         (await StatusOfAsync(agent, file)).Should().Be(HttpStatusCode.OK, "nothing is kept from the requester now");
     }
 
-    // The export job runs without a caller, so a row rule on the Layer leaves it no rows to write.
     [IntegrationTest]
     [Protocol(TestProtocols.Admin, TestProtocols.Mcp)]
     [Operation(Operations.Create)]
     [Endpoint("POST /api/v1/admin/exports")]
-    public async Task Export_LayerWithARowRule_FailsWithoutWritingFiles()
+    public async Task Export_RequesterThatMayReadNoRow_FailsAndSaysSo()
     {
         var exportId = NewExportId();
         using var agent = ApiKeyClient(await CreateKeyAsync(ReaderAgent));
@@ -244,7 +247,7 @@ public sealed partial class AgentProposalReplayIntegrationTests
         {
             await ApproveAndAssertAcceptedAsync(await SubmitMcpAsync(agent, "honua_admin_exports_create", ExportArguments(exportId)));
 
-            (await WaitForExportAsync(exportId)).Should().Contain("at least one feature");
+            (await WaitForExportAsync(exportId)).Should().Contain("may read no feature");
             var export = (await FindExportAsync(exportId))!.Value;
             (export.TryGetProperty("currentVersion", out var version) ? version.GetString() : null).Should().BeNull();
         }
@@ -252,6 +255,51 @@ public sealed partial class AgentProposalReplayIntegrationTests
         {
             await RemoveRestrictionAsync(scope.ServiceProvider, ("rows", policyId));
         }
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.Admin, TestProtocols.Mcp)]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /api/v1/admin/exports")]
+    [Endpoint("GET /api/v1/admin/exports/{exportId}")]
+    [Endpoint("POST /mcp tools/call honua_diagnose_job")]
+    public async Task Export_PublishedColumnIsGone_NamesTheColumnInTheExportAndInTheDiagnosis()
+    {
+        var suffix = Guid.NewGuid().ToString("N")[..12];
+        var table = $"agent_replay_{suffix}";
+        var exportId = NewExportId();
+        var connectionId = await CreateConnectionAsync($"agent-replay-{suffix}");
+        await CreatePointTableAsync(table);
+        await _fixture.Postgres.ExecuteDdlUnderLockAsync($"ALTER TABLE public.{table} RENAME COLUMN name TO survey_mark;");
+        try
+        {
+            using var publisher = await CreateCallerAsync("operator-bearer-mcp");
+            await ApproveAndAssertSucceededAsync(await SubmitLayerPublishAsync(publisher, connectionId, (table, "survey_mark")));
+            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"ALTER TABLE public.{table} RENAME COLUMN survey_mark TO former_mark;");
+
+            using var admin = ApiKeyClient(WebAppFixture.SharedAdminPassword);
+            using var started = await admin.PostAsJsonAsync("/api/v1/admin/exports", new
+            {
+                source = new { kind = "layer", serviceId = table, layerId = await ServiceLayerIndexAsync(table) },
+                exportId,
+            });
+            started.StatusCode.Should().Be(HttpStatusCode.Accepted, await started.Content.ReadAsStringAsync());
+
+            (await WaitForExportAsync(exportId)).Should().Contain("survey_mark");
+            var jobId = (await FindExportAsync(exportId))!.Value.GetProperty("jobId").GetString();
+            (await CallMcpAsync(admin, "honua_diagnose_job", new { jobId })).Should().Contain("survey_mark");
+        }
+        finally
+        {
+            await RemovePublishedLayerAsync(connectionId, table, table);
+        }
+    }
+
+    private async Task<int> ServiceLayerIndexAsync(string service)
+    {
+        var snapshot = await _fixture.Services.GetRequiredService<IMetadataV2GraphProvider>().GetCurrentAsync(CancellationToken.None);
+        var serviceId = snapshot.Graph.Services.First(candidate => candidate.Metadata.Name == service).Metadata.Id;
+        return snapshot.Graph.Publications.First(layer => layer.ServiceId == serviceId).LayerIndex!.Value;
     }
 
     private static string[] ReaderAgent => ["agent", "admin:read", "admin:write", "read:*"];
@@ -263,23 +311,24 @@ public sealed partial class AgentProposalReplayIntegrationTests
 
     private static string NewExportId() => $"agent-{Guid.NewGuid():N}"[..24];
 
-    private static object ExportArguments(string exportId, int layerId = WebAppFixture.TestLayerId) => new
-    {
-        source = new { kind = "layer", serviceId = WebAppFixture.TestServiceId, layerId },
-        exportId,
-        identityField = ExportIdentityField,
-        minZoom = 0,
-        maxZoom = 1,
-    };
+    private static object ExportArguments(
+        string exportId, int layerId = WebAppFixture.TestLayerId, string serviceId = WebAppFixture.TestServiceId) => new
+        {
+            source = new { kind = "layer", serviceId, layerId },
+            exportId,
+            identityField = ExportIdentityField,
+            minZoom = 0,
+            maxZoom = 1,
+        };
 
-    private static async Task<string> CallMcpAsync(HttpClient agent, object arguments)
+    private static async Task<string> CallMcpAsync(HttpClient agent, string tool, object arguments)
     {
         var request = JsonSerializer.Serialize(new
         {
             jsonrpc = "2.0",
             id = 1,
             method = "tools/call",
-            @params = new { name = "honua_admin_exports_create", arguments },
+            @params = new { name = tool, arguments },
         });
         using var content = new StringContent(request, Encoding.UTF8, "application/json");
         using var response = await agent.PostAsync("/mcp", content);
@@ -302,58 +351,6 @@ public sealed partial class AgentProposalReplayIntegrationTests
         json.RootElement.TryGetProperty("token", out var token).Should().BeTrue(body);
         return token.GetString()!;
     }
-
-    private async Task ApproveAndAssertAcceptedAsync(string proposalId)
-    {
-        using var response = await _approver.ApproveAsync(proposalId);
-        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
-        var proposal = (await _proposals.GetAsync(proposalId, CancellationToken.None))!;
-        proposal.Status.Should().NotBe(OperationProposalStatus.Failed, proposal.ResolutionReason);
-    }
-
-    private async Task RevokeRequesterKeyAsync(string proposalId)
-    {
-        var requester = (await _proposals.GetAsync(proposalId, CancellationToken.None))!.RequestedBy!;
-        using var scope = _fixture.Services.CreateScope();
-        (await scope.ServiceProvider.GetRequiredService<IAdminApiKeyStore>().RevokeAsync(Guid.Parse(requester[^36..]), CancellationToken.None))
-            .Should().NotBeNull();
-    }
-
-    private async Task<Guid> RestrictAgentsAsync(IServiceProvider services, string restriction)
-    {
-        var layer = _fixture.GetCurrentV2GraphSnapshot().Index.ResourcesByStorageLayerId[WebAppFixture.TestLayerId].Metadata.Name;
-        var policyId = Guid.NewGuid();
-        if (restriction == "rows")
-        {
-            await services.GetRequiredService<IRlsPolicyStore>().CreatePolicyAsync(new RlsPolicy
-            {
-                PolicyId = policyId,
-                Role = ApiKeyRole.For(ReaderAgent),
-                Service = "*",
-                Layer = layer,
-                Attribute = ExportIdentityField,
-                ClaimType = "export-test-missing-claim",
-            });
-        }
-        else
-        {
-            await services.GetRequiredService<IFieldMaskPolicyStore>().CreatePolicyAsync(new FieldMaskPolicy
-            {
-                PolicyId = policyId,
-                Role = ApiKeyRole.For(ReaderAgent),
-                Service = "*",
-                Layer = layer,
-                Attribute = ExportIdentityField,
-            });
-        }
-
-        return policyId;
-    }
-
-    private static Task<bool> RemoveRestrictionAsync(IServiceProvider services, (string Restriction, Guid PolicyId) policy)
-        => policy.Restriction == "rows"
-            ? services.GetRequiredService<IRlsPolicyStore>().DeletePolicyAsync(policy.PolicyId)
-            : services.GetRequiredService<IFieldMaskPolicyStore>().DeletePolicyAsync(policy.PolicyId);
 
     private static async Task<HttpStatusCode> StatusOfAsync(HttpClient client, string route)
     {

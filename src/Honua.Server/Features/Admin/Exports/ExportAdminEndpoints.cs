@@ -180,7 +180,10 @@ internal static class ExportAdminEndpoints
         HttpContext context, ExportCreatePlan resolved, CancellationToken cancellationToken)
     {
         var start = resolved.Start!;
-        var submission = TileOperationSubmission.FromRequest(context, start);
+        var submission = TileOperationSubmission.FromRequest(context, start) with
+        {
+            Requester = await ExportRequester.CaptureAsync(context, cancellationToken).ConfigureAwait(false)
+        };
         var jobId = await context.RequestServices.GetRequiredService<ITileCacheJobService>()
             .SubmitAsync(submission, cancellationToken).ConfigureAwait(false);
         var export = new ExportResponse

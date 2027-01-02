@@ -31,7 +31,7 @@ additive alongside the existing `geospatial-mcp` `ProvenanceRecord` resource
 | `candidate` | Immutable `source_sha` (40-char lowercase hex), `image_digest` (`sha256:<64 hex>`), and optional timezone-aware `candidate_cut_at`. |
 | `layers` | Non-empty array of unique `{ layer_id, version, resource_uri?, source_revision? }` entries. |
 | `executed_requests` | Non-empty array of sanitized replayable protocol requests (`protocol`, `method`, `path`, optional `query_canonical`, optional `body_sha256`, required `response_sha256`). |
-| `result_digest` | Lowercase `sha256:<64 hex>` digest over the canonical serialized tool result payload. |
+| `result_digest` | Lowercase `sha256:<64 hex>` digest over the canonical serialized tool result payload, without `dataTrust`, `dataTrustNotice` and `answerProvenance`. |
 | `receipt_id` | Opaque receipt identifier resolvable through the Honua evidence surface. |
 | `executed_at` | Timezone-aware RFC 3339 timestamp (`executed_at >= candidate.candidate_cut_at` when both are present). |
 

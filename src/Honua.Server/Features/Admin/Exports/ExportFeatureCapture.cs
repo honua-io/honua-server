@@ -22,6 +22,7 @@ internal sealed record ExportCaptureSource
     public required ExportFields Fields { get; init; }
     public required LimitsOptions Limits { get; init; }
     public required IReadOnlyDictionary<string, string> FileMetadata { get; init; }
+    public bool IsPartOfLayer { get; init; }
 }
 
 // One read of the source layer in WGS 84, written straight to a scratch GeoParquet file. The layer is counted
@@ -73,7 +74,7 @@ internal sealed class ExportFeatureCapture : IAsyncDisposable
             throw new ExportException($"Export supports at most {MaxFeatures} features per layer; this layer has {count}.");
         }
 
-        var tally = new ExportCaptureTally(source.Fields, count);
+        var tally = new ExportCaptureTally(source.Fields, count) { IsPartOfLayer = source.IsPartOfLayer };
         var (geoParquet, _) = await GeoParquetFeatureWriter.FormatAsGeoParquetStreamAsync(
             tally.ObserveAsync(ReadFeaturesAsync(source, cancellationToken), cancellationToken),
             source.Resource,

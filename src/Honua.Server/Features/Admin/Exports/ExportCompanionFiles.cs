@@ -49,6 +49,7 @@ internal static class ExportCompanionFiles
     internal const string StyleFileName = "style.json";
     internal const string MarkdownMediaType = "text/markdown; charset=utf-8";
     internal const string StyleMediaType = "application/vnd.mapbox.style+json";
+    internal const string PartOfLayerNote = "This Version holds only a part of the Layer: the rows and fields its requester may read.";
 
     public static IReadOnlyList<string> FileNames { get; } = [ReadmeFileName, AgentsFileName, StyleFileName, ExportThumbnail.FileName];
 

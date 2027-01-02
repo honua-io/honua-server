@@ -43,7 +43,7 @@ After writing all files, the job moves the Export's **`current` pointer** (`curr
 
 Every Export is readable on its signed-in route, and public CDN delivery follows the Layer's access safely:
 
-- **Signed-in access**: Authenticated `GET` or `HEAD` requests to `/api/v1/exports/{exportId}/current.json` return a `307` redirect to the current immutable Version's `collection.json`. Resolve relative asset links against that immutable URL so both files stay on the same capture if a newer Version activates. Every read enforces current Layer export authorization, tenant isolation, and visible-field rules; because immutable archives cannot apply per-request row filters or field masks, reads return `403` when the current policy requires either. Responses carry `private, no-store`.
+- **Signed-in access**: Authenticated `GET` or `HEAD` requests to `/api/v1/exports/{exportId}/current.json` return a `307` redirect to the current immutable Version's `collection.json`. Resolve relative asset links against that immutable URL so both files stay on the same capture if a newer Version activates. Every read enforces current Layer export authorization, tenant isolation, and visible-field rules; because a file cannot apply a row rule or hide a field for each reader, a read returns `403` when the Version was made with other row rules or hidden fields than the reader has now. Responses carry `private, no-store`.
 - **Public access**: When `FileStorage:PublicData` is enabled and the Layer passes the anonymous-safety gate (multi-tenancy off, unscoped resource and service, anonymous read and export allowed, no permanent row filter, no anonymous row-level security filter, no hidden schema field, and no anonymous field mask), Honua copies the Version's artifacts (`public, max-age=31536000, immutable`), then `collection.json`, and updates the public root `data/catalog.json` (`public, max-age=60, s-maxage=300`) last. A canary read checks that the public URL is reachable. If the Layer is ineligible or public data storage is disabled, the Export stays on signed-in routes and reports `notPublicReason`.
 - **Revocation and unpublish**: If the Layer stops being publicly eligible or an administrator unpublishes the Export (`DELETE /api/v1/admin/exports/{exportId}`), Honua deletes the public objects, rewrites `data/catalog.json`, and tracks a CDN invalidation to completion.
 
@@ -53,7 +53,14 @@ Creating (`admin.exports.create`) and unpublishing (`admin.exports.delete`) an E
 
 A person's approval does not add to the requester's rights. Honua checks that the requester may export the Layer before it files the Proposal, and again when the approved Export starts. By then an API key must still be valid and allow the Export, and a signed-in requester must still be an active administrator in Honua. If not, nothing is exported and the requester submits a new Proposal. A token that was exchanged for another credential, for example for an API key, cannot propose an Export: use that credential itself. Honua does not ask your identity provider again, so a role that was removed only there does not stop the Export.
 
-The export job runs without a caller. When a row rule applies to the Layer, the job can read no rows, so the Export fails and says that it needs at least one feature.
+The export job reads the Layer with the rights its requester has when the job runs. Row rules and hidden fields that apply to the requester are applied to the files:
+
+- The Version holds only the rows and fields its requester may read. If that is less than the whole Layer, `isPartOfLayer` is `true` on the Version, `collection.json` carries `honua:part_of_layer`, and `README.md` and `AGENTS.md` say so.
+- Such a Version can be downloaded by callers who may read exactly the same rows and fields, and by callers who may read the whole Layer, such as administrators. Everyone else gets `403`. It is never published to the public CDN, and it cannot replace a Version that holds the whole Layer.
+- If a row rule or hidden field changes while the job reads the Layer, the Export fails and the previous Version stays current.
+- If the requester's API key or sign-in is no longer active, they lost a role, or they may no longer export the Layer, the Export fails and says so.
+- An approved Export that a signed-in person asked for through an agent knows only their id, issuer and roles, so a row rule on another sign-in claim leaves it no rows and it fails.
+- A Version made under a row rule that depends on the time of day or date can be downloaded only by callers who may read the whole Layer.
 
 Follow [Share parcels as files](../../guides/publish/export-as-files.md) for the end-to-end workflow.
 

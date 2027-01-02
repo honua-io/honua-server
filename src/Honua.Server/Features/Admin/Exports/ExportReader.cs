@@ -107,7 +107,11 @@ internal sealed class ExportReader(
         {
             return null;
         }
-        return new(store, descriptor, source, snapshot) { ReadScope = ImmutableArchiveReadPolicy.ReadScope(pmtiles.Metadata) };
+        return new(store, descriptor, source, snapshot)
+        {
+            ReadScope = ImmutableArchiveReadPolicy.ReadScope(pmtiles.Metadata),
+            WholeLayerScope = ImmutableArchiveReadPolicy.WholeLayerScope(pmtiles.Metadata)
+        };
     }
 
     private static bool IsPublicField(MetadataV2Object resource, string name)
@@ -160,5 +164,7 @@ internal sealed record ExportReadTarget(
 {
     public string? ReadScope { get; init; }
 
-    public ImmutableArchive Archive => new(Source.Resource, ReadScope);
+    public string? WholeLayerScope { get; init; }
+
+    public ImmutableArchive Archive => new(Source.Resource, ReadScope) { WholeLayerScope = WholeLayerScope };
 }

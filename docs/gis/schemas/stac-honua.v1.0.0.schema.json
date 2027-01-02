@@ -332,6 +332,10 @@
       "type": "integer",
       "minimum": 0
     },
+    "honua:part_of_layer": {
+      "const": true,
+      "description": "Present when the files hold only the rows and fields that the requester of the Export may read."
+    },
     "honua:source": {
       "type": "object",
       "additionalProperties": false,

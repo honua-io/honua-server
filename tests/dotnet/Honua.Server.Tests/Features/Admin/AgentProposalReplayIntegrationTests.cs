@@ -176,7 +176,7 @@ public sealed partial class AgentProposalReplayIntegrationTests : IAsyncLifetime
         try
         {
             using var agent = await CreateCallerAsync("operator-bearer-mcp");
-            var proposalId = await SubmitLayerPublishAsync(agent, connectionId, table);
+            var proposalId = await SubmitLayerPublishAsync(agent, connectionId, (table, "name"));
 
             (await PublishedLayerNamesAsync(connectionId, service)).Should().BeEmpty("an agent's publish waits for a person");
             await ApproveAndAssertSucceededAsync(proposalId);
@@ -235,19 +235,19 @@ public sealed partial class AgentProposalReplayIntegrationTests : IAsyncLifetime
         INSERT INTO public.{table} (name, geom) VALUES ('Replayed', ST_SetSRID(ST_Point(1, 1), 4326));
         """);
 
-    private Task<string> SubmitLayerPublishAsync(HttpClient agent, Guid connectionId, string table) =>
+    private Task<string> SubmitLayerPublishAsync(HttpClient agent, Guid connectionId, (string Name, string NameField) table) =>
         SubmitMcpAsync(agent, "honua_admin_layer_publish", new
         {
             connectionId = connectionId.ToString("D"),
             schema = "public",
-            table,
+            table = table.Name,
             layerName = "Agent replay",
-            serviceName = table,
+            serviceName = table.Name,
             geometryColumn = "geom",
             geometryType = "Point",
             srid = 4326,
             primaryKey = "id",
-            fields = new[] { "id", "name" },
+            fields = new[] { "id", table.NameField },
         });
 
     private async Task RemovePublishedLayerAsync(Guid connectionId, string table, string service)

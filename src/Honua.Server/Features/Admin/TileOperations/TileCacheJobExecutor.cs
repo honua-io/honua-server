@@ -13,6 +13,7 @@ using Honua.Core.Features.Tiles;
 using Honua.Core.Features.Tiles.PMTiles;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Middleware;
+using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Progress;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -124,7 +125,7 @@ internal sealed partial class TileCacheJobExecutor : IJobExecutor
         // A failure is already reported on the tile progress; an operator retries it explicitly.
         return finalProgress.Status == OperationStatus.Completed
             ? JobExecutionResult.Succeeded(finalProgress.Warnings)
-            : JobExecutionResult.Failed(finalProgress.ErrorMessage ?? "Tile operation failed.", finalProgress.Warnings)
+            : JobExecutionResult.Failed(finalProgress.ErrorMessage ?? UnexpectedFailure(finalProgress.JobId), finalProgress.Warnings)
                 with
             { IsRetryable = false };
     }
@@ -176,7 +177,7 @@ internal sealed partial class TileCacheJobExecutor : IJobExecutor
             {
                 Status = OperationStatus.Failed,
                 CompletedAt = DateTimeOffset.UtcNow,
-                ErrorMessage = "Tile operation failed.",
+                ErrorMessage = ExceptionMapper.LayerSourceRefusalMessage(ex) ?? UnexpectedFailure(run.Job.OperationId),
                 CurrentPhase = "Failed"
             };
         }
@@ -187,6 +188,9 @@ internal sealed partial class TileCacheJobExecutor : IJobExecutor
         TileOperationMetrics.JobCount.Add(1, operation);
         return finalProgress;
     }
+
+    internal static string UnexpectedFailure(string jobId)
+        => $"The operation failed unexpectedly. The cause is in the server log under job '{jobId}'.";
 
     private TileOperationExecutionCore CreateCore(TileCacheRun run, IServiceProvider services)
         => new(
@@ -201,7 +205,8 @@ internal sealed partial class TileCacheJobExecutor : IJobExecutor
             ProgressWriter = run.Progress.WriteAsync,
             JobCreatedAt = run.Job.CreatedAt,
             TenantId = run.Job.Audit.TenantId,
-            SchemaName = run.SchemaName
+            SchemaName = run.SchemaName,
+            Audit = run.Job.Audit
         };
 
     private async Task<TileOperationProgress> RunCoreAsync(
@@ -210,6 +215,7 @@ internal sealed partial class TileCacheJobExecutor : IJobExecutor
         CancellationToken cancellationToken)
     {
         // Generated tiles are served to every reader of the layer, so the layer is read as the system.
+        // An Export reads with the rights of its requester instead.
         using var systemRead = JobSecurityScope.BeginSystem();
         using var scope = _serviceScopeFactory.CreateScope();
         var schemaContext = scope.ServiceProvider.GetService<SchemaContext>();
