@@ -4,6 +4,7 @@
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Mcp.Provenance;
+using Microsoft.Extensions.Logging;
 
 namespace Honua.Core.Tests.Features.Mcp;
 
@@ -254,6 +255,58 @@ public sealed class McpProvenanceContractTests
         var swept = await store.SweepExpiredAsync(clock.GetUtcNow().AddMinutes(25));
         swept.Should().Be(1);
         store.Count.Should().Be(1);
+    }
+
+    [Fact]
+    public void DefaultCandidateIdentityProvider_WhenSourceShaUnset_FallsBackToAssemblyMetadataNotZeros()
+    {
+        var provider = new DefaultMcpCandidateIdentityProvider(_ => null);
+
+        var candidate = provider.GetCurrentCandidate();
+
+        candidate.SourceSha.Should().NotBe(McpAnswerProvenanceConstants.DefaultFallbackSourceSha);
+        candidate.SourceSha.Should().MatchRegex("^[0-9a-f]{40}$");
+    }
+
+    [Fact]
+    public void DefaultCandidateIdentityProvider_WhenValuesMalformedOrMissing_EmitsWarnings()
+    {
+        var logger = new CapturingLogger();
+        var provider = new DefaultMcpCandidateIdentityProvider(
+            name => name switch
+            {
+                "HONUA_CANDIDATE_SOURCE_SHA" => "not-a-sha",
+                "HONUA_CANDIDATE_IMAGE_DIGEST" => "not-a-digest",
+                _ => null,
+            },
+            logger,
+            assemblySourceShaReader: () => SampleSha);
+
+        var candidate = provider.GetCurrentCandidate();
+
+        candidate.SourceSha.Should().Be(SampleSha);
+        candidate.ImageDigest.Should().Be(McpAnswerProvenanceConstants.DefaultFallbackImageDigest);
+        logger.Entries.Should().Contain(entry =>
+            entry.Level == LogLevel.Warning && entry.Message.Contains("HONUA_CANDIDATE_SOURCE_SHA", StringComparison.Ordinal));
+        logger.Entries.Should().Contain(entry =>
+            entry.Level == LogLevel.Warning && entry.Message.Contains("HONUA_CANDIDATE_IMAGE_DIGEST", StringComparison.Ordinal));
+    }
+
+    private sealed class CapturingLogger : ILogger
+    {
+        public List<(LogLevel Level, string Message)> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+            => Entries.Add((logLevel, formatter(state, exception)));
     }
 
     private static Task SaveSampleAsync(

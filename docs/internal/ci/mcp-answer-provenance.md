@@ -89,3 +89,20 @@ python3 scripts/ci/fixtures/validate_mcp_answer_provenance.py
    (HTTP integration) verify envelope validation, receipt resolution, live
    protocol replay of `executed_requests`, and deterministic `result_digest`
    reproduction on the same candidate digest.
+
+## Candidate identity environment variables
+
+`DefaultMcpCandidateIdentityProvider` resolves `candidate` metadata once at
+startup from environment variables:
+
+- `HONUA_CANDIDATE_SOURCE_SHA`: 40-character lowercase hex Git commit SHA for
+  `candidate.source_sha`. When unset, the provider falls back to the 40-character
+  commit SHA stamped in assembly build metadata (`AssemblyInformationalVersion`).
+  If unset with no assembly commit SHA, or if malformed, a warning is logged and
+  the provider falls back to assembly metadata (when available) or the all-zero
+  placeholder.
+- `HONUA_CANDIDATE_IMAGE_DIGEST`: `sha256:<64 lowercase hex>` container image
+  digest for `candidate.image_digest`. When unset or malformed, a warning is
+  logged and the all-zero placeholder is used.
+- `HONUA_CANDIDATE_CUT_AT`: optional RFC 3339 timestamp for
+  `candidate.candidate_cut_at`.

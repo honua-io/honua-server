@@ -2,7 +2,9 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using System.Reflection;
 using System.Text.RegularExpressions;
+using Microsoft.Extensions.Logging;
 
 namespace Honua.Core.Features.Mcp.Provenance;
 
@@ -86,10 +88,13 @@ public sealed partial class DefaultMcpCandidateIdentityProvider : IMcpCandidateI
 
     private readonly McpProvenanceCandidate _candidate;
 
-    public DefaultMcpCandidateIdentityProvider(Func<string, string?> environmentReader)
+    public DefaultMcpCandidateIdentityProvider(
+        Func<string, string?> environmentReader,
+        ILogger? logger = null,
+        Func<string?>? assemblySourceShaReader = null)
     {
         ArgumentNullException.ThrowIfNull(environmentReader);
-        _candidate = ResolveCandidate(environmentReader);
+        _candidate = ResolveCandidate(environmentReader, logger, assemblySourceShaReader ?? ReadAssemblyBuildSourceSha);
     }
 
     public DefaultMcpCandidateIdentityProvider(McpProvenanceCandidate candidate)
@@ -100,17 +105,13 @@ public sealed partial class DefaultMcpCandidateIdentityProvider : IMcpCandidateI
 
     public McpProvenanceCandidate GetCurrentCandidate() => _candidate;
 
-    private static McpProvenanceCandidate ResolveCandidate(Func<string, string?> readEnv)
+    private static McpProvenanceCandidate ResolveCandidate(
+        Func<string, string?> readEnv,
+        ILogger? logger,
+        Func<string?> readAssemblySourceSha)
     {
-        var rawSha = readEnv("HONUA_CANDIDATE_SOURCE_SHA")?.Trim().ToLowerInvariant();
-        var sourceSha = rawSha is not null && Sha40Regex().IsMatch(rawSha)
-            ? rawSha
-            : McpAnswerProvenanceConstants.DefaultFallbackSourceSha;
-
-        var rawDigest = readEnv("HONUA_CANDIDATE_IMAGE_DIGEST")?.Trim().ToLowerInvariant();
-        var imageDigest = rawDigest is not null && Sha256DigestRegex().IsMatch(rawDigest)
-            ? rawDigest
-            : McpAnswerProvenanceConstants.DefaultFallbackImageDigest;
+        var sourceSha = ResolveSourceSha(readEnv, logger, readAssemblySourceSha);
+        var imageDigest = ResolveImageDigest(readEnv, logger);
 
         DateTimeOffset? cutAt = null;
         var rawCutAt = readEnv("HONUA_CANDIDATE_CUT_AT")?.Trim();
@@ -127,6 +128,95 @@ public sealed partial class DefaultMcpCandidateIdentityProvider : IMcpCandidateI
             CandidateCutAt = cutAt,
         };
     }
+
+    private static string ResolveSourceSha(
+        Func<string, string?> readEnv,
+        ILogger? logger,
+        Func<string?> readAssemblySourceSha)
+    {
+        var rawSha = readEnv("HONUA_CANDIDATE_SOURCE_SHA")?.Trim().ToLowerInvariant();
+        if (!string.IsNullOrEmpty(rawSha) && Sha40Regex().IsMatch(rawSha))
+        {
+            return rawSha;
+        }
+
+        var malformed = !string.IsNullOrEmpty(rawSha);
+        var assemblySha = readAssemblySourceSha()?.Trim().ToLowerInvariant();
+        var hasValidAssemblySha = !string.IsNullOrEmpty(assemblySha) && Sha40Regex().IsMatch(assemblySha);
+        if (malformed && logger is not null)
+        {
+            LogCandidateSourceShaMalformed(logger, hasValidAssemblySha ? "assembly build metadata" : "all-zero fallback");
+        }
+        else if (!malformed && !hasValidAssemblySha && logger is not null)
+        {
+            LogCandidateSourceShaMissing(logger);
+        }
+
+        return hasValidAssemblySha
+            ? assemblySha!
+            : McpAnswerProvenanceConstants.DefaultFallbackSourceSha;
+    }
+
+    private static string ResolveImageDigest(Func<string, string?> readEnv, ILogger? logger)
+    {
+        var rawDigest = readEnv("HONUA_CANDIDATE_IMAGE_DIGEST")?.Trim().ToLowerInvariant();
+        if (!string.IsNullOrEmpty(rawDigest) && Sha256DigestRegex().IsMatch(rawDigest))
+        {
+            return rawDigest;
+        }
+
+        if (logger is not null)
+        {
+            if (string.IsNullOrEmpty(rawDigest))
+            {
+                LogCandidateImageDigestMissing(logger);
+            }
+            else
+            {
+                LogCandidateImageDigestMalformed(logger);
+            }
+        }
+
+        return McpAnswerProvenanceConstants.DefaultFallbackImageDigest;
+    }
+
+    private static string? ReadAssemblyBuildSourceSha()
+        => TryReadBuildSourceSha(Assembly.GetEntryAssembly())
+            ?? TryReadBuildSourceSha(typeof(DefaultMcpCandidateIdentityProvider).Assembly);
+
+    private static string? TryReadBuildSourceSha(Assembly? assembly)
+    {
+        var informational = assembly?.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        if (string.IsNullOrWhiteSpace(informational))
+        {
+            return null;
+        }
+
+        var plus = informational.IndexOf('+', StringComparison.Ordinal);
+        if (plus < 0 || plus == informational.Length - 1)
+        {
+            return null;
+        }
+
+        var candidate = informational[(plus + 1)..].Trim().ToLowerInvariant();
+        return Sha40Regex().IsMatch(candidate) ? candidate : null;
+    }
+
+    [LoggerMessage(7980, LogLevel.Warning,
+        "HONUA_CANDIDATE_SOURCE_SHA is malformed (expected 40 lowercase hex characters); using {FallbackSource} for MCP answer provenance.")]
+    private static partial void LogCandidateSourceShaMalformed(ILogger logger, string fallbackSource);
+
+    [LoggerMessage(7981, LogLevel.Warning,
+        "HONUA_CANDIDATE_SOURCE_SHA is unset and assembly build metadata carries no commit SHA; using all-zero fallback for MCP answer provenance.")]
+    private static partial void LogCandidateSourceShaMissing(ILogger logger);
+
+    [LoggerMessage(7982, LogLevel.Warning,
+        "HONUA_CANDIDATE_IMAGE_DIGEST is unset; using all-zero fallback for MCP answer provenance.")]
+    private static partial void LogCandidateImageDigestMissing(ILogger logger);
+
+    [LoggerMessage(7983, LogLevel.Warning,
+        "HONUA_CANDIDATE_IMAGE_DIGEST is malformed (expected sha256:<64 lowercase hex characters>); using all-zero fallback for MCP answer provenance.")]
+    private static partial void LogCandidateImageDigestMalformed(ILogger logger);
 
     [GeneratedRegex("^[0-9a-f]{40}$", RegexOptions.CultureInvariant)]
     private static partial Regex Sha40Regex();

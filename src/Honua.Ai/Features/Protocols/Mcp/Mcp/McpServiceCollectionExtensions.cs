@@ -327,6 +327,9 @@ internal static class McpServiceCollectionExtensions
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpResource, JobResultsResource>());
         services.TryAddSingleton<IMcpProvenanceReceiptStore, InMemoryMcpProvenanceReceiptStore>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpResource, ProvenanceReceiptResource>());
+        services.TryAddSingleton<IMcpCandidateIdentityProvider>(sp => new DefaultMcpCandidateIdentityProvider(
+            Environment.GetEnvironmentVariable,
+            sp.GetService<ILogger<DefaultMcpCandidateIdentityProvider>>()));
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpResource, ProposalStatusResource>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpResource, WorkspaceResource>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpResource, ProcessCatalogResource>());
