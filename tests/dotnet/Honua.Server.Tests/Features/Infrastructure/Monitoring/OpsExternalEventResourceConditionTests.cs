@@ -186,9 +186,9 @@ public sealed class OpsExternalEventResourceConditionTests
     internal static EventReport Report(string source, string type, string detail) => new(source, type, detail);
 
     internal static IReadOnlyList<OpsFinding> Findings(DateTimeOffset now, params EventReport[] reports)
-        => OpsExternalEventMapper.MapRecent(Events(reports), now);
+        => OpsExternalEventMapper.MapRecent(EventsOf(reports), now);
 
-    internal static OpsExternalEvent[] Events(params EventReport[] reports)
+    internal static OpsExternalEvent[] EventsOf(params EventReport[] reports)
         => [.. reports.Select(static report => OpsExternalEventMapper.Parse(
             $$"""
             {"id":"event-{{report.GetHashCode():x}}","source":"{{report.Source}}","detail-type":"{{report.Type}}","time":"{{Start + report.After:yyyy-MM-ddTHH:mm:ssZ}}","resources":["{{report.Resource}}"],"detail":{{report.Detail}}}

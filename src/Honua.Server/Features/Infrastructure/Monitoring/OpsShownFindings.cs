@@ -26,7 +26,12 @@ internal sealed class OpsShownFindings
 
     internal OpsFinding? For(OpsExternalEvent externalEvent, OpsFinding? reported)
         => _byEvidence.GetValueOrDefault(OpsExternalEventMapper.EvidenceOf(externalEvent))
-            ?? (reported is not null && OpsExternalEventMapper.FollowsOneIncident(reported) ? _byId.GetValueOrDefault(reported.Id) : null);
+            ?? (reported is not null && FollowsOneIncident(reported) ? _byId.GetValueOrDefault(reported.Id) : null);
+
+    // Such a finding lists only its latest report as evidence, and all reports of the incident share its id.
+    private static bool FollowsOneIncident(OpsFinding finding)
+        => finding.Rule == OpsWatchdogEventMapper.Rule
+            || finding.Rule.StartsWith(OpsExternalEventMapper.HealthFamily, StringComparison.Ordinal);
 
     internal static async Task<OpsShownFindings> ReadAsync(
         IOpsExternalEventStore store, DateTimeOffset now, CancellationToken cancellationToken)

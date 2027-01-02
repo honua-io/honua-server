@@ -216,7 +216,7 @@ public sealed class OpsStoredEventReaderTests
 
     private static async Task<IReadOnlyList<OpsStoredEventResponse>> ListAsync(DateTimeOffset now, EventReport[] reports)
     {
-        var events = Events(reports);
+        var events = EventsOf(reports);
         var store = Substitute.For<IOpsExternalEventStore>();
         store.ReadRecentAsync(Arg.Any<OpsExternalEventQuery>(), Arg.Any<CancellationToken>()).Returns(events);
         store.ReadUnchangedConditionsAsync(Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>()).Returns([]);

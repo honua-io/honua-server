@@ -204,7 +204,7 @@ internal static class OpsExternalEventMapper
     // ACM reports an expiring certificate every day until it is renewed; one missed day is not a renewal.
     internal static readonly TimeSpan DailyReportActionableFor = TimeSpan.FromHours(48);
 
-    private const string HealthFamily = "aws-health-event";
+    internal const string HealthFamily = "aws-health-event";
 
     // A lasting condition of the resource the event names: every report of it is the same finding.
     private static readonly HashSet<string> ResourceConditionRules = new(StringComparer.Ordinal)
@@ -259,10 +259,6 @@ internal static class OpsExternalEventMapper
         "aws-health-event-closed",
         "rds-recovered",
     };
-
-    // Such a finding lists only its latest report as evidence, and all reports of the incident share its id.
-    internal static bool FollowsOneIncident(OpsFinding finding)
-        => StateFamily(finding) is HealthFamily or OpsWatchdogEventMapper.Rule;
 
     private static string? StateFamily(OpsFinding finding) => finding.Rule switch
     {
