@@ -20,14 +20,14 @@
       "geoServicesCode": 403,
       "grpcStatus": { "name": "PERMISSION_DENIED", "number": 7 },
       "kind": "authorization",
-      "code": "permission_denied",
+      "code": null,
       "retryable": false,
       "detail": "The current principal lacks permission.",
       "authenticationRequired": {
         "httpStatus": 401,
         "grpcStatus": { "name": "UNAUTHENTICATED", "number": 16 },
         "kind": "authentication",
-        "code": "authentication_required"
+        "code": null
       }
     },
     {
@@ -36,7 +36,7 @@
       "geoServicesCode": 404,
       "grpcStatus": { "name": "NOT_FOUND", "number": 5 },
       "kind": "not-found",
-      "code": "resource_not_found",
+      "code": null,
       "retryable": false,
       "detail": "The requested resource was not found."
     },
@@ -46,7 +46,7 @@
       "geoServicesCode": 400,
       "grpcStatus": { "name": "INVALID_ARGUMENT", "number": 3 },
       "kind": "validation",
-      "code": "validation_failed",
+      "code": null,
       "retryable": false,
       "detail": "One or more fields are invalid.",
       "errors": [
@@ -55,7 +55,6 @@
           "severity": "error",
           "path": "/name",
           "fieldId": "name",
-          "itemIndex": null,
           "message": "Name is required."
         }
       ]
@@ -66,7 +65,8 @@
       "geoServicesCode": 409,
       "grpcStatus": { "name": "ABORTED", "number": 10 },
       "kind": "conflict",
-      "code": "resource_conflict",
+      "code": null,
+      "grpcCodes": ["edit_conflict", "commit_outcome_unknown"],
       "retryable": false,
       "detail": "The resource changed; reload before retrying."
     },
@@ -87,16 +87,20 @@
       "contentType": "application/problem+json",
       "correlationHeader": "X-Correlation-ID",
       "retryHeader": "Retry-After",
+      "machineCodeOptionalByDefault": true,
+      "tenantDenialCodes": {
+        "403": "permission_denied",
+        "401": "authentication_required"
+      },
       "bodyFields": [
         "type",
         "title",
         "status",
         "detail",
         "instance",
-        "version",
-        "kind",
-        "code",
         "correlationId",
+        "timestamp",
+        "code",
         "retryable",
         "retryAfterSeconds",
         "errors"
@@ -114,14 +118,44 @@
       ]
     },
     "grpc": {
-      "correlationKeys": ["x-correlation-id", "honua-request-id", "x-request-id", "honua-correlation-id"],
+      "correlationKeys": ["x-correlation-id", "honua-correlation-id", "correlation-id"],
       "machineCodeKey": "honua-error-code",
-      "kindKey": "honua-error-kind",
       "retryableKey": "honua-retryable",
       "retryKey": "retry-after",
-      "structuredErrorsKey": "honua-error-details",
       "retainInitialMetadata": true,
-      "retainTrailingMetadata": true
+      "retainTrailingMetadata": true,
+      "directRpcExceptionsMayOmitOrVaryTrailers": true,
+      "interceptorTrailersByStatus": {
+        "PERMISSION_DENIED": { "required": [], "optional": [] },
+        "UNAUTHENTICATED": { "required": [], "optional": [] },
+        "NOT_FOUND": { "required": [], "optional": [] },
+        "INVALID_ARGUMENT": { "required": [], "optional": [] },
+        "ABORTED": {
+          "required": ["honua-error-code"],
+          "optional": []
+        },
+        "RESOURCE_EXHAUSTED": {
+          "required": [
+            "honua-error-code",
+            "honua-retryable",
+            "honua-correlation-id"
+          ],
+          "optional": ["retry-after"]
+        },
+        "UNAVAILABLE": {
+          "required": [
+            "honua-error-code",
+            "honua-retryable",
+            "honua-correlation-id"
+          ],
+          "optional": ["retry-after"]
+        }
+      },
+      "tenantDenialHeaders": ["x-correlation-id", "honua-error-code", "correlation-id"],
+      "tenantDenialCodes": {
+        "PERMISSION_DENIED": "permission_denied",
+        "UNAUTHENTICATED": "authentication_required"
+      }
     }
   },
   "receiptFields": [

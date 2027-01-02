@@ -63,6 +63,7 @@ public sealed partial class McpTaxonomyAlignmentTests
             new OpsFindingsTool(NullLogger<OpsFindingsTool>.Instance),
             new AlertEventsTool(NullLogger<AlertEventsTool>.Instance),
             new OperateEventsTool(NullLogger<OperateEventsTool>.Instance),
+            new OpsEventsTool(NullLogger<OpsEventsTool>.Instance),
             new OpsRecentErrorsTool(NullLogger<OpsRecentErrorsTool>.Instance),
             new PlatformReleaseStatusTool(NullLogger<PlatformReleaseStatusTool>.Instance),
             new DeployOperationsTool(NullLogger<DeployOperationsTool>.Instance),

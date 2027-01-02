@@ -180,7 +180,7 @@ public sealed partial class OpsNotificationServiceTests
         return persisted.Should().ContainSingle().Which.AlertEvent;
     }
 
-    private static OpsNotification LatencyReminder(OpsFindingSeverity severity)
+    internal static OpsNotification LatencyReminder(OpsFindingSeverity severity)
     {
         var slowAdmin = new OpsHealthLatencyPoint
         {

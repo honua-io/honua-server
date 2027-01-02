@@ -30,7 +30,7 @@ using NSubstitute;
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer;
 
 [Protocol(TestProtocols.ImageServer)]
-public class ImageServerTileHandlerTests
+public partial class ImageServerTileHandlerTests
 {
     private static readonly long[] LockedRaster20 = [20L];
 

@@ -50,6 +50,7 @@ public sealed partial class McpToolResultContractTests
         [typeof(ListLayersTool)] = MapToolJsonContext.Default.McpListLayersOutput,
         [typeof(ListProposalsTool)] = McpOperatorReadOutputJsonContext.Default.McpProposalListDto,
         [typeof(OperateEventsTool)] = ObservabilityJsonContext.Default.OperateEventPageResponse,
+        [typeof(OpsEventsTool)] = OpsObservabilityJsonContext.Default.OpsStoredEventListResponse,
         [typeof(OpsFindingsTool)] = OpsObservabilityJsonContext.Default.OpsFindingsListResponse,
         [typeof(OpsHealthTool)] = OpsObservabilityJsonContext.Default.OpsHealthSnapshotResponse,
         [typeof(OpsRecentErrorsTool)] = ObservabilityJsonContext.Default.OpsRecentErrorsResponse,
