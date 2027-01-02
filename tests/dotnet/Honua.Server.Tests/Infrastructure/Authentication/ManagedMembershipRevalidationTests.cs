@@ -3,6 +3,7 @@
 
 using System.Security.Claims;
 using Honua.Core.Features.Identity.Abstractions;
+using Honua.Core.Features.Identity.Domain;
 using Honua.Server.Features.Admin.Services;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.DependencyInjection;

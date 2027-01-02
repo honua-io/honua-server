@@ -4,6 +4,7 @@
 using FluentAssertions;
 using Honua.Core.Features.Observability.Domain;
 using Honua.Infrastructure.Middleware;
+using Honua.Infrastructure.Monitoring;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.AspNetCore.Http;
