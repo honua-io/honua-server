@@ -131,10 +131,10 @@ public class ImageServerParameterValidationTests : IClassFixture<ImageServerPara
         var response = await GetSeededAsync(
             $"/rest/services/{TestLayerId}/ImageServer/exportImage" +
             "?f=json&bbox=0,0,4,2&size=512,512&format=png" +
-            "&imageSr=4326&bboxSr=4326&interpolation=RSP_BilinearInterpolation" +
-            "&compressionQuality=85");
+            "&imageSr=4326&bboxSr=4326&interpolation=RSP_BilinearInterpolation");
 
         await AssertExportAsync(response, 512, 512);
+        await AssertExtentSridAsync(response, 4326);
     }
 
     [IntegrationTest]
@@ -144,7 +144,7 @@ public class ImageServerParameterValidationTests : IClassFixture<ImageServerPara
     {
         var response = await GetSeededAsync(
             $"/rest/services/{TestLayerId}/ImageServer/exportImage" +
-            "?f=json&bbox=0,0,4,2&format=jpeg");
+            "?f=json&bbox=0,0,4,2&format=jpeg&compressionQuality=85");
 
         await AssertExportAsync(response, 400, 400, "image/jpeg");
     }
@@ -256,6 +256,7 @@ public class ImageServerParameterValidationTests : IClassFixture<ImageServerPara
             content);
 
         await AssertExportAsync(response, 256, 256);
+        await AssertExtentSridAsync(response, 4326);
     }
 
     [IntegrationTest]
@@ -276,6 +277,7 @@ public class ImageServerParameterValidationTests : IClassFixture<ImageServerPara
             content);
 
         await AssertExportAsync(response, 256, 256);
+        await AssertExtentSridAsync(response, 3857);
     }
 
     [IntegrationTest]
@@ -622,6 +624,16 @@ public class ImageServerParameterValidationTests : IClassFixture<ImageServerPara
         {
             await AssertImageAsync(image, mediaType, width, height);
         }
+    }
+
+    private static async Task AssertExtentSridAsync(HttpResponseMessage response, int expectedSrid)
+    {
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var sr = document.RootElement.GetProperty("extent").GetProperty("spatialReference");
+        var reportedSrid = sr.TryGetProperty("latestWkid", out var latestWkid)
+            ? latestWkid.GetInt32()
+            : sr.GetProperty("wkid").GetInt32();
+        reportedSrid.Should().Be(expectedSrid);
     }
 
     private static async Task AssertIdentifyAsync(HttpResponseMessage response)

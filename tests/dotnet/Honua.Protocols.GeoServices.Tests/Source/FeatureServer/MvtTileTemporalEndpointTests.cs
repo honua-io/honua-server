@@ -120,10 +120,21 @@ public sealed class MvtTileTemporalEndpointTests : IAsyncLifetime
         // must therefore parse it without invoking the Pro edition gate or
         // requiring the layer to be time-aware — equivalent to omitting the
         // parameter entirely.
-        var response = await _fixture.Client.GetAsync(
-            $"/tiles/{TestLayerId}/1/0/0.mvt?time=null,null");
+        var communityFixture = new WebAppFixture().WithTestLicense(HonuaEdition.Community);
+        await communityFixture.InitializeAsync();
+        try
+        {
+            communityFixture.UpdateV2ResourceMetadata(TestLayerId, clearTemporal: true);
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK, "the seeded features lie inside this tile and the time filter keeps them");
+            var response = await communityFixture.Client.GetAsync(
+                $"/tiles/{TestLayerId}/1/0/0.mvt?time=null,null");
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK, "time=null,null bypasses both the Pro gate and temporal metadata requirement");
+        }
+        finally
+        {
+            await communityFixture.DisposeAsync();
+        }
     }
 
     [IntegrationTest]

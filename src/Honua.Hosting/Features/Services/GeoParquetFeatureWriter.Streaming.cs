@@ -36,7 +36,8 @@ public static partial class GeoParquetFeatureWriter
             Options = options,
             Limits = limits,
             IncludeGeometry = includeGeometry,
-            Srid = srid
+            Srid = srid,
+            SpoolFactory = options.SpoolFactory ?? (static maxBytes => new BoundedParquetStream(maxBytes))
         };
 
         using var ordering = limits.OrderByBboxHilbert && includeGeometry
@@ -73,6 +74,7 @@ public static partial class GeoParquetFeatureWriter
         public required bool IncludeGeometry { get; init; }
         public required int Srid { get; init; }
         public ScratchBudget? Scratch { get; init; }
+        public required Func<int, BoundedParquetStream> SpoolFactory { get; init; }
     }
 
     private readonly record struct GeneratedColumns(string? Geometry, string? Bbox);

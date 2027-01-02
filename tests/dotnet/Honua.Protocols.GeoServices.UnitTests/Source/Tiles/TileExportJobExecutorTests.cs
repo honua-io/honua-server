@@ -431,7 +431,7 @@ public sealed class TileExportJobExecutorTests
         captured.TimeToLive.Should().Be(TimeSpan.FromHours(1));
         captured.Metadata[TileExportArtifactIdentity.IdentityMetadataKey].Should()
             .Be(TileExportArtifactIdentity.Compute(plan, DefaultSubmitter));
-        context.Artifacts.Should().ContainSingle(key);
+        context.Artifacts.Should().ContainSingle().Which.Should().Be(key);
     }
 
     [UnitTest]
@@ -460,7 +460,7 @@ public sealed class TileExportJobExecutorTests
 
         scratchViolation.Should().BeNull();
         result.Status.Should().Be(ExecutionJobStatus.Succeeded);
-        context.Artifacts.Should().ContainSingle(key);
+        context.Artifacts.Should().ContainSingle().Which.Should().Be(key);
         await producer.Received(1).ProduceAsync(
             Arg.Is<TileExportJobPlan>(candidate =>
                 TileExportArtifactIdentity.Compute(candidate) == TileExportArtifactIdentity.Compute(plan)),

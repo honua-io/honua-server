@@ -202,4 +202,28 @@ public sealed class GeoServicesSpatialFilterBuilderTests
 
         filter.SpatialRelationship.Should().Be(SpatialRelationship.Contains);
     }
+
+    [UnitTest]
+    public void BuildSpatialFilter_NegativeDistanceWithIntersects_ThrowsArgumentException()
+    {
+        var act = () => GeoServicesSpatialFilterBuilder.BuildSpatialFilter(
+            new QueryParameters { SpatialRel = "esriSpatialRelIntersects", Distance = -100 },
+            new GeoServicesGeometry { X = 0, Y = 0 },
+            4326);
+
+        act.Should().Throw<ArgumentException>()
+            .WithMessage("Distance must be non-negative.");
+    }
+
+    [UnitTest]
+    public void BuildSpatialFilter_NegativeDistanceWithNearestCount_ThrowsArgumentException()
+    {
+        var act = () => GeoServicesSpatialFilterBuilder.BuildSpatialFilter(
+            new QueryParameters { NearestCount = 5, Distance = -100 },
+            new GeoServicesGeometry { X = 0, Y = 0 },
+            4326);
+
+        act.Should().Throw<ArgumentException>()
+            .WithMessage("Distance must be non-negative.");
+    }
 }

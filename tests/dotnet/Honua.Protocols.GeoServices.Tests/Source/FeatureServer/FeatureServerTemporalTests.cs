@@ -45,6 +45,7 @@ public sealed class FeatureServerTemporalTests : IClassFixture<WebAppFixture>
         var result = JsonDocument.Parse(content);
 
         result.RootElement.TryGetProperty("features", out var featuresElement).Should().BeTrue();
+        ExtractObjectIds(result).Should().BeEquivalentTo([4L]);
 
         // All returned features should intersect the queried instant based on timeInfo (timestamp -> event_date).
         foreach (var feature in featuresElement.EnumerateArray())
@@ -126,10 +127,8 @@ public sealed class FeatureServerTemporalTests : IClassFixture<WebAppFixture>
         var content = await response.Content.ReadAsStringAsync();
         var result = JsonDocument.Parse(content);
 
-        result.RootElement.TryGetProperty("features", out var featuresElement).Should().BeTrue();
-
-        // Verify temporal filtering was applied (implementation dependent on test data)
-        // In a real test environment, this would verify against known test data
+        result.RootElement.TryGetProperty("features", out _).Should().BeTrue();
+        ExtractObjectIds(result).Should().BeEquivalentTo([4L]);
     }
 
     [IntegrationTest]
@@ -202,6 +201,7 @@ public sealed class FeatureServerTemporalTests : IClassFixture<WebAppFixture>
         var result = JsonDocument.Parse(content);
 
         result.RootElement.TryGetProperty("features", out var featuresElement).Should().BeTrue();
+        ExtractObjectIds(result).Should().BeEquivalentTo([1L, 2L, 4L]);
 
         // All returned features should be within the time range
         foreach (var feature in featuresElement.EnumerateArray())
@@ -247,9 +247,10 @@ public sealed class FeatureServerTemporalTests : IClassFixture<WebAppFixture>
         response.StatusCode.Should().Be(HttpStatusCode.OK);
 
         var content = await response.Content.ReadAsStringAsync();
-        var result = JsonDocument.Parse(content);
+        using var result = JsonDocument.Parse(content);
 
-        result.RootElement.TryGetProperty("features", out var featuresElement).Should().BeTrue();
+        result.RootElement.TryGetProperty("features", out _).Should().BeTrue();
+        ExtractObjectIds(result).Should().BeEquivalentTo([2L, 4L]);
     }
 
     [IntegrationTest]
@@ -271,8 +272,9 @@ public sealed class FeatureServerTemporalTests : IClassFixture<WebAppFixture>
         response.StatusCode.Should().Be(HttpStatusCode.OK);
 
         var content = await response.Content.ReadAsStringAsync();
-        var result = JsonDocument.Parse(content);
+        using var result = JsonDocument.Parse(content);
         result.RootElement.TryGetProperty("features", out _).Should().BeTrue();
+        ExtractObjectIds(result).Should().BeEquivalentTo([2L, 4L]);
     }
 
     [IntegrationTest]
@@ -294,8 +296,9 @@ public sealed class FeatureServerTemporalTests : IClassFixture<WebAppFixture>
         response.StatusCode.Should().Be(HttpStatusCode.OK);
 
         var content = await response.Content.ReadAsStringAsync();
-        var result = JsonDocument.Parse(content);
+        using var result = JsonDocument.Parse(content);
         result.RootElement.TryGetProperty("features", out _).Should().BeTrue();
+        ExtractObjectIds(result).Should().BeEquivalentTo([2L, 4L]);
     }
 
     public static IEnumerable<object[]> TimeRelationCases()
@@ -413,7 +416,7 @@ public sealed class FeatureServerTemporalTests : IClassFixture<WebAppFixture>
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         var content = await response.Content.ReadAsStringAsync();
         using var document = JsonDocument.Parse(content);
-        document.RootElement.TryGetProperty("features", out _).Should().BeTrue();
+        ExtractObjectIds(document).Should().BeEquivalentTo([1L, 2L, 3L, 4L]);
     }
 
     [IntegrationTest]
@@ -455,8 +458,9 @@ public sealed class FeatureServerTemporalTests : IClassFixture<WebAppFixture>
         var testDate = new DateTime(2024, 6, 15, 12, 0, 0, DateTimeKind.Utc);
         var unixTimestamp = ((DateTimeOffset)testDate).ToUnixTimeMilliseconds();
 
-        // Simple point geometry for spatial filter
-        var point = "{'x':-122.4,'y':37.8,'spatialReference':{'wkid':4326}}";
+        // 50 km around feature 2 includes time-excluded rows 1 (28 km) and 5 (37 km)
+        // while excluding feature 4 (83 km); time keeps 2 and 4, so both together yield [2].
+        var point = "{'x':-122.7,'y':37.7,'spatialReference':{'wkid':4326}}";
         var encodedGeometry = Uri.EscapeDataString(point);
 
         var serviceId = WebAppFixture.TestServiceId;
@@ -469,7 +473,7 @@ public sealed class FeatureServerTemporalTests : IClassFixture<WebAppFixture>
             $"geometry={encodedGeometry}&" +
             $"geometryType=esriGeometryPoint&" +
             $"spatialRel=esriSpatialRelIntersects&" +
-            $"distance=1000&" +
+            $"distance=50000&" +
             $"units=esriSRUnit_Meter&" +
             $"f=json");
 
@@ -477,8 +481,9 @@ public sealed class FeatureServerTemporalTests : IClassFixture<WebAppFixture>
         response.StatusCode.Should().Be(HttpStatusCode.OK);
 
         var content = await response.Content.ReadAsStringAsync();
-        var result = JsonDocument.Parse(content);
+        using var result = JsonDocument.Parse(content);
         result.RootElement.TryGetProperty("features", out _).Should().BeTrue();
+        ExtractObjectIds(result).Should().BeEquivalentTo([2L]);
     }
 
     [IntegrationTest]
@@ -611,7 +616,7 @@ public sealed class FeatureServerTemporalTests : IClassFixture<WebAppFixture>
                 $"/rest/services/{serviceId}/FeatureServer/{layerId}/query?time={encodedTime}&f=json");
 
             // Assert
-            await response.AssertGeoServicesErrorAsync(400, 500);
+            await response.AssertGeoServicesErrorAsync(400);
         }
     }
 
@@ -687,8 +692,9 @@ public sealed class FeatureServerTemporalTests : IClassFixture<WebAppFixture>
         response.StatusCode.Should().Be(HttpStatusCode.OK);
 
         var content = await response.Content.ReadAsStringAsync();
-        var result = JsonDocument.Parse(content);
+        using var result = JsonDocument.Parse(content);
         result.RootElement.TryGetProperty("features", out _).Should().BeTrue();
+        ExtractObjectIds(result).Should().BeEquivalentTo([2L, 4L]);
     }
 
     [IntegrationTest]
@@ -708,22 +714,29 @@ public sealed class FeatureServerTemporalTests : IClassFixture<WebAppFixture>
         var layerId = WebAppFixture.TestLayerId;
 
         // Act
-        var response = await _client.GetAsync(
+        var firstPageResponse = await _client.GetAsync(
             $"/rest/services/{serviceId}/FeatureServer/{layerId}/query?" +
             $"time={timeExtent}&" +
+            $"orderByFields=objectid%20ASC&" +
             $"resultOffset=0&" +
-            $"resultRecordCount=10&" +
+            $"resultRecordCount=2&" +
             $"f=json");
 
-        // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        firstPageResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var firstPage = JsonDocument.Parse(await firstPageResponse.Content.ReadAsStringAsync());
+        ExtractObjectIds(firstPage).Should().Equal(1L, 2L);
 
-        var content = await response.Content.ReadAsStringAsync();
-        var result = JsonDocument.Parse(content);
+        var secondPageResponse = await _client.GetAsync(
+            $"/rest/services/{serviceId}/FeatureServer/{layerId}/query?" +
+            $"time={timeExtent}&" +
+            $"orderByFields=objectid%20ASC&" +
+            $"resultOffset=2&" +
+            $"resultRecordCount=2&" +
+            $"f=json");
 
-        result.RootElement.TryGetProperty("features", out var featuresElement).Should().BeTrue();
-        var featureCount = featuresElement.EnumerateArray().Count();
-        featureCount.Should().BeLessOrEqualTo(10, "Should respect resultRecordCount limit");
+        secondPageResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var secondPage = JsonDocument.Parse(await secondPageResponse.Content.ReadAsStringAsync());
+        ExtractObjectIds(secondPage).Should().Equal(4L);
     }
 
     private static List<long> ExtractObjectIds(JsonDocument document)

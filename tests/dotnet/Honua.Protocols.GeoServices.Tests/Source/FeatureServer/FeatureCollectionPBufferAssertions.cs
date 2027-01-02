@@ -14,7 +14,14 @@ internal static class FeatureCollectionPBufferAssertions
 
     internal sealed record DecodedQueryResult(
         DecodedFeatureResult? FeatureResult,
-        DecodedExtentCountResult? ExtentCountResult);
+        DecodedExtentCountResult? ExtentCountResult,
+        DecodedIdsResult? IdsResult = null);
+
+    internal sealed class DecodedIdsResult
+    {
+        public string ObjectIdFieldName { get; init; } = string.Empty;
+        public long[] ObjectIds { get; init; } = [];
+    }
 
     internal sealed class DecodedFeatureResult
     {
@@ -74,6 +81,7 @@ internal static class FeatureCollectionPBufferAssertions
     {
         DecodedFeatureResult? featureResult = null;
         DecodedExtentCountResult? extentCountResult = null;
+        DecodedIdsResult? idsResult = null;
 
         ForEachField(payload, (field, bytes) =>
         {
@@ -83,6 +91,10 @@ internal static class FeatureCollectionPBufferAssertions
                     field.WireType.Should().Be(2, "QueryResult.featureResult must be length-delimited");
                     featureResult = DecodeFeatureResult(bytes);
                     break;
+                case 3:
+                    field.WireType.Should().Be(2, "QueryResult.idsResult must be length-delimited");
+                    idsResult = DecodeIdsResult(bytes);
+                    break;
                 case 4:
                     field.WireType.Should().Be(2, "QueryResult.extentCountResult must be length-delimited");
                     extentCountResult = DecodeExtentCountResult(bytes);
@@ -90,7 +102,48 @@ internal static class FeatureCollectionPBufferAssertions
             }
         });
 
-        return new DecodedQueryResult(featureResult, extentCountResult);
+        return new DecodedQueryResult(featureResult, extentCountResult, idsResult);
+    }
+
+    private static DecodedIdsResult DecodeIdsResult(ReadOnlySpan<byte> payload)
+    {
+        var objectIdFieldName = string.Empty;
+        var objectIds = new List<long>();
+
+        ForEachField(payload, (field, bytes) =>
+        {
+            switch (field.FieldNumber)
+            {
+                case 1:
+                    field.WireType.Should().Be(2, "ObjectIdsResult.objectIdFieldName must be length-delimited");
+                    objectIdFieldName = Encoding.UTF8.GetString(bytes);
+                    break;
+                case 3:
+                    if (field.WireType == 0)
+                    {
+                        objectIds.Add(unchecked((long)field.Varint));
+                    }
+                    else
+                    {
+                        field.WireType.Should().Be(2, "ObjectIdsResult.objectIds packed values must be length-delimited");
+                        var offset = 0;
+                        while (offset < bytes.Length)
+                        {
+                            var (id, nextOffset) = ReadVarint(bytes, offset);
+                            objectIds.Add(unchecked((long)id));
+                            offset = nextOffset;
+                        }
+                    }
+
+                    break;
+            }
+        });
+
+        return new DecodedIdsResult
+        {
+            ObjectIdFieldName = objectIdFieldName,
+            ObjectIds = objectIds.ToArray()
+        };
     }
 
     private static DecodedFeatureResult DecodeFeatureResult(ReadOnlySpan<byte> payload)
