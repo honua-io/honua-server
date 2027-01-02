@@ -93,7 +93,7 @@ internal sealed partial class GdalRasterInterpolateJobExecutor(
             return JobExecutionResult.InvalidInput($"Invalid interpolation inputs: {pointsError}");
         }
 
-        if (string.IsNullOrWhiteSpace(zField) && !KrigingGridInputs.TryValidateIdwPointZ(pointsBytes, out var zError))
+        if (string.IsNullOrWhiteSpace(zField) && KrigingGridInputs.ValidateIdwPointZ(pointsBytes) is { } zError)
         {
             Log.InvalidInputs(logger, job.OperationId, zError);
             return JobExecutionResult.InvalidInput($"Invalid interpolation inputs: {zError}");

@@ -23,8 +23,10 @@ internal static class KrigingGridInputs
     {
         ArgumentNullException.ThrowIfNull(geoJsonBytes);
         samples = [];
-        if (!TryReadFeatureCollection(geoJsonBytes, out var features, out failure))
+        var (features, readFailure) = ReadFeatureCollection(geoJsonBytes);
+        if (readFailure is not null || features is null)
         {
+            failure = readFailure ?? "'points' is not a readable GeoJSON FeatureCollection";
             return false;
         }
 
@@ -58,62 +60,56 @@ internal static class KrigingGridInputs
             return false;
         }
 
+        failure = "";
         return true;
     }
 
-    public static bool TryValidateIdwPointZ(byte[] geoJsonBytes, out string failure)
+    public static string? ValidateIdwPointZ(byte[] geoJsonBytes)
     {
         ArgumentNullException.ThrowIfNull(geoJsonBytes);
-        if (!TryReadFeatureCollection(geoJsonBytes, out var features, out failure))
+        var (features, readFailure) = ReadFeatureCollection(geoJsonBytes);
+        if (readFailure is not null || features is null)
         {
-            return false;
+            return readFailure ?? "'points' is not a readable GeoJSON FeatureCollection";
         }
 
         foreach (var feature in features)
         {
-            if (!TryValidateIdwFeatureZ(feature, out failure))
+            if (ValidateIdwFeatureZ(feature) is { } error)
             {
-                return false;
+                return error;
             }
         }
 
-        return true;
+        return null;
     }
 
-    private static bool TryValidateIdwFeatureZ(IFeature feature, out string failure)
+    private static string? ValidateIdwFeatureZ(IFeature feature)
     {
-        failure = "";
         if (feature.Geometry is not (Point or MultiPoint) || feature.Geometry.IsEmpty)
         {
-            failure = "every 'points' feature must carry a non-empty Point geometry";
-            return false;
+            return "every 'points' feature must carry a non-empty Point geometry";
         }
 
         foreach (var coord in feature.Geometry.Coordinates)
         {
             if (!double.IsFinite(coord.X) || !double.IsFinite(coord.Y))
             {
-                failure = "every 'points' feature must carry finite X and Y coordinates";
-                return false;
+                return "every 'points' feature must carry finite X and Y coordinates";
             }
 
             if (!double.IsFinite(coord.Z))
             {
-                failure = "features carry no Z ordinate; supply 'zField' to name the attribute to interpolate";
-                return false;
+                return "features carry no Z ordinate; supply 'zField' to name the attribute to interpolate";
             }
         }
 
-        return true;
+        return null;
     }
 
-    private static bool TryReadFeatureCollection(
-        byte[] geoJsonBytes,
-        out FeatureCollection features,
-        out string failure)
+    private static (FeatureCollection? Features, string? Failure) ReadFeatureCollection(byte[] geoJsonBytes)
     {
-        features = null!;
-        failure = "";
+        FeatureCollection features;
         try
         {
             using var reader = new StringReader(Encoding.UTF8.GetString(geoJsonBytes));
@@ -122,17 +118,12 @@ internal static class KrigingGridInputs
         }
         catch (Exception ex) when (ex is JsonException or Newtonsoft.Json.JsonException or ArgumentException or InvalidOperationException)
         {
-            failure = "'points' is not a readable GeoJSON FeatureCollection";
-            return false;
+            return (null, "'points' is not a readable GeoJSON FeatureCollection");
         }
 
-        if (features.Count == 0)
-        {
-            failure = "'points' contained no features";
-            return false;
-        }
-
-        return true;
+        return features.Count == 0
+            ? (null, "'points' contained no features")
+            : (features, null);
     }
 
     public static KrigingGrid BuildGrid(IReadOnlyList<KrigingSample> samples, int width, int height)

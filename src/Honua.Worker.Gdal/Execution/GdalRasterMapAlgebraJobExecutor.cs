@@ -93,10 +93,9 @@ internal sealed partial class GdalRasterMapAlgebraJobExecutor(
             return JobExecutionResult.InvalidInput($"Invalid map-algebra inputs: {noDataError}");
         }
 
-        if (!GdalNoData.TryValidateExplicitNoDataForType(explicitNoData, dataType, out var noDataTypeError))
+        if (ValidateExplicitNoData(explicitNoData, dataType, job.OperationId) is { } explicitNoDataFailure)
         {
-            Log.InvalidInputs(logger, job.OperationId, noDataTypeError);
-            return JobExecutionResult.InvalidInput($"Invalid map-algebra inputs: {noDataTypeError}");
+            return explicitNoDataFailure;
         }
 
         var workspace = GdalScratch.CreateWorkspace(opts.ScratchRoot, job.OperationId);
@@ -130,10 +129,9 @@ internal sealed partial class GdalRasterMapAlgebraJobExecutor(
             }
 
             var effectiveDataType = dataType ?? inferredDataType;
-            if (!GdalNoData.TryValidateExplicitNoDataForType(explicitNoData, effectiveDataType, out var effectiveNoDataError))
+            if (ValidateExplicitNoData(explicitNoData, effectiveDataType, job.OperationId) is { } effectiveFailure)
             {
-                Log.InvalidInputs(logger, job.OperationId, effectiveNoDataError);
-                return JobExecutionResult.InvalidInput($"Invalid map-algebra inputs: {effectiveNoDataError}");
+                return effectiveFailure;
             }
 
             if (dataType is not null)
@@ -225,6 +223,17 @@ internal sealed partial class GdalRasterMapAlgebraJobExecutor(
         {
             GdalScratch.TryCleanup(workspace, logger);
         }
+    }
+
+    private JobExecutionResult? ValidateExplicitNoData(double? explicitNoData, string? effectiveDataType, string operationId)
+    {
+        if (GdalNoData.ValidateExplicitNoDataForType(explicitNoData, effectiveDataType) is not { } error)
+        {
+            return null;
+        }
+
+        Log.InvalidInputs(logger, operationId, error);
+        return JobExecutionResult.InvalidInput($"Invalid map-algebra inputs: {error}");
     }
 
     private static partial class Log

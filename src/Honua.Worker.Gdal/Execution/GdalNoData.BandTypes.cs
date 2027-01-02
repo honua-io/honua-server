@@ -7,19 +7,14 @@ namespace Honua.Worker.Gdal.Execution;
 
 internal static partial class GdalNoData
 {
-    internal static bool TryValidateExplicitNoDataForType(
-        double? explicitNoData,
-        string? effectiveDataType,
-        out string failure)
+    internal static string? ValidateExplicitNoDataForType(double? explicitNoData, string? effectiveDataType)
     {
-        failure = "";
         if (!explicitNoData.HasValue || string.IsNullOrWhiteSpace(effectiveDataType) || CanHold(effectiveDataType, explicitNoData.Value))
         {
-            return true;
+            return null;
         }
 
-        failure = $"'noData' value '{explicitNoData.Value.ToString("R", CultureInfo.InvariantCulture)}' cannot be represented by output dataType '{effectiveDataType}'";
-        return false;
+        return $"'noData' value '{explicitNoData.Value.ToString("R", CultureInfo.InvariantCulture)}' cannot be represented by output dataType '{effectiveDataType}'";
     }
 
     internal static string? UnionBandType(string? first, string? second)
@@ -52,31 +47,26 @@ internal static partial class GdalNoData
             return other is "INT32" or "UINT32" or "INT64" or "UINT64" ? "Float64" : "Float32";
         }
 
-        return TryParseIntegerBandType(left, out var leftSigned, out var leftBits)
-            && TryParseIntegerBandType(right, out var rightSigned, out var rightBits)
-            ? UnionIntegerBandTypes((leftSigned, leftBits), (rightSigned, rightBits))
+        return ParseIntegerBandType(left) is { } leftInt && ParseIntegerBandType(right) is { } rightInt
+            ? UnionIntegerBandTypes(leftInt, rightInt)
             : null;
     }
 
     private static bool IsComplexBandType(string bandType)
         => bandType is "CINT16" or "CINT32" or "CFLOAT32" or "CFLOAT64";
 
-    private static bool TryParseIntegerBandType(string bandType, out bool isSigned, out int bits)
+    private static (bool Signed, int Bits)? ParseIntegerBandType(string bandType) => bandType switch
     {
-        (isSigned, bits) = bandType switch
-        {
-            "BYTE" or "UINT8" => (false, 8),
-            "INT8" => (true, 8),
-            "UINT16" => (false, 16),
-            "INT16" => (true, 16),
-            "UINT32" => (false, 32),
-            "INT32" => (true, 32),
-            "UINT64" => (false, 64),
-            "INT64" => (true, 64),
-            _ => (false, 0),
-        };
-        return bits > 0;
-    }
+        "BYTE" or "UINT8" => (false, 8),
+        "INT8" => (true, 8),
+        "UINT16" => (false, 16),
+        "INT16" => (true, 16),
+        "UINT32" => (false, 32),
+        "INT32" => (true, 32),
+        "UINT64" => (false, 64),
+        "INT64" => (true, 64),
+        _ => null,
+    };
 
     private static string UnionIntegerBandTypes((bool Signed, int Bits) left, (bool Signed, int Bits) right)
     {
@@ -131,11 +121,13 @@ internal static partial class GdalNoData
         return true;
     }
 
-    private readonly record struct MosaicProbeSummary(
-        bool HasAnyProbe,
-        bool AllHaveAlpha,
-        double? SharedNoData,
-        List<string> BandTypes);
+    private readonly record struct MosaicProbeSummary
+    {
+        public bool HasAnyProbe { get; init; }
+        public bool AllHaveAlpha { get; init; }
+        public double? SharedNoData { get; init; }
+        public required List<string> BandTypes { get; init; }
+    }
 
     private static MosaicProbeSummary SummarizeMosaicProbes(IReadOnlyList<string?> probeJsons)
     {
@@ -163,6 +155,12 @@ internal static partial class GdalNoData
             sharedNoData ??= sourceNoData;
         }
 
-        return new MosaicProbeSummary(hasAnyProbe, allHaveAlpha, allShareNoData ? sharedNoData : null, bandTypes);
+        return new MosaicProbeSummary
+        {
+            HasAnyProbe = hasAnyProbe,
+            AllHaveAlpha = allHaveAlpha,
+            SharedNoData = allShareNoData ? sharedNoData : null,
+            BandTypes = bandTypes,
+        };
     }
 }

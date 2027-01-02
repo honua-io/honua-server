@@ -40,14 +40,13 @@ public sealed class ProcessPlanValidatorWave3Tests
     }
 
     [UnitTheory]
-    [InlineData("raster.reclassify", "source", "remap", "1:2")]
-    [InlineData("raster.map-algebra", "sources", "expression", "A+1")]
-    public void Validate_RasterCalcExplicitNoDataOutOfDataTypeRange_IsRejected(
-        string processId,
-        string sourceKey,
-        string secondKey,
-        string secondValue)
+    [InlineData("raster.reclassify")]
+    [InlineData("raster.map-algebra")]
+    public void Validate_RasterCalcExplicitNoDataOutOfDataTypeRange_IsRejected(string processId)
     {
+        var (sourceKey, secondKey, secondValue) = processId == "raster.reclassify"
+            ? ("source", "remap", "1:2")
+            : ("sources", "expression", "A+1");
         var plan = new AnalysisPlan
         {
             PlanId = "plan-calc-nodata",
