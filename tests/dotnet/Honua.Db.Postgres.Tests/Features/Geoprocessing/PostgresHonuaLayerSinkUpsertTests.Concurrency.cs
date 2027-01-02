@@ -14,51 +14,62 @@ namespace Honua.Db.Postgres.Tests.Features.Geoprocessing;
 
 public sealed partial class PostgresHonuaLayerSinkUpsertTests
 {
-    [IntegrationTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task LoadAsync_AppendsWaitingForTheLoadThatCreatesTheirTable_WriteIntoIt(bool schemaAlreadyLoaded)
+    [IntegrationTest]
+    public async Task LoadAsync_AppendsWaitingForTheLoadThatCreatesTheirSchema_WriteIntoItsTable()
     {
         var schema = $"sink_race_{Guid.NewGuid():N}";
-        await using var loaders = new WarmedLoaders(this, count: 4);
         try
         {
-            await loaders.WarmAsync();
-            if (schemaAlreadyLoaded)
-            {
-                await LoadAppendRowAsync(CreateSinkForSchema(schema), (schema, "earlier_target", 0));
-            }
-
-            await using var blocker = await fixture.DataSource.OpenConnectionAsync();
-            await using var blockingTransaction = await blocker.BeginTransactionAsync();
-            await using (var holdTheCreatingLoad = new NpgsqlCommand(
-                schemaAlreadyLoaded
-                    ? $"LOCK TABLE \"{schema}\".\"__honua_layer_sink_receipts\" IN SHARE MODE"
-                    : $"SELECT pg_advisory_xact_lock(hashtextextended('honua-layer-sink:{schema}.new_target:batch:batch-0', 0))",
-                blocker,
-                blockingTransaction))
-            {
-                await holdTheCreatingLoad.ExecuteNonQueryAsync();
-            }
-
-            var loads = new List<Task<HonuaLayerSinkOutcome>>();
-            foreach (var (index, sink) in loaders.Sinks.Index())
-            {
-                loads.Add(LoadAppendRowAsync(sink, (schema, "new_target", index)));
-                await loaders.WaitUntilBlockedAsync(loads.Count);
-            }
-
-            await blockingTransaction.RollbackAsync();
-            var outcomes = await Task.WhenAll(loads);
-
-            Assert.All(outcomes, outcome => Assert.Equal(1, outcome.FeaturesWritten));
-            await using var check = new NpgsqlCommand($"SELECT count(*) FROM \"{schema}\".\"new_target\"", _connection);
-            Assert.Equal((long)loads.Count, await check.ExecuteScalarAsync());
+            await AssertAppendsWaitForTheCreatingLoadAsync(
+                schema,
+                $"SELECT pg_advisory_xact_lock(hashtextextended('honua-layer-sink:{schema}.new_target:batch:batch-0', 0))");
         }
         finally
         {
             await fixture.DropSchemaAsync(schema);
         }
+    }
+
+    [IntegrationTest]
+    public async Task LoadAsync_AppendsWaitingForTheLoadThatCreatesTheirTable_WriteIntoIt()
+    {
+        var schema = $"sink_race_{Guid.NewGuid():N}";
+        try
+        {
+            await LoadAppendRowAsync(CreateSinkForSchema(schema), (schema, "earlier_target", 0));
+            await AssertAppendsWaitForTheCreatingLoadAsync(
+                schema, $"LOCK TABLE \"{schema}\".\"__honua_layer_sink_receipts\" IN SHARE MODE");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    private async Task AssertAppendsWaitForTheCreatingLoadAsync(string schema, string holdTheCreatingLoadSql)
+    {
+        await using var loaders = new WarmedLoaders(this, count: 4);
+        await loaders.WarmAsync();
+        await using var blocker = await fixture.DataSource.OpenConnectionAsync();
+        await using var blockingTransaction = await blocker.BeginTransactionAsync();
+        await using (var holdTheCreatingLoad = new NpgsqlCommand(holdTheCreatingLoadSql, blocker, blockingTransaction))
+        {
+            await holdTheCreatingLoad.ExecuteNonQueryAsync();
+        }
+
+        var loads = new List<Task<HonuaLayerSinkOutcome>>();
+        foreach (var (index, sink) in loaders.Sinks.Index())
+        {
+            loads.Add(LoadAppendRowAsync(sink, (schema, "new_target", index)));
+            await loaders.WaitUntilBlockedAsync(loads);
+        }
+
+        await blockingTransaction.RollbackAsync();
+        var outcomes = await Task.WhenAll(loads).WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.All(outcomes, outcome => Assert.Equal(1, outcome.FeaturesWritten));
+        await using var check = new NpgsqlCommand($"SELECT count(*) FROM \"{schema}\".\"new_target\"", _connection);
+        Assert.Equal((long)loads.Count, await check.ExecuteScalarAsync());
     }
 
     [IntegrationTest]
@@ -167,15 +178,21 @@ public sealed partial class PostgresHonuaLayerSinkUpsertTests
             }
         }
 
-        public async Task WaitUntilBlockedAsync(int count)
+        public async Task WaitUntilBlockedAsync(IReadOnlyCollection<Task<HonuaLayerSinkOutcome>> loads)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             await using var blocked = new NpgsqlCommand(
                 "SELECT count(*) FROM pg_stat_activity WHERE application_name = @name AND wait_event_type = 'Lock'",
                 _tests._connection);
             blocked.Parameters.AddWithValue("name", _applicationName);
-            while ((long)(await blocked.ExecuteScalarAsync(timeout.Token))! < count)
+            while ((long)(await blocked.ExecuteScalarAsync(timeout.Token))! < loads.Count)
             {
+                if (loads.FirstOrDefault(load => load.IsCompleted) is { } finished)
+                {
+                    await finished;
+                    Assert.Fail("A load finished before the creating load was released.");
+                }
+
                 await Task.Delay(50, timeout.Token);
             }
         }
