@@ -185,7 +185,7 @@ internal sealed partial class ODataAggregationHandler
     }
 
     private Honua.Core.Exceptions.ValidationException InputLimitExceeded() => new(
-        $"$apply exceeds the maximum input row count of {_maxInputRows}. Narrow the query with $filter or filter().");
+        $"$apply exceeds the maximum input row count of {_maxInputRows}. Narrow the input with a leading filter() transformation.");
 
     public static IReadOnlyList<string> SplitApplyTransforms(string applyExpression)
     {
