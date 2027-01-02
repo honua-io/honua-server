@@ -30,18 +30,6 @@ internal static partial class PortalTokenLog
         string issuedBindingHash,
         string requestBindingHash);
 
-    [LoggerMessage(EventId = 7004, Level = LogLevel.Warning,
-        Message = "Portal token store could not persist distributed cache entry {KeyHash}.")]
-    public static partial void DistributedCachePersistFailed(ILogger logger, string keyHash, Exception exception);
-
-    [LoggerMessage(EventId = 7005, Level = LogLevel.Warning,
-        Message = "Portal token store could not read distributed cache entry {KeyHash}.")]
-    public static partial void DistributedCacheReadFailed(ILogger logger, string keyHash, Exception exception);
-
-    [LoggerMessage(EventId = 7006, Level = LogLevel.Warning,
-        Message = "Portal token store could not remove distributed cache entry {KeyHash}.")]
-    public static partial void DistributedCacheRemoveFailed(ILogger logger, string keyHash, Exception exception);
-
     // This query-string credential warning never includes the password.
     [LoggerMessage(EventId = 7007, Level = LogLevel.Warning,
         Message = "Portal token request received credentials via URL query string; " +
