@@ -19,6 +19,14 @@ public sealed class GeoprocessingOutputStoreTopologyTests : IDisposable
         @"(?:" + Prefix + @"[A-Za-z0-9_]+|" + ColonPrefix + @"[A-Za-z0-9_]+)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
+    private static readonly Regex MergeKeyRegex = new(
+        @"^\s*<<\s*:",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex EnvironmentKeyRegex = new(
+        @"^\s*environment\s*:",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
     private static readonly HashSet<string> ExcludedDirectories = new(StringComparer.OrdinalIgnoreCase)
     {
         ".git", ".vs", ".idea", "bin", "obj", "node_modules", "packages", "artifacts", "TestResults",
@@ -178,6 +186,26 @@ public sealed class GeoprocessingOutputStoreTopologyTests : IDisposable
             $"services:\n  server:\n    environment:\n{settings}\n\n" +
             $"  worker:\n    environment:\n{settings}\n\n" +
             $"  sidecar:\n    environment:\n      - {Prefix}Enabled=true\n";
+        var root = CreateTree(("deploy/compose.yml", compose));
+
+        var act = () => LoadTopologies(root);
+        act.Should().Throw<Xunit.Sdk.XunitException>().WithMessage("*teach this gate the new topology shape*");
+    }
+
+    [Theory]
+    [Trait("Category", "Architecture")]
+    [InlineData("    environment:\n      <<: *shared\n")]
+    [InlineData($"    environment:\n      <<: *shared\n      {Prefix}StoreReference: other\n")]
+    [InlineData("    environment: *shared # alias with comment\n")]
+    [InlineData($"    environment:\n      {Prefix}Enabled: 'true'\n")]
+    [InlineData($"    environment:\n      {Prefix}Enabled: true # on\n")]
+    [InlineData($"    environment:\n      {Prefix}Enabled: ${{STAGING:-true}}\n")]
+    public void Denominator_UnresolvedSiblingServiceForm_FailsClosed(string workerEnvironment)
+    {
+        var settings = FormatMapSettings(TestContract());
+        var compose =
+            $"services:\n  server:\n    environment: &shared\n{settings}\n\n" +
+            $"  worker:\n{workerEnvironment}";
         var root = CreateTree(("deploy/compose.yml", compose));
 
         var act = () => LoadTopologies(root);
@@ -505,6 +533,8 @@ public sealed class GeoprocessingOutputStoreTopologyTests : IDisposable
 
         foreach (var line in lines)
         {
+            RejectUnsupportedLine(file, line);
+
             var serviceMatch = Regex.Match(line, "^  ([A-Za-z0-9._-]+):\\s*$");
             if (serviceMatch.Success)
             {
@@ -513,9 +543,12 @@ public sealed class GeoprocessingOutputStoreTopologyTests : IDisposable
                 continue;
             }
 
-            var environmentMatch = Regex.Match(line, "^    environment:\\s*(?:(&|\\*)([A-Za-z0-9._-]+))?\\s*$");
-            if (environmentMatch.Success && service.Length > 0)
+            if (EnvironmentKeyRegex.IsMatch(StripYamlComment(line)))
             {
+                var environmentMatch = Regex.Match(line, "^    environment:\\s*(?:(&|\\*)([A-Za-z0-9._-]+))?\\s*$");
+                (environmentMatch.Success && service.Length > 0).Should().BeTrue(
+                    $"{file} declares an environment block shape ('{line.Trim()}') that this gate cannot parse; "
+                    + "teach this gate the new topology shape rather than silently dropping entries");
                 current = null;
                 if (environmentMatch.Groups[1].Value == "*")
                 {
@@ -553,7 +586,10 @@ public sealed class GeoprocessingOutputStoreTopologyTests : IDisposable
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
             if (settingMatch.Success)
             {
-                current[settingMatch.Groups[1].Value] = settingMatch.Groups[2].Value;
+                var key = settingMatch.Groups[1].Value;
+                var value = settingMatch.Groups[2].Value;
+                ValidateEnabledSetting(file, service, key, value);
+                current[key] = value;
                 parsedSettingCount++;
             }
         }
@@ -566,6 +602,27 @@ public sealed class GeoprocessingOutputStoreTopologyTests : IDisposable
         }
 
         return (services, parsedSettingCount);
+    }
+
+    private static void RejectUnsupportedLine(string file, string line)
+    {
+        MergeKeyRegex.IsMatch(StripYamlComment(line)).Should().BeFalse(
+            $"{file} uses a YAML merge key that this gate cannot resolve; "
+            + "teach this gate the new topology shape rather than silently dropping entries");
+    }
+
+    private static void ValidateEnabledSetting(string file, string service, string key, string value)
+    {
+        if (!string.Equals(key, "Enabled", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var isBooleanLiteral = string.Equals(value, "true", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(value, "false", StringComparison.OrdinalIgnoreCase);
+        isBooleanLiteral.Should().BeTrue(
+            $"{file}:{service} declares an unrecognised Enabled value '{value}'; "
+            + "teach this gate the new topology shape rather than silently treating it as disabled");
     }
 
     public void Dispose() => Directory.Delete(_root, recursive: true);

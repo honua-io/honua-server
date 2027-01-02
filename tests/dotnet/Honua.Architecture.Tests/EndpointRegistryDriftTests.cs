@@ -101,7 +101,7 @@ public sealed class EndpointRegistryDriftTests
         missing.Should().BeEmpty(
             "every Map{Get,Post,Put,Delete,Patch} route declared under "
             + FeaturesRelativePath
-            + " must also appear in EndpointRegistry.All; add the missing entries to keep the "
+            + " or extracted src/Honua.* modules must also appear in EndpointRegistry.All; add the missing entries to keep the "
             + "registry and the route table in sync. If a route really should not be catalogued "
             + "(e.g. a test-only probe), extend the SourceExclusions set in this test with a "
             + "justification comment.");
@@ -135,8 +135,8 @@ public sealed class EndpointRegistryDriftTests
 
         orphans.Should().BeEmpty(
             "EndpointRegistry.All declares the listed entries but no Map-style call under "
-            + FeaturesRelativePath + " references the leaf route fragment; if the route is "
-            + "wired outside the features tree (e.g. Program.cs or a Startup helper), add it "
+            + FeaturesRelativePath + " or extracted src/Honua.* modules references the leaf route fragment; if the route is "
+            + "wired outside the audited source roots (e.g. Program.cs or a Startup helper), add it "
             + "to " + nameof(KnownNonFeatureRegistryEntries) + " with a justification.");
     }
 
@@ -169,7 +169,7 @@ public sealed class EndpointRegistryDriftTests
     }
 
     [ArchitectureTest]
-    public void IsFileWiredFromHost_RequiresCallSiteOutsideDeclaringFile()
+    public void IsFileWiredFromSource_RequiresCallSiteOutsideDeclaringFile()
     {
         var syntaxRoot = ArchitectureTestHelpers.ParseSyntaxTree(
             "public static class SampleEndpoints { public static void MapSample(this object app) { } }");
@@ -188,8 +188,8 @@ public sealed class EndpointRegistryDriftTests
             },
         };
 
-        IsFileWiredFromHost(declaringFile, syntaxRoot, selfOnly).Should().BeFalse();
-        IsFileWiredFromHost(declaringFile, syntaxRoot, wiredElsewhere).Should().BeTrue();
+        IsFileWiredFromSource(declaringFile, syntaxRoot, selfOnly).Should().BeFalse();
+        IsFileWiredFromSource(declaringFile, syntaxRoot, wiredElsewhere).Should().BeTrue();
     }
 
     private static HashSet<(string Method, string Path)> BuildRegistrySet()
@@ -388,7 +388,7 @@ public sealed class EndpointRegistryDriftTests
         {
             var relativeFile = Path.GetRelativePath(repoRoot, file).Replace('\\', '/');
             var syntaxRoot = ArchitectureTestHelpers.ParseSyntaxTree(File.ReadAllText(file));
-            if (!IsFileWiredFromHost(relativeFile, syntaxRoot, wiringCallSites))
+            if (!IsFileWiredFromSource(relativeFile, syntaxRoot, wiringCallSites))
             {
                 continue;
             }
@@ -500,7 +500,7 @@ public sealed class EndpointRegistryDriftTests
         return callSites;
     }
 
-    internal static bool IsFileWiredFromHost(
+    internal static bool IsFileWiredFromSource(
         string declaringFile,
         CompilationUnitSyntax syntaxRoot,
         IReadOnlyDictionary<string, HashSet<string>> wiringCallSites)
