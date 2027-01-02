@@ -7,6 +7,7 @@ using Honua.Core.Configuration;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Server.Features.Admin.Models;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
 using Microsoft.AspNetCore.Mvc;
 
@@ -204,12 +205,13 @@ internal static class ObservabilityAuditEndpoints
         var details = $"{{\"format\":\"{summary.FormatLabel}\",\"rowsExported\":{summary.RowsExported}," +
                       $"\"completed\":{(summary.Completed ? "true" : "false")}," +
                       $"\"truncated\":{(summary.Truncated ? "true" : "false")}}}";
+        var actor = AuditContextResolver.ResolveActor(context, out var actorType);
         return auditLog.RecordAsync(new AuditEvent
         {
             Timestamp = DateTimeOffset.UtcNow,
             EventType = AuditEventType.DataExport,
-            Actor = context.GetUserIdentity(),
-            ActorType = AuditActorType.UserId,
+            Actor = actor,
+            ActorType = actorType,
             ResourceType = "audit-log",
             ResourceId = summary.FormatLabel,
             Action = "audit.export",

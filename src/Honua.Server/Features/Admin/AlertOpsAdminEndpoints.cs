@@ -144,15 +144,13 @@ internal static class AlertOpsAdminEndpoints
         AlertOpsAuditDetails details,
         DateTimeOffset now)
     {
-        var actor = context.User?.Identity?.Name ?? AuditEvent.AnonymousActor;
+        var actor = AuditContextResolver.ResolveActor(context, out var actorType);
         var auditEvent = new AuditEvent
         {
             Timestamp = now,
             EventType = AuditEventType.AdminAction,
             Actor = actor,
-            ActorType = string.Equals(actor, AuditEvent.AnonymousActor, StringComparison.Ordinal)
-                ? AuditActorType.Anonymous
-                : AuditActorType.UserId,
+            ActorType = actorType,
             ResourceType = resourceType,
             ResourceId = resourceId,
             Action = action,

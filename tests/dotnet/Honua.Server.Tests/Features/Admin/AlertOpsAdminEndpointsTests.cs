@@ -9,10 +9,14 @@ using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Alerts.Domain;
+using Honua.Core.Features.AuditLog.Abstractions;
+using Honua.Infrastructure.Authentication;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.Server.Tests.Features.Alerts;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
 namespace Honua.Server.Tests.Features.Admin;
@@ -138,6 +142,38 @@ public sealed class AlertOpsAdminEndpointsTests : IAsyncLifetime
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         document.RootElement.GetProperty("success").GetBoolean().Should().BeFalse();
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/alerts/channels/{channel}/pause")]
+    public async Task PauseChannel_WithManagedApiKey_AuditsApiKeyActorAndType()
+    {
+        await using var apiKeyFixture = new WebAppFixture()
+            .UsePrivateDatabase()
+            .ConfigureWebHost(builder =>
+            {
+                builder.UseEnvironment("Test");
+                builder.UseSetting("HONUA_DEV_AUTH", "false");
+                builder.UseSetting("HONUA_ADMIN_PASSWORD", "alert-ops-audit-bootstrap");
+            });
+        await apiKeyFixture.InitializeAsync();
+        var key = await apiKeyFixture.Services.GetRequiredService<IAdminApiKeyStore>().CreateAsync(
+            "alert-ops-audit-key", ["admin"], null, "test", CancellationToken.None);
+        using var apiKeyClient = apiKeyFixture.CreateClient(c => c.DefaultRequestHeaders.Add("X-API-Key", key.Key));
+
+        var response = await apiKeyClient.PostAsync("/api/v1/admin/alerts/channels/webhook/pause", content: null);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        await using var scope = apiKeyFixture.Services.CreateAsyncScope();
+        var reader = scope.ServiceProvider.GetRequiredService<IAuditLogReader>();
+        var page = await reader.ListAsync(new AuditLogFilter
+        {
+            Action = "alerts.pause_channel",
+            PageSize = 10,
+        });
+        var entry = page.Items.Should().ContainSingle(item => item.Action == "alerts.pause_channel").Subject;
+        entry.ActorType.Should().Be(AuditActorType.ApiKey);
+        entry.Actor.Should().NotBe("admin");
     }
 
     [IntegrationTest]
