@@ -16,7 +16,7 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import {
   FeatureServerClient,
-  assertEsriFeatureSet,
+  assertEsriFeatureSet as assertFeatureSet,
   assertGeoJsonFeatureCollection,
   assertGeoServicesError,
 } from '../shared/client';
@@ -53,17 +53,17 @@ describe('Query Basic', () => {
   describe('HTTP Methods', () => {
     it('should return 200 for GET request', async () => {
       const response = await client.query({ where: '1=1' });
-      assertEsriFeatureSet(response);
+      assertFeatureSet(response);
     });
 
     it('should return 200 for POST request', async () => {
       const response = await client.queryPost({ where: '1=1' });
-      assertEsriFeatureSet(response);
+      assertFeatureSet(response);
     });
 
     it('should return features array', async () => {
       const response = await client.query({ where: '1=1' });
-      const data = assertEsriFeatureSet(response);
+      const data = assertFeatureSet(response);
       expect(Array.isArray(data.features)).toBe(true);
     });
 
@@ -72,7 +72,7 @@ describe('Query Basic', () => {
         where: '1=1',
         resultRecordCount: 10,
       });
-      const data = assertEsriFeatureSet(response);
+      const data = assertFeatureSet(response);
 
       for (const feature of data.features) {
         expect(feature).toHaveProperty('attributes');
@@ -99,7 +99,7 @@ describe('WHERE Clause', () => {
       it(`should accept: ${where}`, async () => {
         const response = await client.query({ where });
         expect(response.status).toBe(200);
-        assertEsriFeatureSet(response);
+        assertFeatureSet(response);
       });
     });
   });
@@ -118,21 +118,21 @@ describe('WHERE Clause', () => {
       const response = await client.query({
         where: "((name = 'a' OR name = 'b') AND count > 0) OR status = 'active'",
       });
-      assertEsriFeatureSet(response);
+      assertFeatureSet(response);
     });
 
     it('should handle multiple AND conditions', async () => {
       const response = await client.query({
         where: 'count > 0 AND count < 100 AND name IS NOT NULL',
       });
-      assertEsriFeatureSet(response);
+      assertFeatureSet(response);
     });
 
     it('should handle multiple OR conditions', async () => {
       const response = await client.query({
         where: "name = 'a' OR name = 'b' OR name = 'c' OR name = 'd'",
       });
-      assertEsriFeatureSet(response);
+      assertFeatureSet(response);
     });
 
     it('should handle LIKE with wildcards', async () => {
@@ -141,7 +141,7 @@ describe('WHERE Clause', () => {
         const response = await client.query({
           where: `name LIKE '${pattern}'`,
         });
-        assertEsriFeatureSet(response);
+        assertFeatureSet(response);
       }
     });
 
@@ -149,21 +149,21 @@ describe('WHERE Clause', () => {
       const response = await client.query({
         where: "name IN ('a', 'b', 'c', 'd', 'e')",
       });
-      assertEsriFeatureSet(response);
+      assertFeatureSet(response);
     });
 
     it('should handle NOT IN', async () => {
       const response = await client.query({
         where: "name NOT IN ('excluded1', 'excluded2')",
       });
-      assertEsriFeatureSet(response);
+      assertFeatureSet(response);
     });
 
     it('should handle BETWEEN with numbers', async () => {
       const response = await client.query({
         where: 'count BETWEEN 10 AND 50',
       });
-      assertEsriFeatureSet(response);
+      assertFeatureSet(response);
     });
   });
 });
@@ -185,7 +185,7 @@ describe('Spatial Queries', () => {
       });
 
       expect(response.status).toBe(200);
-      assertEsriFeatureSet(response);
+      assertFeatureSet(response);
     });
 
     it('should support esriSpatialRelContains with envelope', async () => {
@@ -198,7 +198,7 @@ describe('Spatial Queries', () => {
         spatialRel: 'esriSpatialRelContains',
       });
 
-      assertEsriFeatureSet(response);
+      assertFeatureSet(response);
     });
   });
 
@@ -213,7 +213,7 @@ describe('Spatial Queries', () => {
         spatialRel: 'esriSpatialRelIntersects',
       });
 
-      assertEsriFeatureSet(response);
+      assertFeatureSet(response);
     });
   });
 
@@ -228,7 +228,7 @@ describe('Spatial Queries', () => {
         spatialRel: 'esriSpatialRelIntersects',
       });
 
-      assertEsriFeatureSet(response);
+      assertFeatureSet(response);
     });
   });
 
@@ -243,7 +243,7 @@ describe('Spatial Queries', () => {
         spatialRel: 'esriSpatialRelIntersects',
       });
 
-      assertEsriFeatureSet(response);
+      assertFeatureSet(response);
     });
   });
 });
@@ -251,6 +251,30 @@ describe('Spatial Queries', () => {
 // =============================================================================
 // Output Control Tests
 // =============================================================================
+
+function assertOnlyAllowedFields(
+  data: { objectIdFieldName?: string; features: Array<{ attributes: Record<string, unknown> }> },
+  expectedFields: string[],
+): void {
+  const allowed = new Set([
+    ...expectedFields,
+    'objectid',
+    'id',
+    (data.objectIdFieldName ?? 'OBJECTID').toLowerCase(),
+  ]);
+  for (const feature of data.features) {
+    for (const key of Object.keys(feature.attributes)) {
+      expect(allowed.has(key.toLowerCase())).toBe(true);
+    }
+  }
+}
+
+function assertFeaturesHaveGeometry(response: { status: number; data: unknown }, format: string): void {
+  const data = format === 'json' ? assertFeatureSet(response) : assertGeoJsonFeatureCollection(response);
+  for (const feature of data.features) {
+    expect(feature).toHaveProperty('geometry');
+  }
+}
 
 describe('Output Control', () => {
   describe('outFields Parameter', () => {
@@ -260,7 +284,7 @@ describe('Output Control', () => {
         outFields: '*',
       });
 
-      const data = assertEsriFeatureSet(response);
+      const data = assertFeatureSet(response);
       if (data.features.length > 0) {
         expect(Object.keys(data.features[0].attributes).length).toBeGreaterThan(0);
       }
@@ -272,13 +296,7 @@ describe('Output Control', () => {
         outFields: 'name',
       });
 
-      const data = assertEsriFeatureSet(response);
-      const allowed = new Set(['name', 'objectid', 'id', (data.objectIdFieldName ?? 'OBJECTID').toLowerCase()]);
-      for (const feature of data.features) {
-        for (const key of Object.keys(feature.attributes)) {
-          expect(allowed.has(key.toLowerCase())).toBe(true);
-        }
-      }
+      assertOnlyAllowedFields(assertFeatureSet(response), ['name']);
     });
 
     it('should return multiple specific fields', async () => {
@@ -287,13 +305,7 @@ describe('Output Control', () => {
         outFields: 'name,count',
       });
 
-      const data = assertEsriFeatureSet(response);
-      const allowed = new Set(['name', 'count', 'objectid', 'id', (data.objectIdFieldName ?? 'OBJECTID').toLowerCase()]);
-      for (const feature of data.features) {
-        for (const key of Object.keys(feature.attributes)) {
-          expect(allowed.has(key.toLowerCase())).toBe(true);
-        }
-      }
+      assertOnlyAllowedFields(assertFeatureSet(response), ['name', 'count']);
     });
   });
 
@@ -304,7 +316,7 @@ describe('Output Control', () => {
         returnGeometry: true,
       });
 
-      const data = assertEsriFeatureSet(response);
+      const data = assertFeatureSet(response);
       for (const feature of data.features) {
         expect(feature).toHaveProperty('geometry');
       }
@@ -316,7 +328,7 @@ describe('Output Control', () => {
         returnGeometry: false,
       });
 
-      const data = assertEsriFeatureSet(response);
+      const data = assertFeatureSet(response);
       for (const feature of data.features) {
         expect(feature.geometry === undefined || feature.geometry === null).toBe(true);
       }
@@ -379,7 +391,7 @@ describe('Pagination', () => {
           resultOffset: offset,
         });
 
-        const data = assertEsriFeatureSet(response);
+        const data = assertFeatureSet(response);
         expect(data.features.length).toBeLessThanOrEqual(count);
       });
     });
@@ -399,8 +411,8 @@ describe('Pagination', () => {
         resultOffset: 2,
       });
 
-      const data1 = assertEsriFeatureSet(page1Response);
-      const data2 = assertEsriFeatureSet(page2Response);
+      const data1 = assertFeatureSet(page1Response);
+      const data2 = assertFeatureSet(page2Response);
 
       if (data1.features.length > 0 && data2.features.length > 0) {
         const getIds = (features: any[]) => features.map((f) => readObjectId(f.attributes));
@@ -433,7 +445,7 @@ describe('Pagination', () => {
         resultRecordCount: 5,
       });
 
-      const data = assertEsriFeatureSet(response);
+      const data = assertFeatureSet(response);
 
       const ids = data.features
         .map((f) => readObjectId(f.attributes))
@@ -453,7 +465,7 @@ describe('Pagination', () => {
         resultRecordCount: 5,
       });
 
-      const data = assertEsriFeatureSet(response);
+      const data = assertFeatureSet(response);
 
       const ids = data.features
         .map((f) => readObjectId(f.attributes))
@@ -483,7 +495,7 @@ describe('Response Formats', () => {
       expect(response.status).toBe(200);
 
       if (format === 'json') {
-        const data = assertEsriFeatureSet(response);
+        const data = assertFeatureSet(response);
         if (data.features.length > 0) {
           expect(data.features[0]).toHaveProperty('attributes');
         }
@@ -503,17 +515,7 @@ describe('Response Formats', () => {
         f: format,
       });
 
-      if (format === 'json') {
-        const data = assertEsriFeatureSet(response);
-        for (const feature of data.features) {
-          expect(feature).toHaveProperty('geometry');
-        }
-      } else {
-        const data = assertGeoJsonFeatureCollection(response);
-        for (const feature of data.features) {
-          expect(feature).toHaveProperty('geometry');
-        }
-      }
+      assertFeaturesHaveGeometry(response, format);
     });
   });
 
@@ -525,7 +527,7 @@ describe('Response Formats', () => {
         f: 'json',
       });
 
-      const data = assertEsriFeatureSet(response);
+      const data = assertFeatureSet(response);
 
       for (const feature of data.features) {
         if (feature.geometry) {
@@ -597,7 +599,7 @@ describe('Response Formats', () => {
 describe('Edge Cases', () => {
   it('should handle empty WHERE clause', async () => {
     const response = await client.query({});
-    assertEsriFeatureSet(response);
+    assertFeatureSet(response);
   });
 
   it('should handle empty geometry filter', async () => {
@@ -605,14 +607,14 @@ describe('Edge Cases', () => {
       where: '1=1',
       geometry: '',
     });
-    assertEsriFeatureSet(response);
+    assertFeatureSet(response);
   });
 
   it('should handle special characters in WHERE clause', async () => {
     const response = await client.query({
       where: "name = 'test''s value'",
     });
-    assertEsriFeatureSet(response);
+    assertFeatureSet(response);
   });
 
   it('should reject NUL character in WHERE clause', async () => {
@@ -632,7 +634,7 @@ describe('Edge Cases', () => {
       where: '1=1',
       resultRecordCount: 1000000,
     });
-    const data = assertEsriFeatureSet(response);
+    const data = assertFeatureSet(response);
     expect(data.features.length).toBeLessThanOrEqual(maxRecordCount);
   });
 

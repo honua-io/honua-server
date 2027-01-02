@@ -181,27 +181,27 @@ describe('EvidenceCollector', () => {
       expect(ext!.notes).toBe('first: fail');
     });
   });
+});
 
-  describe('clearMergeCertFiles', () => {
-    it('removes stale merge cert files and run sentinel while preserving spec and unrelated files', () => {
-      const dir = mkdtempSync(join(tmpdir(), 'honua-cert-clean-'));
-      try {
-        writeFileSync(join(dir, 'js-ogc-features.cert.json'), '{}');
-        writeFileSync(join(dir, 'js-mvt.cert.json'), '{}');
-        writeFileSync(join(dir, '.cert-run-id'), 'old-run\n');
-        writeFileSync(join(dir, '20261201T000000Z-js-mvt.cert.json'), '{}');
-        writeFileSync(join(dir, 'unrelated.json'), '{}');
+describe('clearMergeCertFiles', () => {
+  it('removes stale merge cert files and run sentinel while preserving spec and unrelated files', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'honua-cert-clean-'));
+    try {
+      writeFileSync(join(dir, 'js-ogc-features.cert.json'), '{}');
+      writeFileSync(join(dir, 'js-mvt.cert.json'), '{}');
+      writeFileSync(join(dir, '.cert-run-id'), 'old-run\n');
+      writeFileSync(join(dir, '20261201T000000Z-js-mvt.cert.json'), '{}');
+      writeFileSync(join(dir, 'unrelated.json'), '{}');
 
-        clearMergeCertFiles(dir);
+      clearMergeCertFiles(dir);
 
-        expect(existsSync(join(dir, 'js-ogc-features.cert.json'))).toBe(false);
-        expect(existsSync(join(dir, 'js-mvt.cert.json'))).toBe(false);
-        expect(existsSync(join(dir, '.cert-run-id'))).toBe(false);
-        expect(existsSync(join(dir, '20261201T000000Z-js-mvt.cert.json'))).toBe(true);
-        expect(existsSync(join(dir, 'unrelated.json'))).toBe(true);
-      } finally {
-        rmSync(dir, { recursive: true, force: true });
-      }
-    });
+      expect(existsSync(join(dir, 'js-ogc-features.cert.json'))).toBe(false);
+      expect(existsSync(join(dir, 'js-mvt.cert.json'))).toBe(false);
+      expect(existsSync(join(dir, '.cert-run-id'))).toBe(false);
+      expect(existsSync(join(dir, '20261201T000000Z-js-mvt.cert.json'))).toBe(true);
+      expect(existsSync(join(dir, 'unrelated.json'))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

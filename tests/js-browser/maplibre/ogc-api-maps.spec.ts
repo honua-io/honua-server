@@ -47,26 +47,7 @@ test.describe('OGC API Maps Image Source', () => {
       zoom: 12,
     });
 
-    await page.evaluate(
-      () =>
-        new Promise<void>((resolve, reject) => {
-          const maplibreMap = (window as any).__map;
-          if (!maplibreMap) {
-            reject(new Error('MapLibre map not initialized'));
-            return;
-          }
-          const timeoutId = setTimeout(() => reject(new Error('Blank style idle timeout')), 15_000);
-          maplibreMap.once('idle', () => {
-            clearTimeout(timeoutId);
-            resolve();
-          });
-          maplibreMap.setStyle({
-            version: 8,
-            sources: {},
-            layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#ffffff' } }],
-          });
-        }),
-    );
+    await resetToBlankStyle(page);
 
     const beforePixels = await map.countNonBackgroundPixels({ r: 255, g: 255, b: 255 });
     expect(beforePixels).toBe(0);
@@ -81,6 +62,29 @@ test.describe('OGC API Maps Image Source', () => {
     expect(afterPixels).toBeGreaterThan(0);
   });
 });
+
+async function resetToBlankStyle(page: import('@playwright/test').Page): Promise<void> {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        const maplibreMap = (window as any).__map;
+        if (!maplibreMap) {
+          reject(new Error('MapLibre map not initialized'));
+          return;
+        }
+        const timeoutId = setTimeout(() => reject(new Error('Blank style idle timeout')), 15_000);
+        maplibreMap.once('idle', () => {
+          clearTimeout(timeoutId);
+          resolve();
+        });
+        maplibreMap.setStyle({
+          version: 8,
+          sources: {},
+          layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#ffffff' } }],
+        });
+      }),
+  );
+}
 
 async function mountOgcImageSource(page: import('@playwright/test').Page, url: string): Promise<void> {
   await page.evaluate(

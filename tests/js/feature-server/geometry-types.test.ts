@@ -15,7 +15,7 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { FeatureServerClient, assertEsriFeatureSet, assertGeoJsonFeatureCollection } from '../shared/client';
+import { FeatureServerClient, assertEsriFeatureSet as assertFeatureSet, assertGeoJsonFeatureCollection } from '../shared/client';
 import { GeometryGenerator, TestGeometry } from '../shared/geometry';
 import { ALL_GEOMETRY_METHODS, GEOMETRY_TYPE_CASES } from '../shared/constants';
 
@@ -176,6 +176,27 @@ async function verifyGeometryRoundtrip(testGeom: TestGeometry): Promise<void> {
 // Individual Geometry Type Tests
 // =============================================================================
 
+function assertGeometryCollectionAddRejected(addResponse: {
+  status: number;
+  data: { addResults?: Array<{ success?: boolean }>; error?: unknown };
+}): void {
+  expect([200, 400]).toContain(addResponse.status);
+  if (addResponse.status === 200) {
+    const result = addResponse.data.addResults?.[0];
+    expect(result?.success === false || addResponse.data.error !== undefined).toBe(true);
+  }
+}
+
+async function verifyGeometryCollectionRejected(): Promise<void> {
+  const geomColl = geometryGenerator.geometryCollection('geocollection_roundtrip');
+  expect(geomColl.geojson?.type).toBe('GeometryCollection');
+  expect(geomColl.esriJson).toBeNull();
+  const addResponse = await client.applyEdits({
+    adds: [{ geometry: geomColl.geojson, attributes: { name: geomColl.name } }],
+  });
+  assertGeometryCollectionAddRejected(addResponse);
+}
+
 describe('Geometry Types - Individual Tests', () => {
   describe('Point Geometry', () => {
     it('should add and retrieve a Point geometry', async () => {
@@ -281,26 +302,7 @@ describe('Geometry Types - Individual Tests', () => {
 
   describe('GeometryCollection', () => {
     it('should not downgrade GeometryCollection and should reject it on FeatureServer applyEdits', async () => {
-      const geomColl = geometryGenerator.geometryCollection('geocollection_roundtrip');
-      expect(geomColl.geojson?.type).toBe('GeometryCollection');
-      expect(geomColl.esriJson).toBeNull();
-
-      const addResponse = await client.applyEdits({
-        adds: [
-          {
-            geometry: geomColl.geojson,
-            attributes: { name: geomColl.name },
-          },
-        ],
-      });
-
-      expect([200, 400]).toContain(addResponse.status);
-      if (addResponse.status === 200) {
-        const result = addResponse.data.addResults?.[0];
-        const rejectedByResult = result?.success === false;
-        const rejectedByEnvelope = addResponse.data.error !== undefined;
-        expect(rejectedByResult || rejectedByEnvelope).toBe(true);
-      }
+      await verifyGeometryCollectionRejected();
     });
   });
 
@@ -329,7 +331,7 @@ describe('Geometry Types - Individual Tests', () => {
         });
 
         expect(queryResponse.status).toBe(200);
-        const data = assertEsriFeatureSet(queryResponse);
+        const data = assertFeatureSet(queryResponse);
         expect(data.features).toHaveLength(1);
         expect(data.features[0].geometry).toBeNull();
       } else {
@@ -358,7 +360,7 @@ describe('Geometry Type Matrix - Query Coverage', () => {
         });
 
         expect(response.status).toBe(200);
-        assertEsriFeatureSet(response);
+        assertFeatureSet(response);
       });
 
       it('should return features in Esri JSON format', async () => {
@@ -374,7 +376,7 @@ describe('Geometry Type Matrix - Query Coverage', () => {
         });
 
         expect(response.status).toBe(200);
-        const data = assertEsriFeatureSet(response);
+        const data = assertFeatureSet(response);
 
         // Validate GSR geometry structure if features returned
         for (const feature of data.features) {
@@ -444,11 +446,7 @@ describe('All Geometry Methods - Roundtrip Matrix', () => {
       });
 
       if (method === 'geometryCollection') {
-        expect([200, 400]).toContain(addResponse.status);
-        if (addResponse.status === 200) {
-          const result = addResponse.data.addResults?.[0];
-          expect(result?.success === false || addResponse.data.error !== undefined).toBe(true);
-        }
+        assertGeometryCollectionAddRejected(addResponse);
         return;
       }
 
@@ -512,7 +510,7 @@ describe('Geometry Validity', () => {
     });
 
     expect(response.status).toBe(200);
-    const data = assertEsriFeatureSet(response);
+    const data = assertFeatureSet(response);
 
     for (const feature of data.features) {
       if (feature.geometry) {

@@ -11,7 +11,7 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import {
   FeatureServerClient,
-  assertEsriFeatureSet,
+  assertEsriFeatureSet as assertFeatureSet,
   assertGeoJsonFeatureCollection,
   assertGeoServicesError,
 } from '../shared/client';
@@ -53,7 +53,7 @@ describe('Spatial Relationship Matrix', () => {
         });
 
         expect(response.status).toBe(200);
-        const data = assertEsriFeatureSet(response);
+        const data = assertFeatureSet(response);
         expect(data.features).toBeDefined();
       });
 
@@ -67,7 +67,7 @@ describe('Spatial Relationship Matrix', () => {
           spatialRel,
         });
 
-        assertEsriFeatureSet(response);
+        assertFeatureSet(response);
       });
 
       it('should return 200 with polygon geometry', async () => {
@@ -80,7 +80,7 @@ describe('Spatial Relationship Matrix', () => {
           spatialRel,
         });
 
-        assertEsriFeatureSet(response);
+        assertFeatureSet(response);
       });
     });
   });
@@ -100,7 +100,7 @@ describe('Spatial Relationship Matrix', () => {
             units: unit,
           });
 
-          assertEsriFeatureSet(response);
+          assertFeatureSet(response);
         });
 
         it('should return 200 with envelope geometry and distance', async () => {
@@ -115,7 +115,7 @@ describe('Spatial Relationship Matrix', () => {
             units: unit,
           });
 
-          assertEsriFeatureSet(response);
+          assertFeatureSet(response);
         });
       });
     });
@@ -169,7 +169,7 @@ describe('Geometry Type Matrix', () => {
         });
 
         expect(response.status).toBe(200);
-        assertEsriFeatureSet(response);
+        assertFeatureSet(response);
       });
 
       it('should return 200 with esriSpatialRelContains', async () => {
@@ -182,7 +182,7 @@ describe('Geometry Type Matrix', () => {
           spatialRel: 'esriSpatialRelContains',
         });
 
-        assertEsriFeatureSet(response);
+        assertFeatureSet(response);
       });
 
       it('should return 200 with esriSpatialRelWithin', async () => {
@@ -195,7 +195,7 @@ describe('Geometry Type Matrix', () => {
           spatialRel: 'esriSpatialRelWithin',
         });
 
-        assertEsriFeatureSet(response);
+        assertFeatureSet(response);
       });
     },
   );
@@ -236,7 +236,7 @@ describe('Spatial Reference Matrix', () => {
         inSR: '4326',
       });
 
-      assertEsriFeatureSet(response);
+      assertFeatureSet(response);
     });
 
     it('should accept inSR=3857 (Web Mercator) with transformed coordinates', async () => {
@@ -253,7 +253,7 @@ describe('Spatial Reference Matrix', () => {
         inSR: '3857',
       });
 
-      assertEsriFeatureSet(response);
+      assertFeatureSet(response);
     });
 
     it('should return 400 for invalid inSR', async () => {
@@ -274,7 +274,7 @@ describe('Spatial Reference Matrix', () => {
         outSR: '4326',
       });
 
-      const data = assertEsriFeatureSet(response);
+      const data = assertFeatureSet(response);
       expectOutputSpatialReference(data, 4326);
     });
 
@@ -285,7 +285,7 @@ describe('Spatial Reference Matrix', () => {
         outSR: '3857',
       });
 
-      const data = assertEsriFeatureSet(response);
+      const data = assertFeatureSet(response);
       expectOutputSpatialReference(data, 3857);
     });
 
@@ -312,7 +312,7 @@ describe('Spatial Reference Matrix', () => {
         returnGeometry: true,
       });
 
-      const data = assertEsriFeatureSet(response);
+      const data = assertFeatureSet(response);
       expectOutputSpatialReference(data, 3857);
     });
 
@@ -332,7 +332,7 @@ describe('Spatial Reference Matrix', () => {
         returnGeometry: true,
       });
 
-      const data = assertEsriFeatureSet(response);
+      const data = assertFeatureSet(response);
       expectOutputSpatialReference(data, 4326);
     });
   });
@@ -363,7 +363,7 @@ describe('Nearest Count Matrix', () => {
       returnDistance: true,
     } as any);
 
-    const data = assertEsriFeatureSet(response);
+    const data = assertFeatureSet(response);
     expect(data.features.length).toBeGreaterThan(0);
     expect(data.features[0].attributes).toHaveProperty('distance');
     expect(typeof data.features[0].attributes.distance).toBe('number');
@@ -381,7 +381,7 @@ describe('Nearest Count Matrix', () => {
         nearestCount: count,
       } as any);
 
-      const data = assertEsriFeatureSet(response);
+      const data = assertFeatureSet(response);
       expect(data.features.length).toBeGreaterThan(0);
       expect(data.features.length).toBeLessThanOrEqual(count);
     });
@@ -414,7 +414,7 @@ describe('Combined Spatial + Attribute Filters', () => {
         });
 
         expect(response.status).toBe(200);
-        assertEsriFeatureSet(response);
+        assertFeatureSet(response);
       });
     });
   });
@@ -439,7 +439,7 @@ describe('Response Format Matrix', () => {
         });
 
         if (format === 'json') {
-          const data = assertEsriFeatureSet(response);
+          const data = assertFeatureSet(response);
           if (data.features.length > 0) {
             expect(data.features[0]).toHaveProperty('attributes');
           }
