@@ -465,4 +465,84 @@ public sealed class FeatureServerQueryTopFeaturesTests : IClassFixture<WebAppFix
         root.TryGetProperty("features", out var features).Should().BeTrue();
         features.ValueKind.Should().Be(JsonValueKind.Array);
     }
+
+    [IntegrationTest]
+    [Operation(Operations.QueryTopFeatures)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/queryTopFeatures")]
+    public async Task QueryTopFeaturesPost_WithQueryStringFormatAndOutSr_AppliesQueryStringParameters()
+    {
+        var topFilter = JsonSerializer.Serialize(new
+        {
+            groupByFields = "category",
+            topCount = 2,
+            orderByFields = "objectid asc"
+        });
+
+        using var payloadContent = new StringContent(
+            JsonSerializer.Serialize(new { topFilter }),
+            Encoding.UTF8,
+            "application/json");
+        var response = await _fixture.Client.PostAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/queryTopFeatures?f=pbf&outSR=3857",
+            payloadContent);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/x-protobuf");
+
+        var decoded = FeatureCollectionPBufferAssertions.Decode(await response.Content.ReadAsByteArrayAsync());
+        var features = decoded.QueryResult.FeatureResult;
+        features.Should().NotBeNull();
+        features!.FeatureCount.Should().BeGreaterThan(0);
+        features.Wkid.Should().Be(3857);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.QueryTopFeatures)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/queryTopFeatures")]
+    public async Task QueryTopFeaturesPost_WithDuplicateQueryAndBodyParameter_PrefersBodyValue()
+    {
+        var topFilter = JsonSerializer.Serialize(new
+        {
+            groupByFields = "category",
+            topCount = 5,
+            orderByFields = "objectid asc"
+        });
+
+        using var payloadContent = new StringContent(
+            JsonSerializer.Serialize(new { topFilter, f = "json" }),
+            Encoding.UTF8,
+            "application/json");
+        var response = await _fixture.Client.PostAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/queryTopFeatures?f=pbf&resultRecordCount=1",
+            payloadContent);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/json");
+
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        document.RootElement.GetProperty("features").GetArrayLength().Should().Be(1);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.QueryTopFeatures)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/queryTopFeatures")]
+    public async Task QueryTopFeaturesPost_WithUnknownQueryStringParameter_ReturnsBadRequest()
+    {
+        var topFilter = JsonSerializer.Serialize(new
+        {
+            groupByFields = "category",
+            topCount = 2,
+            orderByFields = "objectid asc"
+        });
+
+        using var payloadContent = new StringContent(
+            JsonSerializer.Serialize(new { topFilter, f = "json" }),
+            Encoding.UTF8,
+            "application/json");
+        var response = await _fixture.Client.PostAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/queryTopFeatures?bogus=1",
+            payloadContent);
+
+        await response.AssertGeoServicesErrorAsync(400);
+    }
 }
