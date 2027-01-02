@@ -2,11 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text.Json;
-using Newtonsoft.Json.Linq;
-using Newtonsoft.Json.Schema;
-using WireMock.RequestBuilders;
-using WireMock.ResponseBuilders;
-using WireMock.Server;
 
 namespace Honua.TestKit.Contract;
 
@@ -243,21 +238,6 @@ public class ContractValidation
     public bool IsValid { get; init; }
     public List<string> Errors { get; init; } = new();
     public string ActualContent { get; init; } = "";
-}
-
-public class ConsumerContract
-{
-    public string ConsumerName { get; init; } = "";
-    public string ExpectedMethod { get; init; } = "GET";
-    public string ExpectedPath { get; init; } = "";
-    public int ExpectedStatusCode { get; init; } = 200;
-    public string ExpectedContentType { get; init; } = "application/json";
-    public string ExpectedResponse { get; init; } = "";
-
-    public HttpRequestMessage CreateRequest()
-    {
-        return new HttpRequestMessage(new HttpMethod(ExpectedMethod), ExpectedPath);
-    }
 }
 
 public class HttpSemanticsExpectation

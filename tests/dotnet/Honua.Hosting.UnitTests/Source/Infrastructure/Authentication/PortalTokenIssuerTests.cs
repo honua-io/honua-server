@@ -38,7 +38,6 @@ public sealed class PortalTokenIssuerTests
     {
         var logger = Substitute.For<ILogger<PortalTokenIssuer>>();
         logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
-        using var cache = new MemoryCache(new MemoryCacheOptions());
         var issuer = new PortalTokenIssuer(new Honua.Infrastructure.Security.InMemorySecurityTokenStore(), logger);
         var issuance = await issuer.IssueAsync(
             new PortalTokenIssueRequest(
@@ -76,7 +75,6 @@ public sealed class PortalTokenIssuerTests
     {
         var logger = Substitute.For<ILogger<PortalTokenIssuer>>();
         logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
-        using var cache = new MemoryCache(new MemoryCacheOptions());
         var issuer = new PortalTokenIssuer(new Honua.Infrastructure.Security.InMemorySecurityTokenStore(), logger);
         var issuance = await issuer.IssueAsync(
             new PortalTokenIssueRequest(
@@ -108,7 +106,6 @@ public sealed class PortalTokenIssuerTests
     [UnitTest]
     public async Task ValidateAsync_BrowserRefererToken_StillRequiresRefererHeader()
     {
-        using var cache = new MemoryCache(new MemoryCacheOptions());
         var issuer = new PortalTokenIssuer(new Honua.Infrastructure.Security.InMemorySecurityTokenStore(), NullLogger<PortalTokenIssuer>.Instance);
         var issuance = await issuer.IssueAsync(
             new PortalTokenIssueRequest(
@@ -969,7 +966,6 @@ public sealed class PortalTokenIssuerTests
 
     private static PortalTokenIssuer CreateIssuer()
     {
-        var memoryCache = new MemoryCache(new MemoryCacheOptions());
         return new PortalTokenIssuer(new Honua.Infrastructure.Security.InMemorySecurityTokenStore(), NullLogger<PortalTokenIssuer>.Instance);
     }
 
@@ -1018,5 +1014,4 @@ public sealed class PortalTokenIssuerTests
         }
     }
 
-    private const string TenantClaimType = PortalTokenIssuer.TenantClaimType;
 }

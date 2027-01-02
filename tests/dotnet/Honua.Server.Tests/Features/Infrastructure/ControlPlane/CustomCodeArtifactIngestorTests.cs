@@ -62,7 +62,6 @@ public sealed class CustomCodeArtifactIngestorTests(DatabaseFixtureAdapter datab
         recovered.ProviderOperationId.Should().Be("accepted-before-crash");
         recovered.Spec.Parameters["env.HONUA_JOB_TOKEN"].Should().Be(capability);
         (await issuer.ValidateAsync(capability, job.OperationId, CancellationToken.None))!.Attempt.Should().Be(recovered.AttemptCount);
-        await issuer.RevokeAsync(capability, CancellationToken.None);
     }
 
     [IntegrationTheory]

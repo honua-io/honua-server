@@ -213,10 +213,7 @@ public static partial class Extensions
                     .AddHttpClientInstrumentation()
                     .AddNpgsql();
 
-                if (ShouldAddSpanSanitizer(tracingOptions))
-                {
-                    tracing.AddProcessor(new SpanSanitizingProcessor(tracingOptions));
-                }
+                tracing.AddProcessor(new SpanSanitizingProcessor(tracingOptions));
 
                 if (useOtlp)
                 {
@@ -404,11 +401,6 @@ public static partial class Extensions
         {
             [SpanEventCountLimitKey] = tracingOptions.MaxEventsPerSpan.ToString(CultureInfo.InvariantCulture),
         });
-    }
-
-    private static bool ShouldAddSpanSanitizer(TracingOptions tracingOptions)
-    {
-        return true;
     }
 
     private static string NormalizePrometheusPath(string? path)
