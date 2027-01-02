@@ -10,6 +10,9 @@ using Honua.Core.Features.MultiTenancy;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Helpers;
+using Honua.TestKit.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Server.Tests.Import;
 
@@ -205,9 +208,72 @@ public sealed class UniversalImportJobServiceInterruptionTests
         progress.ErrorMessage.Should().Contain("holds the new data").And.NotContain("no data was changed");
     }
 
-    private UniversalImportJobService CreateServer(BlockingFileImportService? importService = null)
-        => UniversalImportJobServiceTests.CreateService(
-            importService ?? new BlockingFileImportService(), _progress, new InProcessImportJobLeases(_leases));
+    [UnitTest]
+    [Operation(Operations.Import)]
+    public async Task ProcessJobAsync_QueuedJobFailedByPeerBeforeStarting_AbortsWithoutImporting()
+    {
+        var importService = new BlockingFileImportService();
+        using var paused = CreateServer(importService, new ImportLimits { MaxConcurrentBackgroundJobs = 1, MaxBackgroundJobQueueDepth = 4 });
+        using var peer = CreateServer();
+        var firstJobId = await QueueBlockedImportAsync(paused, ImportLoadMode.Append);
+        var secondJobId = await paused.QueueImportAsync(
+            new ImportRequest { FileStream = new MemoryStream([0x01]), FileName = "parcels.geojson", TableName = "parcels", TargetSrid = 4326, LoadMode = ImportLoadMode.Append },
+            fileSize: 1);
+        _clock.Advance(paused.Leases!.Duration * 2);
+        (await peer.FailAbandonedJobsAsync(CancellationToken.None)).Should().Be(2);
+
+        importService.Continue((_, _, _) => Task.FromResult(ImportResult.CreateSuccess("parcels", SupportedFileFormat.GeoJson, featureCount: 1)));
+
+        await paused.WhenRunningJobsEndAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        importService.ImportedReportIds.Should().Equal(firstJobId);
+        await ShouldKeepThePeersReceiptAsync(secondJobId);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Import)]
+    public async Task PausedServer_ClaimDroppedWithoutStop_StopsJobOnNextProgressWrite()
+    {
+        var importService = new BlockingFileImportService();
+        using var paused = CreateServer(importService);
+        using var peer = CreateServer();
+        var jobId = await QueueBlockedImportAsync(paused, ImportLoadMode.Append);
+        await TakeOverAfterPauseAsync(paused, peer);
+        (await paused.Leases!.ConfirmAsync(jobId, CancellationToken.None)).Should().BeFalse();
+
+        importService.Continue(async (_, progress, cancellationToken) =>
+        {
+            progress!.Report(ImportProgress.CreateInitial(jobId, "parcels", SupportedFileFormat.GeoJson) with { FeaturesProcessed = 7 });
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            throw new InvalidOperationException("An infinite delay returned.");
+        });
+
+        await paused.WhenRunningJobsEndAsync().WaitAsync(TimeSpan.FromSeconds(3));
+        await ShouldKeepThePeersReceiptAsync(jobId);
+    }
+
+    private UniversalImportJobService CreateServer(BlockingFileImportService? importService = null, ImportLimits? limits = null)
+    {
+        if (limits is null)
+        {
+            return UniversalImportJobServiceTests.CreateService(
+                importService ?? new BlockingFileImportService(), _progress, new InProcessImportJobLeases(_leases));
+        }
+
+        var services = new ServiceCollection();
+        var importer = importService ?? new BlockingFileImportService();
+        services.AddSingleton<IFileImportService>(importer);
+        services.AddSingleton<IInterruptedImportCleanup>(importer);
+        var provider = services.BuildServiceProvider();
+        return new UniversalImportJobService(
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            _progress,
+            new NoopPerformanceMonitor(),
+            NullLogger<UniversalImportJobService>.Instance,
+            limits: limits)
+        {
+            Leases = new InProcessImportJobLeases(_leases),
+        };
+    }
 
     private async Task TakeOverAfterPauseAsync(UniversalImportJobService paused, UniversalImportJobService peer)
     {
@@ -266,6 +332,8 @@ public sealed class UniversalImportJobServiceInterruptionTests
 
         public List<string?> CleanupTenants { get; } = [];
 
+        public List<string?> ImportedReportIds { get; } = [];
+
         public bool TargetLockedByAnImportSession { get; set; }
 
         public HashSet<string> CommittedJobs { get; } = [];
@@ -292,6 +360,7 @@ public sealed class UniversalImportJobServiceInterruptionTests
         public async Task<ImportResult> ImportFileAsync(
             ImportRequest request, IProgress<ImportProgress>? progress, CancellationToken cancellationToken = default)
         {
+            ImportedReportIds.Add(request.ReportId);
             var step = await _next.Task.WaitAsync(cancellationToken);
             return await step(request, progress, cancellationToken);
         }
