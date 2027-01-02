@@ -378,8 +378,8 @@ internal static class ZarrEndpoints
         var temporalDim = refreshed.TemporalDimension ?? MatchExistingDimension(primary, previous.TemporalDimension);
         var preserveGeoreferencing = ShouldPreserveGeoreferencing(previous, refreshed, (primary, spatialXDim, spatialYDim));
 
-        // Files that resolve a time dimension without an extent declare an axis readers cannot index.
-        var retainedTemporal = refreshed.TemporalDimension is null
+        // Files that hold a time axis the reader did not resolve may hold other times than the source had.
+        var retainedTemporal = refreshed.TemporalDimension is null && !HasCoordinateArray(refreshed, temporalDim)
             ? MatchTemporalExtent(previous.Temporal, primary, temporalDim)
             : null;
 
@@ -493,6 +493,10 @@ internal static class ZarrEndpoints
 
         return merged.Count == refreshedAxes.Length ? refreshedAxes : [.. merged];
     }
+
+    private static bool HasCoordinateArray(ZarrStoreMetadata metadata, string? dimensionName)
+        => dimensionName is not null && metadata.Arrays.Any(array =>
+            array.Shape.Length == 1 && string.Equals(array.Name, dimensionName, StringComparison.Ordinal));
 
     private static string? MatchExistingDimension(ZarrArrayMetadata primary, string? dimensionName)
         => FindDimensionIndex(primary, dimensionName) >= 0 ? dimensionName : null;

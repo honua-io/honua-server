@@ -1,7 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
@@ -185,6 +187,45 @@ public sealed class ZarrEndpointsPreserveAxesTests
         AssertDerivedMetadataPreserved(retried.Metadata, enriched, levelAxis);
     }
 
+    [UnitTheory]
+    [InlineData(0d, 48d, "2026-01-03T00:00:00Z")]
+    [InlineData(48d, 0d, null)]
+    public async Task RescanAsync_EnrichedStoreWithoutCrsRewritesItsTimeAxis_NeverServesTheEarlierTimes(
+        double firstHour, double secondHour, string? expectedEnd)
+    {
+        var store = new InMemoryZarrStore();
+        var enriched = EnrichedDerivedMetadata(LevelAxis, TwoStepTemporal);
+        var seeded = await RegisterSeededDerivedStoreAsync(store, enriched);
+        var reader = CreateDerivedCubeReader("\"arr-v2\"", coordinates:
+        [
+            new("time", [firstHour, secondHour]) { Units = "hours since 2026-01-01 00:00:00" },
+            new("lat", [-45d, 45d]),
+            new("lon", [-90d, 90d]),
+        ]);
+
+        var rescanned = await ZarrEndpoints.RescanAsync(CreateScan(seeded, reader, store), CancellationToken.None);
+
+        rescanned.Metadata!.Srid.Should().Be(4326);
+        rescanned.Metadata.TemporalDimension.Should().Be("time");
+        (rescanned.Metadata.Temporal?.End).Should().Be(
+            expectedEnd is null ? null : DateTimeOffset.Parse(expectedEnd, CultureInfo.InvariantCulture));
+        rescanned.Metadata.Temporal.Should().NotBe(TwoStepTemporal);
+    }
+
+    [UnitTest]
+    public void PreserveDerivedAxes_ReaderSkippedAHeldTimeAxis_DoesNotRestoreSourceTime()
+    {
+        var previous = EnrichedDerivedMetadata(LevelAxis, TwoStepTemporal);
+        var raw = RawUngeoreferencedMetadata();
+        var timeArray = new ZarrArrayMetadata(
+            "time", ZarrFormatVersion.V3, "time", [2], [2], "float64", "C", null, null, ["time"], ZarrChunkKeyEncoding.V2);
+
+        var refreshed = ZarrEndpoints.PreserveDerivedAxes(previous, raw with { Arrays = [.. raw.Arrays, timeArray] });
+
+        refreshed.Temporal.Should().BeNull();
+        refreshed.Srid.Should().Be(4326);
+    }
+
     private static async Task<ZarrRegistration> RegisterSeededDerivedStoreAsync(
         InMemoryZarrStore store,
         ZarrStoreMetadata enriched)
@@ -297,17 +338,29 @@ public sealed class ZarrEndpointsPreserveAxesTests
             Axes: axes);
     }
 
-    private static ICloudRangeReader CreateDerivedCubeReader(string arrayETag, Exception? arrayReadFailure = null)
+    private static ICloudRangeReader CreateDerivedCubeReader(
+        string arrayETag, Exception? arrayReadFailure = null, CoordinateVariable[]? coordinates = null)
     {
         var objects = new Dictionary<string, (byte[] Body, string ETag)>(StringComparer.Ordinal)
         {
             ["derived/cube/.zgroup"] = (Encoding.UTF8.GetBytes("""{"zarr_format":2}"""), "\"group\""),
-            ["derived/cube/.zattrs"] = (Encoding.UTF8.GetBytes("""{"variables":["temp"]}"""), "\"attrs\""),
+            ["derived/cube/.zattrs"] = (Encoding.UTF8.GetBytes(JsonSerializer.Serialize(
+                new { variables = (string[])["temp", .. (coordinates ?? []).Select(coordinate => coordinate.Name)] })), "\"attrs\""),
             ["derived/cube/temp/.zarray"] = (Encoding.UTF8.GetBytes("""
                 {"zarr_format":2,"shape":[2,3,2,2],"chunks":[2,3,2,2],"dtype":"<f4","compressor":null,"fill_value":null,"order":"C","filters":null}
                 """), arrayETag),
             ["derived/cube/temp/.zattrs"] = (Encoding.UTF8.GetBytes("""{"_ARRAY_DIMENSIONS":["time","level","lat","lon"]}"""), "\"temp-attrs\""),
         };
+        foreach (var coordinate in coordinates ?? [])
+        {
+            var path = $"derived/cube/{coordinate.Name}";
+            objects[$"{path}/.zarray"] = (Encoding.UTF8.GetBytes(
+                """{"zarr_format":2,"shape":[2],"chunks":[2],"dtype":"<f8","compressor":null,"fill_value":null,"order":"C","filters":null}"""), "\"coord\"");
+            objects[$"{path}/.zattrs"] = (JsonSerializer.SerializeToUtf8Bytes(
+                new { _ARRAY_DIMENSIONS = new[] { coordinate.Name }, units = coordinate.Units }), "\"coord-attrs\"");
+            objects[$"{path}/0"] = ([.. coordinate.Values.SelectMany(BitConverter.GetBytes)], "\"coord-values\"");
+        }
+
         var reader = Substitute.For<ICloudRangeReader>();
         reader.Provider.Returns(CloudStorageProvider.AwsS3);
         reader.GetObjectSizeAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
@@ -332,5 +385,10 @@ public sealed class ZarrEndpointsPreserveAxesTests
                     : Task.FromException<byte[]>(new FileNotFoundException(key));
             });
         return reader;
+    }
+
+    private sealed record CoordinateVariable(string Name, double[] Values)
+    {
+        public string? Units { get; init; }
     }
 }

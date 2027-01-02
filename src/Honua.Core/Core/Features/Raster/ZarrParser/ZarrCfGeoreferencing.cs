@@ -68,7 +68,8 @@ internal static partial class ZarrCfGeoreferencing
         ZarrCfScan scan, CfAxes axes, CancellationToken cancellationToken)
     {
         var (primary, x, y) = (axes.Primary, axes.X!, axes.Y!);
-        var described = scan.Metadata with { PrimaryVariable = primary.Name };
+        var described = await WithTimeAxisAsync(
+            scan, axes.T, scan.Metadata with { PrimaryVariable = primary.Name }, cancellationToken).ConfigureAwait(false);
         var xValues = await ReadValuesAsync(scan, x.Array, cancellationToken).ConfigureAwait(false);
         var yValues = await ReadValuesAsync(scan, y.Array, cancellationToken).ConfigureAwait(false);
         var srid = ResolveSrid(
@@ -83,11 +84,6 @@ internal static partial class ZarrCfGeoreferencing
             return described;
         }
 
-        var cfTemporal = axes.T is { } t
-            ? await ResolveTemporalAsync(scan, t, cancellationToken).ConfigureAwait(false)
-            : null;
-        var (temporalDimension, temporal) = ResolveEffectiveTemporal(described, axes.T, cfTemporal);
-
         return described with
         {
             Srid = srid,
@@ -95,9 +91,18 @@ internal static partial class ZarrCfGeoreferencing
             SpatialXDimension = x.Array.Name,
             SpatialYDimension = y.Array.Name,
             YAxisAscending = yEdges.Ascending,
-            TemporalDimension = temporalDimension,
-            Temporal = temporal,
         };
+    }
+
+    // The time axis is described even when the horizontal axes cannot be georeferenced.
+    private static async Task<ZarrStoreMetadata> WithTimeAxisAsync(
+        ZarrCfScan scan, CfCoordinate? time, ZarrStoreMetadata described, CancellationToken cancellationToken)
+    {
+        var cfTemporal = time is null
+            ? null
+            : await ResolveTemporalAsync(scan, time, cancellationToken).ConfigureAwait(false);
+        var (temporalDimension, temporal) = ResolveEffectiveTemporal(described, time, cfTemporal);
+        return described with { TemporalDimension = temporalDimension, Temporal = temporal };
     }
 
     private static (string? Dimension, TemporalExtent? Extent) ResolveEffectiveTemporal(
