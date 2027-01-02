@@ -592,6 +592,35 @@ public sealed class LocalProcessPoolBatchComputeBackendTests
         failed.Message.Should().Contain("exited with code");
     }
 
+    [UnitTest]
+    public async Task CancelAsync_QueuedRetryAfterObservedFailure_ReturnsCancelledInsteadOfPreviousFailure()
+    {
+        using var backend = CreateBackend();
+        var job = CreateJob("job-cancel-queued-retry", new Dictionary<string, string>
+        {
+            [LocalProcessParameterKeys.Executable] = SleepPath,
+            [LocalProcessParameterKeys.ArgumentPrefix + "0"] = "not-a-number"
+        });
+
+        var start = await backend.StartAsync(job);
+        start.Status.Should().Be(ExecutionJobStatus.Running);
+        var terminal = await WaitForTerminalAsync(backend, job with
+        {
+            Status = ExecutionJobStatus.Running,
+            ProviderOperationId = start.ProviderOperationId
+        });
+        terminal.Status.Should().Be(ExecutionJobStatus.Failed);
+
+        var cancel = await backend.CancelAsync(job with
+        {
+            Status = ExecutionJobStatus.Queued,
+            ProviderOperationId = null,
+            AttemptCount = 1
+        });
+        cancel.Status.Should().Be(ExecutionJobStatus.Cancelled);
+        cancel.Message.Should().NotContain("exited with code");
+    }
+
     private static async Task<BatchComputeObservation> CancelAfterEvictionAsync(
         string operationId, string sleepArgument, double? percentComplete)
     {

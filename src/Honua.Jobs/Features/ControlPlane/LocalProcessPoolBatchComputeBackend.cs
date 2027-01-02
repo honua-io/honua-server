@@ -240,7 +240,7 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
             return Task.FromResult(CancelTrackedExecution(job, execution));
         }
 
-        if (!IsPendingMarker(job.ProviderOperationId)
+        if (IsLaunchedMarker(job.ProviderOperationId)
             && _unobservedOutcomes.TryGetValue(job.OperationId, out var preservedOutcome))
         {
             return Task.FromResult(CreateObservation(job, preservedOutcome.Status, preservedOutcome.Message));
@@ -648,6 +648,10 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
     private static bool IsPendingMarker(string? providerOperationId)
         => !string.IsNullOrEmpty(providerOperationId)
             && providerOperationId.StartsWith(PendingSubmissionMarkerPrefix, StringComparison.Ordinal);
+
+    private static bool IsLaunchedMarker(string? providerOperationId)
+        => !string.IsNullOrEmpty(providerOperationId)
+            && providerOperationId.StartsWith(LaunchedMarkerPrefix, StringComparison.Ordinal);
 
     public void Dispose()
     {
