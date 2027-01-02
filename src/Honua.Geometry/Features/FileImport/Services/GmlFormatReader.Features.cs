@@ -269,9 +269,9 @@ internal static partial class GmlFormatReader
         }
     }
 
-    private sealed class PropertyReadState(bool isNil)
+    private sealed class PropertyReadState(XmlPropertyNode node)
     {
-        public XmlPropertyNode Node { get; } = new() { IsNil = isNil };
+        public XmlPropertyNode Node { get; } = node;
         public NtsGeometry? Geometry { get; set; }
         public string? UnreadableReason { get; set; }
 
@@ -291,7 +291,7 @@ internal static partial class GmlFormatReader
         }
 
         var (localName, depth) = (reader.LocalName, reader.Depth);
-        var state = new PropertyReadState(IsNil(reader));
+        var state = new PropertyReadState(new XmlPropertyNode { IsNil = IsNil(reader) });
         while (await reader.ReadAsync())
         {
             cancellationToken.ThrowIfCancellationRequested();
