@@ -720,6 +720,7 @@ internal sealed partial class FeatureServerQueryHandler(
                 {
                     OutStatistics = statisticsDefs,
                     GroupByFields = groupByFields,
+                    GroupByFieldTypes = ResolveGroupByFieldTypes(queryLayer.Resource, groupByFields),
                     Having = havingConditions,
                     // One probe row distinguishes a full final page from a page with more results.
                     Limit = checked(statisticsLimit + 1),
@@ -944,7 +945,17 @@ internal sealed partial class FeatureServerQueryHandler(
                 && !validatedParams.ReturnDistance
                 && !hasUnknownRequestedFields
                 && !validatedParams.ReturnDistinctValues);
-            var fileRequest = new UnpagedFileRequest { Layer = queryLayer, ServiceId = serviceId, Query = query, RequestedParams = queryParams, Format = format };
+            var outFields = ParseNormalizedOutFields(validatedParams.OutFields);
+            var shouldApplyDistinct = ShouldApplyDistinct(validatedParams, outFields);
+            var fileRequest = new UnpagedFileRequest
+            {
+                Layer = queryLayer,
+                ServiceId = serviceId,
+                Query = query,
+                RequestedParams = queryParams,
+                Format = format,
+                AppliesDistinct = shouldApplyDistinct
+            };
             if (await RefuseUnpagedFileAsync(context, fileRequest, cancellationToken).ConfigureAwait(false) is { } refusedFile)
             {
                 return refusedFile;
@@ -1049,23 +1060,6 @@ internal sealed partial class FeatureServerQueryHandler(
                 // formatter throwing on a non-materializing store; parquet/arrow do
                 // not hit that path, so no marker check is required here.
 
-                string[]? outFields;
-                if (string.IsNullOrEmpty(validatedParams.OutFields))
-                {
-                    outFields = null;
-                }
-                else
-                {
-                    var parsed = validatedParams.OutFields
-                        .Split(',', StringSplitOptions.RemoveEmptyEntries)
-                        .Select(f => f.Trim())
-                        .Where(f => f.Length > 0)
-                        .ToArray();
-                    // An input that collapses to an empty array after parsing (e.g. "outFields=,,")
-                    // must be treated as "all fields" per GSR semantics, NOT as "no fields".
-                    outFields = parsed.Length == 0 ? null : parsed;
-                }
-                var shouldApplyDistinct = validatedParams.ReturnDistinctValues && outFields is { Length: > 0 };
                 var distinctObjectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(queryLayer.Resource);
                 var suppressDistinctObjectId = shouldApplyDistinct &&
                     !outFields!.Any(field => field.Equals(distinctObjectIdFieldName, StringComparison.OrdinalIgnoreCase));
@@ -2053,6 +2047,7 @@ internal sealed partial class FeatureServerQueryHandler(
             {
                 OutStatistics = statisticsDefs,
                 GroupByFields = groupByFields,
+                GroupByFieldTypes = ResolveGroupByFieldTypes(queryLayer.Resource, groupByFields),
                 Having = havingConditions,
                 Limit = checked(statisticsLimit + 1),
                 Offset = query.Offset,
@@ -2143,22 +2138,11 @@ internal sealed partial class FeatureServerQueryHandler(
             };
         }
 
-        string[]? outFields;
-        if (string.IsNullOrEmpty(validatedParams.OutFields))
-        {
-            outFields = null;
-        }
-        else
-        {
-            var parsed = validatedParams.OutFields
-                .Split(',', StringSplitOptions.RemoveEmptyEntries)
-                .Select(f => f.Trim())
-                .Where(f => f.Length > 0)
-                .ToArray();
-            outFields = parsed.Length == 0 ? null : parsed;
-        }
-
-        var shouldApplyDistinct = validatedParams.ReturnDistinctValues && outFields is { Length: > 0 };
+        var quantizationTransform = ResolveRequiredQueryQuantization(
+            validatedParams.QuantizationParameters,
+            validatedParams.MaxAllowableOffset);
+        var outFields = ParseNormalizedOutFields(validatedParams.OutFields);
+        var shouldApplyDistinct = ShouldApplyDistinct(validatedParams, outFields);
         var distinctObjectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(queryLayer.Resource);
         var suppressDistinctObjectId = shouldApplyDistinct &&
             !outFields!.Any(field => field.Equals(distinctObjectIdFieldName, StringComparison.OrdinalIgnoreCase));
@@ -2221,9 +2205,15 @@ internal sealed partial class FeatureServerQueryHandler(
             outFields,
             suppressObjectId: suppressDistinctObjectId,
             returnCentroid: validatedParams.ReturnCentroid,
-            requestedOutputSrid: requestedOutputSrid).ConfigureAwait(false);
+            requestedOutputSrid: requestedOutputSrid,
+            quantizationTransform: quantizationTransform).ConfigureAwait(false);
 
         var response = (QueryResponse)formattedResponse!;
+        if (quantizationTransform is not null)
+        {
+            response = FeatureQuantizer.Apply(response, quantizationTransform);
+        }
+
         FeatureServerLog.QueryCompleted(_logger, serviceId, layerId, queryResult.Items.Length, queryResult.TotalCount);
         return response;
     }
@@ -2856,20 +2846,14 @@ internal sealed partial class FeatureServerQueryHandler(
         }
 
         var defs = new List<StatisticDefinition>(parsedStatistics.Definitions.Length);
-        var fieldNames = new HashSet<string>(
-            resource.VisibleSchemaFields().Select(f => f.Name),
-            StringComparer.OrdinalIgnoreCase);
-        var fieldTypes = new Dictionary<string, MetadataV2FieldType>(StringComparer.OrdinalIgnoreCase);
+        var schemaFields = new Dictionary<string, MetadataV2Field>(StringComparer.OrdinalIgnoreCase);
         foreach (var schemaField in resource.VisibleSchemaFields())
         {
-            fieldTypes[schemaField.Name] = schemaField.Type;
+            schemaFields[schemaField.Name] = schemaField;
         }
 
         var objectIdFieldName = StatisticsObjectIdField(resource);
-        if (AggregatableObjectIdField(resource) is { } aggregatableObjectId)
-        {
-            fieldNames.Add(aggregatableObjectId);
-        }
+        var aggregatableObjectId = AggregatableObjectIdField(resource);
 
         foreach (var parsed in parsedStatistics.Definitions)
         {
@@ -2884,12 +2868,22 @@ internal sealed partial class FeatureServerQueryHandler(
             // primary key defaults to "id" (or a custom column), so the canonical
             // name "objectid" is not a column on those layers.
             var countsRows = statisticType == StatisticType.Count && onField == "*";
+            MetadataV2Field? matchedSchemaField = null;
             if (countsRows)
             {
                 onField = objectIdFieldName;
+                schemaFields.TryGetValue(onField, out matchedSchemaField);
             }
-
-            if (!countsRows && !fieldNames.Contains(onField))
+            else if (schemaFields.TryGetValue(onField, out matchedSchemaField))
+            {
+                onField = matchedSchemaField.Name;
+            }
+            else if (aggregatableObjectId is not null &&
+                string.Equals(onField, aggregatableObjectId, StringComparison.OrdinalIgnoreCase))
+            {
+                onField = aggregatableObjectId;
+            }
+            else
             {
                 error = $"Field '{onField}' does not exist on the layer.";
                 return false;
@@ -2901,10 +2895,10 @@ internal sealed partial class FeatureServerQueryHandler(
             // count/min/max are valid on any comparable type, so they are exempt.
             // ObjectId is always numeric, so its type need not be looked up.
             if (RequiresNumericField(statisticType) &&
-                fieldTypes.TryGetValue(onField, out var onFieldType) &&
-                !IsNumericFieldType(onFieldType))
+                matchedSchemaField is not null &&
+                !IsNumericFieldType(matchedSchemaField.Type))
             {
-                error = $"Statistic '{statisticType.ToString().ToLowerInvariant()}' requires a numeric field; '{onField}' is not numeric.";
+                error = $"Statistic '{statisticType.ToString().ToLowerInvariant()}' requires a numeric field; '{parsed.OnStatisticField}' is not numeric.";
                 return false;
             }
 
@@ -2913,11 +2907,10 @@ internal sealed partial class FeatureServerQueryHandler(
                 StatisticType = statisticType,
                 OnStatisticField = onField,
                 OutStatisticFieldName = outAlias,
-                FieldType = fieldTypes.TryGetValue(onField, out var resolvedFieldType)
-                    ? resolvedFieldType
-                    : string.Equals(onField, objectIdFieldName, StringComparison.OrdinalIgnoreCase)
+                FieldType = matchedSchemaField?.Type
+                    ?? (string.Equals(onField, objectIdFieldName, StringComparison.OrdinalIgnoreCase)
                         ? MetadataV2FieldType.BigInteger
-                        : null
+                        : null)
             });
         }
 
@@ -3251,23 +3244,33 @@ internal sealed partial class FeatureServerQueryHandler(
             return false;
         }
 
-        var fieldNames = new HashSet<string>(
-            resource.VisibleSchemaFields().Select(f => f.Name),
-            StringComparer.OrdinalIgnoreCase);
+        var canonicalFields = BuildCanonicalGroupByFields(resource);
+        var bound = ImmutableArray.CreateBuilder<string>(parsed.Length);
+        foreach (var field in parsed)
+        {
+            if (!canonicalFields.TryGetValue(field, out var canonicalName))
+            {
+                error = $"Field '{field}' referenced in groupByFieldsForStatistics does not exist on the layer.";
+                return false;
+            }
+
+            bound.Add(canonicalName);
+        }
+
+        groupByFields = bound.MoveToImmutable();
+        return true;
+    }
+
+    private static Dictionary<string, string> BuildCanonicalGroupByFields(MetadataV2Object resource)
+    {
+        var canonicalFields = resource.VisibleSchemaFields()
+            .ToDictionary(field => field.Name, field => field.Name, StringComparer.OrdinalIgnoreCase);
         if (AggregatableObjectIdField(resource) is { } objectIdFieldName)
         {
-            fieldNames.Add(objectIdFieldName);
+            canonicalFields.TryAdd(objectIdFieldName, objectIdFieldName);
         }
 
-        var missingField = parsed.FirstOrDefault(field => !fieldNames.Contains(field));
-        if (missingField != null)
-        {
-            error = $"Field '{missingField}' referenced in groupByFieldsForStatistics does not exist on the layer.";
-            return false;
-        }
-
-        groupByFields = parsed;
-        return true;
+        return canonicalFields;
     }
 
     // Aggregates that compute over numeric magnitudes; applying them to a

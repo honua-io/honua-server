@@ -216,6 +216,34 @@ public sealed partial class ExecutionJobReconcilerTests
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
+    public void Merge_SubmittedThenFailedObservation_UpdatesOutcomeReasonCodeAndFailureClass()
+    {
+        var submitted = new RasterBatchCostMetadata
+        {
+            RequestedVcpus = 4d,
+            RequestedMemoryBytes = 8L * 1024 * 1024 * 1024,
+            AttemptCount = 1,
+            Status = RasterBatchJobStatus.Submitted,
+            PricingModel = RasterBatchPricingModel.OnDemand,
+        };
+        var initialJson = RasterBatchSummaryMerger.Merge(null, ExecutionJobStatus.Queued, submitted);
+        var initialSummary = RasterExecutionTelemetryJson.Deserialize(initialJson!);
+        initialSummary.Outcome.Should().NotBe(RasterTelemetryOutcome.Succeeded);
+
+        var failedJson = RasterBatchSummaryMerger.Merge(
+            initialJson,
+            ExecutionJobStatus.Failed,
+            submitted with { Status = RasterBatchJobStatus.Failed });
+        var failedSummary = RasterExecutionTelemetryJson.Deserialize(failedJson!);
+
+        failedSummary.Outcome.Should().Be(RasterTelemetryOutcome.Failed);
+        failedSummary.ReasonCode.Should().Be("batch-failed");
+        failedSummary.FailureClass.Should().Be(RasterTelemetryFailureClass.Other);
+        failedSummary.Batch!.Status.Should().Be(RasterBatchJobStatus.Failed);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
     public async Task ReconcileAwsBatchRasterJob_WorkerSummaryBeforeTerminalPoll_UsesConfiguredPricingAndEmitsMetricsOnce()
     {
         var recorded = new List<(string Name, double Value, Dictionary<string, object?> Tags)>();

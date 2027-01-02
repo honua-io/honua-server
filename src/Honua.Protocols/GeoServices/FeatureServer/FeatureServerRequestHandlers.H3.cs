@@ -55,23 +55,22 @@ internal static partial class FeatureServerEndpoints
         HttpContext context)
     {
         var queryValidator = context.RequestServices.GetRequiredService<ICommonQueryValidator>();
-        if (!TryValidateAllowedParameters(context.Request.Query, queryValidator, AllowedQueryParameters.QueryH3, out var error))
-        {
-            return StandardErrorHelpers.CreateBadRequest(context,
-                "Invalid query parameters",
-                [error ?? "Invalid query parameter."]);
-        }
-
         var cancellationToken = GetTimeoutAwareCancellationToken(context);
-        var (values, readError) = await TryReadRequestValuesAsync(context.Request, cancellationToken);
-        if (values == null)
+        var (bodyValues, readError) = await TryReadRequestValuesAsync(context.Request, cancellationToken);
+        if (bodyValues == null)
         {
             return StandardErrorHelpers.CreateBadRequest(context,
                 "Invalid request body",
                 [readError ?? "Invalid request body."]);
         }
 
-        if (!TryValidateAllowedParameters(values, queryValidator, AllowedQueryParameters.QueryH3, out error))
+        var values = ToCaseInsensitiveDictionary(context.Request.Query);
+        foreach (var pair in bodyValues)
+        {
+            values[pair.Key] = pair.Value;
+        }
+
+        if (!TryValidateAllowedParameters(values, queryValidator, AllowedQueryParameters.QueryH3, out var error))
         {
             return StandardErrorHelpers.CreateBadRequest(context,
                 "Invalid query parameters",
@@ -141,13 +140,6 @@ internal static partial class FeatureServerEndpoints
         var outStatsJson = GetValueString(values, "outStatistics");
         if (!string.IsNullOrWhiteSpace(outStatsJson))
         {
-            // POST bodies with native JSON arrays are flattened by TryReadRequestValuesAsync
-            // into comma-separated StringValues; re-wrap as a JSON array for TryParseOutStatistics
-            if (!outStatsJson.TrimStart().StartsWith('['))
-            {
-                outStatsJson = $"[{outStatsJson}]";
-            }
-
             if (!TryParseOutStatistics(outStatsJson, out var outStats, out var statsError))
             {
                 return StandardErrorHelpers.CreateBadRequest(context,
