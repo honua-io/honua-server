@@ -24,16 +24,16 @@ public sealed class OgcFeaturesReplaceRequiredFieldTests(OgcFeaturesWithheldFiel
 
     public Task InitializeAsync()
     {
-        SetNullable("name", nullable: false);
-        SetNullable(MaskedField, nullable: false);
+        DeclareField(TextField("name") with { Nullable = false });
+        DeclareField(TextField(MaskedField) with { Nullable = false });
         return Task.CompletedTask;
     }
 
     public async Task DisposeAsync()
     {
         await fixture.App.UpdateV2ResourceAttributeRulesAsync(LayerId, []);
-        SetNullable("name", nullable: true);
-        SetNullable(MaskedField, nullable: true);
+        DeclareField(TextField("name"));
+        DeclareField(TextField(MaskedField));
     }
 
     [IntegrationTest]
@@ -129,9 +129,10 @@ public sealed class OgcFeaturesReplaceRequiredFieldTests(OgcFeaturesWithheldFiel
         (fixture.OriginMaskResolutions - before - resolutionsForOne).Should().Be(resolutionsForOne);
     }
 
-    private void SetNullable(string field, bool nullable)
-        => fixture.App.UpdateV2ResourceSchemaField(
-            LayerId, new MetadataV2Field { Name = field, Type = MetadataV2FieldType.String, Nullable = nullable });
+    private void DeclareField(MetadataV2Field field) => fixture.App.UpdateV2ResourceSchemaField(LayerId, field);
+
+    private static MetadataV2Field TextField(string name)
+        => new() { Name = name, Type = MetadataV2FieldType.String, Nullable = true };
 
     private async Task<HttpResponseMessage> PutAsync(long objectId, string properties)
     {

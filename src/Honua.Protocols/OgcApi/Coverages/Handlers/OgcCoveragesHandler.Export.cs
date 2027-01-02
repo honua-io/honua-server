@@ -13,6 +13,7 @@ using Honua.Protocols.Ogc.Api.Coverages.Models;
 using Honua.Protocols.Ogc.Common;
 using Honua.ServiceDefaults;
 using Microsoft.Extensions.DependencyInjection;
+using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
 
 namespace Honua.Protocols.Ogc.Api.Coverages.Handlers;
@@ -172,7 +173,7 @@ internal sealed partial class OgcCoveragesHandler
             return null;
         }
 
-        if (await ResolveExportedClipBoundsAsync(clip, storageSrid, cancellationToken).ConfigureAwait(false) is not { } bounds)
+        if (await ResolveExportedClipBoundsAsync(clip, storageSrid, cancellationToken).ConfigureAwait(false) is not { Bounds: var bounds })
         {
             return null;
         }
@@ -205,13 +206,13 @@ internal sealed partial class OgcCoveragesHandler
         RasterClipRegion clip,
         CancellationToken cancellationToken)
     {
-        if (await ResolveExportedClipBoundsAsync(clip, input.StorageSrid, cancellationToken).ConfigureAwait(false) is not { } bounds)
+        if (await ResolveExportedClipBoundsAsync(clip, input.StorageSrid, cancellationToken).ConfigureAwait(false) is not { } exported)
         {
             return null;
         }
 
-        var (width, height) = (bounds.Width, bounds.Height);
-        if (bounds.IsSplit && HasAxisAlignedNativeGrid(input.Raster, input.StorageSrid))
+        var (width, height) = (exported.Bounds.Width, exported.Bounds.Height);
+        if (exported.PartCount > 1 && HasAxisAlignedNativeGrid(input.Raster, input.StorageSrid))
         {
             // The box around both halves spans the globe; the export is no larger than the raster it is cut from.
             var extent = input.Raster.Extent!.Value;
@@ -222,22 +223,15 @@ internal sealed partial class OgcCoveragesHandler
         return IsFinitePositive(width) && IsFinitePositive(height) ? (width, height) : null;
     }
 
-    private readonly record struct ClipBounds(double MinX, double MinY, double MaxX, double MaxY)
-    {
-        public bool IsSplit { get; init; }
-        public double Width => MaxX - MinX;
-        public double Height => MaxY - MinY;
-    }
-
     // The store crops the output to one box around every clip part, so a window across the antimeridian
     // is exported with the gap between its two halves and must be sized with it.
-    private async ValueTask<ClipBounds?> ResolveExportedClipBoundsAsync(
+    private async ValueTask<(Envelope Bounds, int PartCount)?> ResolveExportedClipBoundsAsync(
         RasterClipRegion clip,
         int storageSrid,
         CancellationToken cancellationToken)
     {
         var geometry = new WKBReader().Read(clip.Geometry);
-        ClipBounds? exported = null;
+        var exported = new Envelope();
         for (var i = 0; i < geometry.NumGeometries; i++)
         {
             var part = geometry.GetGeometryN(i).EnvelopeInternal;
@@ -249,14 +243,10 @@ internal sealed partial class OgcCoveragesHandler
                 return null;
             }
 
-            exported = exported is { } known
-                ? new ClipBounds(
-                    Math.Min(known.MinX, box.MinX), Math.Min(known.MinY, box.MinY),
-                    Math.Max(known.MaxX, box.MaxX), Math.Max(known.MaxY, box.MaxY)) { IsSplit = true }
-                : new ClipBounds(box.MinX, box.MinY, box.MaxX, box.MaxY);
+            exported.ExpandToInclude(new Envelope(box.MinX, box.MaxX, box.MinY, box.MaxY));
         }
 
-        return exported;
+        return (exported, geometry.NumGeometries);
     }
 
     private async ValueTask<(double Width, double Height)> ResolveDerivedOutputDimensionsAsync(
