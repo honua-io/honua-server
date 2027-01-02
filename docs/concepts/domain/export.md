@@ -51,7 +51,7 @@ Every Export is readable on its signed-in route, and public CDN delivery follows
 
 Creating (`admin.exports.create`) and unpublishing (`admin.exports.delete`) an Export are governed control-plane operations. When an agent submits either operation, Honua returns a [Proposal](approval.md) awaiting human approval in Console Approvals; a pending Proposal does not start a job or remove public files.
 
-A person's approval does not add to the requester's rights. Honua checks that the requester may export the Layer before it files the Proposal, and again when the approved Export starts. By then an API key must still be valid and allow the Export, and a signed-in requester must still be an active administrator in Honua. If not, nothing is exported and the requester submits a new Proposal. Honua does not ask your identity provider again, so a role that was removed only there does not stop the Export.
+A person's approval does not add to the requester's rights. Honua checks that the requester may export the Layer before it files the Proposal, and again when the approved Export starts. By then an API key must still be valid and allow the Export, and a signed-in requester must still be an active administrator in Honua. If not, nothing is exported and the requester submits a new Proposal. A token that was exchanged for another credential, for example for an API key, cannot propose an Export: use that credential itself. Honua does not ask your identity provider again, so a role that was removed only there does not stop the Export.
 
 The export job runs without a caller. When a row rule applies to the Layer, the job can read no rows, so the Export fails and says that it needs at least one feature.
 

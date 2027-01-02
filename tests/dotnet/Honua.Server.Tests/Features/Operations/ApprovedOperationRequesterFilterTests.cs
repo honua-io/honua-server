@@ -75,6 +75,7 @@ public sealed class ApprovedOperationRequesterFilterTests
     [InlineData("changed-plan")]
     [InlineData("revoked-key")]
     [InlineData("expired-key")]
+    [InlineData("reduced-key")]
     public async Task InvokeAsync_NotTheApprovedRequestOrRequester_IsRefused(string scenario)
     {
         using var services = Services(scenario);
@@ -156,7 +157,7 @@ public sealed class ApprovedOperationRequesterFilterTests
     {
         var now = DateTimeOffset.UtcNow;
         return new AdminApiKeyRecord(
-            RequesterKey, "requester", "hnua_", [], ["agent", "admin:write", "read:*"], now.AddDays(-2), now.AddDays(-2),
+            RequesterKey, "requester", "hnua_", [], scenario == "reduced-key" ? ["agent", "read:*"] : ["agent", "admin:write", "read:*"], now.AddDays(-2), now.AddDays(-2),
             ExpiresAt: scenario == "expired-key" ? now.AddMinutes(-1) : now.AddDays(1),
             LastUsedAt: null,
             RotatedAt: null,

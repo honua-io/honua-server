@@ -16,6 +16,7 @@ namespace Honua.Server.Features.Admin.Exports;
 internal static class ExportProposalAuthorization
 {
     internal const string AuthenticatedRequesterRequired = "An Export can only be proposed by a signed-in requester.";
+    internal const string ExchangedTokenRefused = "An Export cannot be proposed with a token that was exchanged for another credential. Use that credential itself.";
     internal const string RequesterRefused = "The Layer is not published, or the requester does not have permission to export it.";
 
     // Returns why the proposal is refused, or null when the requester may export the Layer.
@@ -29,6 +30,12 @@ internal static class ExportProposalAuthorization
             || actor.ActorId != request.RequestedBy)
         {
             return AuthenticatedRequesterRequired;
+        }
+
+        // The requester's credential is read again when the Export runs, and a token's subject does not identify one.
+        if (string.Equals(actor.AuthenticationScheme, PortalTokenAuthenticationExtensions.PortalTokenScheme, StringComparison.OrdinalIgnoreCase))
+        {
+            return ExchangedTokenRefused;
         }
 
         if (ReadRequest(request.Plan?.ExecutionPayload ?? request.ExecutionPayload) is not { } export)

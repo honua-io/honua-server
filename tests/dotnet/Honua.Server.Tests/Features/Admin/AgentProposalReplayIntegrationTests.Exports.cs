@@ -91,6 +91,24 @@ public sealed partial class AgentProposalReplayIntegrationTests
     [IntegrationTest]
     [Protocol(TestProtocols.Admin, TestProtocols.Mcp)]
     [Operation(Operations.Create)]
+    [Endpoint("POST /mcp tools/call honua_admin_exports_create")]
+    public async Task Export_RequesterWithATokenExchangedForAKey_IsRefusedBeforeAPersonIsAsked()
+    {
+        var exportId = NewExportId();
+        var token = await ExchangeForPortalTokenAsync(await CreateKeyAsync(["admin:*"]));
+        using var agent = _fixture.CreateClient(
+            client => client.DefaultRequestHeaders.Add("X-Esri-Authorization", $"Bearer {token}"));
+
+        var answer = await CallMcpAsync(agent, ExportArguments(exportId));
+
+        answer.Should().Contain(ExportProposalAuthorization.ExchangedTokenRefused);
+        (await _proposals.ListActiveAsync()).Should().NotContain(
+            proposal => proposal.Plan!.ExecutionPayload!.Contains(exportId, StringComparison.Ordinal), "nobody is asked to approve it");
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.Admin, TestProtocols.Mcp)]
+    [Operation(Operations.Create)]
     [Endpoint("POST /api/v1/admin/proposals/{id}/approve")]
     [Endpoint("POST /api/v1/admin/exports")]
     public async Task Export_RequesterThatLostAccessToTheLayerAfterFiling_IsNotRun()
@@ -124,7 +142,8 @@ public sealed partial class AgentProposalReplayIntegrationTests
         using var response = await _approver.ApproveAsync(proposalId);
 
         var proposal = (await _proposals.GetAsync(proposalId, CancellationToken.None))!;
-        proposal.Status.Should().NotBe(OperationProposalStatus.Succeeded, "the approver may export the Layer, but the requester no longer may");
+        response.IsSuccessStatusCode.Should().BeFalse("the approval itself is refused");
+        proposal.Status.Should().Be(OperationProposalStatus.AwaitingApproval, "the approver may export the Layer, but the requester no longer may");
         (await FindExportAsync(exportId)).Should().BeNull();
     }
 
@@ -265,6 +284,23 @@ public sealed partial class AgentProposalReplayIntegrationTests
         using var content = new StringContent(request, Encoding.UTF8, "application/json");
         using var response = await agent.PostAsync("/mcp", content);
         return await response.Content.ReadAsStringAsync();
+    }
+
+    private async Task<string> ExchangeForPortalTokenAsync(string key)
+    {
+        using var client = _fixture.CreateClient();
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["username"] = "export-requester",
+            ["password"] = key,
+            ["client"] = "requestip",
+            ["f"] = "json",
+        });
+        using var response = await client.PostAsync("/sharing/rest/generateToken", form);
+        var body = await response.Content.ReadAsStringAsync();
+        using var json = JsonDocument.Parse(body);
+        json.RootElement.TryGetProperty("token", out var token).Should().BeTrue(body);
+        return token.GetString()!;
     }
 
     private async Task ApproveAndAssertAcceptedAsync(string proposalId)
