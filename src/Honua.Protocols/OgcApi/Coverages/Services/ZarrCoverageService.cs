@@ -242,7 +242,7 @@ internal sealed partial class ZarrCoverageService
         (ZarrCoverageTarget Target, ZarrStoreMetadata Metadata, ZarrCoverageSubsetPlan Plan) request,
         CancellationToken cancellationToken)
     {
-        var read = await ReadSubsetAsync(context, (request.Target, request.Plan.Request), cancellationToken)
+        var read = await ReadSubsetAsync(context, (request.Target, request.Plan.Request, CoverageSubsetLimits), cancellationToken)
             .ConfigureAwait(false);
         if (read.Error is not null)
         {
@@ -271,10 +271,10 @@ internal sealed partial class ZarrCoverageService
 
     private async Task<ZarrSubsetRead> ReadSubsetAsync(
         HttpContext context,
-        (ZarrCoverageTarget Target, ZarrSubsetRequest Request) read,
+        (ZarrCoverageTarget Target, ZarrSubsetRequest Request, ZarrSubsetReadLimits Limits) read,
         CancellationToken cancellationToken)
     {
-        var (target, request) = read;
+        var (target, request, limits) = read;
         var registration = target.Registration;
         var rangeReader = _rangeReaders.FirstOrDefault(reader => reader.Provider == registration.Provider);
         if (rangeReader is null)
@@ -294,7 +294,7 @@ internal sealed partial class ZarrCoverageService
                 RootPath = registration.RootPath,
                 Metadata = RequireMetadata(registration),
                 Request = request,
-                Limits = CoverageSubsetLimits,
+                Limits = limits,
             };
             var result = await _subsetReader.ReadSubsetAsync(parameters, cancellationToken).ConfigureAwait(false);
             return new ZarrSubsetRead(result, null);
