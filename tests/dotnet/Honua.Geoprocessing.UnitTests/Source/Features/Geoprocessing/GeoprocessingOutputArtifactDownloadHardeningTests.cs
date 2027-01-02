@@ -116,17 +116,6 @@ public sealed class GeoprocessingOutputArtifactDownloadHardeningTests
         int expectedStatusCode)
     {
         var jobId = $"job-stream-{failureKind}";
-        var streamRef = new DurableFeatureStream
-        {
-            JobId = jobId,
-            Attempt = 1,
-            ObjectKey = $"gp/{jobId}/a1/features.ndjson",
-            StoreReference = "gp-outputs",
-            Provider = CloudStorageProvider.Local,
-            Count = 1,
-            Bytes = 32,
-            Sha256 = new string('a', 64),
-        }.Serialize();
         Exception failure = failureKind switch
         {
             "invalid-data" => new InvalidDataException("digest mismatch sentinel"),
@@ -134,10 +123,57 @@ public sealed class GeoprocessingOutputArtifactDownloadHardeningTests
             _ => new InvalidOperationException("The shared feature stream is unavailable."),
         };
 
+        var entries = new List<(LogLevel Level, string Message, Exception? Exception)>();
+        var context = await ExecuteFailingStreamDownloadAsync(jobId, failure, entries);
+
+        context.Response.StatusCode.Should().Be(expectedStatusCode);
+        var body = Encoding.UTF8.GetString(((MemoryStream)context.Response.Body).ToArray());
+        body.Should().NotContain("sentinel");
+        entries.Should().ContainSingle(entry =>
+            entry.Level == LogLevel.Warning
+            && ReferenceEquals(entry.Exception, failure)
+            && entry.Message.Contains(jobId, StringComparison.Ordinal)
+            && entry.Message.Contains("artifact 0 ", StringComparison.Ordinal));
+    }
+
+    private static async Task<DefaultHttpContext> ExecuteFailingStreamDownloadAsync(
+        string jobId,
+        Exception failure,
+        List<(LogLevel Level, string Message, Exception? Exception)> entries)
+    {
+        var streamRef = BuildFeatureStreamRef(jobId);
         var reader = Substitute.For<IGeoprocessingFeatureStreamReader>();
         reader.ReadRowsAsync(streamRef, Arg.Any<ExecutionJobRecord>(), Arg.Any<long>(), Arg.Any<CancellationToken>())
             .Returns(_ => ThrowingRows(failure));
 
+        var jobService = CreateStreamJobService(jobId, streamRef);
+        var outputStore = Substitute.For<IGeoprocessingOutputObjectStore>();
+        outputStore.Provider.Returns(CloudStorageProvider.Local);
+        outputStore.StoreReference.Returns("gp-outputs");
+
+        var loggerProvider = CreateRecordingLoggerProvider(entries);
+        await using var app = BuildDownloadApp(jobService, outputStore, services =>
+        {
+            services.AddLogging(logging => logging.AddProvider(loggerProvider));
+            services.AddSingleton(reader);
+        });
+        return await InvokeContentEndpointAsync(app, jobId);
+    }
+
+    private static string BuildFeatureStreamRef(string jobId) => new DurableFeatureStream
+    {
+        JobId = jobId,
+        Attempt = 1,
+        ObjectKey = $"gp/{jobId}/a1/features.ndjson",
+        StoreReference = "gp-outputs",
+        Provider = CloudStorageProvider.Local,
+        Count = 1,
+        Bytes = 32,
+        Sha256 = new string('a', 64),
+    }.Serialize();
+
+    private static IGeoprocessingJobService CreateStreamJobService(string jobId, string streamRef)
+    {
         var job = new ExecutionJobRecord
         {
             OperationId = jobId,
@@ -164,17 +200,11 @@ public sealed class GeoprocessingOutputArtifactDownloadHardeningTests
                 [],
                 [],
                 new ProvenanceRecord { Sources = [], ProcessDefinitions = [] }));
+        return jobService;
+    }
 
-        var outputStore = Substitute.For<IGeoprocessingOutputObjectStore>();
-        outputStore.Provider.Returns(CloudStorageProvider.Local);
-        outputStore.StoreReference.Returns("gp-outputs");
-
-        var loggerProvider = new RecordingLoggerProvider();
-        await using var app = BuildDownloadApp(jobService, outputStore, services =>
-        {
-            services.AddLogging(logging => logging.AddProvider(loggerProvider));
-            services.AddSingleton(reader);
-        });
+    private static async Task<DefaultHttpContext> InvokeContentEndpointAsync(WebApplication app, string jobId)
+    {
         var endpoint = ((IEndpointRouteBuilder)app).DataSources
             .SelectMany(ds => ds.Endpoints)
             .OfType<RouteEndpoint>()
@@ -191,15 +221,28 @@ public sealed class GeoprocessingOutputArtifactDownloadHardeningTests
         context.Request.RouteValues["artifactIndex"] = "0";
 
         await endpoint.RequestDelegate!(context);
+        return context;
+    }
 
-        context.Response.StatusCode.Should().Be(expectedStatusCode);
-        var body = Encoding.UTF8.GetString(((MemoryStream)context.Response.Body).ToArray());
-        body.Should().NotContain("sentinel");
-        loggerProvider.Entries.Should().ContainSingle(entry =>
-            entry.Level == LogLevel.Warning
-            && ReferenceEquals(entry.Exception, failure)
-            && entry.Message.Contains(jobId, StringComparison.Ordinal)
-            && entry.Message.Contains("artifact 0 ", StringComparison.Ordinal));
+    private static ILoggerProvider CreateRecordingLoggerProvider(
+        List<(LogLevel Level, string Message, Exception? Exception)> entries)
+    {
+        var logger = Substitute.For<ILogger>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        logger.When(item => item.Log(
+                Arg.Any<LogLevel>(),
+                Arg.Any<EventId>(),
+                Arg.Any<Arg.AnyType>(),
+                Arg.Any<Exception?>(),
+                Arg.Any<Func<Arg.AnyType, Exception?, string>>()))
+            .Do(call => entries.Add((
+                (LogLevel)call.Args()[0]!,
+                call.Args()[2]?.ToString() ?? string.Empty,
+                call.Args()[3] as Exception)));
+
+        var provider = Substitute.For<ILoggerProvider>();
+        provider.CreateLogger(Arg.Any<string>()).Returns(logger);
+        return provider;
     }
 
     private static async Task<DefaultHttpContext> ExecuteDownloadAsync(
@@ -345,30 +388,6 @@ public sealed class GeoprocessingOutputArtifactDownloadHardeningTests
 #pragma warning disable CS0162
         yield break;
 #pragma warning restore CS0162
-    }
-
-    private sealed class RecordingLoggerProvider : ILoggerProvider
-    {
-        public List<(LogLevel Level, string Message, Exception? Exception)> Entries { get; } = [];
-
-        public ILogger CreateLogger(string categoryName) => new RecordingLogger(Entries);
-
-        public void Dispose() { }
-
-        private sealed class RecordingLogger(List<(LogLevel Level, string Message, Exception? Exception)> entries) : ILogger
-        {
-            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-            public bool IsEnabled(LogLevel logLevel) => true;
-
-            public void Log<TState>(
-                LogLevel logLevel,
-                EventId eventId,
-                TState state,
-                Exception? exception,
-                Func<TState, Exception?, string> formatter)
-                => entries.Add((logLevel, formatter(state, exception), exception));
-        }
     }
 
     private sealed class FailingSeekableMemoryStream(byte[] data) : MemoryStream(data, writable: false)

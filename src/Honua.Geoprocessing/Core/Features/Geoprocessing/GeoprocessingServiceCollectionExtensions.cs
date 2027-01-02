@@ -9,6 +9,7 @@ using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Infrastructure.Validation;
+using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Orchestration.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.FileStorage;
@@ -20,6 +21,7 @@ using Honua.Infrastructure.Security.Admission;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 using Honua.Geoprocessing.Inference;
@@ -86,7 +88,13 @@ internal static class GeoprocessingServiceCollectionExtensions
             .Bind(configuration.GetSection(Honua.Core.Configuration.GpuPacksOptions.SectionName))
             .ValidateOnStart();
         services.TryAddSingleton<BuiltInProcessCatalog>();
-        services.TryAddSingleton<PackReleaseProcessCatalog>();
+        services.TryAddSingleton(sp => new PackReleaseProcessCatalog(
+            sp.GetRequiredService<ProcessRelease.IGpProcessReleaseStore>(),
+            sp.GetRequiredService<IOptionsMonitor<Honua.Core.Configuration.GpuPacksOptions>>(),
+            sp.GetService<ILicenseEntitlementService>())
+        {
+            Logger = sp.GetService<ILogger<PackReleaseProcessCatalog>>(),
+        });
         services.TryAddSingleton<IProcessCatalog, CompositeProcessCatalog>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, PackReleaseProcessCatalogWarmupService>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IExecutionJobRetryGuard, CustomCodeArtifactRetryGuard>());

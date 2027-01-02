@@ -251,25 +251,44 @@ public sealed class GeoprocessingDispatchJobExecutorTests
     {
         // PublishArtifactAsync invokes the inner durable publish callback before committing
         // the workspace ledger entry. When the callback throws (lost lease, cancellation won,
-        // job no longer owned), no artifact must be persisted to the workspace store.
+        // or missing ownership), no artifact must be persisted to the workspace store.
+        var harness = CreateRealWorkspaceHarness();
+        var dispatcher = CreateFakeExecutorDispatcher(BuildScopeFactory(harness.Service));
+        var context = Substitute.For<IJobExecutionContext>();
+        context.OperationId.Returns("op-inner-rejected");
+        context.TryPublishArtifactAsync("data:fake-artifact", Arg.Any<CancellationToken>())
+            .ThrowsAsync(new InvalidOperationException("job lost its lease"));
+
+        var record = CreateFakeExecutorJobRecord(workspaceId: "ws-1", overwriteOutput: null);
+        var act = async () => await dispatcher.ExecuteAsync(record, context, CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>();
+        harness.CallbackInvoked.Should().BeTrue();
+        harness.StoredArtifacts.Should().BeEmpty();
+        await harness.ArtifactStore.DidNotReceiveWithAnyArgs().CreateAsync(default!, default);
+        await ((IAtomicWorkspaceStore)harness.ArtifactStore).DidNotReceiveWithAnyArgs()
+            .CreateArtifactWithQuotaAsync(default!, default!, default);
+        await ((IAtomicWorkspaceStore)harness.ArtifactStore).DidNotReceiveWithAnyArgs()
+            .AddOrReplaceWithQuotaAsync(default!, default, default!, default);
+    }
+
+    private static RealWorkspaceHarness CreateRealWorkspaceHarness()
+    {
+        var harness = new RealWorkspaceHarness();
         var workspaceStore = Substitute.For<IWorkspaceStore, IAtomicWorkspaceStore>();
-        var workspace = new Workspace
-        {
-            WorkspaceId = "ws-1-resolved",
-            Kind = WorkspaceKind.Scratch,
-            Label = "ws-1",
-            OwnerId = "admin",
-            State = WorkspaceLifecycleState.Active,
-            CreatedAt = DateTimeOffset.UtcNow
-        };
         ((IAtomicWorkspaceStore)workspaceStore)
             .GetOrCreateNamedAsync(Arg.Any<Workspace>(), Arg.Any<int?>(), Arg.Any<CancellationToken>())
-            .Returns(workspace);
+            .Returns(new Workspace
+            {
+                WorkspaceId = "ws-1-resolved",
+                Kind = WorkspaceKind.Scratch,
+                Label = "ws-1",
+                OwnerId = "admin",
+                State = WorkspaceLifecycleState.Active,
+                CreatedAt = DateTimeOffset.UtcNow
+            });
 
-        var storedArtifacts = new List<Artifact>();
-        var callbackInvoked = false;
-        var artifactStore = Substitute.For<IArtifactStore, IAtomicWorkspaceStore>();
-        ((IAtomicWorkspaceStore)artifactStore)
+        ((IAtomicWorkspaceStore)harness.ArtifactStore)
             .PublishAsync(
                 Arg.Any<Artifact>(),
                 Arg.Any<bool>(),
@@ -278,45 +297,33 @@ public sealed class GeoprocessingDispatchJobExecutorTests
                 Arg.Any<CancellationToken>())
             .Returns(async call =>
             {
-                callbackInvoked = true;
+                harness.CallbackInvoked = true;
                 var artifact = call.ArgAt<Artifact>(0);
-                var committed = await call.ArgAt<Func<CancellationToken, Task<bool>>>(3)(call.ArgAt<CancellationToken>(4));
-                if (!committed)
+                if (!await call.ArgAt<Func<CancellationToken, Task<bool>>>(3)(call.ArgAt<CancellationToken>(4)))
                 {
                     return null;
                 }
 
-                storedArtifacts.Add(artifact);
+                harness.StoredArtifacts.Add(artifact);
                 return artifact;
             });
 
-        var retention = Substitute.For<IRetentionPolicyEvaluator>();
-        var workspaceLifecycle = new WorkspaceLifecycleService(
+        harness.Service = new WorkspaceLifecycleService(
             workspaceStore,
-            artifactStore,
-            retention,
+            harness.ArtifactStore,
+            Substitute.For<IRetentionPolicyEvaluator>(),
             Options.Create(new WorkspaceOptions()),
             TimeProvider.System,
             NullLogger<WorkspaceLifecycleService>.Instance);
+        return harness;
+    }
 
-        var dispatcher = CreateFakeExecutorDispatcher(BuildScopeFactory(workspaceLifecycle));
-        var context = Substitute.For<IJobExecutionContext>();
-        context.OperationId.Returns("op-inner-rejected");
-        context.TryPublishArtifactAsync("data:fake-artifact", Arg.Any<CancellationToken>())
-            .ThrowsAsync(new InvalidOperationException("job no longer owns its lease"));
-
-        var record = CreateFakeExecutorJobRecord(workspaceId: "ws-1", overwriteOutput: null);
-
-        var act = async () => await dispatcher.ExecuteAsync(record, context, CancellationToken.None);
-
-        await act.Should().ThrowAsync<InvalidOperationException>();
-        callbackInvoked.Should().BeTrue();
-        storedArtifacts.Should().BeEmpty();
-        await artifactStore.DidNotReceiveWithAnyArgs().CreateAsync(default!, default);
-        await ((IAtomicWorkspaceStore)artifactStore).DidNotReceiveWithAnyArgs()
-            .CreateArtifactWithQuotaAsync(default!, default!, default);
-        await ((IAtomicWorkspaceStore)artifactStore).DidNotReceiveWithAnyArgs()
-            .AddOrReplaceWithQuotaAsync(default!, default, default!, default);
+    private sealed class RealWorkspaceHarness
+    {
+        public IArtifactStore ArtifactStore { get; } = Substitute.For<IArtifactStore, IAtomicWorkspaceStore>();
+        public List<Artifact> StoredArtifacts { get; } = [];
+        public bool CallbackInvoked { get; set; }
+        public WorkspaceLifecycleService Service { get; set; } = null!;
     }
 
     [UnitTest]

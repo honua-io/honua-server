@@ -26,8 +26,7 @@ internal sealed record ActiveManagedPackRelease(
 internal sealed class PackReleaseProcessCatalog(
     IGpProcessReleaseStore releaseStore,
     IOptionsMonitor<GpuPacksOptions> gpuPacksOptions,
-    ILicenseEntitlementService? licenseService = null,
-    ILogger<PackReleaseProcessCatalog>? logger = null) : IProcessCatalog
+    ILicenseEntitlementService? licenseService = null) : IProcessCatalog
 {
     private static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(15);
 
@@ -36,6 +35,8 @@ internal sealed class PackReleaseProcessCatalog(
     private int _refreshInFlight;
 
     internal TimeProvider Clock { get; init; } = TimeProvider.System;
+
+    internal ILogger<PackReleaseProcessCatalog>? Logger { get; init; }
 
     private sealed record CachedSnapshot(
         IReadOnlyList<ActiveManagedPackRelease> Releases,
@@ -218,7 +219,7 @@ internal sealed class PackReleaseProcessCatalog(
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                PackReleaseProcessCatalogLog.RefreshFailed(logger ?? NullLogger<PackReleaseProcessCatalog>.Instance, ex);
+                PackReleaseProcessCatalogLog.RefreshFailed(Logger ?? NullLogger<PackReleaseProcessCatalog>.Instance, ex);
             }
             finally
             {

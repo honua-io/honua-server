@@ -218,35 +218,24 @@ public sealed partial class ServerJobArtifactImporterTests
         var act = () => ServerJobArtifactImporter.ImportAsync(
             Command(reference, sourceSrid: 3857), Principal(), jobs, imports, new MemoryServerJobArtifactImportLedger(),
             new ServiceCollection().BuildServiceProvider(), CancellationToken.None);
-        switch (fault)
-        {
-            case "failed":
-                await act.Should().ThrowAsync<GeoprocessingPreconditionFailedException>()
-                    .WithMessage("*did not complete successfully*");
-                break;
-            case "package":
-                await act.Should().ThrowAsync<GeoprocessingNotFoundException>()
-                    .WithMessage("*Result package*does not match*");
-                break;
-            case "artifact":
-                await act.Should().ThrowAsync<GeoprocessingNotFoundException>()
-                    .WithMessage("*Artifact*was not found*");
-                break;
-            case "hash":
-                await act.Should().ThrowAsync<GeoprocessingPreconditionFailedException>()
-                    .WithMessage("*artifact reference does not match*");
-                break;
-            case "uri":
-            case "path":
-                await act.Should().ThrowAsync<GeoprocessingValidationException>()
-                    .WithMessage("*URIs and filesystem paths are not import sources*");
-                break;
-            default:
-                throw new ArgumentOutOfRangeException(nameof(fault), fault, "Unexpected fault case.");
-        }
-
+        await AssertRefusalAsync(act, fault);
         await imports.DidNotReceive().ImportFileAsync(Arg.Any<ImportRequest>(), Arg.Any<CancellationToken>());
     }
+
+    private static Task AssertRefusalAsync(Func<Task> act, string fault) => fault switch
+    {
+        "failed" => act.Should().ThrowAsync<GeoprocessingPreconditionFailedException>()
+            .WithMessage("*did not complete successfully*"),
+        "package" => act.Should().ThrowAsync<GeoprocessingNotFoundException>()
+            .WithMessage("*Result package*does not match*"),
+        "artifact" => act.Should().ThrowAsync<GeoprocessingNotFoundException>()
+            .WithMessage("*Artifact*was not found*"),
+        "hash" => act.Should().ThrowAsync<GeoprocessingPreconditionFailedException>()
+            .WithMessage("*artifact reference does not match*"),
+        "uri" or "path" => act.Should().ThrowAsync<GeoprocessingValidationException>()
+            .WithMessage("*URIs and filesystem paths are not import sources*"),
+        _ => throw new ArgumentOutOfRangeException(nameof(fault), fault, "Unexpected fault case."),
+    };
 
     [UnitTest]
     public async Task ChangedArtifact_RefusesBeforeImport()
