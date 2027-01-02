@@ -112,24 +112,7 @@ internal sealed partial class ODataBatchHandler
     }
 
     private static ODataNumberEncoding ResolveRequestNumberEncoding(Dictionary<string, string>? headers)
-    {
-        if (headers is null)
-        {
-            return ODataNumberEncoding.Standard;
-        }
-
-        foreach (var header in headers)
-        {
-            if (header.Key.Equals("Content-Type", StringComparison.OrdinalIgnoreCase))
-            {
-                return ODataProtocolHeaders.IsIeee754CompatibleMediaType(header.Value)
-                    ? ODataNumberEncoding.Ieee754Compatible
-                    : ODataNumberEncoding.Standard;
-            }
-        }
-
-        return ODataNumberEncoding.Standard;
-    }
+        => EncodingOf(GetHeaderValue(headers, ContentTypeHeader));
 
     private Task<Feature> CreateFeatureFromRequestAsync(
         ODataBatchRequestItem request,
