@@ -22,8 +22,6 @@ internal static partial class GdalOutputGridGuard
         public string? GdalInfoJson { get; init; }
 
         public required GdalWorkerOptions Options { get; init; }
-
-        public int ExtraOutputBands { get; init; }
     }
 
     internal static GridAdmissionDecision EvaluateCutlineExtent(CutlineGridCheck check)

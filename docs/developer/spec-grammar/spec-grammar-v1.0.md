@@ -179,9 +179,7 @@ changes (e.g. renamed ports).
 
 The canonical emitter writes bytes directly via `Utf8JsonWriter` — there's
 no `JsonSerializer.Serialize` call on the hot path and no reflection-based
-polymorphic serializer. The small DTO surface (`CanonicalSpecHeader`,
-`CanonicalSpecCapabilities`) is generated through `SpecJsonContext`, which
-keeps the whole path AOT-safe.
+polymorphic serializer, which keeps the whole path AOT-safe.
 
 ## Embedding in the server
 

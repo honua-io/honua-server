@@ -102,7 +102,7 @@ internal sealed partial class TileExportJobService
         }
 
         var snapshot = await _metadataGraphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        var service = ResolveMapServerService(snapshot, plan.ResourceId)
+        var service = ResolveMapServerService(snapshot, TileExportSourceResourceId.Resolve(plan))
             ?? throw new TileExportForbiddenException("The exported map service is no longer available to this principal.");
 
         var tenantId = JobSecurityContextCapture.Capture(principal, _rbacOptions, _tenantContext).TenantId;

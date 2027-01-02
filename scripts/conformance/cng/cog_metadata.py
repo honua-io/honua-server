@@ -6,9 +6,8 @@ from typing import Any
 
 AUTHORITY_CODE_PARTS = 2
 DIMENSIONS_LEN = 2
-XY_COORDS_LEN = 2
+GEOTRANSFORM_LEN = 6
 SAMPLE_COORDS = ((0, 0), (0, 255), (255, 0), (255, 255), (3, 7))
-CORNER_NAMES = ("upperLeft", "lowerLeft", "lowerRight", "upperRight")
 
 
 def normalize_crs(raw: Any) -> str | None:
@@ -74,15 +73,16 @@ def _gdal_cog_crs(info: dict) -> str | None:
     return wkt.strip() if isinstance(wkt, str) and wkt.strip() else None
 
 
-def _gdal_cog_bounds(info: dict) -> list[float] | None:
-    corners = info.get("cornerCoordinates")
-    if not isinstance(corners, dict):
+def _gdal_cog_bounds(info: dict, dimensions: list[int] | None) -> list[float] | None:
+    """Uses the geotransform, because gdalinfo rounds cornerCoordinates to three decimals."""
+    transform = info.get("geoTransform")
+    if dimensions is None or not isinstance(transform, list) or len(transform) != GEOTRANSFORM_LEN:
         return None
-    points = [corners.get(name) for name in CORNER_NAMES]
-    if not all(isinstance(pt, (list, tuple)) and len(pt) >= XY_COORDS_LEN for pt in points):
-        return None
-    xs = [float(pt[0]) for pt in points]
-    ys = [float(pt[1]) for pt in points]
+    left, column_x, row_x, top, column_y, row_y = map(float, transform)
+    width, height = dimensions
+    corners = [(column, row) for column in (0, width) for row in (0, height)]
+    xs = [left + column * column_x + row * row_x for column, row in corners]
+    ys = [top + column * column_y + row * row_y for column, row in corners]
     return [min(xs), min(ys), max(xs), max(ys)]
 
 
@@ -110,7 +110,7 @@ def gdal_cog_metadata(info: Any) -> dict[str, Any]:
         "band_count": len(bands),
         "nodata": nodata,
         "overview_count": len(overviews) if isinstance(overviews, list) else 0,
-        "bounds": _gdal_cog_bounds(info),
+        "bounds": _gdal_cog_bounds(info, dimensions),
     }
     return {key: value for key, value in observed.items() if value is not None}
 

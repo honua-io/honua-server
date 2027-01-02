@@ -138,7 +138,8 @@ jobs:
     uses: ./.github/workflows/publish-authorization.yml
 
   build:
-    name: Build & Push dev AOT (${{ matrix.arch }})
+    # The release check reads the built commit from this name: the run's own commit is not the one it builds.
+    name: Build & Push dev AOT (${{ matrix.arch }}) source ${{ needs.resolve.outputs.sha }}
     needs: [resolve, authorize-publish]
     if: needs.resolve.outputs.published == 'false'
     runs-on: ${{ matrix.runner }}

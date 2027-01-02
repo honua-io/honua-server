@@ -3,6 +3,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 SPEC = importlib.util.spec_from_file_location("compatibility_matrix", ROOT / "scripts/client-compat/compatibility_matrix.py")
@@ -141,6 +142,60 @@ class CommittedMatrixTests(unittest.TestCase):
         self.assertEqual(("proven", ["RustGIS"]), (directory["status"], directory["provenBy"]))
         vts = next(row for row in matrix["rows"] if row["resource"] == "VectorTileServer")
         self.assertEqual(("proven", ["QGIS (PyQGIS)"]), (vts["status"], vts["provenBy"]))
+
+
+class NewestRunPaginationTests(unittest.TestCase):
+    @staticmethod
+    def _workflow_run(run_id: int, created_at: str) -> dict:
+        return {
+            "databaseId": run_id,
+            "displayTitle": f"CI full #{run_id}",
+            "status": "completed",
+            "headSha": f"{run_id:010d}",
+            "createdAt": created_at,
+            "url": f"https://example.invalid/runs/{run_id}",
+        }
+
+    def test_newest_run_finds_evidence_artifact_on_second_page(self):
+        source = {"workflow": "ci.yml", "runTitlePrefix": "CI full", "artifactPattern": "-evidence-cli-odata"}
+        runs = [self._workflow_run(202, "2026-07-20T00:00:00Z"), self._workflow_run(101, "2026-07-19T00:00:00Z")]
+        page1 = {
+            "total_count": 105,
+            "artifacts": [{"name": f"server-test-results-{i}", "expired": False} for i in range(100)],
+        }
+        page2 = {
+            "total_count": 105,
+            "artifacts": [
+                {"name": "server-test-results-100", "expired": False},
+                {"name": "expired-evidence-cli-odata", "expired": True},
+                {"name": "ci-evidence-cli-odata", "expired": False},
+            ],
+        }
+        older_page = {"total_count": 1, "artifacts": [{"name": "older-evidence-cli-odata", "expired": False}]}
+        api_calls: list[tuple[str, ...]] = []
+
+        def fake_gh(*args: str) -> str:
+            if args[:2] == ("run", "list"):
+                return json.dumps(runs)
+            if args[0] == "api":
+                api_calls.append(args)
+                pages = [page1, page2] if "/runs/202/artifacts" in args[-1] else [older_page]
+                return json.dumps(pages if "--paginate" in args and "--slurp" in args else pages[0])
+            raise AssertionError(f"unexpected gh call: {args}")
+
+        with mock.patch.object(MODULE, "gh", side_effect=fake_gh):
+            selected = MODULE.newest_run(source)
+
+        self.assertIsNotNone(selected)
+        self.assertEqual((202, ["ci-evidence-cli-odata"]), (selected["databaseId"], selected["artifacts"]))
+        self.assertEqual(1, len(api_calls))
+        self.assertIn("--paginate", api_calls[0])
+        self.assertIn("--slurp", api_calls[0])
+
+    def test_run_artifacts_rejects_non_list_paginated_payload(self):
+        with mock.patch.object(MODULE, "gh", return_value=json.dumps({"total_count": 0, "artifacts": []})):
+            with self.assertRaises(ValueError):
+                MODULE.run_artifacts(202)
 
 
 if __name__ == "__main__":

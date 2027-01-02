@@ -138,7 +138,6 @@
     "Server Features Admin Integrations and Automation 3": 2.2,
     "Server Features Admin Layer Management 1": 1.9,
     "Server Features Admin Layer Management 2": 2.0,
-    "Server Features Admin Layer Publishing": 2.1,
     "Server Features Admin Network and Jobs": 1.9,
     "Server Features Admin OAuth and OIDC": 2.4,
     "Server Features Admin Operations Endpoints": 2.4,
@@ -185,5 +184,28 @@
     "gRPC Protocol and Scene 5": 1.9,
     "gRPC Protocol and Scene 6": 1.8,
     "gRPC Protocol and Scene 7": 2.3
+  },
+  "estimates": {
+    "basis": "Shards divided since the measured runs. Each rank is the median passing job minutes of the shard in the listed full trunk runs, which used the build host, divided by 1.51, the median ratio of the same two runs to the measured ranks of 170 unchanged shards. For the two Layer Publishing shards, 96 seconds of test time first move with the Publish and Replace methods. Move a shard to ranks once a full run on hosted runners measures it.",
+    "runs": [
+      52645677256,
+      52810622593
+    ],
+    "ranks": {
+      "Caching File Storage Styling and Infrastructure": 3.5,
+      "Caching File Storage Styling and Infrastructure 2": 5.0,
+      "Core and Cloud Contracts 3": 2.0,
+      "Core and Cloud Contracts 5": 3.1,
+      "Core and Cloud Contracts 6": 3.9,
+      "Server Features Admin Integrations and Automation 4": 4.2,
+      "Server Features Admin Integrations and Automation 5": 3.4,
+      "Server Features Admin Layer Publishing": 3.2,
+      "Server Features Admin Layer Publishing 2": 4.3,
+      "Server Features Admin Runtime Operations": 2.4,
+      "Server Features Analytics Studio Export and Reporting 3": 3.5,
+      "Server Features Analytics Studio Export and Reporting 4": 3.4,
+      "Server Features Miscellaneous 8": 3.9,
+      "Server Features Miscellaneous 9": 4.1
+    }
   }
 }
