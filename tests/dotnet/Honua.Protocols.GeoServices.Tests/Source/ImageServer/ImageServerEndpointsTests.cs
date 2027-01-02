@@ -3179,11 +3179,8 @@ public partial class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
         var getResponse = await fixture.Client.GetAsync(
             $"/rest/services/{TestLayerId}/ImageServer/project?f=json&inSR=4269&outSR=4326&datumTransformation=108001&geometries={encoded}");
 
-        getResponse.StatusCode.Should().Be(HttpStatusCode.OK);
-        var json = JsonDocument.Parse(await getResponse.Content.ReadAsStringAsync());
-        var geometry = json.RootElement.GetProperty("geometries")[0];
-        geometry.GetProperty("x").GetDouble().Should().BeApproximately(-100.0, 0.01);
-        geometry.GetProperty("y").GetDouble().Should().BeApproximately(40.0, 0.01);
+        var getRoot = await getResponse.ReadGeoServicesSuccessAsync();
+        AssertNad83ToWgs84Point(getRoot);
 
         using var datumProjectContent = new FormUrlEncodedContent(
         [
@@ -3197,7 +3194,15 @@ public partial class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
             $"/rest/services/{TestLayerId}/ImageServer/project",
             datumProjectContent);
 
-        postResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        var postRoot = await postResponse.ReadGeoServicesSuccessAsync();
+        AssertNad83ToWgs84Point(postRoot);
+
+        static void AssertNad83ToWgs84Point(JsonElement root)
+        {
+            var geometry = root.GetProperty("geometries")[0];
+            geometry.GetProperty("x").GetDouble().Should().BeApproximately(-100.0, 0.01);
+            geometry.GetProperty("y").GetDouble().Should().BeApproximately(40.0, 0.01);
+        }
     }
 
     [IntegrationTest]
