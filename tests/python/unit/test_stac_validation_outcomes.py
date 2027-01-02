@@ -181,16 +181,29 @@ class StacPytestHookOutcomeTests(unittest.TestCase):
             get_closest_marker=lambda marker_name: SimpleNamespace(args=(cert_id,)) if marker_name == "cert" else None,
         )
 
-    def _make_report(self, when: str, failed: bool, skipped: bool, detail: str):
+    def _failure_report(self, when: str, detail: str):
         from types import SimpleNamespace
 
-        return SimpleNamespace(
-            when=when,
-            failed=failed,
-            skipped=skipped,
-            longreprtext=detail,
-            longrepr=detail,
-        )
+        return SimpleNamespace(when=when, failed=True, skipped=False, longreprtext=detail, longrepr=detail)
+
+    def _skip_report(self, when: str, detail: str):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(when=when, failed=False, skipped=True, longreprtext=detail, longrepr=detail)
+
+    def _make_collectors(self):
+        cert_records = []
+        evidence_records = []
+
+        class CertStub:
+            def try_record(self, *args, **kwargs):
+                cert_records.append((args[0], args[1], kwargs.get("notes", "")))
+
+        class EvidenceStub:
+            def record(self, *args, **kwargs):
+                evidence_records.append((args[0], args[2], kwargs.get("detail", "")))
+
+        return CertStub(), EvidenceStub(), cert_records, evidence_records
 
     def _invoke_makereport(self, conftest, item, report):
         from types import SimpleNamespace
@@ -202,21 +215,11 @@ class StacPytestHookOutcomeTests(unittest.TestCase):
 
     def test_setup_failure_is_recorded_as_fail_by_both_collectors(self):
         conftest = self._load_conftest()
-        cert_records = []
-        evidence_records = []
-
-        class CertStub:
-            def try_record(self, cert_id, status, notes=""):
-                cert_records.append((cert_id, status, notes))
-
-        class EvidenceStub:
-            def record(self, test_name, summary, status, detail=""):
-                evidence_records.append((test_name, status, detail))
-
+        cert_stub, evidence_stub, cert_records, evidence_records = self._make_collectors()
         item = self._make_item("test_common_core", "CERT-CONN-01")
-        report = self._make_report("setup", failed=True, skipped=False, detail="RuntimeError: fixture boom")
+        report = self._failure_report("setup", "RuntimeError: fixture boom")
 
-        with patch.object(conftest, "_cert_evidence", CertStub()), patch.object(conftest, "_evidence", EvidenceStub()):
+        with patch.object(conftest, "_cert_evidence", cert_stub), patch.object(conftest, "_evidence", evidence_stub):
             self._invoke_makereport(conftest, item, report)
 
         self.assertEqual([("CERT-CONN-01", "fail", "RuntimeError: fixture boom")], cert_records)
@@ -224,22 +227,13 @@ class StacPytestHookOutcomeTests(unittest.TestCase):
 
     def test_call_failure_and_setup_skip_are_recorded_and_teardown_failure_is_ignored(self):
         conftest = self._load_conftest()
-        cert_records = []
-        evidence_records = []
-
-        class CertStub:
-            def try_record(self, cert_id, status, notes=""):
-                cert_records.append((cert_id, status, notes))
-
-        class EvidenceStub:
-            def record(self, test_name, summary, status, detail=""):
-                evidence_records.append((test_name, status, detail))
-
+        cert_stub, evidence_stub, cert_records, evidence_records = self._make_collectors()
         item = self._make_item("test_ext", "NB-STAC-CONF-04")
-        with patch.object(conftest, "_cert_evidence", CertStub()), patch.object(conftest, "_evidence", EvidenceStub()):
-            self._invoke_makereport(conftest, item, self._make_report("call", True, False, "call boom"))
-            self._invoke_makereport(conftest, item, self._make_report("setup", False, True, "skip reason"))
-            self._invoke_makereport(conftest, item, self._make_report("teardown", True, False, "teardown boom"))
+
+        with patch.object(conftest, "_cert_evidence", cert_stub), patch.object(conftest, "_evidence", evidence_stub):
+            self._invoke_makereport(conftest, item, self._failure_report("call", "call boom"))
+            self._invoke_makereport(conftest, item, self._skip_report("setup", "skip reason"))
+            self._invoke_makereport(conftest, item, self._failure_report("teardown", "teardown boom"))
 
         self.assertEqual(
             [("NB-STAC-CONF-04", "fail", "call boom"), ("NB-STAC-CONF-04", "skip", "skip reason")],

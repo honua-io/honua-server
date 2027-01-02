@@ -188,7 +188,7 @@ def test_reload_and_rerender_passes_on_non_blank_pngs(monkeypatch: pytest.Monkey
 
 
 @pytest.mark.parametrize(
-    "method_name,expected_color,cert_id",
+    "case",
     [
         ("test_visual_slice_line_stroke", (26, 26, 46, 255), "CERT-RNDR-LIN-01"),
         ("test_visual_slice_polygon_fill", (30, 100, 200, 255), "CERT-RNDR-FIL-01"),
@@ -196,10 +196,9 @@ def test_reload_and_rerender_passes_on_non_blank_pngs(monkeypatch: pytest.Monkey
 )
 def test_visual_slice_fails_instead_of_skipping_on_zero_matching_pixels(
     monkeypatch: pytest.MonkeyPatch,
-    method_name: str,
-    expected_color: tuple[int, int, int, int],
-    cert_id: str,
+    case: tuple[str, tuple[int, int, int, int], str],
 ) -> None:
+    method_name, expected_color, cert_id = case
     mod = _load_render_module(monkeypatch)
     blank = _png_bytes((255, 255, 255, 255))
     monkeypatch.setattr(mod, "make_oapif_layer", lambda base_url, cid: _fake_layer())
