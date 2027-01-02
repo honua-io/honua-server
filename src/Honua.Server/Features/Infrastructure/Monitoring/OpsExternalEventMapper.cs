@@ -51,8 +51,7 @@ internal static class OpsExternalEventMapper
         }
 
         var detail = root.GetProperty("detail");
-        var template = SelectTemplate(root, detail);
-        if (template is null)
+        if (SelectTemplate(root, detail) is not { } template)
         {
             return null;
         }
@@ -80,14 +79,15 @@ internal static class OpsExternalEventMapper
             Subject = new OpsFindingSubject { TargetId = targetId, OperationId = operationId },
             EvidenceRefs = [$"aws-event:{externalEvent.Id}"],
         };
-        return new OpsPlatformReport(finding)
-        {
-            Reason = reason,
-            DeploymentId = DeploymentId(detail),
-            TaskDefinition = Text(detail, "taskDefinitionArn") is { Length: > 0 } taskDefinition ? taskDefinition[(taskDefinition.LastIndexOf('/') + 1)..] : null,
-            ServingMetric = ServingMetric(detail),
-        };
+        return Describe(finding, detail) with { Reason = reason };
     }
+
+    private static OpsPlatformReport Describe(OpsFinding finding, JsonElement detail) => new(finding)
+    {
+        DeploymentId = DeploymentId(detail),
+        TaskDefinition = Text(detail, "taskDefinitionArn") is { Length: > 0 } taskDefinition ? taskDefinition[(taskDefinition.LastIndexOf('/') + 1)..] : null,
+        ServingMetric = ServingMetric(detail),
+    };
 
     // A deployment names itself; a task names the deployment that started it.
     private static string? DeploymentId(JsonElement detail)
@@ -133,7 +133,7 @@ internal static class OpsExternalEventMapper
             .Select(static report => report.Finding.EvidenceRefs[0]).ToHashSet(StringComparer.Ordinal);
         var mapped = reports.Where(report => report.Rule != OpsFailoverFindings.Rule
                 && (StateFamily(report.Finding) is not null || !partOfAnIncident.Contains(report.Finding.EvidenceRefs[0])))
-            .Select(report => OpsTaskStopFindings.DescribeCapacity(report, releases.HadCompleted(report.DeploymentId)))
+            .Select(report => OpsTaskStopFindings.DescribeCapacity(report, releases))
             .ToArray();
         var findings = OpenConditions(mapped)
             .GroupBy(f => f.Id, StringComparer.Ordinal).Select(reports => FirstSeenWithLatestDetail(reports, now)).ToList();

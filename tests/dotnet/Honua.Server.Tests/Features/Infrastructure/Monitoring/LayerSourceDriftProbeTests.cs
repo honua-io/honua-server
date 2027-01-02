@@ -158,13 +158,7 @@ public sealed class LayerSourceDriftProbeTests
             await using (var otherSession = await session.BeginTransactionAsync())
             {
                 await ExecuteAsync(session, $"LOCK TABLE public.layer_{Roads} IN ACCESS EXCLUSIVE MODE");
-                var locked = Assert.Single((await probe.ScanAsync(CancellationToken.None)).DriftedLayers);
-                Assert.Equal(Roads, locked.StorageLayerId);
-                Assert.Contains("holds a lock", locked.ReadFailure, StringComparison.Ordinal);
-                Assert.False(locked.ReadRefused);
-                var health = await HealthAsync(probe);
-                Assert.Equal(HealthStatus.Degraded, health.Status);
-                Assert.Contains($"'layer_{Roads}'", health.Description, StringComparison.Ordinal);
+                await AssertReportedAsLockedAsync(probe, Roads);
             }
 
             Assert.Empty((await probe.ScanAsync(CancellationToken.None)).DriftedLayers);
@@ -182,6 +176,17 @@ public sealed class LayerSourceDriftProbeTests
             await ExecuteAsync(session, $"DROP TABLE IF EXISTS public.layer_{Roads}, public.layer_{PublishedEmpty}");
             await database.DisposeAsync();
         }
+    }
+
+    private static async Task AssertReportedAsLockedAsync(ILayerSourceDriftProbe probe, int layerId)
+    {
+        var locked = Assert.Single((await probe.ScanAsync(CancellationToken.None)).DriftedLayers);
+        Assert.Equal(layerId, locked.StorageLayerId);
+        Assert.Contains("holds a lock", locked.ReadFailure, StringComparison.Ordinal);
+        Assert.False(locked.ReadRefused);
+        var health = await HealthAsync(probe);
+        Assert.Equal(HealthStatus.Degraded, health.Status);
+        Assert.Contains($"'layer_{layerId}'", health.Description, StringComparison.Ordinal);
     }
 
     [IntegrationTest]

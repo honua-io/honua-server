@@ -65,10 +65,10 @@ internal static class OpsTaskStopFindings
     }
 
     // A replacement for a lost task leaves a gap; a task of a deployment that has not completed runs beside the old ones.
-    internal static OpsFinding DescribeCapacity(OpsPlatformReport report, bool deploymentHadCompleted)
+    internal static OpsFinding DescribeCapacity(OpsPlatformReport report, OpsReleaseFindings releases)
         => report.Rule != StartFailedRule ? report.Finding : report.Finding with
         {
-            Explanation = report.Finding.Explanation + (deploymentHadCompleted
+            Explanation = report.Finding.Explanation + (releases.HadCompleted(report.DeploymentId)
                 ? " The service runs with fewer tasks until one starts."
                 : " If the task belongs to a new release, the previous tasks may still be serving."),
         };

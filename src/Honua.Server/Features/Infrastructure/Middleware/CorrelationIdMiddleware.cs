@@ -165,7 +165,7 @@ internal sealed class CorrelationIdMiddleware(
         }
 
         Honua.Infrastructure.Monitoring.ServingResourceErrorTracker.Shared
-            .Record(context.Request.Path, new(statusCode, UnreachableDatabase.Failed(context)), DateTimeOffset.UtcNow);
+            .Record(context.Request.Path, new(statusCode) { DatabaseUnreachable = UnreachableDatabase.Failed(context) }, DateTimeOffset.UtcNow);
     }
 
     private static bool TryGetRouteValue(

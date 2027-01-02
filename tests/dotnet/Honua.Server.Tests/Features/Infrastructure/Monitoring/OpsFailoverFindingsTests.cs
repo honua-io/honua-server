@@ -62,16 +62,16 @@ public sealed class OpsFailoverFindingsTests
         var tracker = new ServingResourceErrorTracker();
         var path = new PathString("/rest/services/roads/FeatureServer/2/query");
 
-        tracker.Record(path, new(StatusCodes.Status503ServiceUnavailable, DatabaseUnreachable: true), Start);
+        tracker.Record(path, new(StatusCodes.Status503ServiceUnavailable) { DatabaseUnreachable = true }, Start);
         tracker.Record(path, new(StatusCodes.Status500InternalServerError), Start.AddMinutes(1));
         var duringFailover = tracker.ReadSnapshots(Start.AddMinutes(1)).Should().ContainSingle().Subject;
-        tracker.Record(path, new(StatusCodes.Status503ServiceUnavailable, DatabaseUnreachable: true), Start.AddMinutes(3));
-        tracker.Record(path, new(StatusCodes.Status503ServiceUnavailable, DatabaseUnreachable: true), Start.AddMinutes(6));
+        tracker.Record(path, new(StatusCodes.Status503ServiceUnavailable) { DatabaseUnreachable = true }, Start.AddMinutes(3));
+        tracker.Record(path, new(StatusCodes.Status503ServiceUnavailable) { DatabaseUnreachable = true }, Start.AddMinutes(6));
         var longOutage = tracker.ReadSnapshots(Start.AddMinutes(6)).Should().ContainSingle().Subject;
 
         var rarelyAsked = new ServingResourceErrorTracker();
-        rarelyAsked.Record(path, new(StatusCodes.Status503ServiceUnavailable, DatabaseUnreachable: true), Start);
-        rarelyAsked.Record(path, new(StatusCodes.Status503ServiceUnavailable, DatabaseUnreachable: true), Start.AddMinutes(4));
+        rarelyAsked.Record(path, new(StatusCodes.Status503ServiceUnavailable) { DatabaseUnreachable = true }, Start);
+        rarelyAsked.Record(path, new(StatusCodes.Status503ServiceUnavailable) { DatabaseUnreachable = true }, Start.AddMinutes(4));
         rarelyAsked.ReadSnapshots(Start.AddMinutes(4)).Should().ContainSingle().Which.DatabaseOutageIsBrief.Should().BeFalse("no request succeeded in between");
 
         duringFailover.DatabaseOutageIsBrief.Should().BeTrue();

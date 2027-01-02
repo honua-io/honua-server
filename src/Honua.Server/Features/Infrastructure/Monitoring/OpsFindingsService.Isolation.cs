@@ -128,7 +128,6 @@ internal sealed partial class OpsFindingsService
         var external = await ReadWithIsolationAsync(
             token => EvaluateExternalEventsAsync(pass.Now, pass.Findings, token), pass.Timeout, cancellationToken).ConfigureAwait(false);
         EvaluateServingResourceErrors(pass.Now, pass.Options, pass.Findings);
-        var notificationSource = _notificationCheckHealth?.Evaluate(pass.Now, pass.Findings);
 
         var layerDrift = drift.Succeeded && drift.Value is not null
             ? drift.Value
@@ -147,7 +146,7 @@ internal sealed partial class OpsFindingsService
             ExternalSource = external.Succeeded
                 ? external.Value
                 : UnavailableSource(EvidencePostureVocabulary.SourceIds.FindingsExternalEvents, "postgres-ops-external-events"),
-            NotificationSource = notificationSource,
+            NotificationSource = _notificationCheckHealth?.Evaluate(pass.Now, pass.Findings),
         };
     }
 

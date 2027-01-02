@@ -17,8 +17,10 @@ internal sealed record LayerFeatureSource(string TableName)
     public required int StorageLayerId { get; init; }
 }
 
-internal sealed record LayerFeatureRead(bool FoundNone = false, string? Failure = null)
+internal sealed record LayerFeatureRead(string? Failure = null)
 {
+    public bool FoundNone { get; init; }
+
     // A lock or a slow answer can end by itself; a refusal does not.
     public bool Refused { get; init; }
 }
@@ -46,12 +48,12 @@ internal sealed class PostgresLayerFeatureReader : ILayerFeatureReader
             command.CommandText = Limits;
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             command.CommandText = FindsNoneSql(source);
-            return new LayerFeatureRead(FoundNone: await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true);
+            return new LayerFeatureRead { FoundNone = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true };
         }
         catch (PostgresException ex) when (!StartupDatabaseResilience.IsTransientDatabaseConnectivityError(ex)
             && !cancellationToken.IsCancellationRequested)
         {
-            return new LayerFeatureRead(Failure: Describe(ex))
+            return new LayerFeatureRead(Describe(ex))
             {
                 Refused = ex.SqlState is not (PostgresErrorCodes.LockNotAvailable or PostgresErrorCodes.QueryCanceled),
             };

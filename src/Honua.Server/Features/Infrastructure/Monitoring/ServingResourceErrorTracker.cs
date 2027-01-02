@@ -7,7 +7,10 @@ namespace Honua.Infrastructure.Monitoring;
 
 internal sealed record ServingResourceKey(string ServiceName, string? LayerId);
 
-internal readonly record struct ServingRequestOutcome(int StatusCode, bool DatabaseUnreachable = false);
+internal readonly record struct ServingRequestOutcome(int StatusCode)
+{
+    public bool DatabaseUnreachable { get; init; }
+}
 
 internal sealed record ServingResourceErrorSnapshot
 {

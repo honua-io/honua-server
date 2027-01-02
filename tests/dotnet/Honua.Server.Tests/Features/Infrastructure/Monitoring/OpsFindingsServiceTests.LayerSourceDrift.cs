@@ -82,13 +82,13 @@ public sealed partial class OpsFindingsServiceTests
 
     [UnitTheory]
     [Operation(Operations.TestInfrastructure)]
-    [InlineData(true, OpsFindingSeverity.Critical, "Layer 'parcels' cannot be read")]
-    [InlineData(false, OpsFindingSeverity.Warning, "Layer 'parcels' did not answer in time")]
-    public async Task Evaluate_LayerThatCannotBeRead_IsCriticalOnlyWhenTheDatabaseRefusedTheRead(bool refused, OpsFindingSeverity severity, string title)
+    [InlineData(OpsFindingSeverity.Critical, "Layer 'parcels' cannot be read")]
+    [InlineData(OpsFindingSeverity.Warning, "Layer 'parcels' did not answer in time")]
+    public async Task Evaluate_LayerThatCannotBeRead_IsCriticalOnlyWhenTheDatabaseRefusedTheRead(OpsFindingSeverity severity, string title)
     {
         var probe = Substitute.For<ILayerSourceDriftProbe>();
         probe.ScanAsync(Arg.Any<CancellationToken>())
-            .Returns(new LayerSourceDriftScanResult([new LayerSourceDriftEntry(42, "parcels") { ReadFailure = "no answer", ReadRefused = refused }]));
+            .Returns(new LayerSourceDriftScanResult([new LayerSourceDriftEntry(42, "parcels") { ReadFailure = "no answer", ReadRefused = severity == OpsFindingSeverity.Critical }]));
 
         var evaluation = await CreateDriftService(probe).EvaluateWithEvidenceAsync();
 

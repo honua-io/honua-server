@@ -161,19 +161,16 @@ internal sealed partial class LayerValidationService(
     }
 
     private async Task<StorageTableRead> DiscoverExternalTableAsync(
-        StorageValidationMapping storageMapping,
-        CancellationToken cancellationToken)
+        StorageValidationMapping storageMapping, CancellationToken cancellationToken)
     {
         LayerValidationCheck ConnectionError(string message) => Error(ConnectionCheckCode, message, storageMapping.ConnectionId, null);
-
         using var connectLimit = new CancellationTokenSource(ConnectLimit, storage.Clock ?? TimeProvider.System);
         using var connecting = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, connectLimit.Token);
         NpgsqlConnection externalConnection;
         try
         {
-            var (connectionString, resolveError) = await ResolveExternalConnectionStringAsync(
-                    storageMapping.ConnectionId!, connecting.Token)
-                .ConfigureAwait(false);
+            var (connectionString, resolveError) =
+                await ResolveExternalConnectionStringAsync(storageMapping.ConnectionId!, connecting.Token).ConfigureAwait(false);
             if (resolveError is not null)
             {
                 return StorageTableRead.Failed(ConnectionError(resolveError));
@@ -187,8 +184,7 @@ internal sealed partial class LayerValidationService(
         }
         catch (ArgumentException)
         {
-            return StorageTableRead.Failed(Error(
-                UnsupportedConnectionCheckCode, "Mapped external storage connection is not a supported PostgreSQL connection.", storageMapping.ConnectionId));
+            return StorageTableRead.Failed(UnsupportedConnection(storageMapping));
         }
 
         await using (externalConnection)
@@ -205,6 +201,9 @@ internal sealed partial class LayerValidationService(
             return await ReadExternalTableAsync(externalConnection, storageMapping, cancellationToken).ConfigureAwait(false);
         }
     }
+
+    private static LayerValidationCheck UnsupportedConnection(StorageValidationMapping storageMapping)
+        => Error(UnsupportedConnectionCheckCode, "Mapped external storage connection is not a supported PostgreSQL connection.", storageMapping.ConnectionId);
 
     private async Task<StorageTableRead> ReadExternalTableAsync(
         NpgsqlConnection openConnection,
