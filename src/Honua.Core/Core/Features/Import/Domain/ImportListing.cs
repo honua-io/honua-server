@@ -1,7 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Globalization;
+using Honua.Core.Features.Shared.Models;
 
 namespace Honua.Core.Features.Import.Domain;
 
@@ -13,7 +13,7 @@ public sealed record ImportListQuery
     // Names of ExecutionJobStatus. Empty means every status.
     public IReadOnlyList<string> Statuses { get; init; } = [];
 
-    public ImportListCursor? After { get; init; }
+    public TimeOrderedCursor? After { get; init; }
 
     public int Limit { get; init; } = 50;
 }
@@ -25,27 +25,5 @@ public sealed record ImportListEntry(string ImportId, string Status)
     public ImportReport? Report { get; init; }
 }
 
-public sealed record ImportListPage(IReadOnlyList<ImportListEntry> Entries, ImportListCursor? Next);
-
-// The last import of a page. The next page starts at the import before it.
-public sealed record ImportListCursor(DateTimeOffset StartedAt, string ImportId)
-{
-    private const char Separator = '.';
-
-    public string Encode() => string.Create(CultureInfo.InvariantCulture, $"{StartedAt.UtcTicks}{Separator}{ImportId}");
-
-    // Null when the value is not a cursor that Encode wrote.
-    public static ImportListCursor? Decode(string value)
-    {
-        ArgumentNullException.ThrowIfNull(value);
-        var separator = value.IndexOf(Separator, StringComparison.Ordinal);
-        if (separator < 1 || separator == value.Length - 1
-            || !long.TryParse(value.AsSpan(0, separator), NumberStyles.None, CultureInfo.InvariantCulture, out var ticks)
-            || ticks > DateTimeOffset.MaxValue.UtcTicks)
-        {
-            return null;
-        }
-
-        return new(new DateTimeOffset(ticks, TimeSpan.Zero), value[(separator + 1)..]);
-    }
-}
+// Next names the last import of this page; the next page starts at the import before it.
+public sealed record ImportListPage(IReadOnlyList<ImportListEntry> Entries, TimeOrderedCursor? Next);

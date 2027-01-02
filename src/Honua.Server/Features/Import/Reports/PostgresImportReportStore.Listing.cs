@@ -4,6 +4,7 @@
 using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Import.Domain;
+using Honua.Core.Features.Shared.Models;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -22,7 +23,7 @@ internal sealed partial class PostgresImportReportStore
             var reports = await ReadReportsByIdAsync(connection, [.. shown.Select(static entry => entry.ImportId)], token).ConfigureAwait(false);
             return new ImportListPage(
                 [.. shown.Select(entry => entry with { Report = reports.GetValueOrDefault(entry.ImportId) })],
-                entries.Count > query.Limit ? new ImportListCursor(shown[^1].StartedAt, shown[^1].ImportId) : null);
+                entries.Count > query.Limit ? new TimeOrderedCursor(shown[^1].StartedAt, shown[^1].ImportId) : null);
         }, StatementRepeat.SafeToRepeat, cancellationToken);
     }
 
@@ -68,8 +69,8 @@ internal sealed partial class PostgresImportReportStore
             connection);
         AddScope(command, query.Scope);
         command.Parameters.AddWithValue("statuses", NpgsqlDbType.Array | NpgsqlDbType.Text, query.Statuses.ToArray());
-        command.Parameters.Add(Timestamp("after_time", query.After?.StartedAt));
-        command.Parameters.Add(Text("after_id", query.After?.ImportId));
+        command.Parameters.Add(Timestamp("after_time", query.After?.At));
+        command.Parameters.Add(Text("after_id", query.After?.Id));
         command.Parameters.Add(Integer("limit", query.Limit + 1));
         return command;
     }

@@ -4,6 +4,7 @@
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Observability.Abstractions;
 using Honua.Core.Features.Observability.Domain;
+using Honua.Core.Features.Shared.Models;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
 using NpgsqlTypes;
@@ -102,8 +103,8 @@ internal sealed class PostgresOpsExternalEventStore : IOpsExternalEventStore
             """, connection);
         command.Parameters.AddWithValue("from", NpgsqlDbType.TimestampTz, query.From is { } from ? from.ToUniversalTime() : DBNull.Value);
         command.Parameters.AddWithValue("to", NpgsqlDbType.TimestampTz, query.To is { } to ? to.ToUniversalTime() : DBNull.Value);
-        command.Parameters.AddWithValue("after_id", NpgsqlDbType.Text, (object?)query.After?.EventId ?? DBNull.Value);
-        command.Parameters.AddWithValue("after_at", NpgsqlDbType.TimestampTz, query.After is { } after ? after.OccurredAt : DBNull.Value);
+        command.Parameters.AddWithValue("after_id", NpgsqlDbType.Text, (object?)query.After?.Id ?? DBNull.Value);
+        command.Parameters.AddWithValue("after_at", NpgsqlDbType.TimestampTz, query.After is { } after ? after.At : DBNull.Value);
         command.Parameters.AddWithValue("kind", NpgsqlDbType.Text, (object?)query.Kind ?? DBNull.Value);
         command.Parameters.AddWithValue("limit", NpgsqlDbType.Integer, query.PageSize + 1);
 
@@ -120,7 +121,7 @@ internal sealed class PostgresOpsExternalEventStore : IOpsExternalEventStore
         }
 
         var shown = events.GetRange(0, query.PageSize);
-        return new OpsStoredEventPage(shown, new OpsStoredEventCursor(shown[^1].Event.OccurredAt, shown[^1].Event.Id));
+        return new OpsStoredEventPage(shown, new TimeOrderedCursor(shown[^1].Event.OccurredAt, shown[^1].Event.Id));
     }
 
     public async Task<IReadOnlyList<OpsExternalEvent>> ReadUnchangedConditionsAsync(DateTimeOffset unchangedSince, CancellationToken cancellationToken = default)

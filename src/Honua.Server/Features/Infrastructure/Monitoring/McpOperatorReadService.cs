@@ -12,6 +12,7 @@ using Honua.Core.Features.Guardrails.Domain;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.MultiTenancy.Abstractions;
+using Honua.Core.Features.Shared.Models;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.MultiTenancy;
@@ -334,14 +335,14 @@ internal sealed class McpOperatorReadService(
         return parsed;
     }
 
-    private static ImportListCursor? ParseCursor(string? value)
+    private static TimeOrderedCursor? ParseCursor(string? value)
     {
         if (string.IsNullOrWhiteSpace(value))
         {
             return null;
         }
 
-        return ImportListCursor.Decode(value.Trim())
+        return TimeOrderedCursor.Decode(value.Trim())
             ?? throw new GeoprocessingValidationException("cursor is not valid. Use nextCursor from an earlier answer.");
     }
 

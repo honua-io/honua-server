@@ -3,6 +3,7 @@
 
 using FluentAssertions;
 using Honua.Core.Features.Observability.Domain;
+using Honua.Core.Features.Shared.Models;
 using Honua.Db.Postgres.Features.Observability;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -113,13 +114,13 @@ public sealed class PostgresOpsExternalEventStoreTests(PostgresFixture fixture)
             await AppendMixedKindsAsync(store, now);
 
             var listed = new List<string>();
-            OpsStoredEventCursor? after = null;
+            TimeOrderedCursor? after = null;
             do
             {
                 var page = await store.ListStoredAsync(new OpsStoredEventQuery { After = after, PageSize = 3 });
                 page.Events.Should().HaveCountLessThanOrEqualTo(3).And.OnlyContain(e => e.ReceivedAt >= now.AddMinutes(-1));
                 listed.AddRange(page.Events.Select(e => e.Event.Id));
-                after = page.Next is null ? null : OpsStoredEventCursor.Decode(page.Next.Encode());
+                after = page.Next is null ? null : TimeOrderedCursor.Decode(page.Next.Encode());
             }
             while (after is not null);
 

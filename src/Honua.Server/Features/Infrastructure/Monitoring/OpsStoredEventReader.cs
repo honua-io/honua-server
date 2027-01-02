@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Honua.Core.Features.Observability.Abstractions;
 using Honua.Core.Features.Observability.Domain;
+using Honua.Core.Features.Shared.Models;
 using Honua.Geoprocessing;
 
 namespace Honua.Infrastructure.Monitoring;
@@ -101,7 +102,7 @@ internal sealed class OpsStoredEventReader(IServiceProvider services, TimeProvid
             From = filter.From,
             To = filter.To,
             Kind = string.IsNullOrWhiteSpace(filter.Kind) ? null : filter.Kind.Trim(),
-            After = string.IsNullOrWhiteSpace(filter.Cursor) ? null : OpsStoredEventCursor.Decode(filter.Cursor.Trim())
+            After = string.IsNullOrWhiteSpace(filter.Cursor) ? null : TimeOrderedCursor.Decode(filter.Cursor.Trim())
                 ?? throw new GeoprocessingValidationException("cursor is not valid. Use nextCursor from an earlier answer."),
             PageSize = filter.PageSize ?? OpsStoredEventFilter.DefaultPageSize,
         };
