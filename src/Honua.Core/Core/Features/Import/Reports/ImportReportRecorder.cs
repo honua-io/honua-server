@@ -60,6 +60,7 @@ public sealed partial class ImportReportRecorder(IImportReportStore store, strin
     {
         _categories[category] = _categories.GetValueOrDefault(category) + count;
         _rejected += count;
+        _rowListTruncated = true;
         _rejectedRowsTruncated = true;
     }
 

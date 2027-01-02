@@ -71,6 +71,11 @@ never by parsing the message.
   — `Upper`, `Lower`, `Trim`, `Text`, `Concatenate`, `Round`, `Floor`, `Ceil`, `Abs`,
   `IsEmpty` — plus `+` string concatenation). Expressions outside the subset are routed out of
   scope (skipped with a logged warning), never failing the edit. Full Arcade parity is a non-goal.
+  Number literals, integers and exact decimal values use base-10 arithmetic (except `+` when
+  either operand is a decimal field stored as text, which currently concatenates strings); double
+  fields use binary arithmetic, except in a calculation that writes a decimal field. A result with
+  more digits than the decimal field's precision or scale allows, such as `10 / 3`, rejects the
+  row unless the rule rounds it with `Round`.
 - Attribute rules, contingent values and plugin edit hooks run on GeoServices `applyEdits`, OGC API Features and
   gRPC `ApplyEdits`. WFS-T transactions and OData writes do not run them yet.
 - On OGC API Features and gRPC, calculations precede owner/editor stamps, contingent checks and

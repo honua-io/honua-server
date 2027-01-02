@@ -438,7 +438,11 @@ denominator, including provenance and revision checks for observations outside t
 mirror, while reporting only the bounded cells. The nightly common-core envelope
 remains separate.
 
-A cell must have exactly one admitted receipt. Multiple tests in that receipt may
+A cell must have exactly one admitted receipt, and no rejected receipt may claim
+it: a rejected receipt claiming the same cell (by matching test ID, or by matching
+lane, surface, client version, and deployment target when its results cannot be
+resolved to another governed cell) fails the cell closed even when an admitted
+receipt passes. Multiple tests in that receipt may
 substantiate the same operation: any failure makes the cell fail, otherwise any
 skip makes it skip, and the cell passes only if all matching observations pass.
 Every observation must independently meet the governed provenance/facet rules;

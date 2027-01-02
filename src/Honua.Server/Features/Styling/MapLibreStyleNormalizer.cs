@@ -69,8 +69,6 @@ internal static partial class MapLibreStyleNormalizer
         "paint"
     };
 
-    private static readonly string[] HueUnitSuffixes = ["deg", "grad", "rad", "turn"];
-
     public static bool TryNormalize(
         JsonElement style,
         StyleLayerDescriptor layer,

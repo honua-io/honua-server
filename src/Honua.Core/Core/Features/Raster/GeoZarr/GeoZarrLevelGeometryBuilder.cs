@@ -15,8 +15,6 @@ internal sealed record GeoZarrLevelHydrationInput
 
     public required GeoZarrLoadedLevelAssets Loaded { get; init; }
 
-    public required ZarrArrayMetadata SampleArray { get; init; }
-
     public GeoZarrMultiscaleLevel? ParentLevel { get; init; }
 }
 
@@ -28,14 +26,16 @@ internal static class GeoZarrLevelGeometryBuilder
         Y,
     }
 
-    public static GeoZarrMultiscaleLevel HydrateLevelGeometry(GeoZarrLevelHydrationInput input)
+    public static (GeoZarrMultiscaleLevel Level, ZarrArrayMetadata SampleArray) HydrateLevelGeometry(
+        GeoZarrLevelHydrationInput input)
     {
         var childSpatial = input.Loaded.Attributes is { ValueKind: JsonValueKind.Object } attrs
             ? GeoZarrSpatialParser.Parse(attrs)
             : null;
         var dims = childSpatial is { Dimensions.Length: 2 } ? childSpatial.Dimensions : input.RootSpatial.SpatialDimensions;
         var (xDim, yDim) = GeoZarrSpatialParser.ResolveAxisNames(dims);
-        var actualShape = ExtractSpatialShape(input.SampleArray, xDim, yDim);
+        var sampleArray = SelectSpatialArray(input.Loaded.Arrays, (xDim, yDim));
+        var actualShape = ExtractSpatialShape(sampleArray, xDim, yDim);
         ValidateDeclaredShape(childSpatial?.Shape ?? input.Level.SpatialShape, actualShape, input.Level.AssetPath);
 
         var initialTransform = childSpatial?.AffineTransform
@@ -44,7 +44,7 @@ internal static class GeoZarrLevelGeometryBuilder
         var initialBbox = childSpatial?.Bbox ?? input.Level.SpatialBbox ?? input.RootSpatial.SpatialBbox;
         var (transform, bbox) = ResolveAndValidateGeometry(initialTransform, initialBbox, (actualShape, input.RootSpatial.Registration));
 
-        return input.Level with
+        var hydrated = input.Level with
         {
             SpatialShape = actualShape,
             SpatialTransform = transform,
@@ -52,6 +52,7 @@ internal static class GeoZarrLevelGeometryBuilder
             ResolutionX = transform is not null ? Math.Abs(transform[0]) : 1.0,
             ResolutionY = transform is not null ? Math.Abs(transform[4]) : 1.0,
         };
+        return (hydrated, sampleArray);
     }
 
     public static GeoZarrMultiscaleLevel ComputeSingleLevelGeometry(
@@ -150,6 +151,34 @@ internal static class GeoZarrLevelGeometryBuilder
             YMax = shape[0],
             Srid = spatial.ResolvedSrid,
         };
+    }
+
+    public static ZarrArrayMetadata SelectSpatialArray(
+        IReadOnlyList<ZarrArrayMetadata> arrays,
+        (string? XDim, string? YDim) axes)
+    {
+        if (axes.XDim is not null && axes.YDim is not null)
+        {
+            var matchingDeclared = arrays.FirstOrDefault(array => HasDeclaredSpatialDimensions(array, axes.XDim, axes.YDim));
+            if (matchingDeclared is not null)
+            {
+                return matchingDeclared;
+            }
+        }
+
+        return arrays.FirstOrDefault(static array => array.Shape.Length >= 2) ?? arrays[0];
+    }
+
+    private static bool HasDeclaredSpatialDimensions(ZarrArrayMetadata array, string xDim, string yDim)
+    {
+        if (array.Shape.Length < 2)
+        {
+            return false;
+        }
+
+        var hasX = array.DimensionNames.Any(name => string.Equals(name, xDim, StringComparison.OrdinalIgnoreCase));
+        var hasY = array.DimensionNames.Any(name => string.Equals(name, yDim, StringComparison.OrdinalIgnoreCase));
+        return hasX && hasY;
     }
 
     public static int[] ExtractSpatialShape(ZarrArrayMetadata array, string? xDim, string? yDim)

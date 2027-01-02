@@ -456,6 +456,9 @@ public sealed class OpsExternalEventTests
         public Task<IReadOnlyList<OpsExternalEvent>> ReadRecentAsync(OpsExternalEventQuery query, CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<OpsExternalEvent>>(Events.Values.Where(e => e.OccurredAt >= query.Since).ToArray());
 
+        public Task<OpsStoredEventPage> ListStoredAsync(OpsStoredEventQuery query, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new OpsStoredEventPage([], null));
+
         public Task<IReadOnlyList<OpsExternalEvent>> ReadUnchangedConditionsAsync(DateTimeOffset unchangedSince, CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<OpsExternalEvent>>([]);
     }

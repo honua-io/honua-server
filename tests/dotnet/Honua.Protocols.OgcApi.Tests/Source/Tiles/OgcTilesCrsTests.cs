@@ -217,6 +217,24 @@ public sealed class OgcTilesCrsTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.GetMetadata)]
     [Endpoint("GET /ogc/tiles/collections/{collectionId}")]
+    public async Task GetCollection_Wgs84Layer_AdvertisesCrs84AsStorageCrs()
+    {
+        var featuresResponse = await _fixture.Client.GetAsync("/ogc/features/collections/0");
+        featuresResponse.Be200Ok();
+        var featuresCollection = await featuresResponse.Content.ReadFromJsonAsync<CollectionInfo>();
+        featuresCollection.Should().NotBeNull();
+        featuresCollection!.StorageCrs.Should().Be("http://www.opengis.net/def/crs/OGC/1.3/CRS84");
+
+        var tilesResponse = await _fixture.Client.GetAsync("/ogc/tiles/collections/0");
+        tilesResponse.Be200Ok();
+        var tilesCollection = await tilesResponse.Content.ReadFromJsonAsync<CollectionInfo>();
+        tilesCollection.Should().NotBeNull();
+        tilesCollection!.StorageCrs.Should().Be("http://www.opengis.net/def/crs/OGC/1.3/CRS84");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.GetMetadata)]
+    [Endpoint("GET /ogc/tiles/collections/{collectionId}")]
     public async Task GetCollection_WithStringCollectionId_ReturnsCollection()
     {
         var response = await _fixture.Client.GetAsync("/ogc/tiles/collections/Test%20Layer");

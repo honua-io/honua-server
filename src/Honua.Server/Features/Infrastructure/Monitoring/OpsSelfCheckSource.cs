@@ -11,6 +11,7 @@ using Honua.ControlPlane.Security;
 using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Identity.Domain;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Services;
 using Honua.Server.Features.Infrastructure.Configuration;
 
 namespace Honua.Infrastructure.Monitoring;
@@ -20,6 +21,8 @@ internal sealed record OpsSelfCheckEnvironment(ManagedKeyRingProtection? Ring, s
     public IAlertSubscriptionHealthReader? AlertSubscription { get; init; }
 
     public IHealthCheck? ObjectStorage { get; init; }
+
+    public TemporaryFileOptions? TemporaryFiles { get; init; }
 
     public IAuthenticationFailureLimiter? AuthenticationFailureLimiter { get; init; }
 
@@ -68,6 +71,13 @@ internal sealed class OpsSelfCheckSource(
         => environment.AlertSubscription?.ReadAsync(cancellationToken) ?? Task.FromResult<AlertSubscriptionHealth?>(null);
 
     public bool MonitorsObjectStorage => environment.ObjectStorage is not null;
+
+    public bool MonitorsTemporaryStorage => environment.TemporaryFiles is not null;
+
+    public IReadOnlyList<string> ReadUnusableTemporaryStorageSettings()
+        => environment.TemporaryFiles is { } files
+            ? [.. TemporaryDirectories.Prepare(Path.GetTempPath(), files.StorageDirectory).Select(static fault => fault.Setting)]
+            : [];
 
     public bool MonitorsSignInFailures => environment.AuthenticationFailureLimiter is not null
         || environment.AuthenticationFailureLedger is not null;

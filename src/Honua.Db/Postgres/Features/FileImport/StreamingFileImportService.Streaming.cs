@@ -307,7 +307,10 @@ internal sealed partial class StreamingFileImportService
                 // the staging dataset is complete enough to replace an existing target.
                 totalFailed += wktGeometryDiagnostics?.UnparseableRecords ?? 0;
                 totalFailed += unreadableFeatures.Count + rowScreen.Rejected + (keyScreen?.Rejected ?? 0);
-                ReportReaderRows(request, sourceRows + rowScreen.Rejected, unreadableFeatures.Count + (wktGeometryDiagnostics?.UnparseableRecords ?? 0));
+                await ReportReaderRowsAsync(
+                    request.RowRecorder,
+                    (sourceRows + rowScreen.Rejected, unreadableFeatures, wktGeometryDiagnostics?.UnparseableRecords ?? 0),
+                    cancellationToken);
 
                 var undeclaredCrsWarning = EvaluateUndeclaredCrsScan(undeclaredScan);
 

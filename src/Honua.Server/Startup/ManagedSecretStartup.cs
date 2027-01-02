@@ -15,10 +15,13 @@ namespace Honua.Server.Startup;
 
 internal static class ManagedSecretStartup
 {
-    internal readonly record struct PostgreSqlTarget(string ConnectionString, string? Schema);
+    internal readonly record struct PostgreSqlTarget(string ConnectionString, string? Schema, ILogger Logger);
 
     private readonly record struct Storage(
-        NpgsqlDataSource DataSource, JobStoreDatabase Database, PostgresDataProtectionKeyRepository Repository);
+        NpgsqlDataSource DataSource, JobStoreDatabase Database, PostgresDataProtectionKeyRepository Repository)
+    {
+        public required ILogger Logger { get; init; }
+    }
 
     private readonly record struct Keys(ManagedKeyRingProtection Ring, ManagedConnectionEncryptionService Connections);
 
@@ -76,7 +79,8 @@ internal static class ManagedSecretStartup
             }
 
             var references = await ManagedSecretKeyReferences.ReadAsync(dataSource, database, ct).ConfigureAwait(false);
-            if (references.KeyIds.Count > 0 || await HasSavedConnectionCiphertextAsync(dataSource, ct).ConfigureAwait(false))
+            if (references.KeyIds.Count > 0 || references.DamagedSettings.Count > 0
+                || await HasSavedConnectionCiphertextAsync(dataSource, ct).ConfigureAwait(false))
             {
                 throw new ProcessLocalKeysRefusedException();
             }
@@ -88,7 +92,10 @@ internal static class ManagedSecretStartup
         {
             var storage = new Storage(services.GetRequiredService<NpgsqlDataSource>(),
                 services.GetRequiredService<JobStoreDatabase>(),
-                services.GetRequiredService<PostgresDataProtectionKeyRepository>());
+                services.GetRequiredService<PostgresDataProtectionKeyRepository>())
+            {
+                Logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(ManagedSecretStartup))
+            };
             var keys = new Keys(services.GetRequiredService<ManagedKeyRingProtection>(),
                 services.GetRequiredService<ManagedConnectionEncryptionService>());
             await ValidateAsync(storage, keys, token)
@@ -116,7 +123,10 @@ internal static class ManagedSecretStartup
             var database = new JobStoreDatabase(dataSource, target.Schema);
             using var ring = new ManagedKeyRingProtection(settings.CreateKeyRingKey(CreateAwsKey));
             using var saved = new ManagedConnectionEncryptionService(settings.CreateConnectionKey(CreateAwsKey));
-            var storage = new Storage(dataSource, database, new PostgresDataProtectionKeyRepository(dataSource, database));
+            var storage = new Storage(dataSource, database, new PostgresDataProtectionKeyRepository(dataSource, database))
+            {
+                Logger = target.Logger
+            };
             await ValidateAsync(storage, new Keys(ring, saved), token).ConfigureAwait(false);
         }
         catch (Exception error) when (error is not OperationCanceledException and not OutOfMemoryException
@@ -135,6 +145,11 @@ internal static class ManagedSecretStartup
         {
             // Read references first. A writer publishes a new key before persisting its ciphertext.
             var references = await ManagedSecretKeyReferences.ReadAsync(storage.DataSource, storage.Database, ct).ConfigureAwait(false);
+            foreach (var damaged in references.DamagedSettings)
+            {
+                ManagedSecretStartupLog.DamagedSettingSkipped(storage.Logger, damaged.Copy, damaged.Kind, damaged.Key);
+            }
+
             var entries = await storage.Repository.ReadAllElementsIfPresentAsync(ct).ConfigureAwait(false);
             await ManagedKeyRingProtection.ValidateAsync(entries, keys.Ring, ct).ConfigureAwait(false);
             var keyIds = entries.Where(entry => entry.Name == "key")
@@ -234,4 +249,11 @@ internal static class ManagedSecretStartup
 
     private sealed class ManagedSecretValidationException(string operation)
         : InvalidOperationException($"Managed-key startup validation could not verify {operation}. Check workload identity and use the original managed wrapping keys when restoring a database.");
+}
+
+internal static partial class ManagedSecretStartupLog
+{
+    [LoggerMessage(Level = LogLevel.Error,
+        Message = "The {Copy} copy of saved setting {Kind}/{Key} is damaged and cannot be read. The server starts without it.")]
+    public static partial void DamagedSettingSkipped(ILogger logger, SavedSettingCopy copy, string kind, string key);
 }
