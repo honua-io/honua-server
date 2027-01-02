@@ -91,7 +91,7 @@ class ResourceTests(unittest.TestCase):
         result = {'skip': False, 'reason': 'targeted', 'shards': [free['name'], database['name']], 'cap': 6,
                   'deferred_to_trunk': []}
         expected = selection.place_heavy_shards(selection.matrix_include(result, registry),
-                                                selection.time_budget.load_heavy_slowdown(registry))
+                                                selection.time_budget.load_heavy_placement(registry))
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / 'github-output'
             receipt = Path(directory) / 'selection.json'

@@ -20,7 +20,7 @@ public sealed class ODataQueryParameterAdapterOrderByTests
         Options.Create(new ODataOptions()),
         NullLogger<ODataQueryParameterAdapter>.Instance);
 
-    private static MetadataV2Object CreateResource()
+    private static MetadataV2Object CreateResource(params MetadataV2Field[] additionalFields)
         => new()
         {
             Metadata = new MetadataV2ObjectMetadata { Id = "res-test", Name = "Test" },
@@ -28,7 +28,8 @@ public sealed class ODataQueryParameterAdapterOrderByTests
             SchemaFields =
             [
                 new MetadataV2Field { Name = "population", Type = MetadataV2FieldType.Integer },
-                new MetadataV2Field { Name = "state", Type = MetadataV2FieldType.String }
+                new MetadataV2Field { Name = "state", Type = MetadataV2FieldType.String },
+                .. additionalFields
             ]
         };
 
@@ -43,6 +44,19 @@ public sealed class ODataQueryParameterAdapterOrderByTests
         var clause = result.Query!.Value.OrderBy!.Value.Should().ContainSingle().Subject;
         clause.Ascending.Should().BeTrue();
         clause.NullOrdering.Should().Be(NullOrdering.NullsFirst);
+    }
+
+    [Theory]
+    [InlineData("\u0928\u093e\u092e")]
+    [InlineData("\U00010400")]
+    public async Task ConvertAsync_OrderByUnicodeFieldName_SortsByThatField(string fieldName)
+    {
+        var result = await _adapter.ConvertAsync(
+            new ODataQueryParameters { OrderBy = $"{fieldName} desc" },
+            CreateResource(new MetadataV2Field { Name = fieldName, Type = MetadataV2FieldType.String }));
+
+        result.IsSuccess.Should().BeTrue();
+        result.Query!.Value.OrderBy!.Value.Should().ContainSingle().Which.Field.Should().Be(fieldName);
     }
 
     [Fact]

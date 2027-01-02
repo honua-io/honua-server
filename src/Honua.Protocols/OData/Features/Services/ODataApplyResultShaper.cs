@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Text.Json;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Query;
+using Honua.Core.Queries.Filters;
 using Honua.Protocols.OData.Models;
 
 namespace Honua.Protocols.OData.Services;
@@ -120,7 +121,7 @@ internal static class ODataApplyResultShaper
 
             if (properties is null)
             {
-                yield return IsPropertyName(parts[0])
+                yield return SqlIdentifier.HasUnicodeIdentifierShape(parts[0])
                     ? (parts[0], descending)
                     : throw new ValidationException($"$orderby names '{parts[0]}', which is not a property name.");
                 continue;
@@ -132,9 +133,6 @@ internal static class ODataApplyResultShaper
             yield return (property, descending);
         }
     }
-
-    private static bool IsPropertyName(string name)
-        => (char.IsLetter(name[0]) || name[0] == '_') && name.All(c => char.IsLetterOrDigit(c) || c == '_');
 
     private static object? DecimalResultValue(object? value)
         => value is string text && ODataDecimalText.Parse(text) is { } exact ? exact : value;

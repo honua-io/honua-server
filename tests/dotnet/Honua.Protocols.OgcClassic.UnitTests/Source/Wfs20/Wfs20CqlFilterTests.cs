@@ -135,16 +135,19 @@ public sealed partial class Wfs20CqlFilterTests
     [Operation(Operations.Query)]
     [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
     [Endpoint("GET /wfs")]
-    public void AllowedQueryParameters_GetFeature_IncludesCqlFilter()
+    public void AllowedQueryParameters_FeatureReadOperations_IncludeCqlFilter()
     {
         Wfs20Utilities.AllowedQueryParameters.GetFeature.Should().Contain("CQL_FILTER");
+        Wfs20Utilities.AllowedQueryParameters.GetPropertyValue.Should().Contain("CQL_FILTER");
     }
 
-    [UnitTest]
+    [UnitTheory]
+    [InlineData("GetFeature")]
+    [InlineData("GetPropertyValue")]
     [Operation(Operations.Query)]
     [InterfaceOperation(TestProtocols.Wfs20, "GetCapabilities")]
     [Endpoint("GET /wfs")]
-    public async Task GetCapabilities_AdvertisesCqlFilterOnGetFeatureAndMaxFilterLength()
+    public async Task GetCapabilities_AdvertisesCqlFilterOnReadOperationAndMaxFilterLength(string operationName)
     {
         var (handler, _) = CreateHandler(_ => { });
         await using var services = CreateWfsHttpServices();
@@ -153,8 +156,8 @@ public sealed partial class Wfs20CqlFilterTests
         var capabilities = await handler.HandleGetCapabilitiesAsync(
             context, acceptVersions: null, requestedSections: null, baseUrl: "https://example.test/wfs");
 
-        var getFeature = capabilities.OperationsMetadata!.Operations!.Single(operation => operation.Name == "GetFeature");
-        getFeature.Parameters!.Select(parameter => parameter.Name).Should().Contain("cql_filter");
+        var advertised = capabilities.OperationsMetadata!.Operations!.Single(operation => operation.Name == operationName);
+        advertised.Parameters!.Select(parameter => parameter.Name).Should().Contain("cql_filter");
         capabilities.OperationsMetadata.Constraints!.Single(constraint => constraint.Name == "MaxFilterLength")
             .DefaultValue.Should().Be("262144");
     }
@@ -297,13 +300,29 @@ public sealed partial class Wfs20CqlFilterTests
             Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active }
         };
 
+        var towns = resource with { Metadata = resource.Metadata with { Id = "res-2", Name = "towns", Title = "Towns" } };
+        var townsBinding = binding with
+        {
+            Metadata = binding.Metadata with { Id = "binding-2", Name = "binding-2" },
+            ResourceId = towns.Metadata.Id,
+            StorageLayerId = 2
+        };
+        var townsPublication = publication with
+        {
+            Metadata = publication.Metadata with { Id = "towns", Name = "towns" },
+            ResourceId = towns.Metadata.Id,
+            StorageBindingId = townsBinding.Metadata.Id,
+            LayerIndex = 2,
+            ServiceLocalId = "towns"
+        };
+
         var snapshot = new MetadataV2GraphSnapshot(
             new MetadataV2Graph
             {
                 Services = [service],
-                Resources = [resource],
-                StorageBindings = [binding],
-                Publications = [publication]
+                Resources = [resource, towns],
+                StorageBindings = [binding, townsBinding],
+                Publications = [publication, townsPublication]
             },
             "\"test\"",
             DateTimeOffset.UtcNow);
@@ -351,8 +370,12 @@ public sealed partial class Wfs20CqlFilterTests
         context.Request.Scheme = "https";
         context.Request.Host = new HostString("example.test");
         context.Request.Path = "/wfs";
+        if (cqlFilter is not null)
+        {
+            context.Request.QueryString = new QueryString("?CQL_FILTER=" + Uri.EscapeDataString(cqlFilter));
+        }
+
         context.Response.Body = new MemoryStream();
-        WfsCqlFilterHelper.SetRequestCqlFilter(context, cqlFilter);
         return context;
     }
 

@@ -69,13 +69,58 @@ public sealed class GeoServicesRestPaginationTests
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public async Task QueryAsync_CallerOrder_IsForwardedUnchanged()
+    public async Task QueryAsync_CallerOrderWithoutObjectId_AppendsObjectIdTieBreaker()
     {
-        var client = new PagingGeoServicesRestFeatureClient(upstreamMaxRecordCount: 2, totalFeatures: 1);
+        var client = new PagingGeoServicesRestFeatureClient(upstreamMaxRecordCount: 2, totalFeatures: 5);
 
         await CreateReader(client).QueryAsync(LayerId, new FeatureQuery { OrderBy = [new OrderByClause("name", ascending: false)] });
 
-        Assert.Contains("&orderByFields=name%20DESC&", Assert.Single(client.QueryRequests), StringComparison.Ordinal);
+        Assert.Equal(3, client.QueryRequests.Count);
+        Assert.All(
+            client.QueryRequests,
+            url => Assert.Contains("&orderByFields=name%20DESC%2Cobjectid%20ASC&", url, StringComparison.Ordinal));
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task QueryAsync_CallerOrderIncludingObjectId_DoesNotDuplicateTieBreaker()
+    {
+        var client = new PagingGeoServicesRestFeatureClient(upstreamMaxRecordCount: 2, totalFeatures: 1);
+
+        await CreateReader(client).QueryAsync(LayerId, new FeatureQuery { OrderBy = [new OrderByClause("OBJECTID", ascending: false)] });
+
+        Assert.Contains("&orderByFields=OBJECTID%20DESC&", Assert.Single(client.QueryRequests), StringComparison.Ordinal);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task QueryObjectIdsAsync_NoCallerOrder_OrdersEveryPageByObjectId()
+    {
+        var client = new PagingGeoServicesRestFeatureClient(upstreamMaxRecordCount: 2, totalFeatures: 5);
+
+        var ids = await CreateReader(client).QueryObjectIdsAsync(LayerId, new FeatureQuery());
+
+        Assert.Equal<long>([0, 1, 2, 3, 4], [.. ids]);
+        Assert.Equal(3, client.ObjectIdsRequests.Count);
+        Assert.All(
+            client.ObjectIdsRequests,
+            url => Assert.Contains("&orderByFields=objectid%20ASC&", url, StringComparison.Ordinal));
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task QueryObjectIdsAsync_CallerOrderWithoutObjectId_AppendsObjectIdTieBreaker()
+    {
+        var client = new PagingGeoServicesRestFeatureClient(upstreamMaxRecordCount: 2, totalFeatures: 5);
+
+        await CreateReader(client).QueryObjectIdsAsync(
+            LayerId,
+            new FeatureQuery { OrderBy = [new OrderByClause("status", ascending: true)] });
+
+        Assert.Equal(3, client.ObjectIdsRequests.Count);
+        Assert.All(
+            client.ObjectIdsRequests,
+            url => Assert.Contains("&orderByFields=status%20ASC%2Cobjectid%20ASC&", url, StringComparison.Ordinal));
     }
 
     [Trait("Tier", "Fast")]

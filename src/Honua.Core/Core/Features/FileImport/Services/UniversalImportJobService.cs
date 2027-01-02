@@ -225,225 +225,158 @@ internal sealed partial class UniversalImportJobService : IImportJobService, IDi
         var status = "failed";
         int? featureCount = null;
         int? failedFeatures = null;
-        string? errorMessage = null;
         var stream = request.FileStream;
         SerializedImportProgressWriter? progressWriter = null;
         var slotAcquired = false;
+        ImportResult? importResult = null;
 
         try
         {
-            await _backgroundSlots.WaitAsync(cancellationToken).ConfigureAwait(false);
-            slotAcquired = true;
-
-            if (_jobs.TryGetValue(jobId, out var state))
+            try
             {
-                activity?.SetTag("honua.import.format", state.Format);
-                var currentProgress = await _progressStore.GetProgressAsync<ImportProgress>(jobId, cancellationToken);
-                if (currentProgress != null)
+                await _backgroundSlots.WaitAsync(cancellationToken).ConfigureAwait(false);
+                slotAcquired = true;
+
+                if (_jobs.TryGetValue(jobId, out var state))
                 {
-                    var updatedProgress = currentProgress with { Status = ImportStatus.Processing };
-                    await TryAdvanceProgressAsync(updatedProgress, currentProgress).ConfigureAwait(false);
-                }
-
-                UniversalImportJobLog.JobStarted(_logger, jobId, state.TableName, state.Format, state.FileSize);
-            }
-
-            progressWriter = new SerializedImportProgressWriter(WriteReportedProgressAsync, _logger, jobId);
-            var progress = new Progress<ImportProgress>(p => progressWriter.Report(p with
-            {
-                JobId = jobId,
-                // Only the returned result can publish a terminal receipt.
-                Status = ImportStatus.Processing,
-                CompletedAt = null,
-                Schema = null,
-                PhysicalTableName = null,
-                ConnectionId = null,
-                OperationInstanceId = request.OperationInstanceId,
-                CorrelationId = request.CorrelationId,
-                AuditId = request.AuditId,
-                ProposalId = request.ProposalId,
-                TenantId = request.TenantId,
-                Runner = ImportJobRunners.InProcess,
-                InstanceId = _instanceId,
-                TargetSchema = request.TargetSchema,
-                LoadMode = request.LoadMode,
-                Leased = Leases is not null,
-            }));
-
-            using var scope = _scopeFactory.CreateScope();
-            if (request.UsesObjectStore)
-            {
-                var source = new ImportObjectStoreMaterializer.Source
-                {
-                    Request = request,
-                    Reader = scope.ServiceProvider.GetRequiredService<IImportObjectStoreReader>(),
-                    Connections = scope.ServiceProvider.GetRequiredService<IObjectStorageConnectionResolver>(),
-                    CloudStorage = scope.ServiceProvider.GetService<ICloudFileStorage>(),
-                };
-                var materialized = await new ImportSourceRead(scope.ServiceProvider, request with { ReportId = jobId })
-                    .RunAsync(() => ImportObjectStoreMaterializer.MaterializeAsync(source, cancellationToken)).ConfigureAwait(false);
-                request = materialized.Request;
-                if (materialized.DisposeStream)
-                {
-                    stream = request.FileStream;
-                }
-
-                if (materialized.DeleteLocalFile)
-                {
-                    tempFilePath = request.LocalFilePath;
-                }
-            }
-
-            var importService = scope.ServiceProvider.GetRequiredService<IFileImportService>();
-            var result = await importService.ImportFileAsync(FenceCommit(request, jobId) with { ReportId = jobId, AppendOnceId = request.AppendOnceId ?? jobId }, progress, cancellationToken);
-            using var closedToCancel = CloseToCancellation(jobId);
-
-            // The background path must perform the same canonical snapshot refresh as the
-            // synchronous upload path. The importer stores file targets under its physical
-            // imported_* name, while callers submit the logical table name.
-            // A cancel after the import returned must not skip this refresh or rewrite a
-            // committed result as Cancelled.
-            if (result.Success)
-            {
-                result = await ImportedSnapshotRefresher.RefreshAsync(
-                    new(scope.ServiceProvider, ex => UniversalImportJobLog.ProgressUpdateFailed(_logger, jobId, ex)),
-                    result,
-                    CancellationToken.None).ConfigureAwait(false);
-            }
-
-            if (result.Success && cancellationToken.IsCancellationRequested && !licenseCancellation.IsCancellationRequested)
-            {
-                const string committedWarning =
-                    "Import was cancelled after the data was committed. The imported rows were kept.";
-                if (!result.Warnings.Contains(committedWarning, StringComparer.Ordinal))
-                {
-                    result = result with { Warnings = [.. result.Warnings, committedWarning] };
-                }
-            }
-
-            if (_jobs.TryGetValue(jobId, out state))
-            {
-                var licenseStoppedCommittedImport = result.Success && licenseCancellation.IsCancellationRequested;
-                status = licenseStoppedCommittedImport ? "failed" : result.Success ? "completed" : "failed";
-                featureCount = result.FeatureCount;
-                errorMessage = licenseStoppedCommittedImport
-                    ? "license expired; imported rows were already committed"
-                    : result.ErrorMessage;
-
-                await progressWriter.CloseAndDrainAsync().ConfigureAwait(false);
-                var currentProgress = await _progressStore.GetProgressAsync<ImportProgress>(jobId, CancellationToken.None);
-                failedFeatures = currentProgress?.FailedFeatures ?? 0;
-                if (currentProgress != null)
-                {
-                    var clientErrorMessage = licenseStoppedCommittedImport
-                        ? errorMessage
-                        : result.Success ? result.ErrorMessage : BackgroundImportFailure.From(result).Message;
-                    var finalProgress = currentProgress with
+                    activity?.SetTag("honua.import.format", state.Format);
+                    var currentProgress = await _progressStore.GetProgressAsync<ImportProgress>(jobId, cancellationToken);
+                    if (currentProgress != null)
                     {
-                        Status = licenseStoppedCommittedImport
-                            ? ImportStatus.Failed
-                            : result.Success ? ImportStatus.Completed : ImportStatus.Failed,
-                        Schema = result.Success && !licenseStoppedCommittedImport ? result.Schema : null,
-                        PhysicalTableName = result.Success && !licenseStoppedCommittedImport ? result.PhysicalTableName : null,
-                        ConnectionId = null,
-                        FeaturesProcessed = result.FeatureCount,
-                        BatchesCommitted = result.Success ? currentProgress.BatchesCommitted : 0,
-                        CompletedAt = DateTimeOffset.UtcNow,
-                        ErrorMessage = clientErrorMessage,
-                        ErrorCode = licenseStoppedCommittedImport ? null : result.ErrorCode,
-                        Warnings = result.Warnings,
-                        DetectedSrid = result.DetectedSrid,
-                        SourceSrid = result.SourceSrid,
-                        StoredSrid = result.StoredSrid,
-                        Reprojected = result.Reprojected,
-                        CurrentPhase = licenseStoppedCommittedImport
-                            ? "Failed: license expired after data was committed"
-                            : result.Success ? "Import completed" : "Import failed"
-                    };
-                    await TryAdvanceProgressAsync(finalProgress, currentProgress).ConfigureAwait(false);
-                }
-
-                if (licenseStoppedCommittedImport)
-                {
-                    UniversalImportJobLog.JobFailed(_logger, jobId, state.TableName, state.Format, state.FileSize,
-                        errorMessage ?? "license expired", stopwatch.Elapsed.TotalMilliseconds);
-                }
-                else if (result.Success)
-                {
-                    UniversalImportJobLog.JobCompleted(_logger, jobId, state.TableName, state.Format, state.FileSize,
-                        result.FeatureCount, failedFeatures ?? 0, stopwatch.Elapsed.TotalMilliseconds);
-                }
-                else
-                {
-                    UniversalImportJobLog.JobFailed(_logger, jobId, state.TableName, state.Format, state.FileSize,
-                        errorMessage ?? "Import failed", stopwatch.Elapsed.TotalMilliseconds);
-                }
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            activity?.SetTag("honua.import.outcome", "cancelled");
-            if (_jobs.TryGetValue(jobId, out var state))
-            {
-                status = "cancelled";
-                if (progressWriter != null)
-                {
-                    await progressWriter.CloseAndDrainAsync().ConfigureAwait(false);
-                }
-
-                var currentProgress = await _progressStore.GetProgressAsync<ImportProgress>(jobId, CancellationToken.None);
-                failedFeatures = currentProgress?.FailedFeatures;
-                if (currentProgress != null && !_leaseLost.ContainsKey(jobId))
-                {
-                    var cancelledProgress = IsInterrupting && !licenseCancellation.IsCancellationRequested
-                        ? AsInterrupted(currentProgress)
-                        : currentProgress with
+                        var updatedProgress = currentProgress with { Status = ImportStatus.Processing };
+                        if (!await TryAdvanceProgressAsync(updatedProgress, currentProgress).ConfigureAwait(false))
                         {
-                            Status = licenseCancellation.IsCancellationRequested ? ImportStatus.Failed : ImportStatus.Cancelled,
-                            ErrorMessage = licenseCancellation.IsCancellationRequested ? "license expired" : currentProgress.ErrorMessage,
-                            CurrentPhase = licenseCancellation.IsCancellationRequested ? "Failed: license expired; partial import is incomplete" : "Cancelled",
-                            CompletedAt = DateTimeOffset.UtcNow
-                        };
-                    await TryAdvanceProgressAsync(cancelledProgress, currentProgress).ConfigureAwait(false);
+                            status = "cancelled";
+                            return;
+                        }
+                    }
+
+                    UniversalImportJobLog.JobStarted(_logger, jobId, state.TableName, state.Format, state.FileSize);
                 }
 
-                UniversalImportJobLog.JobCancelled(_logger, jobId, state.TableName, state.Format, state.FileSize,
-                    stopwatch.Elapsed.TotalMilliseconds);
-            }
-        }
-        // Intentional broad catch: ProcessJobAsync runs fire-and-forget with no caller to
-        // observe a thrown exception, so any import-provider failure must be caught here,
-        // logged, and recorded on the job's progress rather than becoming an unobserved task
-        // exception.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            using var closedToCancel = CloseToCancellation(jobId);
-            activity?.SetTag("honua.import.outcome", "failed");
-            activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-            if (_jobs.TryGetValue(jobId, out var state))
-            {
-                status = "failed";
-                if (progressWriter != null)
+                progressWriter = new SerializedImportProgressWriter(WriteReportedProgressAsync, _logger, jobId);
+                var progress = new Progress<ImportProgress>(p => progressWriter.Report(p with
                 {
-                    await progressWriter.CloseAndDrainAsync().ConfigureAwait(false);
-                }
+                    JobId = jobId,
+                    // Only the returned result can publish a terminal receipt.
+                    Status = ImportStatus.Processing,
+                    CompletedAt = null,
+                    Schema = null,
+                    PhysicalTableName = null,
+                    ConnectionId = null,
+                    OperationInstanceId = request.OperationInstanceId,
+                    CorrelationId = request.CorrelationId,
+                    AuditId = request.AuditId,
+                    ProposalId = request.ProposalId,
+                    TenantId = request.TenantId,
+                    Runner = ImportJobRunners.InProcess,
+                    InstanceId = _instanceId,
+                    TargetSchema = request.TargetSchema,
+                    LoadMode = request.LoadMode,
+                    Leased = Leases is not null,
+                }));
 
-                var currentProgress = await _progressStore.GetProgressAsync<ImportProgress>(jobId, CancellationToken.None);
-                failedFeatures = currentProgress?.FailedFeatures;
-                if (currentProgress != null)
+                using var scope = _scopeFactory.CreateScope();
+                if (request.UsesObjectStore)
                 {
-                    var failure = BackgroundImportFailure.From(ex);
-                    var failedProgress = currentProgress with
+                    var source = new ImportObjectStoreMaterializer.Source
                     {
-                        Status = ImportStatus.Failed,
-                        CompletedAt = DateTimeOffset.UtcNow,
-                        ErrorCode = failure.Code,
-                        ErrorMessage = licenseCancellation.IsCancellationRequested ? "license expired" : failure.Message
+                        Request = request,
+                        Reader = scope.ServiceProvider.GetRequiredService<IImportObjectStoreReader>(),
+                        Connections = scope.ServiceProvider.GetRequiredService<IObjectStorageConnectionResolver>(),
+                        CloudStorage = scope.ServiceProvider.GetService<ICloudFileStorage>(),
                     };
-                    await TryAdvanceProgressAsync(failedProgress, currentProgress).ConfigureAwait(false);
+                    var materialized = await new ImportSourceRead(scope.ServiceProvider, request with { ReportId = jobId })
+                        .RunAsync(() => ImportObjectStoreMaterializer.MaterializeAsync(source, cancellationToken)).ConfigureAwait(false);
+                    request = materialized.Request;
+                    if (materialized.DisposeStream)
+                    {
+                        stream = request.FileStream;
+                    }
+
+                    if (materialized.DeleteLocalFile)
+                    {
+                        tempFilePath = request.LocalFilePath;
+                    }
                 }
 
-                UniversalImportJobLog.JobException(_logger, jobId, ex);
+                var importService = scope.ServiceProvider.GetRequiredService<IFileImportService>();
+                var result = await importService.ImportFileAsync(FenceCommit(request, jobId) with { ReportId = jobId, AppendOnceId = request.AppendOnceId ?? jobId }, progress, cancellationToken);
+                using var closedToCancel = CloseToCancellation(jobId);
+
+                // The background path must perform the same canonical snapshot refresh as the
+                // synchronous upload path. The importer stores file targets under its physical
+                // imported_* name, while callers submit the logical table name.
+                // A cancel after the import returned must not skip this refresh or rewrite a
+                // committed result as Cancelled.
+                if (result.Success)
+                {
+                    result = await ImportedSnapshotRefresher.RefreshAsync(
+                        new(scope.ServiceProvider, ex => UniversalImportJobLog.ProgressUpdateFailed(_logger, jobId, ex)),
+                        result,
+                        CancellationToken.None).ConfigureAwait(false);
+                }
+
+                if (result.Success && cancellationToken.IsCancellationRequested && !licenseCancellation.IsCancellationRequested)
+                {
+                    const string committedWarning =
+                        "Import was cancelled after the data was committed. The imported rows were kept.";
+                    if (!result.Warnings.Contains(committedWarning, StringComparer.Ordinal))
+                    {
+                        result = result with { Warnings = [.. result.Warnings, committedWarning] };
+                    }
+                }
+
+                importResult = result;
+            }
+            catch (OperationCanceledException)
+            {
+                var licenseExpired = licenseCancellation.IsCancellationRequested;
+                activity?.SetTag("honua.import.outcome", licenseExpired ? "failed" : "cancelled");
+                if (_jobs.TryGetValue(jobId, out var state))
+                {
+                    status = licenseExpired ? "failed" : "cancelled";
+                    if (licenseExpired)
+                    {
+                        UniversalImportJobLog.JobFailed(_logger, jobId, state.TableName, state.Format, state.FileSize,
+                            "license expired", stopwatch.Elapsed.TotalMilliseconds);
+                    }
+                    else
+                    {
+                        UniversalImportJobLog.JobCancelled(_logger, jobId, state.TableName, state.Format, state.FileSize,
+                            stopwatch.Elapsed.TotalMilliseconds);
+                    }
+
+                    failedFeatures = await TryPersistCancelledProgressAsync(
+                        new TerminalProgressContext(jobId, progressWriter, licenseCancellation)).ConfigureAwait(false);
+                }
+            }
+            // Intentional broad catch: ProcessJobAsync runs fire-and-forget with no caller to
+            // observe a thrown exception, so any import-provider failure must be caught here,
+            // logged, and recorded on the job's progress rather than becoming an unobserved task
+            // exception.
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                using var closedToCancel = CloseToCancellation(jobId);
+                activity?.SetTag("honua.import.outcome", "failed");
+                activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
+                if (_jobs.TryGetValue(jobId, out var state))
+                {
+                    status = "failed";
+                    UniversalImportJobLog.JobException(_logger, jobId, ex);
+                    failedFeatures = await TryPersistExceptionProgressAsync(
+                        new TerminalProgressContext(jobId, progressWriter, licenseCancellation), ex).ConfigureAwait(false);
+                }
+            }
+
+            if (importResult is not null && _jobs.TryGetValue(jobId, out var completedState))
+            {
+                var outcome = await CompleteImportResultAsync(
+                    new TerminalProgressContext(jobId, progressWriter, licenseCancellation),
+                    new CompletedImportRun(completedState, importResult, stopwatch.Elapsed)).ConfigureAwait(false);
+                status = outcome.Status;
+                featureCount = importResult.FeatureCount;
+                failedFeatures = outcome.FailedFeatures;
             }
         }
         finally

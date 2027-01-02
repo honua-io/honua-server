@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Migration.Abstractions;
@@ -16,14 +17,29 @@ public static class OgcWmtsMigrationPlanner
 {
     private const string SourceKindOgcWmts = "ogc-wmts";
 
-    private static readonly Dictionary<string, int> ZoomZeroColumnCountByTrivialTileMatrixSet = new(StringComparer.OrdinalIgnoreCase)
+    internal const string WellKnownScaleSetMetadataKey = "wellKnownScaleSet";
+    internal const string SupportedCrsMetadataKey = "supportedCrs";
+    internal const string TileMatrixCountMetadataKey = "tileMatrixCount";
+    internal const string TileMatrixZoomZeroColumnsMetadataKey = "tileMatrixZoomZeroColumns";
+    internal const string TileMatrixStandardOriginAndScaleMetadataKey = "tileMatrixStandardOriginAndScale";
+    internal const string TileMatrixIdentifierPrefix = "tileMatrix.";
+    internal const string NonStandardGridValue = "non-standard";
+    internal const string StyleIsDefaultMetadataKey = "isDefault";
+
+    private static readonly Dictionary<string, int> ZoomZeroColumnCountByWellKnownScaleSet = new(StringComparer.OrdinalIgnoreCase)
     {
         ["WebMercatorQuad"] = 1,
         ["GoogleMapsCompatible"] = 1,
         ["GoogleCRS84Quad"] = 1,
         ["WorldCRS84Quad"] = 2,
-        ["EPSG:3857"] = 1,
-        ["urn:ogc:def:wkss:OGC:1.0:GoogleMapsCompatible"] = 1
+        ["urn:ogc:def:wkss:OGC:1.0:GoogleMapsCompatible"] = 1,
+        ["http://www.opengis.net/def/wkss/OGC/1.0/GoogleMapsCompatible"] = 1,
+        ["https://www.opengis.net/def/wkss/OGC/1.0/GoogleMapsCompatible"] = 1,
+        ["urn:ogc:def:wkss:OGC:1.0:GoogleCRS84Quad"] = 1,
+        ["http://www.opengis.net/def/wkss/OGC/1.0/GoogleCRS84Quad"] = 1,
+        ["https://www.opengis.net/def/wkss/OGC/1.0/GoogleCRS84Quad"] = 1,
+        ["http://www.opengis.net/def/tms/OGC/1.0/WebMercatorQuad"] = 1,
+        ["http://www.opengis.net/def/tms/OGC/1.0/WorldCRS84Quad"] = 2
     };
 
     public static bool CanPlan(MigrationSourceInventoryArtifact inventory)
@@ -63,7 +79,8 @@ public static class OgcWmtsMigrationPlanner
                 Reason = "WMTS layer metadata (identifier, title, abstract, bounds, formats) projects deterministically.",
                 Metadata = BuildMetadata(
                     ("capabilities", JoinOrdered(resource.Capabilities)),
-                    ("tileMatrixSets", JoinOrdered(resource.ExternalDependencyIds)))
+                    ("tileMatrixSets", JoinOrdered(resource.ExternalDependencyIds)),
+                    ("defaultStyle", ResolveDefaultStyleIdentifier(inventory, resource.Id)))
             });
 
             entries.Add(new MigrationManifestPlanEntry
@@ -103,7 +120,8 @@ public static class OgcWmtsMigrationPlanner
                 ],
                 Metadata = BuildMetadata(
                     ("format", style.Format),
-                    ("resources", JoinOrdered(style.ResourceIds)))
+                    ("resources", JoinOrdered(style.ResourceIds)),
+                    (StyleIsDefaultMetadataKey, style.Metadata.GetValueOrDefault(StyleIsDefaultMetadataKey)))
             });
 
             diagnostics.Add(new MigrationManifestPlanDiagnostic
@@ -144,7 +162,10 @@ public static class OgcWmtsMigrationPlanner
                         [
                             "Compare tile matrix scales, origin, tile size, and CRS against the target Honua cache and confirm the mapping."
                         ],
-                    Metadata = BuildMetadata(("dependencyType", dependency.DependencyType))
+                    Metadata = BuildMetadata(
+                        ("dependencyType", dependency.DependencyType),
+                        (WellKnownScaleSetMetadataKey, dependency.Metadata.GetValueOrDefault(WellKnownScaleSetMetadataKey)),
+                        (TileMatrixCountMetadataKey, dependency.Metadata.GetValueOrDefault(TileMatrixCountMetadataKey)))
                 });
                 continue;
             }
@@ -197,20 +218,156 @@ public static class OgcWmtsMigrationPlanner
     {
         ArgumentNullException.ThrowIfNull(dependency);
 
+        var wellKnownColumns = ResolveWellKnownScaleSetColumns(dependency);
+        if (dependency.Metadata.TryGetValue(TileMatrixZoomZeroColumnsMetadataKey, out var capturedColumnsValue))
+        {
+            return ResolveFromCapturedGrid(dependency, capturedColumnsValue, wellKnownColumns);
+        }
+
+        return wellKnownColumns;
+    }
+
+    internal static bool HasCapturedTileMatrices(MigrationExternalDependency dependency)
+    {
+        if (dependency.Metadata.TryGetValue(TileMatrixCountMetadataKey, out var countValue) &&
+            int.TryParse(countValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out var count) &&
+            count > 0)
+        {
+            return true;
+        }
+
+        return dependency.Metadata.Keys.Any(static key =>
+            key.StartsWith(TileMatrixIdentifierPrefix, StringComparison.Ordinal));
+    }
+
+    internal static string? ResolveTileMatrixIdentifier(MigrationExternalDependency? dependency, int zoom)
+    {
+        if (dependency is null)
+        {
+            return zoom.ToString(CultureInfo.InvariantCulture);
+        }
+
+        var key = string.Create(CultureInfo.InvariantCulture, $"{TileMatrixIdentifierPrefix}{zoom}");
+        if (dependency.Metadata.TryGetValue(key, out var matrixId) && !string.IsNullOrWhiteSpace(matrixId))
+        {
+            return matrixId.Trim();
+        }
+
+        return HasCapturedTileMatrices(dependency)
+            ? null
+            : zoom.ToString(CultureInfo.InvariantCulture);
+    }
+
+    internal static string? ResolveDefaultStyleIdentifier(
+        MigrationSourceInventoryArtifact inventory,
+        string resourceId)
+    {
+        string? firstMatching = null;
+        foreach (var style in inventory.Styles)
+        {
+            if (string.IsNullOrWhiteSpace(style.Name) ||
+                !style.ResourceIds.Contains(resourceId, StringComparer.Ordinal))
+            {
+                continue;
+            }
+
+            firstMatching ??= style.Name.Trim();
+            if (style.Metadata.TryGetValue(StyleIsDefaultMetadataKey, out var isDefault) &&
+                string.Equals(isDefault, "true", StringComparison.OrdinalIgnoreCase))
+            {
+                return style.Name.Trim();
+            }
+        }
+
+        return firstMatching;
+    }
+
+    private static int? ResolveFromCapturedGrid(
+        MigrationExternalDependency dependency,
+        string capturedColumnsValue,
+        int? wellKnownColumns)
+    {
+        if (string.Equals(capturedColumnsValue, NonStandardGridValue, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        if (!int.TryParse(capturedColumnsValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out var capturedColumns) ||
+            capturedColumns is not (1 or 2))
+        {
+            return null;
+        }
+
+        if (wellKnownColumns.HasValue)
+        {
+            return wellKnownColumns.Value == capturedColumns ? capturedColumns : null;
+        }
+
+        return HasCapturedTileMatrices(dependency)
+               && HasVerifiedStandardOriginAndScale(dependency)
+               && IsRecognizedStandardCrsGrid(dependency, capturedColumns)
+            ? capturedColumns
+            : null;
+    }
+
+    private static bool HasVerifiedStandardOriginAndScale(MigrationExternalDependency dependency)
+        => dependency.Metadata.TryGetValue(TileMatrixStandardOriginAndScaleMetadataKey, out var value)
+           && string.Equals(value, "true", StringComparison.OrdinalIgnoreCase);
+
+    private static int? ResolveWellKnownScaleSetColumns(MigrationExternalDependency dependency)
+    {
         if (!string.IsNullOrWhiteSpace(dependency.Name) &&
-            ZoomZeroColumnCountByTrivialTileMatrixSet.TryGetValue(dependency.Name.Trim(), out var columnsByName))
+            ZoomZeroColumnCountByWellKnownScaleSet.TryGetValue(dependency.Name.Trim(), out var columnsByName))
         {
             return columnsByName;
         }
 
-        if (dependency.Metadata.TryGetValue("wellKnownScaleSet", out var wellKnown) &&
+        if (dependency.Metadata.TryGetValue(WellKnownScaleSetMetadataKey, out var wellKnown) &&
             !string.IsNullOrWhiteSpace(wellKnown) &&
-            ZoomZeroColumnCountByTrivialTileMatrixSet.TryGetValue(wellKnown.Trim(), out var columnsByScaleSet))
+            ZoomZeroColumnCountByWellKnownScaleSet.TryGetValue(wellKnown.Trim(), out var columnsByScaleSet))
         {
             return columnsByScaleSet;
         }
 
         return null;
+    }
+
+    private static bool IsRecognizedStandardCrsGrid(MigrationExternalDependency dependency, int zoomZeroColumns)
+    {
+        var crs = dependency.Metadata.GetValueOrDefault(SupportedCrsMetadataKey);
+        if (zoomZeroColumns == 1 && (IsWebMercatorToken(crs) || IsWebMercatorToken(dependency.Name)))
+        {
+            return true;
+        }
+
+        return IsGeographicWgs84Token(crs) || IsGeographicWgs84Token(dependency.Name);
+    }
+
+    internal static bool IsWebMercatorToken(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return false;
+        }
+
+        return value.Contains("EPSG:3857", StringComparison.OrdinalIgnoreCase)
+            || value.Contains("EPSG::3857", StringComparison.OrdinalIgnoreCase)
+            || value.Contains("EPSG/0/3857", StringComparison.OrdinalIgnoreCase)
+            || value.Contains("EPSG:900913", StringComparison.OrdinalIgnoreCase)
+            || value.Contains("EPSG::900913", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static bool IsGeographicWgs84Token(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return false;
+        }
+
+        return value.Contains("CRS84", StringComparison.OrdinalIgnoreCase)
+            || value.Contains("EPSG:4326", StringComparison.OrdinalIgnoreCase)
+            || value.Contains("EPSG::4326", StringComparison.OrdinalIgnoreCase)
+            || value.Contains("EPSG/0/4326", StringComparison.OrdinalIgnoreCase);
     }
 
     private static Dictionary<string, string> BuildMetadata(params (string Key, string? Value)[] pairs)

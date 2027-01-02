@@ -5,6 +5,8 @@ namespace Honua.Core.Exceptions;
 
 public sealed class ServiceUnavailableException : InvalidOperationException
 {
+    public const int DefaultRetryAfterSeconds = 5;
+
     public int? RetryAfterSeconds { get; }
 
     public ServiceUnavailableException()

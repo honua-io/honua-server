@@ -817,12 +817,12 @@ def partition_producer_matrices(
     return early, held
 
 
-def place_heavy_shards(include: list[dict[str, Any]], slowdown: float) -> list[dict[str, Any]]:
+def place_heavy_shards(include: list[dict[str, Any]], placement: dict[str, Any]) -> list[dict[str, Any]]:
     """Mark build-host pool placement per producer lane; each lane starts when its own producer ends."""
     early, held = partition_producer_matrices(include)
     marks: dict[int, tuple[bool, str]] = {}
     for lane in (early, held):
-        for entry, placed in zip(lane, time_budget.place_heavy(lane, slowdown)):
+        for entry, placed in zip(lane, time_budget.place_heavy(lane, placement)):
             marks[id(entry)] = (placed["heavy"], placed["runner_pool"])
     return [
         {**entry, "heavy": marks[id(entry)][0], "runner_pool": marks[id(entry)][1]}
@@ -1050,7 +1050,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 def emit(result: dict[str, Any], config: dict[str, Any], args: argparse.Namespace) -> int:
     include = matrix_include(result, config)
     if include:
-        include = place_heavy_shards(include, time_budget.load_heavy_slowdown(config))
+        include = place_heavy_shards(include, time_budget.load_heavy_placement(config))
     if getattr(args, "annotate_resources", False):
         root = _repo_root()
         include = json.loads(subprocess.check_output(

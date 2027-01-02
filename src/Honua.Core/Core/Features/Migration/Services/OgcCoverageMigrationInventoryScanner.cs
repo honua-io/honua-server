@@ -50,10 +50,12 @@ public sealed partial class OgcCoverageMigrationInventoryScanner
         };
 
         var resources = new List<MigrationInventoryResource>(request.Coverages.Length);
+        var resolveCoverageId = MigrationStableIds.CreateResolver(
+            request.Coverages.Select(static coverage => coverage.CoverageId));
         foreach (var coverage in request.Coverages.OrderBy(static item => item.CoverageId, StringComparer.Ordinal))
         {
             var resource = await BuildCoverageResourceAsync(
-                    containerId,
+                    new CoverageIdentity(containerId, resolveCoverageId(coverage.CoverageId)),
                     coverage,
                     serviceKind,
                     capabilities,
@@ -196,7 +198,7 @@ public sealed partial class OgcCoverageMigrationInventoryScanner
         };
 
     private async Task<MigrationInventoryResource> BuildCoverageResourceAsync(
-        string containerId,
+        CoverageIdentity identity,
         OgcCoverageDescription coverage,
         string serviceKind,
         string[] capabilities,
@@ -205,12 +207,11 @@ public sealed partial class OgcCoverageMigrationInventoryScanner
         List<string> missingArtifacts,
         CancellationToken cancellationToken)
     {
-        var resourceId = $"coverage:{ToStableId(coverage.CoverageId)}";
         var spatialReferences = await BuildSpatialReferencesAsync(coverage.Crs, cancellationToken).ConfigureAwait(false);
-        var formatDependencies = BuildFormatDependencies(containerId, resourceId, coverage).ToArray();
-        var axisDependencies = BuildAxisDependencies(containerId, resourceId, coverage).ToArray();
-        var rangeDependencies = BuildRangeDependencies(containerId, resourceId, coverage).ToArray();
-        var temporalDependencies = BuildTemporalDependencies(containerId, resourceId, coverage).ToArray();
+        var formatDependencies = BuildFormatDependencies(identity, coverage).ToArray();
+        var axisDependencies = BuildAxisDependencies(identity, coverage).ToArray();
+        var rangeDependencies = BuildRangeDependencies(identity, coverage).ToArray();
+        var temporalDependencies = BuildTemporalDependencies(identity, coverage).ToArray();
         var compatibility = BuildCoverageCompatibility(coverage, formatDependencies, temporalDependencies);
 
         dependencies.AddRange(formatDependencies);
@@ -226,8 +227,8 @@ public sealed partial class OgcCoverageMigrationInventoryScanner
 
         return new MigrationInventoryResource
         {
-            Id = resourceId,
-            ContainerId = containerId,
+            Id = identity.ResourceId,
+            ContainerId = identity.ContainerId,
             Kind = "coverage",
             Name = coverage.CoverageId,
             Title = coverage.Title,
@@ -329,8 +330,7 @@ public sealed partial class OgcCoverageMigrationInventoryScanner
     }
 
     private static IEnumerable<MigrationExternalDependency> BuildFormatDependencies(
-        string containerId,
-        string resourceId,
+        CoverageIdentity identity,
         OgcCoverageDescription coverage)
     {
         foreach (var format in coverage.OutputFormats
@@ -354,9 +354,9 @@ public sealed partial class OgcCoverageMigrationInventoryScanner
 
             yield return new MigrationExternalDependency
             {
-                Id = $"format:{ToStableId(coverage.CoverageId)}:{ToStableId(format.Format)}:{ShortHash(format.MediaType, format.Profile)}",
-                ContainerId = containerId,
-                ResourceId = resourceId,
+                Id = $"format:{identity.StableId}:{MigrationStableIds.Slugify(format.Format)}:{ShortHash(format.MediaType, format.Profile)}",
+                ContainerId = identity.ContainerId,
+                ResourceId = identity.ResourceId,
                 Kind = "coverage-output-format",
                 Name = format.Format,
                 DependencyType = classification.Label,
@@ -367,8 +367,7 @@ public sealed partial class OgcCoverageMigrationInventoryScanner
     }
 
     private static IEnumerable<MigrationExternalDependency> BuildAxisDependencies(
-        string containerId,
-        string resourceId,
+        CoverageIdentity identity,
         OgcCoverageDescription coverage)
     {
         foreach (var axis in coverage.Axes
@@ -394,9 +393,9 @@ public sealed partial class OgcCoverageMigrationInventoryScanner
 
             yield return new MigrationExternalDependency
             {
-                Id = $"axis:{ToStableId(coverage.CoverageId)}:{ToStableId(axis.Name)}",
-                ContainerId = containerId,
-                ResourceId = resourceId,
+                Id = $"axis:{identity.StableId}:{MigrationStableIds.Slugify(axis.Name)}",
+                ContainerId = identity.ContainerId,
+                ResourceId = identity.ResourceId,
                 Kind = "coverage-axis",
                 Name = axis.Name,
                 DependencyType = axis.AxisType,
@@ -409,8 +408,7 @@ public sealed partial class OgcCoverageMigrationInventoryScanner
     }
 
     private static IEnumerable<MigrationExternalDependency> BuildRangeDependencies(
-        string containerId,
-        string resourceId,
+        CoverageIdentity identity,
         OgcCoverageDescription coverage)
     {
         foreach (var range in coverage.Ranges
@@ -431,9 +429,9 @@ public sealed partial class OgcCoverageMigrationInventoryScanner
 
             yield return new MigrationExternalDependency
             {
-                Id = $"range:{ToStableId(coverage.CoverageId)}:{ToStableId(range.Name)}",
-                ContainerId = containerId,
-                ResourceId = resourceId,
+                Id = $"range:{identity.StableId}:{MigrationStableIds.Slugify(range.Name)}",
+                ContainerId = identity.ContainerId,
+                ResourceId = identity.ResourceId,
                 Kind = "coverage-range",
                 Name = range.Name,
                 DependencyType = range.Interpretation,
@@ -446,8 +444,7 @@ public sealed partial class OgcCoverageMigrationInventoryScanner
     }
 
     private static IEnumerable<MigrationExternalDependency> BuildTemporalDependencies(
-        string containerId,
-        string resourceId,
+        CoverageIdentity identity,
         OgcCoverageDescription coverage)
     {
         foreach (var temporal in coverage.TemporalDimensions
@@ -470,9 +467,9 @@ public sealed partial class OgcCoverageMigrationInventoryScanner
 
             yield return new MigrationExternalDependency
             {
-                Id = $"temporal:{ToStableId(coverage.CoverageId)}:{ToStableId(temporal.Name)}",
-                ContainerId = containerId,
-                ResourceId = resourceId,
+                Id = $"temporal:{identity.StableId}:{MigrationStableIds.Slugify(temporal.Name)}",
+                ContainerId = identity.ContainerId,
+                ResourceId = identity.ResourceId,
                 Kind = "coverage-temporal-dimension",
                 Name = temporal.Name,
                 DependencyType = "time",
@@ -698,12 +695,6 @@ public sealed partial class OgcCoverageMigrationInventoryScanner
         return uri;
     }
 
-    private static string ToStableId(string value)
-    {
-        var normalized = StableIdRegex().Replace(value.Trim().ToLowerInvariant(), "-").Trim('-');
-        return string.IsNullOrWhiteSpace(normalized) ? "unnamed" : normalized;
-    }
-
     private static string ShortHash(params string?[] values)
     {
         var payload = string.Join("|", values.Where(static value => !string.IsNullOrWhiteSpace(value)));
@@ -762,8 +753,10 @@ public sealed partial class OgcCoverageMigrationInventoryScanner
         }
     }
 
-    [GeneratedRegex("[^a-z0-9]+", RegexOptions.CultureInvariant)]
-    private static partial Regex StableIdRegex();
+    private sealed record CoverageIdentity(string ContainerId, string StableId)
+    {
+        public string ResourceId => $"coverage:{StableId}";
+    }
 
     [GeneratedRegex("\\s+", RegexOptions.CultureInvariant)]
     private static partial Regex SpaceRegex();

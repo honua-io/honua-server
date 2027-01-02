@@ -117,6 +117,57 @@ public sealed partial class PublicInterfaceProofLedgerTests
     }
 
     [ArchitectureTest]
+    public void ProofEvidenceValidator_Rejects_NightlyProof_MatchingWorkflowBySubstring()
+    {
+        var repoRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
+
+        var proof = MakeProof(
+            proofClass: "standards-conformance",
+            executionLane: "nightly:cite-wms-conformance",
+            status: "implemented",
+            ".github/workflows/ci.yml");
+        var surface = MakeSurface("substring-workflow", proof);
+
+        ProofEvidenceValidator.Validate(surface, proof, repoRoot)
+            .Should()
+            .NotBeEmpty("a workflow stem matching only as a substring of the nightly lane must fail");
+    }
+
+    [ArchitectureTest]
+    public void ProofEvidenceValidator_Rejects_ArchitectureHelperFile_WithoutTests()
+    {
+        var repoRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
+
+        var proof = MakeProof(
+            proofClass: "contract-governance",
+            executionLane: "ci:architecture",
+            status: "implemented",
+            "tests/dotnet/Honua.Architecture.Tests/ExpandContractMigrationRule.cs");
+        var surface = MakeSurface("helper-only-architecture", proof);
+
+        ProofEvidenceValidator.Validate(surface, proof, repoRoot)
+            .Should()
+            .NotBeEmpty("a non-test helper file under Honua.Architecture.Tests does not execute a test");
+    }
+
+    [ArchitectureTest]
+    public void ProofEvidenceValidator_Rejects_PythonConftest_AsForeignTestEvidence()
+    {
+        var repoRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
+
+        var proof = MakeProof(
+            proofClass: "tool-interoperability",
+            executionLane: "ci:test-all",
+            status: "implemented",
+            "tests/python/gdal_ogr/conftest.py");
+        var surface = MakeSurface("conftest-only-python", proof);
+
+        ProofEvidenceValidator.Validate(surface, proof, repoRoot)
+            .Should()
+            .NotBeEmpty("pytest conftest.py holds fixtures rather than executable tests");
+    }
+
+    [ArchitectureTest]
     public void ProofEvidenceValidator_Rejects_ManualLaneProof_OnASurfaceWithNoAutomatedGate()
     {
         var repoRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();

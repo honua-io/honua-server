@@ -378,4 +378,47 @@ public class GeoServicesJsonWkbWriterTests
             GeoServicesJsonWkbWriter.MaxHoleToShellCandidates.ToString(System.Globalization.CultureInfo.InvariantCulture),
             ex.Message);
     }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("""{"x":null}""")]
+    [InlineData("""{"x":"NaN"}""")]
+    public void Write_EmptyPointWithoutY_ReturnsNull(string json)
+    {
+        var element = Parse(json);
+
+        Assert.Null(GeoServicesJsonWkbWriter.Write(element, MetadataV2GeometryType.Point));
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Write_PointWithFiniteXMissingY_ThrowsInvalidOperationException()
+    {
+        var element = Parse("""{"x": 1.5}""");
+
+        Assert.Throws<InvalidOperationException>(
+            () => GeoServicesJsonWkbWriter.Write(element, MetadataV2GeometryType.Point));
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Write_PolygonWithUncontainedHoleRing_PromotesOrphanRingToStandaloneShell()
+    {
+        var element = Parse(
+            """
+            {
+              "rings": [
+                [[0,0],[0,10],[10,10],[10,0],[0,0]],
+                [[20,0],[30,0],[30,10],[20,10],[20,0]]
+              ]
+            }
+            """);
+
+        var wkb = GeoServicesJsonWkbWriter.Write(element, MetadataV2GeometryType.MultiPolygon);
+
+        Assert.NotNull(wkb);
+        var polygons = ReadWkbPolygons(wkb!);
+        Assert.Equal(2, polygons.Count);
+        Assert.All(polygons, static polygon => Assert.Single(polygon));
+    }
 }
