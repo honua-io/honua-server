@@ -182,6 +182,73 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests : IAsy
         }
     }
 
+    [Fact]
+    public async Task ImportLayerAsync_ReplaceWithEmptySourceWithoutRecopying_DetachesPriorAttachments()
+    {
+        var schema = await _fixture.CreateIsolatedSchemaAsync("AttachmentRemapEmptySource");
+        try
+        {
+            var storage = new ImportStorage();
+            var store = CreatePersistentStore(storage);
+            var handler = new AttachmentFeatureServerHandler();
+            var service = CreateService(handler, store, new StubLayerPublishingService(42), schema);
+            (await service.ImportLayerAsync(ReimportRequest(schema))).Success.Should().BeTrue();
+
+            handler.FeatureCount = 0;
+            handler.FeaturesJson = """
+                {"features":[],"exceededTransferLimit":false,"spatialReference":{"wkid":4326}}
+                """;
+            var result = await service.ImportLayerAsync(ReimportRequest(schema) with { ImportAttachments = false });
+
+            result.Success.Should().BeTrue();
+            result.FeatureCount.Should().Be(0);
+            var current = await ReadStoredAsync(schema);
+            current.Should().HaveCount(3);
+            current.Should().OnlyContain(attachment => attachment.FeatureId < 0);
+        }
+        finally
+        {
+            await _fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [Fact]
+    public async Task ImportLayerAsync_ReplaceFromDifferentSourceWithoutRecopying_DetachesOldSourceAttachments()
+    {
+        var schema = await _fixture.CreateIsolatedSchemaAsync("AttachmentRemapDifferentSource");
+        try
+        {
+            var storage = new ImportStorage();
+            var store = CreatePersistentStore(storage);
+            var handler = new AttachmentFeatureServerHandler();
+            var service = CreateService(handler, store, new StubLayerPublishingService(42), schema);
+            (await service.ImportLayerAsync(ReimportRequest(schema))).Success.Should().BeTrue();
+
+            handler.HasAttachments = false;
+            handler.FeatureCount = 1;
+            handler.FeaturesJson = """
+                {"features":[{"attributes":{"OBJECTID":2,"Name":"OtherBeta"},"geometry":{"x":-157.2,"y":21.4}}],
+                 "exceededTransferLimit":false,"spatialReference":{"wkid":4326}}
+                """;
+            var differentSourceRequest = ReimportRequest(schema) with
+            {
+                ServiceUrl = "https://example.com/geoservices/rest/services/OtherInspections/FeatureServer",
+                ImportAttachments = false
+            };
+
+            var result = await service.ImportLayerAsync(differentSourceRequest);
+
+            result.Success.Should().BeTrue();
+            var current = await ReadStoredAsync(schema);
+            current.Should().HaveCount(3);
+            current.Should().OnlyContain(attachment => attachment.FeatureId < 0);
+        }
+        finally
+        {
+            await _fixture.DropSchemaAsync(schema);
+        }
+    }
+
     private GeoservicesImportService CreateService(
         HttpMessageHandler handler,
         IAttachmentStore attachmentStore,
@@ -229,8 +296,7 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests : IAsy
             => Task.FromResult(false);
 
         public Task RemapImportedAttachmentsAsync(
-            int layerId,
-            IReadOnlyDictionary<long, long> sourceObjectIds,
+            ImportedAttachmentRemap remap,
             CancellationToken cancellationToken)
             => Task.CompletedTask;
 

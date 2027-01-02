@@ -407,6 +407,7 @@ public sealed class GeoservicesLayerPublicationServiceTests
         warnings.Should().BeEmpty();
         store.LayerId.Should().Be(rewritten.StorageLayerId);
         store.SourceObjectIds.Should().BeEquivalentTo(sourceObjectIds);
+        store.ImportSource.Should().Be(GeoservicesLayerPublicationService.ComputeAttachmentImportSource(ReplaceRequest()));
         publishing.Verify(service => service.ListPublishedLayersAsync(
             It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
         publishing.VerifyAll();
@@ -585,18 +586,20 @@ public sealed class GeoservicesLayerPublicationServiceTests
 
         public int? LayerId { get; private set; }
 
+        public string? ImportSource { get; private set; }
+
         public IReadOnlyDictionary<long, long>? SourceObjectIds { get; private set; }
 
         public Exception? Failure { get; init; }
 
         public Task RemapImportedAttachmentsAsync(
-            int layerId,
-            IReadOnlyDictionary<long, long> sourceObjectIds,
+            ImportedAttachmentRemap remap,
             CancellationToken cancellationToken)
         {
             Calls++;
-            LayerId = layerId;
-            SourceObjectIds = sourceObjectIds;
+            LayerId = remap.LayerId;
+            ImportSource = remap.ImportSource;
+            SourceObjectIds = remap.SourceObjectIds;
             return Failure is null ? Task.CompletedTask : Task.FromException(Failure);
         }
 

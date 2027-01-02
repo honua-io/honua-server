@@ -52,16 +52,7 @@ internal sealed partial class GeoservicesImportService
         }
 
         var generation = Guid.NewGuid();
-        // Credentials are deliberately excluded; source identity survives token rotation.
-        var serviceUri = new UriBuilder(request.ServiceUrl)
-        {
-            UserName = string.Empty,
-            Password = string.Empty,
-            Query = string.Empty,
-            Fragment = string.Empty
-        }.Uri;
-        var source = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
-            System.Text.Encoding.UTF8.GetBytes($"{serviceUri.GetLeftPart(UriPartial.Path).TrimEnd('/')}:{request.LayerId}")));
+        var source = GeoservicesLayerPublicationService.ComputeAttachmentImportSource(request);
 
         Log.AttachmentCopyStarting(_logger, request.LayerId, objectIdMap.Count);
         ReportProgress(
