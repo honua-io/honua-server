@@ -6,7 +6,7 @@ const test = require('node:test');
 // Exercise the actual github-script body so workflow edits retain the boundary.
 const workflow = fs.readFileSync(path.join(__dirname, '../../.github/workflows/security-nightly.yml'), 'utf8');
 const step = workflow.split('      - name: File findings in the private security tracker\n')[1]
-  .split('      - name: Open a public maintenance issue')[0];
+  .split('\n      - name: ')[0];
 const script = step.split('          script: |\n')[1]
   .split('\n').map(line => line.replace(/^ {12}/, '')).join('\n');
 const execute = new (Object.getPrototypeOf(async function () {}).constructor)('require', 'process', 'github', script);

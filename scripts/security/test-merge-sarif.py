@@ -91,25 +91,25 @@ class MergeSarifTests(unittest.TestCase):
             )
             self.assertFalse(out.exists())
 
-    def test_sbom_cve_monitor_fails_closed_on_missing_sarif_artifacts(self):
+    def test_sbom_cve_monitor_fails_closed_on_missing_sarif_and_uploads_directly(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/sbom-cve-monitor.yml").read_text(encoding="utf-8"))
-        steps = workflow["jobs"]["upload-sbom-sarif"]["steps"]
-        download = next(step for step in steps if step["name"] == "Download SBOM SARIF artifacts")
-        self.assertNotIn("continue-on-error", download)
-        merge = next(step for step in steps if step["name"] == "Merge per-platform SBOM SARIF documents")
-        self.assertIn("--allow-empty", merge["run"])
-        self.assertIn('merged_count" -eq 0', merge["run"])
-        self.assertIn("exit 1", merge["run"])
+        steps = {step["name"]: step for step in workflow["jobs"]["scan-shipped-sbom"]["steps"] if step.get("name")}
+        verify = steps["Verify SBOM SARIF was produced"]
+        self.assertNotIn("continue-on-error", verify)
+        self.assertIn("exit 1", verify["run"])
+        upload = steps["Upload SBOM SARIF to GitHub Code Scanning"]
+        self.assertTrue(upload["uses"].startswith("github/codeql-action/upload-sarif@"))
+        self.assertNotIn("upload-sbom-sarif", workflow["jobs"])
 
-    def test_security_nightly_fails_closed_on_missing_sarif_artifacts(self):
+    def test_security_nightly_fails_closed_on_missing_sarif_and_uploads_directly(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/security-nightly.yml").read_text(encoding="utf-8"))
-        steps = workflow["jobs"]["supported-release-image-sarif"]["steps"]
-        download = next(step for step in steps if step.get("name") == "Download release scan SARIF artifacts")
-        self.assertNotIn("continue-on-error", download)
-        merge = next(step for step in steps if step.get("name") == "Merge per-platform release SARIF documents")
-        self.assertIn("--allow-empty", merge["run"])
-        self.assertIn('merged_count" -eq 0', merge["run"])
-        self.assertIn("exit 1", merge["run"])
+        steps = {step["name"]: step for step in workflow["jobs"]["supported-release-image-scan"]["steps"] if step.get("name")}
+        verify = steps["Verify release image SARIF was produced"]
+        self.assertNotIn("continue-on-error", verify)
+        self.assertIn("exit 1", verify["run"])
+        upload = steps["Submit release image SARIF"]
+        self.assertTrue(upload["uses"].startswith("github/codeql-action/upload-sarif@"))
+        self.assertNotIn("supported-release-image-sarif", workflow["jobs"])
 
 
 if __name__ == "__main__":

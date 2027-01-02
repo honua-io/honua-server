@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+import yaml
 
 spec = importlib.util.spec_from_file_location("release_images", Path(__file__).with_name("release_images.py"))
 ri = importlib.util.module_from_spec(spec)
@@ -304,6 +305,55 @@ class AttestationFreeCopy(unittest.TestCase):
         for bad in (self.INDEX, attested, dict(manifest, subject={"digest": "sha256:" + "1" * 64})):
             with self.assertRaises(ValueError):
                 ri.assert_single_manifest(bad)
+
+
+class PublicArtifactDisclosure(unittest.TestCase):
+    ROOT = Path(__file__).resolve().parents[2]
+    FORBIDDEN_ARTIFACT_PATTERNS = (
+        "release-image-trivy.json",
+        "*.sarif",
+        ".sarif",
+        "-verdict.json",
+        "sbom-scan-results",
+        "advisories-${{ matrix.key }}.json",
+        "advisories-${{ matrix.key }}.md",
+    )
+
+    @classmethod
+    def _upload_paths(cls, workflow_name: str, job_name: str) -> list[str]:
+        wf = yaml.safe_load((cls.ROOT / ".github/workflows" / workflow_name).read_text(encoding="utf-8"))
+        paths: list[str] = []
+        for step in wf["jobs"][job_name]["steps"]:
+            if str(step.get("uses", "")).startswith("actions/upload-artifact@"):
+                raw = str(step.get("with", {}).get("path", ""))
+                paths.extend(line.strip() for line in raw.splitlines() if line.strip())
+        return paths
+
+    def test_security_nightly_does_not_upload_raw_release_scan_details(self):
+        paths = self._upload_paths("security-nightly.yml", "supported-release-image-scan")
+        self.assertTrue(paths)
+        for entry in paths:
+            for forbidden in ("release-image-trivy.json", ".sarif", "-verdict.json"):
+                self.assertNotIn(forbidden, entry)
+
+    def test_sbom_cve_monitor_does_not_upload_raw_scan_or_advisory_details(self):
+        paths = self._upload_paths("sbom-cve-monitor.yml", "scan-shipped-sbom")
+        self.assertTrue(paths)
+        for entry in paths:
+            for forbidden in (".sarif", "sbom-scan-results", "advisories-${{ matrix.key }}.json", "advisories-${{ matrix.key }}.md"):
+                self.assertNotIn(forbidden, entry)
+
+    def test_sbom_cve_monitor_does_not_write_advisory_markdown_to_step_summary(self):
+        raw = (self.ROOT / ".github/workflows/sbom-cve-monitor.yml").read_text(encoding="utf-8")
+        wf = yaml.safe_load(raw)
+        steps = wf["jobs"]["scan-shipped-sbom"]["steps"]
+        for step in steps:
+            run = str(step.get("run", ""))
+            for line in run.splitlines():
+                if "GITHUB_STEP_SUMMARY" in line:
+                    self.assertNotIn("advisories-", line)
+                    self.assertNotIn(".md", line)
+                    self.assertNotIn("cat ", line)
 
 
 if __name__ == "__main__":
