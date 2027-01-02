@@ -205,12 +205,6 @@ internal sealed partial class ODataBatchHandler
                 request.Id, 400, "InvalidRequest", $"Requests in atomicity group '{segment.AtomicityGroup}' must be adjacent."))];
         }
 
-        if (FindDuplicateRequestId(segment.Requests) is { } duplicateId)
-        {
-            return [.. segment.Requests.Select(request => CreateErrorResponse(
-                request.Id, 400, "InvalidRequest", $"Duplicate request id '{duplicateId}'."))];
-        }
-
         return HasDependencies(segment.Requests)
             ? [.. CreateAtomicDependencyErrors(segment.Requests)]
             : await ProcessAtomicGroupAsync(run.Context, segment.Requests, run.BaseUrl, cancellationToken);
