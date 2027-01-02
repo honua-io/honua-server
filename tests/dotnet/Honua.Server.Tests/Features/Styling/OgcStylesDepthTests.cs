@@ -326,6 +326,34 @@ public sealed class OgcStylesDepthTests : IAsyncLifetime
         response.StatusCode.Should().Be(HttpStatusCode.UnsupportedMediaType);
     }
 
+    [IntegrationTheory]
+    [InlineData("APPLICATION/JSON")]
+    [InlineData("Application/Vnd.Mapbox.Style+Json")]
+    [Operation(Operations.Create)]
+    [Operation(Operations.Update)]
+    [Endpoint("POST /ogc/styles")]
+    [Endpoint("PUT /ogc/styles/{styleId}")]
+    public async Task PostAndPutStyle_WithUppercaseContentType_Succeeds(string contentType)
+    {
+        var client = _fixture.CreateAdminClient();
+        var styleId = $"upper-ct-{Guid.NewGuid():N}";
+        var body = BuildDefaultStyleJson();
+
+        using var postContent = new StringContent(body, Encoding.UTF8);
+        postContent.Headers.Remove("Content-Type");
+        postContent.Headers.TryAddWithoutValidation("Content-Type", contentType);
+        using var postRequest = new HttpRequestMessage(HttpMethod.Post, "/ogc/styles") { Content = postContent };
+        postRequest.Headers.TryAddWithoutValidation("X-Style-Id", styleId);
+        var postResponse = await client.SendAsync(postRequest);
+        postResponse.StatusCode.Should().Be(HttpStatusCode.Created, await postResponse.Content.ReadAsStringAsync());
+
+        using var putContent = new StringContent(body, Encoding.UTF8);
+        putContent.Headers.Remove("Content-Type");
+        putContent.Headers.TryAddWithoutValidation("Content-Type", contentType);
+        var putResponse = await client.PutAsync($"/ogc/styles/{Uri.EscapeDataString(styleId)}", putContent);
+        putResponse.StatusCode.Should().Be(HttpStatusCode.NoContent, await putResponse.Content.ReadAsStringAsync());
+    }
+
     [IntegrationTest]
     [Operation(Operations.Update)]
     [Endpoint("PUT /ogc/styles/{styleId}")]

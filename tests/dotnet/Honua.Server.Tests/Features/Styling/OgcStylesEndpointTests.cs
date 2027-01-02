@@ -269,6 +269,47 @@ public sealed partial class OgcStylesEndpointTests : IAsyncLifetime
     }
 
     [IntegrationTest]
+    [Operation(Operations.GetMetadata)]
+    [Endpoint("GET /ogc/styles/{styleId}")]
+    [Endpoint("GET /ogc/styles/{styleId}/metadata")]
+    public async Task GetStylesheet_WithFormatQueryParameter_SelectsEncodingRejectsUnknownAndEmitsDistinctLinks()
+    {
+        var client = _fixture.CreateAdminClient();
+        var styleId = await SeedAndResolveStyleIdAsync(client);
+        var encoded = Uri.EscapeDataString(styleId);
+
+        var sldResponse = await client.GetAsync($"/ogc/styles/{encoded}?f=sld10");
+        sldResponse.Be200Ok();
+        sldResponse.Content.Headers.ContentType?.MediaType.Should().Be("application/vnd.ogc.sld+xml");
+        (await sldResponse.Content.ReadAsStringAsync()).Should().Contain("StyledLayerDescriptor");
+
+        using var overrideRequest = new HttpRequestMessage(HttpMethod.Get, $"/ogc/styles/{encoded}?f=sld11");
+        overrideRequest.Headers.Accept.Add(MediaTypeWithQualityHeaderValue.Parse(GlStyleMediaType));
+        var sld11Response = await client.SendAsync(overrideRequest);
+        sld11Response.Be200Ok();
+        sld11Response.Content.Headers.ContentType?.MediaType.Should().Be("application/vnd.ogc.sld+xml");
+        (await sld11Response.Content.ReadAsStringAsync()).Should().Contain("version=\"1.1.0\"");
+
+        var badFormat = await client.GetAsync($"/ogc/styles/{encoded}?f=garbage");
+        badFormat.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        var metadata = await client.GetAsync($"/ogc/styles/{encoded}/metadata");
+        metadata.Be200Ok();
+        using var document = JsonDocument.Parse(await metadata.Content.ReadAsStringAsync());
+        var stylesheetLinks = document.RootElement.GetProperty("links").EnumerateArray()
+            .Where(l => l.GetProperty("rel").GetString() == "stylesheet")
+            .ToArray();
+        var hrefs = stylesheetLinks.Select(l => l.GetProperty("href").GetString()!).ToArray();
+        hrefs.Should().HaveCount(4);
+        hrefs.Should().OnlyHaveUniqueItems();
+
+        var sldLink = stylesheetLinks.Single(l => l.GetProperty("type").GetString() == Sld10MediaType);
+        var followedSld = await client.GetAsync(new Uri(sldLink.GetProperty("href").GetString()!).PathAndQuery);
+        followedSld.Be200Ok();
+        followedSld.Content.Headers.ContentType?.MediaType.Should().Be("application/vnd.ogc.sld+xml");
+    }
+
+    [IntegrationTest]
     [Operation(Operations.Update)]
     [Endpoint("PUT /ogc/styles/{styleId}")]
     public async Task PutStyle_WithValidMapLibre_Returns204()
