@@ -29,6 +29,20 @@ let client: FeatureServerClient;
 let geometryGenerator: GeometryGenerator;
 const createdObjectIds: number[] = [];
 
+async function addTestFeatures(
+  adds: Array<{ geometry?: unknown; attributes: Record<string, unknown> }>,
+): Promise<number[]> {
+  const response = await client.applyEdits({ adds });
+  expect(response.status).toBe(200);
+  expect(response.data.addResults).toHaveLength(adds.length);
+  const objectIds: number[] = [];
+  for (const result of response.data.addResults!) {
+    assertEditSuccess(result);
+    objectIds.push(result.objectId!);
+  }
+  return objectIds;
+}
+
 beforeAll(() => {
   client = new FeatureServerClient();
   geometryGenerator = new GeometryGenerator();
@@ -191,32 +205,22 @@ describe('ApplyEdits - Add Operations', () => {
 // =============================================================================
 
 describe('ApplyEdits - Update Operations', () => {
-  let testObjectId: number | null = null;
+  let testObjectId: number;
 
   beforeAll(async () => {
-    // Create a feature to update
     const point = geometryGenerator.point('update_target');
-    const response = await client.applyEdits({
-      adds: [
-        {
-          geometry: point.esriJson,
-          attributes: { name: 'Original Name' },
-        },
-      ],
-    });
-
-    if (response.status === 200 && response.data.addResults?.[0]?.success) {
-      testObjectId = response.data.addResults[0].objectId!;
-      createdObjectIds.push(testObjectId);
-    }
+    const [objectId] = await addTestFeatures([
+      {
+        geometry: point.esriJson,
+        attributes: { name: 'Original Name' },
+      },
+    ]);
+    testObjectId = objectId;
+    createdObjectIds.push(testObjectId);
   });
 
   describe('Update Attributes', () => {
     it('should update feature attributes', async () => {
-      if (!testObjectId) {
-        return; // Skip if setup failed
-      }
-
       const response = await client.applyEdits({
         updates: [
           {
@@ -230,47 +234,32 @@ describe('ApplyEdits - Update Operations', () => {
 
       expect(response.status).toBe(200);
       expect(response.data.updateResults).toBeDefined();
-      expect(response.data.updateResults?.length).toBe(1);
+      expect(response.data.updateResults).toHaveLength(1);
       expect(response.data.updateResults?.[0].success).toBe(true);
     });
 
     it('should verify updated attributes', async () => {
-      if (!testObjectId) {
-        return;
-      }
-
       const queryResponse = await client.query({
         where: `OBJECTID = ${testObjectId}`,
       });
 
       const data = assertEsriFeatureSet(queryResponse);
-      if (data.features.length > 0) {
-        expect(data.features[0].attributes.name).toBe('Updated Name');
-      }
+      expect(data.features).toHaveLength(1);
+      expect(data.features[0].attributes.name).toBe('Updated Name');
     });
   });
 
   describe('Update Geometry', () => {
     it('should update feature geometry', async () => {
-      // Create a new feature to update geometry
       const point1 = geometryGenerator.point('geom_update_original', -122.4);
-      const addResponse = await client.applyEdits({
-        adds: [
-          {
-            geometry: point1.esriJson,
-            attributes: { name: 'Geometry Update Test' },
-          },
-        ],
-      });
-
-      if (addResponse.status !== 200 || !addResponse.data.addResults?.[0]?.success) {
-        return;
-      }
-
-      const objectId = addResponse.data.addResults[0].objectId!;
+      const [objectId] = await addTestFeatures([
+        {
+          geometry: point1.esriJson,
+          attributes: { name: 'Geometry Update Test' },
+        },
+      ]);
       createdObjectIds.push(objectId);
 
-      // Update the geometry
       const point2 = geometryGenerator.point('geom_update_new', -122.5);
       const updateResponse = await client.applyEdits({
         updates: [
@@ -282,7 +271,19 @@ describe('ApplyEdits - Update Operations', () => {
       });
 
       expect(updateResponse.status).toBe(200);
+      expect(updateResponse.data.updateResults).toHaveLength(1);
       expect(updateResponse.data.updateResults?.[0].success).toBe(true);
+
+      const queryResponse = await client.query({
+        where: `OBJECTID = ${objectId}`,
+        returnGeometry: true,
+      });
+      const data = assertEsriFeatureSet(queryResponse);
+      expect(data.features).toHaveLength(1);
+      const geom = data.features[0].geometry as { x: number; y: number };
+      const expected = point2.esriJson as { x: number; y: number };
+      expect(geom.x).toBeCloseTo(expected.x, 5);
+      expect(geom.y).toBeCloseTo(expected.y, 5);
     });
   });
 
@@ -299,15 +300,14 @@ describe('ApplyEdits - Update Operations', () => {
         ],
       });
 
-      if (response.status === 200) {
-        expect(response.data.updateResults?.[0].success).toBe(false);
-      }
+      expect(response.status).toBe(200);
+      expect(response.data.updateResults).toHaveLength(1);
+      expect(response.data.updateResults?.[0].success).toBe(false);
     });
   });
 
   describe('Update Multiple Features', () => {
     it('should update multiple features in single request', async () => {
-      // Create features to update
       const adds = [];
       for (let i = 0; i < 3; i++) {
         const point = geometryGenerator.point(`multi_update_${i}`, -122.4 + i * 0.01);
@@ -317,18 +317,9 @@ describe('ApplyEdits - Update Operations', () => {
         });
       }
 
-      const addResponse = await client.applyEdits({ adds });
-      if (addResponse.status !== 200) return;
-
-      const objectIds = addResponse.data.addResults
-        ?.filter((r) => r.success && r.objectId)
-        .map((r) => r.objectId!) || [];
-
+      const objectIds = await addTestFeatures(adds);
       createdObjectIds.push(...objectIds);
 
-      if (objectIds.length < 3) return;
-
-      // Update all features
       const updates = objectIds.map((id, i) => ({
         attributes: {
           OBJECTID: id,
@@ -339,7 +330,22 @@ describe('ApplyEdits - Update Operations', () => {
       const updateResponse = await client.applyEdits({ updates });
 
       expect(updateResponse.status).toBe(200);
-      expect(updateResponse.data.updateResults?.length).toBe(3);
+      expect(updateResponse.data.updateResults).toHaveLength(3);
+      for (const result of updateResponse.data.updateResults!) {
+        expect(result.success).toBe(true);
+      }
+
+      const queryResponse = await client.query({
+        where: `OBJECTID IN (${objectIds.join(',')})`,
+      });
+      const data = assertEsriFeatureSet(queryResponse);
+      expect(data.features).toHaveLength(3);
+      const nameById = new Map(
+        data.features.map((f) => [f.attributes.OBJECTID ?? f.attributes.objectid, f.attributes.name]),
+      );
+      objectIds.forEach((id, i) => {
+        expect(nameById.get(id)).toBe(`Updated Multi ${i}`);
+      });
     });
   });
 });
@@ -351,38 +357,32 @@ describe('ApplyEdits - Update Operations', () => {
 describe('ApplyEdits - Delete Operations', () => {
   describe('Delete Single Feature', () => {
     it('should delete a single feature', async () => {
-      // Create a feature to delete
       const point = geometryGenerator.point('delete_single');
-      const addResponse = await client.applyEdits({
-        adds: [
-          {
-            geometry: point.esriJson,
-            attributes: { name: 'To Be Deleted' },
-          },
-        ],
-      });
+      const [objectId] = await addTestFeatures([
+        {
+          geometry: point.esriJson,
+          attributes: { name: 'To Be Deleted' },
+        },
+      ]);
 
-      if (addResponse.status !== 200 || !addResponse.data.addResults?.[0]?.success) {
-        return;
-      }
-
-      const objectId = addResponse.data.addResults[0].objectId!;
-
-      // Delete the feature
       const deleteResponse = await client.applyEdits({
         deletes: [objectId],
       });
 
       expect(deleteResponse.status).toBe(200);
       expect(deleteResponse.data.deleteResults).toBeDefined();
-      expect(deleteResponse.data.deleteResults?.length).toBe(1);
+      expect(deleteResponse.data.deleteResults).toHaveLength(1);
       expect(deleteResponse.data.deleteResults?.[0].success).toBe(true);
+
+      const queryResponse = await client.query({
+        where: `OBJECTID = ${objectId}`,
+      });
+      expect(assertEsriFeatureSet(queryResponse).features).toHaveLength(0);
     });
   });
 
   describe('Delete Multiple Features', () => {
     it('should delete multiple features in single request', async () => {
-      // Create features to delete
       const adds = [];
       for (let i = 0; i < 3; i++) {
         const point = geometryGenerator.point(`delete_multi_${i}`, -122.4 + i * 0.01);
@@ -392,22 +392,22 @@ describe('ApplyEdits - Delete Operations', () => {
         });
       }
 
-      const addResponse = await client.applyEdits({ adds });
-      if (addResponse.status !== 200) return;
+      const objectIds = await addTestFeatures(adds);
 
-      const objectIds = addResponse.data.addResults
-        ?.filter((r) => r.success && r.objectId)
-        .map((r) => r.objectId!) || [];
-
-      if (objectIds.length < 3) return;
-
-      // Delete all features
       const deleteResponse = await client.applyEdits({
         deletes: objectIds,
       });
 
       expect(deleteResponse.status).toBe(200);
-      expect(deleteResponse.data.deleteResults?.length).toBe(3);
+      expect(deleteResponse.data.deleteResults).toHaveLength(3);
+      for (const result of deleteResponse.data.deleteResults!) {
+        expect(result.success).toBe(true);
+      }
+
+      const queryResponse = await client.query({
+        where: `OBJECTID IN (${objectIds.join(',')})`,
+      });
+      expect(assertEsriFeatureSet(queryResponse).features).toHaveLength(0);
     });
   });
 
@@ -430,29 +430,15 @@ describe('ApplyEdits - Delete Operations', () => {
 
 describe('ApplyEdits - Combined Operations', () => {
   it('should perform add, update, and delete in single request', async () => {
-    // Create features for update and delete
     const point1 = geometryGenerator.point('combined_update', -122.41);
     const point2 = geometryGenerator.point('combined_delete', -122.42);
 
-    const setupResponse = await client.applyEdits({
-      adds: [
-        { geometry: point1.esriJson, attributes: { name: 'Update Target' } },
-        { geometry: point2.esriJson, attributes: { name: 'Delete Target' } },
-      ],
-    });
+    const [updateId, deleteId] = await addTestFeatures([
+      { geometry: point1.esriJson, attributes: { name: 'Update Target' } },
+      { geometry: point2.esriJson, attributes: { name: 'Delete Target' } },
+    ]);
+    createdObjectIds.push(updateId);
 
-    if (setupResponse.status !== 200) return;
-
-    const addResults = setupResponse.data.addResults || [];
-    if (addResults.length < 2 || !addResults[0].success || !addResults[1].success) {
-      return;
-    }
-
-    const updateId = addResults[0].objectId!;
-    const deleteId = addResults[1].objectId!;
-    createdObjectIds.push(updateId); // Track for cleanup
-
-    // Combined operation
     const newPoint = geometryGenerator.point('combined_add', -122.43);
     const combinedResponse = await client.applyEdits({
       adds: [
@@ -465,14 +451,29 @@ describe('ApplyEdits - Combined Operations', () => {
     });
 
     expect(combinedResponse.status).toBe(200);
-    expect(combinedResponse.data.addResults).toBeDefined();
-    expect(combinedResponse.data.updateResults).toBeDefined();
-    expect(combinedResponse.data.deleteResults).toBeDefined();
+    expect(combinedResponse.data.addResults).toHaveLength(1);
+    expect(combinedResponse.data.updateResults).toHaveLength(1);
+    expect(combinedResponse.data.deleteResults).toHaveLength(1);
 
-    // Track new feature for cleanup
-    if (combinedResponse.data.addResults?.[0]?.objectId) {
-      createdObjectIds.push(combinedResponse.data.addResults[0].objectId);
-    }
+    const addResult = combinedResponse.data.addResults![0];
+    assertEditSuccess(addResult);
+    const addedId = addResult.objectId!;
+    createdObjectIds.push(addedId);
+    expect(combinedResponse.data.updateResults![0].success).toBe(true);
+    expect(combinedResponse.data.deleteResults![0].success).toBe(true);
+
+    const addedQuery = await client.query({ where: `OBJECTID = ${addedId}` });
+    const addedData = assertEsriFeatureSet(addedQuery);
+    expect(addedData.features).toHaveLength(1);
+    expect(addedData.features[0].attributes.name).toBe('New Feature');
+
+    const updatedQuery = await client.query({ where: `OBJECTID = ${updateId}` });
+    const updatedData = assertEsriFeatureSet(updatedQuery);
+    expect(updatedData.features).toHaveLength(1);
+    expect(updatedData.features[0].attributes.name).toBe('Updated');
+
+    const deletedQuery = await client.query({ where: `OBJECTID = ${deleteId}` });
+    expect(assertEsriFeatureSet(deletedQuery).features).toHaveLength(0);
   });
 
   it('should handle partial failure in combined operations', async () => {
