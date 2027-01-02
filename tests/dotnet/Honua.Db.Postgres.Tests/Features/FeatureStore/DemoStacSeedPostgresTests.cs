@@ -500,6 +500,42 @@ public sealed class DemoStacSeedPostgresTests(PostgresFixture fixture)
         }
     }
 
+    [IntegrationTest]
+    public async Task Apply_MissingFeatureRelation_RecoversSnapshotLoadGuardedTrigger()
+    {
+        var connectionString = await fixture.CreateIsolatedDatabaseAsync(
+            nameof(Apply_MissingFeatureRelation_RecoversSnapshotLoadGuardedTrigger));
+        var databaseName = new NpgsqlConnectionStringBuilder(connectionString).Database!;
+
+        try
+        {
+            await using var dataSource = NpgsqlDataSource.Create(connectionString);
+            await CreateMetadataV2TablesAsync(dataSource);
+            await CreateChangeTrackingTablesAsync(dataSource);
+            await InstallCurrentChangeTrackingFunctionsAsync(dataSource);
+
+            var seed = RenderSeed(injectFailure: false);
+            await ExecuteAsync(dataSource, seed);
+
+            await ExecuteAsync(dataSource, SnapshotLoadInsertSql);
+            (await ScalarInt64Async(dataSource, SnapshotLoadChangeCountSql))
+                .Should().Be(0, "snapshot loads must skip per-row feature_changes writes after recovery");
+
+            await ExecuteAsync(dataSource, NormalInsertSql);
+            (await ScalarInt64Async(dataSource, NormalInsertChangeCountSql))
+                .Should().Be(1, "normal writes must still emit feature_changes rows after recovery");
+
+            await ExecuteAsync(dataSource, ReplaceTriggerWithUnguardedDefinitionSql);
+            Func<Task> rerunWithUnguardedTrigger = () => ExecuteAsync(dataSource, seed);
+            var failure = await rerunWithUnguardedTrigger.Should().ThrowAsync<PostgresException>();
+            failure.Which.SqlState.Should().Be("55000");
+        }
+        finally
+        {
+            await fixture.DropDatabaseAsync(databaseName);
+        }
+    }
+
     private static string RenderSeed(bool injectFailure, string schema = "honua")
     {
         var seedPath = Path.Join(AppContext.BaseDirectory, "Seed", "demo-stac-imagery-v1.sql");
@@ -1043,6 +1079,37 @@ public sealed class DemoStacSeedPostgresTests(PostgresFixture fixture)
         CREATE TRIGGER trigger_track_feature_changes
             AFTER INSERT OR DELETE OR UPDATE OF objectid ON honua.features
             FOR EACH ROW
+            WHEN (current_setting('honua.snapshot_load', true) IS DISTINCT FROM 'on')
+            EXECUTE FUNCTION honua.track_feature_changes();
+        """;
+
+    private const string SnapshotLoadInsertSql =
+        """
+        BEGIN;
+        SET LOCAL honua.snapshot_load = 'on';
+        INSERT INTO honua.features (objectid, layer_id, geometry, attributes)
+        VALUES (990501, 90810, NULL, '{"source":"snapshot-load-regression"}'::jsonb);
+        COMMIT;
+        """;
+
+    private const string SnapshotLoadChangeCountSql =
+        "SELECT count(*) FROM honua.feature_changes WHERE objectid = 990501";
+
+    private const string NormalInsertSql =
+        """
+        INSERT INTO honua.features (objectid, layer_id, geometry, attributes)
+        VALUES (990502, 90810, NULL, '{"source":"normal-write-regression"}'::jsonb);
+        """;
+
+    private const string NormalInsertChangeCountSql =
+        "SELECT count(*) FROM honua.feature_changes WHERE objectid = 990502";
+
+    private const string ReplaceTriggerWithUnguardedDefinitionSql =
+        """
+        DROP TRIGGER trigger_track_feature_changes ON honua.features;
+        CREATE TRIGGER trigger_track_feature_changes
+            AFTER INSERT OR UPDATE OR DELETE ON honua.features
+            FOR EACH ROW
             EXECUTE FUNCTION honua.track_feature_changes();
         """;
 
@@ -1052,6 +1119,7 @@ public sealed class DemoStacSeedPostgresTests(PostgresFixture fixture)
         CREATE TRIGGER trigger_track_feature_changes
             AFTER INSERT OR UPDATE OR DELETE ON honua.features
             FOR EACH ROW
+            WHEN (current_setting('honua.snapshot_load', true) IS DISTINCT FROM 'on')
             EXECUTE FUNCTION honua.track_feature_changes();
         """;
 
