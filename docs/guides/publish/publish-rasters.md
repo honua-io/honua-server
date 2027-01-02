@@ -42,6 +42,8 @@ Raster storage needs the `postgis_raster` extension in the server's database. On
 
 Every raster uploaded to the same layer must match the layer's first raster in SRID and band count; mismatches return `400` with a structured homogeneity message.
 
+Imports into one layer run one at a time. An import that finds the layer busy for 5 seconds returns `409` with a `Retry-After` header; send it again after the running import completes. Imports into different layers do not wait for each other.
+
 PNG and JPEG pictures draw bands 1, 2 and 3 as red, green and blue. A fourth band is drawn as transparency only when the file declares it as alpha: PNG color type RGBA, or a four-sample TIFF whose `ExtraSamples` tag is associated or unassociated alpha. Otherwise it is treated as data, such as near infrared, and the picture is opaque. The declaration is recorded at import, so if a data band was exported as alpha by mistake, correct the file (for example, `gdal_translate -colorinterp_4 undefined`) and import it again. All bands stay available to TIFF export, identify and band selection.
 
 Four-band rasters imported before this declaration was recorded default to `fourth_band_is_alpha = false` because the original file metadata is not kept. After upgrading from an earlier release, re-import existing RGBA rasters to restore transparency in PNG pictures.

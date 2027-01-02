@@ -28,8 +28,6 @@ internal sealed partial class PostgresRasterImportService : IRasterImportService
     internal static readonly byte[] PngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
     // JPEG SOI marker: 0xFF 0xD8
     private static readonly byte[] _jpegSoiMarker = [0xFF, 0xD8];
-    // Stable namespace for PostgreSQL two-key advisory locks used by raster imports.
-    private const int RasterImportLayerLockNamespace = 0x0484_5221;
 
     private readonly IAdoNetDatabaseConnectionProvider _connectionProvider;
     private readonly ICrsDetectionService _crsDetectionService;
@@ -100,8 +98,7 @@ internal sealed partial class PostgresRasterImportService : IRasterImportService
             long rasterId;
             try
             {
-                await AcquireLayerImportLockAsync(
-                    connection, transaction, request.LayerId, cancellationToken).ConfigureAwait(false);
+                await AcquireLayerImportLockAsync(transaction, request.LayerId, cancellationToken).ConfigureAwait(false);
 
                 rasterId = await InsertRasterDataAsync(
                     connection, transaction, request, ingest with { FileBytes = fileBytes }, cancellationToken).ConfigureAwait(false);
@@ -552,21 +549,6 @@ internal sealed partial class PostgresRasterImportService : IRasterImportService
             // The provider may already have aborted the transaction after a
             // server-side raster error. Preserve the original failure path.
         }
-    }
-
-    private static async Task AcquireLayerImportLockAsync(
-        DbConnection connection,
-        DbTransaction transaction,
-        int layerId,
-        CancellationToken cancellationToken)
-    {
-        await using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = "SELECT pg_advisory_xact_lock(@namespace, @layerId);";
-        command.AddParameter("@namespace", RasterImportLayerLockNamespace);
-        command.AddParameter("@layerId", layerId);
-
-        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<(int Width, int Height, int BandCount, int Srid)> ReadRasterMetadataAsync(

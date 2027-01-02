@@ -8785,6 +8785,25 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
+          "409": {
+            "description": "Another raster import into the same layer is still running. Retry after the indicated delay. Also returned when an Idempotency-Key is reused for a different request or while its first request is still running, without Retry-After.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying an import into the busy layer.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "413": {
             "description": "Request payload exceeds the configured raster import size limit (enforced by the shared limits middleware before the handler runs).",
             "content": {

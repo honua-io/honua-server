@@ -16,6 +16,7 @@ public sealed class RasterImportRefusalStatusTests
     [InlineData(RasterImportFailureKind.LayerNotFound, StatusCodes.Status404NotFound)]
     [InlineData(RasterImportFailureKind.UnsupportedContent, StatusCodes.Status415UnsupportedMediaType)]
     [InlineData(RasterImportFailureKind.TooLarge, StatusCodes.Status413PayloadTooLarge)]
+    [InlineData(RasterImportFailureKind.LayerBusy, StatusCodes.Status409Conflict)]
     public void StatusCodeFor_EachRefusal_NamesItsStatus(RasterImportFailureKind kind, int expected)
         => RasterImportEndpoints.StatusCodeFor(kind).Should().Be(expected);
 }

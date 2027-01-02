@@ -25,6 +25,7 @@ internal static partial class RasterImportEndpoints
 {
     private const string InvalidRasterImportRequestMessage = "Raster import request is invalid.";
     private const int MaxSidecarFileSizeBytes = 64 * 1024;
+    internal const int LayerBusyRetryAfterSeconds = 10;
 
     internal sealed class RasterImportEndpointsLog
     {
@@ -273,6 +274,11 @@ internal static partial class RasterImportEndpoints
         var result = await importService.ImportAsync(request, CreateProgressReporter(context), cancellationToken);
         if (!result.Success)
         {
+            if (result.FailureKind == RasterImportFailureKind.LayerBusy)
+            {
+                context.Response.Headers.RetryAfter = LayerBusyRetryAfterSeconds.ToString(CultureInfo.InvariantCulture);
+            }
+
             await AdminResponseWriter.WriteErrorAsync(
                 context, result.ErrorMessage ?? "Raster import failed", StatusCodeFor(result.FailureKind));
             return;
@@ -294,6 +300,7 @@ internal static partial class RasterImportEndpoints
         RasterImportFailureKind.LayerNotFound => StatusCodes.Status404NotFound,
         RasterImportFailureKind.UnsupportedContent => StatusCodes.Status415UnsupportedMediaType,
         RasterImportFailureKind.TooLarge => StatusCodes.Status413PayloadTooLarge,
+        RasterImportFailureKind.LayerBusy => StatusCodes.Status409Conflict,
         _ => StatusCodes.Status422UnprocessableEntity,
     };
 

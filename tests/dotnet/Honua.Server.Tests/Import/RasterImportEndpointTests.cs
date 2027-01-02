@@ -9,6 +9,7 @@ using System.Globalization;
 using FluentAssertions;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Import.RasterImport;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -475,6 +476,45 @@ public class RasterImportEndpointTests : IAsyncLifetime
         body.Should().Contain("GTiff, PNG");
     }
 
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/import/raster")]
+    public async Task ImportRaster_WhenLayerBusy_Returns409WithRetryAfter()
+    {
+        const string BusyDetail = "Another raster import into layer 1 is still running. Retry after it completes.";
+        var rasterImportService = Substitute.For<IRasterImportService>();
+        rasterImportService.DetectFormat("test.tif").Returns(SupportedRasterFormat.GeoTiff);
+        rasterImportService.ImportAsync(Arg.Any<RasterImportRequest>(), Arg.Any<IProgress<RasterImportProgress>?>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult(RasterImportResult.CreateFailure(
+                call.Arg<RasterImportRequest>(), new RasterImportRefusal(BusyDetail, RasterImportFailureKind.LayerBusy))));
+
+        await using var fixture = new WebAppFixture()
+            .ConfigureServices(services =>
+            {
+                services.RemoveAll<IRasterImportService>();
+                services.AddSingleton(rasterImportService);
+            });
+        await fixture.InitializeAsync();
+        using var content = CreateGeoTiffUpload();
+
+        using var response = await fixture.Client.PostAsync("/api/v1/admin/import/raster", content);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        response.Headers.RetryAfter!.Delta.Should().Be(TimeSpan.FromSeconds(RasterImportEndpoints.LayerBusyRetryAfterSeconds));
+        (await response.Content.ReadAsStringAsync()).Should().Contain(BusyDetail);
+    }
+
+    private static MultipartFormDataContent CreateGeoTiffUpload()
+    {
+        var file = new ByteArrayContent(CreateMinimalGeoTiffBytes());
+        file.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data") { Name = "file", FileName = "test.tif" };
+        return new MultipartFormDataContent
+        {
+            file,
+            { new StringContent("1"), "layerId" },
+            { new StringContent("test-raster"), "name" },
+        };
+    }
+
     private static async Task<string> PostGeoTiffExpecting503Async(RasterStorageUnavailableException unavailable)
     {
         var rasterImportService = CreateGeoTiffImportServiceThrowing(unavailable);
@@ -488,14 +528,7 @@ public class RasterImportEndpointTests : IAsyncLifetime
         await fixture.InitializeAsync();
         try
         {
-            using var content = new MultipartFormDataContent();
-            using var fileContent = new ByteArrayContent(CreateMinimalGeoTiffBytes());
-            using var layerId = new StringContent("1");
-            using var name = new StringContent("test-raster");
-            fileContent.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data") { Name = "file", FileName = "test.tif" };
-            content.Add(fileContent);
-            content.Add(layerId, "layerId");
-            content.Add(name, "name");
+            using var content = CreateGeoTiffUpload();
             using var response = await fixture.Client.PostAsync("/api/v1/admin/import/raster", content);
 
             response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
