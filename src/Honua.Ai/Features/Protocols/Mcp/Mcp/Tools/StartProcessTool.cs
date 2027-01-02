@@ -219,6 +219,11 @@ internal sealed class StartProcessTool : IMcpProposingTool
             throw new GeoprocessingValidationException($"Process '{processId}' is not an executable catalog job process.");
         }
 
+        if (parsed.Inputs is null)
+        {
+            throw new GeoprocessingValidationException("'inputs' must be a JSON object.");
+        }
+
         var inputs = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var (key, value) in parsed.Inputs)
         {

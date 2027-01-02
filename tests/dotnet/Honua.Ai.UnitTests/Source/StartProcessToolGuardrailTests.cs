@@ -142,6 +142,26 @@ public sealed class StartProcessToolGuardrailTests
         evaluated.IsDestructive.Should().BeFalse();
     }
 
+    [UnitTest]
+    public async Task InvokeAsync_WhenInputsIsExplicitJsonNull_ThrowsValidationException()
+    {
+        var jobService = BuildJobService();
+        var tool = new StartProcessTool(jobService, BuildProcessCatalog(), NullLogger<StartProcessTool>.Instance);
+        var policy = BuildPolicy(new AgentGuardrailDecision
+        {
+            Level = AgentGuardrailLevel.Direct,
+            Edition = HonuaEdition.Community,
+        });
+        var entitlements = BuildEntitlements([FeatureCatalog.AiSpecApplyKey], HonuaEdition.Community);
+
+        using var args = JsonDocument.Parse($$$"""{"processId":"{{{ProcessId}}}","inputs":null}""");
+        await using var services = BuildServices(policy, entitlements);
+        var act = () => tool.InvokeAsync(CreateContext(services), args.RootElement, CancellationToken.None);
+
+        await act.Should().ThrowAsync<GeoprocessingValidationException>()
+            .WithMessage("*inputs*");
+    }
+
     private static JsonDocument BuildArguments()
         => JsonDocument.Parse($$$"""{"processId":"{{{ProcessId}}}","inputs":{"aoi":"extent"}}""");
 
