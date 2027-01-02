@@ -223,18 +223,26 @@ internal sealed partial class FeatureQueryBuilder
             return fieldExpr;
         }
 
-        var lenientNumeric = BuildLenientNumericGroupExpression(fieldExpr);
-        return fieldType switch
-        {
-            MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger => $"({lenientNumeric})::bigint",
-            MetadataV2FieldType.Float or MetadataV2FieldType.Double => $"({lenientNumeric})::double precision",
-            _ => fieldExpr
-        };
+        return BuildTypedGroupKeyExpression(fieldExpr, fieldType);
     }
 
-    private static string BuildLenientNumericGroupExpression(string fieldExpr)
+    // A JSONB accessor yields text: group and return numeric keys by their declared type so
+    // 2 sorts before 10, 1 and 1.0 share a group, and the value matches the advertised field type.
+    // A stored value that is not a number groups with NULL.
+    // Decimal keys stay text: the statistics reader would turn a numeric key into a double and merge distinct values.
+    internal static string BuildTypedGroupKeyExpression(string textExpression, MetadataV2FieldType? fieldType) =>
+        fieldType switch
+        {
+            MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger => $"({BuildLenientNumericExpression(textExpression)})::bigint",
+            MetadataV2FieldType.Double or MetadataV2FieldType.Float => $"({BuildLenientNumericExpression(textExpression)})::double precision",
+            _ => textExpression,
+        };
+
+    // Stored JSONB values of a numeric field can be "1.0", "" or text that is not a number at
+    // all. Read the numeric ones as numbers and the rest as NULL rather than failing the query.
+    internal static string BuildLenientNumericExpression(string valueExpression)
     {
-        var text = $"btrim(({fieldExpr})::text)";
+        var text = $"btrim(({valueExpression})::text)";
         return $"(CASE WHEN {text} ~ '^[-+]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][-+]?[0-9]+)?$' THEN {text}::numeric END)";
     }
 

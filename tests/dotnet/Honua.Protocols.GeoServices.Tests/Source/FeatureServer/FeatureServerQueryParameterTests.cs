@@ -1716,10 +1716,12 @@ public sealed class FeatureServerQueryParameterTests : IClassFixture<WebAppFixtu
         emptyDoc.RootElement.GetProperty("exceededTransferLimit").GetBoolean().Should().BeFalse();
     }
 
-    [IntegrationTest]
+    [IntegrationTheory]
+    [InlineData("parquet")]
+    [InlineData("arrow")]
     [Operation(Operations.Query)]
     [Endpoint("GET /rest/services/{id}/FeatureServer/{layerId}/query")]
-    public async Task Query_UnpagedParquetWithReturnDistinctValuesAndNoOutFields_RefusesTruncation()
+    public async Task Query_UnpagedFileFormatWithReturnDistinctValuesAndNoOutFields_RefusesTruncation(string format)
     {
         await using var fixture = new WebAppFixture()
             .ConfigureWebHost(builder => builder.ConfigureAppConfiguration((_, configBuilder) =>
@@ -1733,7 +1735,7 @@ public sealed class FeatureServerQueryParameterTests : IClassFixture<WebAppFixtu
 
         var response = await fixture.Client.GetAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/query" +
-            "?where=1%3D1&f=parquet&returnDistinctValues=true");
+            $"?where=1%3D1&f={format}&returnDistinctValues=true");
 
         await response.AssertGeoServicesErrorAsync(400);
         var body = await response.Content.ReadAsStringAsync();
