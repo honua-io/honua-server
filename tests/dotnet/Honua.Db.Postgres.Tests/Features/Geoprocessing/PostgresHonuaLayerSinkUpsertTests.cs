@@ -17,7 +17,7 @@ namespace Honua.Db.Postgres.Tests.Features.Geoprocessing;
 [Collection("Database")]
 [Protocol(ProtocolNames.Infrastructure)]
 [Operation(Operations.TestInfrastructure)]
-public sealed class PostgresHonuaLayerSinkUpsertTests(PostgresFixture fixture) : IAsyncLifetime
+public sealed partial class PostgresHonuaLayerSinkUpsertTests(PostgresFixture fixture) : IAsyncLifetime
 {
     private string _schema = "";
     private NpgsqlConnection _connection = null!;
