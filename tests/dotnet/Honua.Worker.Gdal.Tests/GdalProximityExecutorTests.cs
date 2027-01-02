@@ -138,7 +138,7 @@ public sealed class GdalProximityExecutorTests
             invocation.Tool.Should().Be("python3");
             invocation.Arguments.Should().ContainInOrder("--dist-units", "PIXEL");
             invocation.Arguments.Should().ContainInOrder("--max-distance", "750");
-            invocation.Arguments.Should().ContainInOrder("--values", "3,7");
+            invocation.Arguments.Should().Contain("--values=3,7");
         }
         finally
         {
