@@ -88,6 +88,52 @@ public sealed class MapServerSublayerRelationshipMetadataTests : IAsyncLifetime
             "MapServer serves the first related layer at its moved ID and the second at 2");
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Metadata)]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/{layerId}")]
+    public async Task MapServerSublayerMetadata_OnlyTheOgcEntryOfTheRelatedLayerIsPrimary_NamesTheLayerFeatureServerNames()
+    {
+        PublishFirstRelatedLayerAgainWithAPrimaryOgcEntry();
+
+        using var featureServer = await GetLayerMetadataAsync("FeatureServer");
+        using var mapServer = await GetLayerMetadataAsync("MapServer");
+
+        ReadRelatedTableIds(featureServer.RootElement).Should().BeEquivalentTo([MovedRelatedLayerId, 2]);
+        ReadRelatedTableIds(mapServer.RootElement).Should().BeEquivalentTo([MovedRelatedLayerId, 2]);
+    }
+
+    private void PublishFirstRelatedLayerAgainWithAPrimaryOgcEntry()
+    {
+        var firstRelated = _fixture.GetCurrentV2GraphSnapshot().Graph.Publications
+            .Single(publication => publication.Metadata.Id == "pub-map-1");
+        var again = firstRelated with
+        {
+            Metadata = firstRelated.Metadata with { Id = "pub-map-1-again" },
+            Identifier = new MetadataV2LayerIdentifier { Value = "5", IsNumeric = true },
+            LayerIndex = MovedRelatedLayerId,
+            IsPrimary = false,
+        };
+        var primaryOgcEntry = again with
+        {
+            Metadata = firstRelated.Metadata with { Id = "pub-map-1-again-ogc" },
+            PublicationType = MetadataV2LayerType.OgcCollection,
+            IsPrimary = true,
+        };
+        ReplaceFirstRelatedLayer(firstRelated, firstRelated with { IsPrimary = false }, again, primaryOgcEntry);
+    }
+
+    private void ReplaceFirstRelatedLayer(MetadataV2Layer firstRelated, params MetadataV2Layer[] replacements)
+    {
+        var graph = _fixture.GetCurrentV2GraphSnapshot().Graph;
+        _fixture.GetService<TestMetadataV2GraphProvider>()!.SetGraph(
+            graph with
+            {
+                Revision = graph.Revision + 1,
+                Publications = [.. graph.Publications.Where(publication => publication != firstRelated), .. replacements],
+            },
+            schema: _fixture.CurrentSchema);
+    }
+
     // FeatureServer prefers the primary publication, which has no numeric ID, and falls back to the layer's storage ID.
     private void MoveFirstRelatedLayerBehindANamedPrimaryPublication()
     {
@@ -105,13 +151,7 @@ public sealed class MapServerSublayerRelationshipMetadataTests : IAsyncLifetime
             LayerIndex = null,
             IsPrimary = true,
         };
-        _fixture.GetService<TestMetadataV2GraphProvider>()!.SetGraph(
-            graph with
-            {
-                Revision = graph.Revision + 1,
-                Publications = [.. graph.Publications.Where(publication => publication != firstRelated), moved, namedPrimary],
-            },
-            schema: _fixture.CurrentSchema);
+        ReplaceFirstRelatedLayer(firstRelated, moved, namedPrimary);
     }
 
     private static int[] ReadRelatedTableIds(JsonElement root)

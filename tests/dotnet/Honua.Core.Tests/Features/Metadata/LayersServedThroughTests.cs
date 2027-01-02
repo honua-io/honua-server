@@ -48,17 +48,37 @@ public sealed class LayersServedThroughTests
             Layer("a", ServiceProtocols.FeatureServer),
             Layer("b", ServiceProtocols.FeatureServer, layerIndex: 1)).Should().Equal("b", "a");
 
+    [Theory]
+    [InlineData("dataset", true)]
+    [InlineData("another-dataset", false)]
+    public void LayersServedThrough_AnotherPublicationOfTheNumberIsPrimary_IsPrimaryOnlyForTheSameDataset(
+        string primaryDataset, bool expected)
+    {
+        var primary = Layer("ogc", ServiceProtocols.OgcFeatures) with { IsPrimary = true, ResourceId = primaryDataset };
+
+        var served = Served(ServiceProtocols.Grpc, Layer("feature", ServiceProtocols.FeatureServer), primary)
+            .Should().ContainSingle().Subject;
+
+        served.Metadata.Id.Should().Be("feature");
+        served.IsPrimary.Should().Be(expected);
+    }
+
     private static IEnumerable<string> ServedIds(string protocol, params MetadataV2Layer[] publications)
+        => Served(protocol, publications).Select(static layer => layer.Metadata.Id);
+
+    private static IEnumerable<MetadataV2Layer> Served(string protocol, params MetadataV2Layer[] publications)
     {
         var snapshot = new MetadataV2GraphSnapshot(new MetadataV2Graph
         {
             Revision = 1,
             Services = [Service],
-            Resources = [new MetadataV2Object { Metadata = new MetadataV2ObjectMetadata { Id = "dataset", Name = "dataset" } }],
+            Resources = [Dataset("dataset"), Dataset("another-dataset")],
             Publications = publications
         }, "layers-served-through", DateTimeOffset.UnixEpoch);
-        return snapshot.LayersServedThrough(Service, (protocol, null)).Select(static layer => layer.Metadata.Id);
+        return snapshot.LayersServedThrough(Service, (protocol, null));
     }
+
+    private static MetadataV2Object Dataset(string id) => new() { Metadata = new MetadataV2ObjectMetadata { Id = id, Name = id } };
 
     private static MetadataV2Layer Layer(string id, string publishedFor, int layerIndex = 0) => new()
     {
