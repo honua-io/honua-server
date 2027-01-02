@@ -84,8 +84,8 @@ public sealed partial class SpatialAnalyticsRestTests
         await fixture.Postgres.ExecuteAsync(
             """
             INSERT INTO features (objectid, layer_id, geometry, attributes) VALUES
-                (9001, 0, ST_SetSRID(ST_MakePoint(0, 0), 4326), jsonb_build_object('objectid', 9001, 'name', 'target')),
-                (9101, 1, ST_SetSRID(ST_MakePoint(0, 0), 4326), jsonb_build_object('objectid', 9101, 'name', 'joined', 'weight', 100));
+                (97001, 0, ST_SetSRID(ST_MakePoint(0, 0), 4326), jsonb_build_object('objectid', 97001, 'name', 'target')),
+                (97101, 1, ST_SetSRID(ST_MakePoint(0, 0), 4326), jsonb_build_object('objectid', 97101, 'name', 'joined', 'weight', 100));
             """,
             fixture.CurrentSchema);
         DeclareIntegerField(fixture, layerId: 1, "weight");
@@ -94,7 +94,7 @@ public sealed partial class SpatialAnalyticsRestTests
         {
             joinLayerId = 1,
             predicate = "intersects",
-            objectIds = "9001",
+            objectIds = "97001",
             carryFields = "NAME",
             outStatistics = "[{\"statisticType\":\"sum\",\"onStatisticField\":\"WEIGHT\",\"outStatisticFieldName\":\"total_weight\"}]",
             f = "json"
