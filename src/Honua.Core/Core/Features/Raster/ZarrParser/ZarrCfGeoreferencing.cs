@@ -31,8 +31,8 @@ internal static partial class ZarrCfGeoreferencing
     private const int GeographicSrid = 4326;
     private const double RegularGridTolerance = 1e-6;
 
-    // Best effort: a coordinate array the subset reader cannot decode (blosc, big-endian, too many
-    // chunks) leaves the store as it registered before, ungeoreferenced, rather than failing refresh.
+    // Best effort: a horizontal coordinate array the subset reader cannot decode (blosc, big-endian, too
+    // many chunks) leaves the store as it registered before, ungeoreferenced, rather than failing refresh.
     public static async Task<ZarrStoreMetadata> ApplyAsync(ZarrCfScan location, ZarrStoreMetadata metadata, CancellationToken cancellationToken)
     {
         var scan = location with { Metadata = metadata };
