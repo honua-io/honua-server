@@ -85,6 +85,15 @@ def assert_geoservices_feature_set(response: httpx.Response) -> dict:
     return data
 
 
+def extract_object_id(attributes: dict) -> int:
+    """Return the object ID attribute without treating ID 0 as missing."""
+    for key in ("OBJECTID", "objectid", "id"):
+        value = attributes.get(key)
+        if value is not None:
+            return value
+    raise AssertionError(f"Feature attributes missing object ID: {attributes}")
+
+
 # The durable job queue may claim, run or finish a GP job before submitJob returns, so an
 # accepted submission reports any of these states, not only esriJobSubmitted.
 ACCEPTED_SUBMIT_JOB_STATUSES = frozenset(

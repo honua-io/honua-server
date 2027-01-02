@@ -89,14 +89,18 @@ class TestImageServer:
             },
         )
 
-        # computeStatisticsHistograms is implemented and returns per-band statistics and
-        # histograms computed from the registered raster for the requested geometry.
         assert response.status_code == 200, response.text
         data = response.json()
-        assert "statistics" in data
-        assert "histograms" in data
-        assert isinstance(data["statistics"], list)
-        assert isinstance(data["histograms"], list)
+        assert "error" not in data, data
+        statistics = data.get("statistics")
+        histograms = data.get("histograms")
+        assert isinstance(statistics, list) and len(statistics) >= 1, data
+        assert isinstance(histograms, list) and len(histograms) >= 1, data
+        band_one = statistics[0]
+        assert isinstance(band_one, dict), data
+        assert band_one.get("min") == pytest.approx(128.0)
+        assert band_one.get("max") == pytest.approx(128.0)
+        assert band_one.get("mean") == pytest.approx(128.0)
 
     @pytest.mark.integration
     def test_compute_class_statistics_missing_training_geometry_returns_validation_error(

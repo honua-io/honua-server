@@ -8,9 +8,29 @@ Tests for CRS and datetime handling on OGC API Features items.
 import pytest
 import httpx
 
+from conftest import assert_geojson_feature_collection
+
 
 CRS84 = "http://www.opengis.net/def/crs/OGC/1.3/CRS84"
 EPSG4326 = "http://www.opengis.net/def/crs/EPSG/0/4326"
+SPATIAL_FEATURE_NAMES = frozenset({
+    "alpha",
+    "beta",
+    "gamma",
+    "delta",
+    "epsilon",
+    "zeta",
+    "eta",
+    "theta",
+    "iota",
+})
+ALL_FEATURE_NAMES = SPATIAL_FEATURE_NAMES | {"lambda"}
+JAN_3_TO_5_FEATURE_NAMES = frozenset({"gamma", "delta", "epsilon"})
+JAN_10_FEATURE_NAMES = frozenset({"lambda"})
+
+
+def _feature_names(features: list[dict]) -> set[str]:
+    return {feature["properties"]["name"] for feature in features}
 
 
 class TestCrsAndDatetime:
@@ -44,16 +64,28 @@ class TestCrsAndDatetime:
             f"/ogc/features/collections/{test_collection_id}/items",
             params={"datetime": "2024-01-10T12:00:00Z"},
         )
-        assert response.status_code == 200
+        features = assert_geojson_feature_collection(response)["features"]
+        assert len(features) == len(JAN_10_FEATURE_NAMES)
+        assert _feature_names(features) == JAN_10_FEATURE_NAMES
 
     @pytest.mark.integration
     @pytest.mark.ogc
     def test_items_datetime_interval(self, http_client: httpx.Client, test_collection_id: str):
-        response = http_client.get(
+        subset_response = http_client.get(
+            f"/ogc/features/collections/{test_collection_id}/items",
+            params={"datetime": "2024-01-03T00:00:00Z/2024-01-05T23:59:59Z"},
+        )
+        subset_features = assert_geojson_feature_collection(subset_response)["features"]
+        assert len(subset_features) == len(JAN_3_TO_5_FEATURE_NAMES)
+        assert _feature_names(subset_features) == JAN_3_TO_5_FEATURE_NAMES
+
+        full_response = http_client.get(
             f"/ogc/features/collections/{test_collection_id}/items",
             params={"datetime": "2024-01-01T00:00:00Z/2024-01-31T23:59:59Z"},
         )
-        assert response.status_code == 200
+        full_features = assert_geojson_feature_collection(full_response)["features"]
+        assert len(full_features) == len(ALL_FEATURE_NAMES)
+        assert _feature_names(full_features) == ALL_FEATURE_NAMES
 
     @pytest.mark.integration
     @pytest.mark.ogc
@@ -88,7 +120,19 @@ class TestCrsAndDatetime:
                 "filter-crs": EPSG4326,
             },
         )
-        assert response.status_code == 200
+        features = assert_geojson_feature_collection(response)["features"]
+        assert len(features) == len(SPATIAL_FEATURE_NAMES)
+        assert _feature_names(features) == SPATIAL_FEATURE_NAMES
+
+        swapped_response = http_client.get(
+            f"/ogc/features/collections/{test_collection_id}/items",
+            params={
+                "filter": "S_INTERSECTS(geometry, POINT(-122.4194 37.7749))",
+                "filter-crs": EPSG4326,
+            },
+        )
+        swapped_features = assert_geojson_feature_collection(swapped_response)["features"]
+        assert swapped_features == [], f"Swapped lon/lat filter unexpectedly matched: {swapped_features}"
 
     @pytest.mark.integration
     @pytest.mark.ogc
@@ -103,4 +147,20 @@ class TestCrsAndDatetime:
                 "bbox-crs": EPSG4326,
             },
         )
-        assert response.status_code == 200
+        features = assert_geojson_feature_collection(response)["features"]
+        spatial_names = {
+            feature["properties"]["name"]
+            for feature in features
+            if feature.get("geometry") is not None
+        }
+        assert spatial_names == SPATIAL_FEATURE_NAMES
+        assert _feature_names(features) == ALL_FEATURE_NAMES
+
+        swapped_response = http_client.get(
+            f"/ogc/features/collections/{test_collection_id}/items",
+            params={
+                "bbox": "-122.5,37.7,-122.4,37.8",
+                "bbox-crs": EPSG4326,
+            },
+        )
+        assert swapped_response.status_code == 400, swapped_response.text

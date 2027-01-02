@@ -100,7 +100,7 @@ class TestGPServerSmoke:
 
     @pytest.mark.integration
     @pytest.mark.featureserver
-    def test_gpserver_submit_job_accepts_canonical_payload_before_store_check(
+    def test_gpserver_submit_job_accepts_canonical_payload(
         self, http_client: httpx.Client, test_service_id: str
     ):
         response = http_client.post(
@@ -113,21 +113,9 @@ class TestGPServerSmoke:
             },
         )
 
-        # PA-070/PA-117 (#2418): the store-unavailable case now returns HTTP 200 with a
-        # {"error": {"code": 503}} body instead of a 503 status; branch on the body.
-        assert response.status_code in (200, 503)
+        assert response.status_code == 200, response.text
 
         data = response.json()
-        if "error" not in data:
-            assert data["jobId"]
-            assert data["jobStatus"] in ACCEPTED_SUBMIT_JOB_STATUSES
-            return
-
-        assert data["error"]["code"] == 503
-        assert data["error"]["message"] == "Service Unavailable"
-        details = " ".join(data["error"].get("details") or [])
-        # Assert the stable machine-readable marker, not prose: the human wording
-        # changed once already ("durable storage" -> "job store") and red-failed
-        # trunk (matrix 2026-08-29) while behavior was correct.
-        assert "dependency-unavailable" in details
-        assert "missingDependency: system-database" in details
+        assert "error" not in data, data
+        assert data["jobId"]
+        assert data["jobStatus"] in ACCEPTED_SUBMIT_JOB_STATUSES

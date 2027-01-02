@@ -868,6 +868,14 @@ def test_errh02_invalid_filter(wfs: WebFeatureService, typename: str,
     )
 
 
+def _assert_exception_report_code(label: str, exc: ServiceException) -> str:
+    body = str(exc)
+    assert "ExceptionReport" in body, f"{label}: not an OWS exception report: {body[:200]}"
+    code = re.search(r'exceptionCode="([^"]+)"', body)
+    assert code, f"{label}: exception report has no exceptionCode: {body[:200]}"
+    return code.group(1)
+
+
 @pytest.mark.cert("NB-OWS-WFS-ERR-02")
 def test_ext_error_surface(wfs: WebFeatureService, typename: str, base_url: str,
                            wfs_collector: CertificationEvidenceCollector) -> None:
@@ -887,11 +895,7 @@ def test_ext_error_surface(wfs: WebFeatureService, typename: str, base_url: str,
     for label, kwargs in cases.items():
         with pytest.raises(ServiceException) as excinfo:
             wfs.getfeature(**kwargs)
-        body = str(excinfo.value)
-        assert "ExceptionReport" in body, f"{label}: not an OWS exception report: {body[:200]}"
-        code = re.search(r'exceptionCode="([^"]+)"', body)
-        assert code, f"{label}: exception report has no exceptionCode: {body[:200]}"
-        observed[label] = code.group(1)
+        observed[label] = _assert_exception_report_code(label, excinfo.value)
 
     # An unsupported outputFormat is the fourth error shape; openURL raises the
     # same ServiceException type from the ows:ExceptionReport the server returns.
@@ -902,9 +906,9 @@ def test_ext_error_surface(wfs: WebFeatureService, typename: str, base_url: str,
                   "TYPENAMES": typename, "OUTPUTFORMAT": "application/x-not-a-format"},
             method="Get", timeout=30,
         )
-    observed["unsupported-output-format"] = (
-        re.search(r'exceptionCode="([^"]+)"', str(excinfo.value)) or re.match(r"(.*)", "unknown")
-    ).group(1)
+    observed["unsupported-output-format"] = _assert_exception_report_code(
+        "unsupported-output-format", excinfo.value
+    )
 
     wfs_collector.record(
         "NB-OWS-WFS-ERR-02", "pass",

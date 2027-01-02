@@ -53,6 +53,7 @@ EPSG_3857_URI = "http://www.opengis.net/def/crs/EPSG/0/3857"
 
 #: A declared, queryable field whose name carries a namespace prefix.
 NAMESPACED_FIELD = "eo:cloud_cover"
+EXPECTED_CLOUD_COVER_GT_50_COUNT = 3
 
 
 # ---------------------------------------------------------------------------
@@ -1455,6 +1456,12 @@ def test_nb_auth01_wrong_api_key_is_unauthorized(
     )
 
 
+def _read_queryable_properties(items_url: str) -> tuple[list[str], str]:
+    selected = read_items(items_url, limit=1, properties=f"name,{NAMESPACED_FIELD}")
+    columns = sorted(selected.columns)
+    return columns, f"HTTP 200 with columns {columns}"
+
+
 @pytest.mark.cert("NB-GPD-SCH-01")
 def test_nb_sch01_declared_queryable_reaches_the_client(
     items_url: str,
@@ -1476,15 +1483,17 @@ def test_nb_sch01_declared_queryable_reaches_the_client(
         filter=f'"{NAMESPACED_FIELD}" > 50',
         filter__lang="cql2-text",
     )
-    try:
-        selected = read_items(
-            items_url, limit=1, properties=f"name,{NAMESPACED_FIELD}"
-        )
-        properties_outcome = f"HTTP 200 with columns {sorted(selected.columns)}"
-    except urllib.error.HTTPError as error:
-        properties_outcome = f"HTTP {error.code}"
+    assert len(filtered) == EXPECTED_CLOUD_COVER_GT_50_COUNT, (
+        f'CQL2 filter "{NAMESPACED_FIELD}" > 50 returned {len(filtered)} rows; '
+        f"expected {EXPECTED_CLOUD_COVER_GT_50_COUNT}"
+    )
 
     if NAMESPACED_FIELD in frame.columns:
+        columns, properties_outcome = _read_queryable_properties(items_url)
+        assert NAMESPACED_FIELD in columns, (
+            f"?properties=name,{NAMESPACED_FIELD} omitted {NAMESPACED_FIELD!r}: "
+            f"{columns}"
+        )
         record_pass(
             ogc_features_evidence,
             "NB-GPD-SCH-01",
@@ -1497,6 +1506,11 @@ def test_nb_sch01_declared_queryable_reaches_the_client(
             ),
         )
         return
+
+    try:
+        _, properties_outcome = _read_queryable_properties(items_url)
+    except urllib.error.HTTPError as error:
+        properties_outcome = f"HTTP {error.code}"
 
     record_fail(
         ogc_features_evidence,

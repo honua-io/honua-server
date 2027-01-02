@@ -19,6 +19,10 @@ import httpx
 from shapely.geometry import shape
 
 from shared.geometry import GeometryGenerator, TestGeometry
+from shared.geoservices import assert_geoservices_feature_set
+
+GEOMETRY_TOLERANCE = 1e-6
+EDIT_VALIDATION_FAILED = 3004
 
 
 class TestGeometryTypes:
@@ -178,12 +182,27 @@ class TestGeometryTypes:
         test_layer_id: int,
         geometry_generator: GeometryGenerator,
     ):
-        """Add and retrieve a GeometryCollection."""
+        """GeoServices JSON has no GeometryCollection wire type, so applyEdits rejects it."""
         geom_coll = geometry_generator.geometry_collection()
-        # GeometryCollection may not be supported in all layers
-        self._verify_geometry_roundtrip(
-            http_client, test_service_id, test_layer_id, geom_coll, may_fail=True
+        adds = [
+            {
+                "geometry": geom_coll.geojson,
+                "attributes": {"name": geom_coll.name},
+            }
+        ]
+
+        response = http_client.post(
+            f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/applyEdits",
+            data={"adds": json.dumps(adds), "f": "json"},
         )
+        assert response.status_code == 200, response.text
+        data = response.json()
+        add_results = data.get("addResults", [])
+        assert len(add_results) == 1, data
+        assert add_results[0].get("success") is False, data
+        error = add_results[0].get("error")
+        assert isinstance(error, dict), data
+        assert error.get("code") == EDIT_VALIDATION_FAILED, data
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -193,7 +212,6 @@ class TestGeometryTypes:
         http_client: httpx.Client,
         test_service_id: str,
         test_layer_id: int,
-        geometry_generator: GeometryGenerator,
     ):
         """Add and retrieve a feature with null geometry."""
         adds = [
@@ -210,26 +228,24 @@ class TestGeometryTypes:
 
         assert response.status_code == 200, response.text
         data = response.json()
+        assert "error" not in data, data
         add_results = data.get("addResults", [])
         assert len(add_results) == 1, data
-        if add_results[0].get("success"):
-            # Verify null geometry was stored
-            object_id = add_results[0].get("objectId")
-            assert object_id is not None, data
-            query_response = http_client.get(
-                f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
-                params={
-                    "where": f"OBJECTID = {object_id}",
-                    "returnGeometry": "true",
-                    "f": "json",
-                },
-            )
-            assert query_response.status_code == 200, query_response.text
-            features = query_response.json().get("features", [])
-            assert len(features) == 1, query_response.text
-            assert features[0].get("geometry") is None, features[0]
-        else:
-            assert "error" in add_results[0] or "error" in data, data
+        assert add_results[0].get("success") is True, data
+        object_id = add_results[0].get("objectId")
+        assert object_id is not None, data
+        query_response = http_client.get(
+            f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
+            params={
+                "where": f"OBJECTID = {object_id}",
+                "returnGeometry": "true",
+                "f": "json",
+            },
+        )
+        query_data = assert_geoservices_feature_set(query_response)
+        features = query_data["features"]
+        assert len(features) == 1, query_data
+        assert features[0].get("geometry") is None, features[0]
 
     def _verify_geometry_roundtrip(
         self,
@@ -237,18 +253,8 @@ class TestGeometryTypes:
         service_id: str,
         layer_id: int,
         test_geom: TestGeometry,
-        may_fail: bool = False,
     ):
-        """
-        Add a geometry and verify it can be retrieved correctly.
-
-        Args:
-            http_client: HTTP client
-            service_id: Service ID
-            layer_id: Layer ID
-            test_geom: TestGeometry to add
-            may_fail: If True, don't fail if add is not supported
-        """
+        """Add a geometry and verify its type and normalized topology roundtrip."""
         esri_geom = test_geom.to_gsr_json()
         adds = [
             {
@@ -261,22 +267,15 @@ class TestGeometryTypes:
             f"/rest/services/{service_id}/FeatureServer/{layer_id}/applyEdits",
             data={"adds": json.dumps(adds), "f": "json"},
         )
-
-        if may_fail and response.status_code != 200:
-            pytest.skip(f"Geometry type {test_geom.geometry_type} not supported")
-            return
-
         assert response.status_code == 200, response.text
 
         data = response.json()
+        assert "error" not in data, data
         add_results = data.get("addResults", [])
+        assert len(add_results) == 1 and add_results[0].get("success") is True, (
+            f"Add failed for {test_geom.geometry_type}: {data}"
+        )
 
-        if not add_results or not add_results[0].get("success"):
-            if may_fail:
-                pytest.skip(f"Geometry type {test_geom.geometry_type} add failed")
-            raise AssertionError(f"Add failed for {test_geom.geometry_type}: {data}")
-
-        # Query back the feature
         object_id = add_results[0].get("objectId")
         assert object_id is not None, data
         query_response = http_client.get(
@@ -290,12 +289,23 @@ class TestGeometryTypes:
 
         assert query_response.status_code == 200, query_response.text
         query_data = query_response.json()
+        assert "error" not in query_data, query_data
         features = query_data.get("features", [])
         assert len(features) == 1 and features[0].get("geometry") is not None, query_data
-        # Validate retrieved geometry with shapely
+
         retrieved_geom = shape(features[0]["geometry"])
+        expected_geom = shape(test_geom.geojson)
         assert retrieved_geom.is_valid, (
             f"Retrieved {test_geom.geometry_type} geometry is invalid"
+        )
+        assert retrieved_geom.geom_type == expected_geom.geom_type, (
+            f"Expected {expected_geom.geom_type}, got {retrieved_geom.geom_type}"
+        )
+        assert retrieved_geom.normalize().equals_exact(
+            expected_geom.normalize(), GEOMETRY_TOLERANCE
+        ), (
+            f"Roundtrip geometry mismatch for {test_geom.geometry_type}: "
+            f"expected {expected_geom.wkt}, got {retrieved_geom.wkt}"
         )
 
 
@@ -354,5 +364,5 @@ class TestGeometryMatrixCoverage:
                 "f": "json",
             },
         )
-        # Should succeed or return empty results
-        assert response.status_code == 200
+        data = assert_geoservices_feature_set(response)
+        assert len(data["features"]) == 9, (geometry_method, data)

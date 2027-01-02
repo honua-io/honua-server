@@ -22,7 +22,11 @@ import httpx
 import pytest
 from shapely.geometry import shape
 from shared.geometry import GeometryGenerator
-from shared.geoservices import assert_geoservices_error
+from shared.geoservices import (
+    assert_geoservices_error,
+    assert_geoservices_feature_set,
+    extract_object_id,
+)
 
 
 class TestQueryBasic:
@@ -38,7 +42,7 @@ class TestQueryBasic:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
             params={"where": "1=1", "f": "json"},
         )
-        assert response.status_code == 200
+        assert_geoservices_feature_set(response)
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -50,7 +54,7 @@ class TestQueryBasic:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
             data={"where": "1=1", "f": "json"},
         )
-        assert response.status_code == 200
+        assert_geoservices_feature_set(response)
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -62,9 +66,7 @@ class TestQueryBasic:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
             params={"where": "1=1", "f": "json"},
         )
-        data = response.json()
-        assert "features" in data
-        assert isinstance(data["features"], list)
+        assert_geoservices_feature_set(response)
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -76,8 +78,9 @@ class TestQueryBasic:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
             params={"where": "1=1", "f": "json", "resultRecordCount": 10},
         )
-        data = response.json()
-        features = data.get("features", [])
+        data = assert_geoservices_feature_set(response)
+        features = data["features"]
+        assert features, data
 
         for feature in features:
             assert "attributes" in feature
@@ -315,7 +318,7 @@ class TestQuerySpatial:
                 "f": "json",
             },
         )
-        assert response.status_code == 200
+        assert_geoservices_feature_set(response)
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -340,7 +343,7 @@ class TestQuerySpatial:
                 "f": "json",
             },
         )
-        assert response.status_code == 200
+        assert_geoservices_feature_set(response)
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -365,7 +368,7 @@ class TestQuerySpatial:
                 "f": "json",
             },
         )
-        assert response.status_code == 200
+        assert_geoservices_feature_set(response)
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -405,7 +408,7 @@ class TestQuerySpatial:
                 "f": "json",
             },
         )
-        assert response.status_code == 200
+        assert_geoservices_feature_set(response)
 
 
 class TestQueryOutput:
@@ -421,11 +424,11 @@ class TestQueryOutput:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
             params={"where": "1=1", "outFields": "*", "f": "json"},
         )
-        data = response.json()
-        features = data.get("features", [])
-        if features:
-            # Should have multiple attributes
-            assert len(features[0].get("attributes", {})) > 0
+        data = assert_geoservices_feature_set(response)
+        features = data["features"]
+        assert len(features) == 10, data
+        attrs = features[0].get("attributes", {})
+        assert len(attrs) > 1 and "name" in attrs and "count" in attrs, features[0]
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -437,14 +440,13 @@ class TestQueryOutput:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
             params={"where": "1=1", "outFields": "name", "f": "json"},
         )
-        data = response.json()
-        features = data.get("features", [])
-        # Verify limited fields returned
+        data = assert_geoservices_feature_set(response)
+        features = data["features"]
+        assert len(features) == 10, data
         for feature in features:
             attrs = feature.get("attributes", {})
-            # Requested outFields=name, so the field must be present.
-            # Other fields like OBJECTID may also be included.
-            assert "name" in attrs
+            assert "name" in attrs, attrs
+            assert "status" not in attrs and "count" not in attrs, attrs
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -456,11 +458,13 @@ class TestQueryOutput:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
             params={"where": "1=1", "returnGeometry": "true", "f": "json"},
         )
-        data = response.json()
-        features = data.get("features", [])
+        data = assert_geoservices_feature_set(response)
+        features = data["features"]
+        assert len(features) == 10, data
         for feature in features:
-            # Features should have geometry (may be null for some records)
-            assert "geometry" in feature
+            assert "geometry" in feature, feature
+        non_null_geometries = sum(1 for f in features if f.get("geometry") is not None)
+        assert non_null_geometries == 9, data
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -472,11 +476,11 @@ class TestQueryOutput:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
             params={"where": "1=1", "returnGeometry": "false", "f": "json"},
         )
-        data = response.json()
-        features = data.get("features", [])
+        data = assert_geoservices_feature_set(response)
+        features = data["features"]
+        assert len(features) == 10, data
         for feature in features:
-            # Geometry should be absent or null when returnGeometry=false
-            assert "geometry" not in feature or feature.get("geometry") is None
+            assert "geometry" not in feature or feature.get("geometry") is None, feature
 
 
 class TestQueryPagination:
@@ -492,9 +496,8 @@ class TestQueryPagination:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
             params={"where": "1=1", "resultRecordCount": 2, "f": "json"},
         )
-        data = response.json()
-        features = data.get("features", [])
-        assert len(features) <= 2
+        data = assert_geoservices_feature_set(response)
+        assert len(data["features"]) == 2, data
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -502,14 +505,12 @@ class TestQueryPagination:
         self, http_client: httpx.Client, test_service_id: str, test_layer_id: int
     ):
         """resultOffset should skip features."""
-        # Get first page
         response1 = http_client.get(
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
             params={"where": "1=1", "resultRecordCount": 2, "f": "json"},
         )
-        page1 = response1.json()
+        page1 = assert_geoservices_feature_set(response1)
 
-        # Get second page
         response2 = http_client.get(
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
             params={
@@ -519,25 +520,14 @@ class TestQueryPagination:
                 "f": "json",
             },
         )
-        page2 = response2.json()
+        page2 = assert_geoservices_feature_set(response2)
 
-        # Verify different features
-        if page1.get("features") and page2.get("features"):
-            # Get OBJECTIDs if available
-            page1_ids = {
-                f.get("attributes", {}).get("OBJECTID")
-                or f.get("attributes", {}).get("objectid")
-                or f.get("attributes", {}).get("id")
-                for f in page1["features"]
-            }
-            page2_ids = {
-                f.get("attributes", {}).get("OBJECTID")
-                or f.get("attributes", {}).get("objectid")
-                or f.get("attributes", {}).get("id")
-                for f in page2["features"]
-            }
-            # Pages should not overlap
-            assert page1_ids.isdisjoint(page2_ids)
+        assert len(page1["features"]) == 2, page1
+        assert len(page2["features"]) == 2, page2
+        page1_ids = {extract_object_id(f.get("attributes", {})) for f in page1["features"]}
+        page2_ids = {extract_object_id(f.get("attributes", {})) for f in page2["features"]}
+        assert len(page1_ids) == 2 and len(page2_ids) == 2, (page1_ids, page2_ids)
+        assert page1_ids.isdisjoint(page2_ids), (page1_ids, page2_ids)
 
 
 class TestQueryFormat:
@@ -553,12 +543,10 @@ class TestQueryFormat:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
             params={"where": "1=1", "f": "json"},
         )
-        assert response.status_code == 200
-        data = response.json()
-        assert "features" in data
-        # GSR JSON uses "attributes" not "properties"
-        if data["features"]:
-            assert "attributes" in data["features"][0]
+        data = assert_geoservices_feature_set(response)
+        assert len(data["features"]) == 10, data
+        assert "attributes" in data["features"][0], data["features"][0]
+        assert "properties" not in data["features"][0], data["features"][0]
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -570,13 +558,14 @@ class TestQueryFormat:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
             params={"where": "1=1", "f": "geojson"},
         )
-        assert response.status_code == 200
+        assert response.status_code == 200, response.text
         data = response.json()
-        # GeoJSON uses FeatureCollection
-        assert data.get("type") == "FeatureCollection"
-        # GeoJSON uses "properties" not "attributes"
-        if data.get("features"):
-            assert "properties" in data["features"][0]
+        assert "error" not in data, data
+        assert data.get("type") == "FeatureCollection", data
+        features = data.get("features")
+        assert isinstance(features, list) and len(features) == 10, data
+        assert "properties" in features[0], features[0]
+        assert "attributes" not in features[0], features[0]
 
 
 class TestQueryGeometry:
@@ -598,14 +587,21 @@ class TestQueryGeometry:
                 "resultRecordCount": 50,
             },
         )
+        assert response.status_code == 200, response.text
         data = response.json()
-        features = data.get("features", [])
+        assert "error" not in data, data
+        assert data.get("type") == "FeatureCollection", data
+        features = data.get("features")
+        assert isinstance(features, list) and len(features) == 10, data
 
+        validated_count = 0
         for feature in features:
             geometry = feature.get("geometry")
             if geometry is not None:
                 geom = shape(geometry)
                 assert geom.is_valid, f"Invalid geometry: {geometry}"
+                validated_count += 1
+        assert validated_count == 9, data
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -623,13 +619,14 @@ class TestQueryGeometry:
                 "resultRecordCount": 10,
             },
         )
-        data = response.json()
-        features = data.get("features", [])
+        data = assert_geoservices_feature_set(response)
+        features = data["features"]
+        assert len(features) == 10, data
 
+        checked_count = 0
         for feature in features:
             geometry = feature.get("geometry")
             if geometry is not None:
-                # GSR geometry uses x/y for points, rings for polygons, paths for lines
                 has_point = "x" in geometry and "y" in geometry
                 has_rings = "rings" in geometry
                 has_paths = "paths" in geometry
@@ -637,3 +634,5 @@ class TestQueryGeometry:
                 assert any([has_point, has_rings, has_paths, has_points]), (
                     f"Unexpected Esri geometry structure: {geometry}"
                 )
+                checked_count += 1
+        assert checked_count == 9, data

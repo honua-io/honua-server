@@ -983,6 +983,13 @@ def test_nb_wfs_bbx01_bbox_axis_order(
         )
         swapped_count = len(swapped)
     except urllib.error.HTTPError as error:
+        assert error.code == 400, (
+            f"swapped-axis WFS BBOX returned HTTP {error.code}; expected 400"
+        )
+        body = error.read().decode("utf-8", "replace")
+        assert "ExceptionReport" in body, (
+            f"swapped-axis WFS BBOX HTTP 400 lacked an OWS ExceptionReport: {body[:300]}"
+        )
         swapped_count = f"HTTP {error.code}"
 
     assert len(lat_lon) == fixture.SUBSET_BBOX_FEATURE_COUNT

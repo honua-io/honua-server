@@ -39,6 +39,19 @@ DISTANCE_UNITS = [
     "esriSRUnit_StatuteMile",
 ]
 
+# Positioned ~2.22m north of polygonWithMultipleHoles and 2.08-5.67km from the other 8 geometries
+# so distance=3.2 separates every unit into a distinct withinDistance / beyondDistance count.
+DISTANCE_QUERY_LON = -122.3794
+DISTANCE_QUERY_LAT = 37.81492
+DISTANCE_THRESHOLD = 3.2
+NON_NULL_SEEDED_GEOMETRY_COUNT = 9
+EXPECTED_WITHIN_DISTANCE_COUNTS = {
+    "esriSRUnit_Foot": 0,
+    "esriSRUnit_Meter": 1,
+    "esriSRUnit_Kilometer": 6,
+    "esriSRUnit_StatuteMile": 8,
+}
+
 GEOMETRY_TYPE_CASES = [
     ("point", "esriGeometryPoint"),
     ("multipoint", "esriGeometryMultipoint"),
@@ -108,7 +121,7 @@ class TestSpatialRelMatrix:
         spatial_rel: str,
         unit: str,
     ):
-        point = geometry_generator.point()
+        point = geometry_generator.point(lon=DISTANCE_QUERY_LON, lat=DISTANCE_QUERY_LAT)
         response = http_client.get(
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
             params={
@@ -116,17 +129,18 @@ class TestSpatialRelMatrix:
                 "geometry": json.dumps(point.to_gsr_json()),
                 "geometryType": "esriGeometryPoint",
                 "spatialRel": spatial_rel,
-                "distance": 1000,
+                "distance": DISTANCE_THRESHOLD,
                 "units": unit,
                 "f": "json",
             },
         )
         data = assert_geoservices_feature_set(response)
         features = data["features"]
+        expected_within = EXPECTED_WITHIN_DISTANCE_COUNTS[unit]
         if spatial_rel == "withinDistance":
-            assert len(features) == 9, (unit, data)
+            assert len(features) == expected_within, (unit, data)
         else:
-            assert len(features) == 0, (unit, data)
+            assert len(features) == NON_NULL_SEEDED_GEOMETRY_COUNT - expected_within, (unit, data)
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -269,10 +283,10 @@ class TestInputOutputSpatialReference:
                 "f": "json",
             },
         )
-        assert response.status_code == 200
-        data = response.json()
+        data = assert_geoservices_feature_set(response)
+        assert len(data["features"]) == 10, data
         sr = data.get("spatialReference", {})
-        assert sr.get("wkid") == 3857 or sr.get("latestWkid") == 3857
+        assert sr.get("wkid") == 3857 or sr.get("latestWkid") == 3857, data
 
     @pytest.mark.integration
     @pytest.mark.featureserver
