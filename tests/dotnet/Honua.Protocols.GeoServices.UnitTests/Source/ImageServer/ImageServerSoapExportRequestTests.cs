@@ -92,6 +92,24 @@ public sealed class ImageServerSoapExportRequestTests
         ImageServerSoapEndpoints.ResolveGetImageBandCount(mapping, bandIds: "0,1", serviceBandCount: 4).Should().Be(expected);
     }
 
+    [UnitTheory]
+    [InlineData("12,5")]
+    [InlineData("1,000")]
+    [InlineData("NaN")]
+    [InlineData("Infinity")]
+    public void ParseSoapDouble_DecimalCommaOrNonFinite_ReturnsNull(string raw)
+    {
+        ImageServerSoapEndpoints.ParseSoapDouble(raw).Should().BeNull();
+    }
+
+    [UnitTheory]
+    [InlineData("12.5", 12.5)]
+    [InlineData("-120.25", -120.25)]
+    public void ParseSoapDouble_InvariantDecimal_ReturnsValue(string raw, double expected)
+    {
+        ImageServerSoapEndpoints.ParseSoapDouble(raw).Should().Be(expected);
+    }
+
     private static (bool Parsed, ExportImageRequest Request, string? Error) ParseGetImage(string renderingRule)
     {
         var operation = XElement.Parse($"""

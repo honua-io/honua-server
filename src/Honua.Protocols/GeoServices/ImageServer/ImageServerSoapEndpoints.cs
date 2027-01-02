@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text;
 using System.Xml.Linq;
+using Honua.Core.Configuration;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -513,7 +514,7 @@ internal static partial class ImageServerSoapEndpoints
             new XElement("AllowedFields", string.Join(',', SoapCatalogFieldNames(maskedFields))),
             new XElement("AllowedCompressions", "None"),
             new XElement("AllowedMosaicMethods", ImageServerMosaicRule.AllowedMosaicMethods),
-            new XElement("MaxRecordCount", 1000),
+            new XElement("MaxRecordCount", ResolveMaxRecordCount(request.HttpContext)),
             new XElement("MaxMosaicImageCount", 20),
             new XElement("DefaultCompression", "None"),
             new XElement("DefaultCompressionQuality", 75),
@@ -1011,10 +1012,10 @@ internal static partial class ImageServerSoapEndpoints
 
         var extent = description.Descendants().FirstOrDefault(static element => element.Name.LocalName == "Extent");
         if (extent is null ||
-            !TryReadFiniteDouble(extent, "XMin", out var xMin) ||
-            !TryReadFiniteDouble(extent, "YMin", out var yMin) ||
-            !TryReadFiniteDouble(extent, "XMax", out var xMax) ||
-            !TryReadFiniteDouble(extent, "YMax", out var yMax) ||
+            ReadFiniteDouble(extent, "XMin") is not { } xMin ||
+            ReadFiniteDouble(extent, "YMin") is not { } yMin ||
+            ReadFiniteDouble(extent, "XMax") is not { } xMax ||
+            ReadFiniteDouble(extent, "YMax") is not { } yMax ||
             xMin >= xMax || yMin >= yMax)
         {
             error = "ImageDescription extent must be a finite, non-empty envelope.";
@@ -1448,13 +1449,24 @@ internal static partial class ImageServerSoapEndpoints
         => element?.DescendantsAndSelf()
             .FirstOrDefault(candidate => candidate.Name.LocalName == localName)?.Value;
 
-    private static bool TryReadFiniteDouble(XElement parent, string localName, out double value)
+    private static int ResolveMaxRecordCount(HttpContext context)
+    {
+        var limits = EffectiveLimits.For(context.RequestServices);
+        return limits.MaxPageSize is > 0 ? limits.MaxPageSize : 1000;
+    }
+
+    internal static double? ParseSoapDouble(string? text)
         => double.TryParse(
-               FindDescendantValue(parent, localName),
+               text,
                NumberStyles.Float,
                CultureInfo.InvariantCulture,
-               out value)
-           && double.IsFinite(value);
+               out var value)
+           && double.IsFinite(value)
+            ? value
+            : null;
+
+    private static double? ReadFiniteDouble(XElement parent, string localName)
+        => ParseSoapDouble(FindDescendantValue(parent, localName));
 
     private static bool TryReadInt(XElement parent, string localName, out int value)
         => int.TryParse(

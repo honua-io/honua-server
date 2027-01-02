@@ -255,6 +255,7 @@ public sealed class ImageServerCogSoapTests
             services.AddSingleton(_tileResolver);
             services.AddSingleton(_graphProvider);
             services.AddSingleton(_layerResolver);
+            services.AddOptions();
             services.AddValidationServices();
             if (licensing is not null)
             {

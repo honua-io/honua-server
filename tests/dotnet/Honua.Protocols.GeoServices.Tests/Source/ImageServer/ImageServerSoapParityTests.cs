@@ -28,7 +28,7 @@ namespace Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer;
 
 [Collection("Database.GeoServicesRaster")]
 [Protocol(TestProtocols.ImageServer)]
-public sealed class ImageServerSoapParityTests : IAsyncLifetime
+public sealed partial class ImageServerSoapParityTests : IAsyncLifetime
 {
     private const string GeoServicesNamespace = "http://www.esri.com/schemas/ArcGIS/10.8";
     private const string XsiNamespace = "http://www.w3.org/2001/XMLSchema-instance";
@@ -668,8 +668,10 @@ public sealed class ImageServerSoapParityTests : IAsyncLifetime
         var soapEnd = soapInfo.Document.Descendants().SingleOrDefault(static element => element.Name.LocalName == "EndTimeFieldName");
         if (info.TryGetProperty("timeInfo", out var timeInfo) && timeInfo.ValueKind == JsonValueKind.Object)
         {
-            soapStart?.Value.Should().Be(timeInfo.GetProperty("startTimeField").GetString());
-            soapStart?.Value.Should().BeOneOf(catalogFields);
+            soapStart.Should().NotBeNull("REST advertises attribute time");
+            soapStart!.Value.Should().Be(timeInfo.GetProperty("startTimeField").GetString());
+            soapStart.Value.Should().BeOneOf(catalogFields);
+            AssertSoapEndTimeField(soapEnd, timeInfo, catalogFields);
             var extent = Element(soapInfo.Document, "TimeExtent");
             UnixMilliseconds(extent, "Start").Should().Be(timeInfo.GetProperty("timeExtent")[0].GetInt64());
             UnixMilliseconds(extent, "End").Should().Be(timeInfo.GetProperty("timeExtent")[1].GetInt64());
@@ -677,9 +679,8 @@ public sealed class ImageServerSoapParityTests : IAsyncLifetime
         else
         {
             soapStart.Should().BeNull("REST advertises no attribute time");
+            soapEnd.Should().BeNull("REST advertises no attribute time");
         }
-
-        soapEnd?.Value.Should().BeOneOf(catalogFields);
 
         var soapMultidim = await PostSoapAsync($"""<GetMultidimensionalInfo xmlns="{GeoServicesNamespace}" />""");
         soapMultidim.Status.Should().Be(HttpStatusCode.OK, soapMultidim.Body);
@@ -981,6 +982,21 @@ public sealed class ImageServerSoapParityTests : IAsyncLifetime
                 .Single(element => element.Elements().Any(child => child.Name.LocalName == "Key" && child.Value == "PixelType"));
             Child(pixelType, "Value").Value.Should().Be(bands[index].GetProperty("PixelType").GetString());
         }
+    }
+
+    private static void AssertSoapEndTimeField(XElement? soapEnd, JsonElement timeInfo, string?[] catalogFields)
+    {
+        if (timeInfo.TryGetProperty("endTimeField", out var restEnd)
+            && restEnd.ValueKind == JsonValueKind.String
+            && !string.IsNullOrEmpty(restEnd.GetString()))
+        {
+            soapEnd.Should().NotBeNull("REST advertises an end time field");
+            soapEnd!.Value.Should().Be(restEnd.GetString());
+            soapEnd.Value.Should().BeOneOf(catalogFields);
+            return;
+        }
+
+        soapEnd.Should().BeNull("REST advertises no end time field");
     }
 
     private static double Property(XDocument document, string key)
