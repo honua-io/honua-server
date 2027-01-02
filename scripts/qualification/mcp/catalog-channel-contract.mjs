@@ -14,12 +14,15 @@ function requireContract(condition, code, details) {
 export function requireMirroredPayload(result) {
   requireContract(result?.structuredContent && typeof result.structuredContent === 'object', 'missing-structured-content');
   requireContract(Array.isArray(result.content), 'missing-content');
-  const mirrors = result.content.filter(block => {
-    if (block.type !== 'text' || typeof block.text !== 'string') return false;
-    try { return isDeepStrictEqual(JSON.parse(block.text), result.structuredContent); }
-    catch { return false; }
+  const jsonBlocks = result.content.flatMap(block => {
+    if (block?.type !== 'text' || typeof block.text !== 'string') return [];
+    try { return [JSON.parse(block.text)]; }
+    catch { return []; }
   });
-  requireContract(mirrors.length === 1, 'missing-or-duplicate-payload-mirror');
+  requireContract(
+    jsonBlocks.length === 1 && isDeepStrictEqual(jsonBlocks[0], result.structuredContent),
+    'missing-or-duplicate-payload-mirror',
+  );
   return Buffer.byteLength(JSON.stringify(result.structuredContent));
 }
 

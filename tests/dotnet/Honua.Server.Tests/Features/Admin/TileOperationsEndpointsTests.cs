@@ -23,7 +23,6 @@ namespace Honua.Server.Tests.Features.Admin;
 [Operation(Operations.Tile)]
 public sealed class TileOperationsEndpointsTests(TileOperationsEndpointsTests.TileHost host) : IClassFixture<TileOperationsEndpointsTests.TileHost>
 {
-    private readonly WebAppFixture _fixture = host.Fixture;
     private readonly HttpClient _client = host.Client;
 
     // One host per class: every case starts its own jobs and reads them back by id, and the job

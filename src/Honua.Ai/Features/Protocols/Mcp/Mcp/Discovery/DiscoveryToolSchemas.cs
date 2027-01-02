@@ -152,12 +152,11 @@ internal static class DiscoveryToolSchemas
                   "title": { "type": "string" },
                   "description": { "type": "string" },
                   "revision": { "type": "string" },
-                  "revisionDigest": { "type": "string" },
-                  "membershipDigest": { "type": "string" },
-                  "descriptorDigest": { "type": "string" },
+                  "address": { "type": "string", "description": "Connect here to list the tools of this view." },
                   "toolCount": { "type": "integer" },
                   "descriptorBytes": { "type": "integer" },
                   "estimatedTokens": { "type": "integer" },
+                  "tools": { "type": "array", "items": { "type": "string" } },
                   "stages": { "type": "array", "items": { "type": "string" } }
                 }
               }

@@ -117,7 +117,9 @@ The server's role needs `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject` and `s
 |---|---|---|
 | POST | `/api/v1/admin/import/scan` | Scan a GeoServer or GSR GeoServices source and return a deterministic migration inventory artifact (`?export=json` returns it as a JSON attachment) |
 
-`sourceKind` accepts `geoserver`, `geoserver-rest`, `geoservices`, and `geoservices-rest`; the legacy value `arcgis-geoservices-rest` is still accepted. Run a scan before any migration import job; use `scanCompleteness.status` and `overallCompatibility.level` as the planning gate.
+`sourceKind` accepts `geoserver`, `geoserver-rest`, `geoservices`, `geoservices-rest`, and `ogc-api-features`; the legacy value `arcgis-geoservices-rest` is still accepted. Run a scan before any migration import job; use `scanCompleteness.status` and `overallCompatibility.level` as the planning gate.
+
+A scan of an `ogc-api-features` source inspects at most 100 collections. Set `maxCollections`, up to 1,000, and a longer `timeoutSeconds` for a larger source. The report says how many collections it left out.
 
 Run `POST /api/v1/admin/import/scan` with `{"sourceKind":"geoservices","sourceUrl":"https://example.com/arcgis/rest/services/Parcels/FeatureServer"}`.
 

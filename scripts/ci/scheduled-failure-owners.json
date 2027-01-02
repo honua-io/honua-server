@@ -42,8 +42,7 @@
         "sbom-cve-monitor.yml": { "lane": "s-sec-server", "area": "area/server" },
         "codeql.yml": { "lane": "s-sec-server", "area": "area/server" },
         "gdal-driver-e2e.yml": { "lane": "s-image-trim", "area": "area/server" },
-        "multidim-raster-fixture.yml": { "lane": "s-image-trim", "area": "area/server" },
-        "gp-buffer-canary.yml": { "lane": "s-image-trim", "area": "area/server" }
+        "multidim-raster-fixture.yml": { "lane": "s-image-trim", "area": "area/server" }
       }
     },
     "honua-console": {

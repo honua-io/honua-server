@@ -3,3 +3,6 @@ services:
   server:
     environment:
       HONUA_IMAGE_DIGEST: ${HONUA_REHEARSAL_DIGEST:?set the pulled rehearsal image digest}
+      # The pinned image predates KMS connection encryption and is not ready without these test values.
+      Security__ConnectionEncryption__MasterKey: honua-gp-reliability-master-key-0123456789
+      Security__ConnectionEncryption__Salt: aG9udWEtZ3AtcmVsaWFiaWxpdHktc2FsdA==

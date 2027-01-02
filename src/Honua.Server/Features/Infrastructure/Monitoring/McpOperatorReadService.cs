@@ -12,6 +12,7 @@ using Honua.Core.Features.Guardrails.Domain;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.MultiTenancy.Abstractions;
+using Honua.Core.Features.Shared.Models;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.MultiTenancy;
@@ -38,35 +39,56 @@ internal sealed class McpOperatorReadService(
         ArgumentNullException.ThrowIfNull(argument);
         await EnsureAdminReadAsync(principal, cancellationToken).ConfigureAwait(false);
 
-        var jobStore = services.GetService<IExecutionJobStore>()
-            ?? throw new GeoprocessingStoreUnavailableException("Durable job store is not configured.");
-        var statuses = ParseJobStatuses(argument.Status);
-        var limit = Math.Clamp(argument.Limit ?? DefaultLimit, 1, MaxLimit);
-        var allTenants = OperationTenantAuthorization.HasCrossTenantAccess(principal, services);
-        var tenantId = services.GetService<ITenantContext>()?.TenantId;
-
-        var page = await jobStore.QueryAsync(new ExecutionJobQuery
+        var page = await RequireReportStore().ListImportsAsync(new ImportListQuery
         {
-            Kind = ExecutionJobKind.FileImport,
-            Statuses = statuses,
-            ApplyTenantScope = !allTenants,
-            TenantId = tenantId,
-            IncludeUnassignedTenant = allTenants,
-            Cursor = string.IsNullOrWhiteSpace(argument.Cursor) ? null : argument.Cursor.Trim(),
-            Limit = limit,
+            Scope = new ImportReportScope
+            {
+                TenantId = CurrentTenantId,
+                AllTenants = OperationTenantAuthorization.HasCrossTenantAccess(principal, services),
+            },
+            Statuses = [.. ParseJobStatuses(argument.Status).Select(static status => status.ToString())],
+            After = ParseCursor(argument.Cursor),
+            Limit = Math.Clamp(argument.Limit ?? DefaultLimit, 1, MaxLimit),
         }, cancellationToken).ConfigureAwait(false);
 
-        var items = page.Items
-            .Where(job => OperationTenantAuthorization.CanAccess(principal, services, OperationTenantAuthorization.OwnerTenantOf(job)))
-            .Select(job => MapImportSummary(ImportJobMessages.ForCaller(principal, services, job)))
-            .ToArray();
+        var items = new List<McpImportSummaryDto>(page.Entries.Count);
+        foreach (var entry in page.Entries)
+        {
+            if (await SummarizeAsync(principal, entry, cancellationToken).ConfigureAwait(false) is { } summary)
+            {
+                items.Add(summary);
+            }
+        }
 
         return JsonSerializer.SerializeToElement(new McpImportListDto
         {
-            ImportCount = items.Length,
-            NextCursor = page.NextCursor,
+            ImportCount = items.Count,
+            NextCursor = page.Next?.Encode(),
             Imports = items,
         }, McpOperatorReadOutputJsonContext.Default.McpImportListDto);
+    }
+
+    // Null when the caller may not see the import, or when its job is already gone.
+    private async Task<McpImportSummaryDto?> SummarizeAsync(ClaimsPrincipal principal, ImportListEntry entry, CancellationToken cancellationToken)
+    {
+        var job = services.GetService<IExecutionJobStore>() is { } jobStore
+            ? await jobStore.GetAsync(entry.ImportId, cancellationToken).ConfigureAwait(false)
+            : null;
+        var visibleJob = job is not null && OperationTenantAuthorization.CanAccess(principal, services, OperationTenantAuthorization.OwnerTenantOf(job))
+            ? ImportJobMessages.ForCaller(principal, services, job)
+            : null;
+        if (entry.Report is not { } report)
+        {
+            return visibleJob is null ? null : MapImportSummary(entry, visibleJob);
+        }
+
+        if (!OperationTenantAuthorization.CanAccess(principal, services, report.TenantId))
+        {
+            return null;
+        }
+
+        var visibleReport = AdminDataReadAuthority.CoversEveryLayer(principal, services) ? report : report.WithoutSourceValues();
+        return MapImportSummary(entry with { Report = visibleReport }, visibleJob);
     }
 
     public async Task<JsonElement> GetImportReportAsync(
@@ -87,8 +109,7 @@ internal sealed class McpOperatorReadService(
         var offset = Math.Max(0, argument.Offset ?? 0);
         var limit = Math.Clamp(argument.Limit ?? DefaultLimit, 1, MaxLimit);
 
-        var store = services.GetService<IImportReportStore>()
-            ?? throw new GeoprocessingStoreUnavailableException("Import reports require the system database.");
+        var store = RequireReportStore();
         var report = await store.GetAsync(reportId, cancellationToken).ConfigureAwait(false);
         if (report is null || !OperationTenantAuthorization.CanAccess(principal, services, report.TenantId))
         {
@@ -182,25 +203,52 @@ internal sealed class McpOperatorReadService(
             : throw new GeoprocessingStoreUnavailableException("Durable proposal store is not configured.");
     }
 
-    private static McpImportSummaryDto MapImportSummary(ExecutionJobRecord job) => new()
+    private IImportReportStore RequireReportStore()
+        => services.GetService<IImportReportStore>()
+            ?? throw new GeoprocessingStoreUnavailableException("Import reports require the system database.");
+
+    private static McpImportSummaryDto MapImportSummary(ImportListEntry entry, ExecutionJobRecord? job) => new()
     {
-        JobId = job.OperationId,
-        Status = job.Status.ToString(),
-        Phase = job.CurrentPhase,
-        ErrorCode = job.ErrorCode,
-        ErrorMessage = job.ErrorMessage,
-        CorrelationId = job.Audit.CorrelationId,
-        DefinitionId = job.Spec.Parameters.GetValueOrDefault(ExecutionJobParameterKeys.DefinitionId),
-        RequestedBy = job.Audit.RequestedBy,
-        ReportId = job.OperationId,
-        CreatedAt = job.CreatedAt,
-        UpdatedAt = job.UpdatedAt,
-        CompletedAt = job.CompletedAt,
+        JobId = job?.OperationId,
+        ReportId = entry.Report?.ReportId,
+        Dataset = MapDataset(entry.Report),
+        SourceName = entry.Report?.SourceName,
+        Status = entry.Status,
+        Outcome = OutcomeOf(entry),
+        RowsStored = entry.Report?.RowsStored,
+        RowsRejected = entry.Report?.RowsRejected,
+        RowsRepaired = entry.Report?.RowsRepaired,
+        Phase = job?.CurrentPhase,
+        ErrorCode = entry.Report?.ErrorCode ?? job?.ErrorCode,
+        ErrorMessage = entry.Report?.ErrorMessage ?? job?.ErrorMessage,
+        CorrelationId = job?.Audit.CorrelationId,
+        DefinitionId = job?.Spec.Parameters.GetValueOrDefault(ExecutionJobParameterKeys.DefinitionId),
+        RequestedBy = entry.Report?.RunBy ?? job?.Audit.RequestedBy,
+        CreatedAt = entry.StartedAt,
+        UpdatedAt = job?.UpdatedAt ?? entry.Report?.FinishedAt ?? entry.StartedAt,
+        CompletedAt = entry.Report?.FinishedAt ?? job?.CompletedAt,
     };
+
+    // The status already settles what the report cannot know, so both fields tell the same.
+    private static string? OutcomeOf(ImportListEntry entry) => entry.Report is null
+        ? null
+        : entry.Status switch
+        {
+            nameof(ExecutionJobStatus.Failed) => ImportReportOutcomes.Failed,
+            nameof(ExecutionJobStatus.Cancelled) => ImportReportOutcomes.Cancelled,
+            nameof(ExecutionJobStatus.Succeeded) when entry.Report.Outcome == ImportReportOutcomes.SucceededWithIssues
+                => ImportReportOutcomes.SucceededWithIssues,
+            nameof(ExecutionJobStatus.Succeeded) => ImportReportOutcomes.Succeeded,
+            _ => ImportReportOutcomes.Running,
+        };
+
+    private static McpImportDatasetDto? MapDataset(ImportReport? report)
+        => report is null ? null : new() { Schema = report.Dataset.Schema, Table = report.Dataset.Table };
 
     private static McpImportReportDto MapImportReport(ImportReport report, ImportReportRowPage rowPage) => new()
     {
         ReportId = report.ReportId,
+        Dataset = MapDataset(report)!,
         SourceName = report.SourceName,
         SourceFormat = report.SourceFormat,
         Outcome = report.Outcome,
@@ -210,6 +258,8 @@ internal sealed class McpOperatorReadService(
         RowsStored = report.RowsStored,
         RowsRejected = report.RowsRejected,
         RowsRepaired = report.RowsRepaired,
+        Categories = report.Categories,
+        Warnings = report.Warnings,
         RowListTruncated = report.RowListTruncated,
         RejectedRowsTruncated = report.RejectedRowsTruncated,
         Offset = rowPage.Offset,
@@ -283,6 +333,17 @@ internal sealed class McpOperatorReadService(
         }
 
         return parsed;
+    }
+
+    private static TimeOrderedCursor? ParseCursor(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        return TimeOrderedCursor.Decode(value.Trim())
+            ?? throw new GeoprocessingValidationException("cursor is not valid. Use nextCursor from an earlier answer.");
     }
 
     private static string? ParseRowAction(string? value)

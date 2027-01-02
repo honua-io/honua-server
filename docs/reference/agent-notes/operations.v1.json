@@ -13,9 +13,9 @@
       "capability_key": "admin.control-plane",
       "category": "ControlPlane",
       "edition": "Community",
-      "entry_count": 441,
+      "entry_count": 442,
       "maturity_experimental": 2,
-      "maturity_implemented": 439,
+      "maturity_implemented": 440,
       "status": null
     },
     "query_patterns": [
@@ -28,7 +28,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/admin/control-plane/agents",
@@ -64,7 +64,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/admin/multi-tenancy/agents",
@@ -100,7 +100,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/ai/agent-operations/agents",
@@ -136,7 +136,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/ai/approval-workflows/agents",
@@ -170,7 +170,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/ai/mcp-discovery/agents",
@@ -204,7 +204,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/ai/spec-apply/agents",
@@ -238,7 +238,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/ai/spec-artifacts/agents",
@@ -275,7 +275,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/alerts/dwell/agents",
@@ -312,7 +312,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/alerts/enter-exit/agents",
@@ -348,7 +348,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/alerts/evaluation/agents",
@@ -385,7 +385,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/alerts/threshold/agents",
@@ -419,7 +419,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/analytics/buffer-aggregate/agents",
@@ -453,7 +453,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/analytics/clustering/agents",
@@ -487,7 +487,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/analytics/content/agents",
@@ -521,7 +521,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/analytics/density/agents",
@@ -555,7 +555,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/analytics/h3/agents",
@@ -589,7 +589,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/analytics/line-of-sight/agents",
@@ -623,7 +623,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/analytics/reporting/agents",
@@ -657,7 +657,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/analytics/slice/agents",
@@ -691,7 +691,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/analytics/spatial-join/agents",
@@ -725,7 +725,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/analytics/sun-shadow/agents",
@@ -759,7 +759,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/analytics/viewshed/agents",
@@ -795,7 +795,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/caching/output-cache/agents",
@@ -832,7 +832,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/channels/aws-sns/agents",
@@ -869,7 +869,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/channels/azure-eventgrid/agents",
@@ -906,7 +906,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/channels/digest/agents",
@@ -943,7 +943,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/channels/email/agents",
@@ -980,7 +980,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/channels/slack/agents",
@@ -1017,7 +1017,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/channels/teams/agents",
@@ -1054,7 +1054,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/channels/webhook/agents",
@@ -1091,7 +1091,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/collaboration/map-sessions/agents",
@@ -1127,7 +1127,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/demo/showcase/agents",
@@ -1161,7 +1161,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/discovery/capability-manifest/agents",
@@ -1197,7 +1197,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/dr/backup-automation/agents",
@@ -1233,7 +1233,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/dr/cache-backup/agents",
@@ -1269,7 +1269,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/dr/failover/agents",
@@ -1305,7 +1305,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/dr/rto-rpo-reporting/agents",
@@ -1342,7 +1342,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/editing/branch-versioning/agents",
@@ -1376,7 +1376,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/editing/featureserver-edits/agents",
@@ -1410,7 +1410,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/enrichment/datasets/agents",
@@ -1444,7 +1444,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/fieldops/forms/agents",
@@ -1480,7 +1480,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/fieldops/offline-sync/agents",
@@ -1517,7 +1517,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/format/geoarrow/agents",
@@ -1554,7 +1554,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/format/geoparquet/agents",
@@ -1588,7 +1588,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/geocoding/batch/agents",
@@ -1624,7 +1624,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/geocoding/failover/agents",
@@ -1658,7 +1658,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/geocoding/forward/agents",
@@ -1692,7 +1692,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/geocoding/reverse/agents",
@@ -1728,7 +1728,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/gp/gpu-packs/agents",
@@ -1764,7 +1764,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/identity/claims-mapping/agents",
@@ -1801,7 +1801,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/identity/mtls-client-certificate/agents",
@@ -1835,7 +1835,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/identity/oidc/agents",
@@ -1871,7 +1871,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/identity/oidc-multi-provider/agents",
@@ -1882,7 +1882,8 @@
   {
     "caveats": [],
     "declared_capabilities": [
-      "identity.portal-sharing"
+      "identity.portal-sharing",
+      "protocol:portal"
     ],
     "id": "identity.portal-sharing",
     "kind": "operation",
@@ -1905,7 +1906,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/identity/portal-sharing/agents",
@@ -1916,7 +1917,8 @@
   {
     "caveats": [],
     "declared_capabilities": [
-      "identity.portal-token"
+      "identity.portal-token",
+      "protocol:portal"
     ],
     "id": "identity.portal-token",
     "kind": "operation",
@@ -1939,7 +1941,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/identity/portal-token/agents",
@@ -1973,7 +1975,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/identity/saml/agents",
@@ -2007,7 +2009,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/identity/scim/agents",
@@ -2041,7 +2043,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/import/file/agents",
@@ -2075,7 +2077,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/import/geoserver/agents",
@@ -2109,7 +2111,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/import/geoservices/agents",
@@ -2145,7 +2147,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/jobs/durable-runtime/agents",
@@ -2181,7 +2183,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/operations/proposals/agents",
@@ -2215,7 +2217,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/ops/health/agents",
@@ -2249,7 +2251,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/ops/observability/agents",
@@ -2285,7 +2287,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/plugin/sdk/agents",
@@ -2321,7 +2323,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/printing/layout-templates/agents",
@@ -2355,7 +2357,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/printing/pdf-output/agents",
@@ -2391,7 +2393,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/process/geoprocessing/agents",
@@ -2427,7 +2429,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/process/ogc-api-processes/agents",
@@ -2464,7 +2466,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/provider/databricks/agents",
@@ -2501,7 +2503,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/provider/redshift/agents",
@@ -2538,7 +2540,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/provider/snowflake/agents",
@@ -2572,7 +2574,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/raster/cloud-cog-serving/agents",
@@ -2608,7 +2610,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/raster/cloud-storage-config/agents",
@@ -2642,7 +2644,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/raster/multidim-coverage/agents",
@@ -2678,7 +2680,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/raster/temporal-mosaic/agents",
@@ -2713,7 +2715,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/raster/terrain-rgb/agents",
@@ -2747,7 +2749,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/routing/solve/agents",
@@ -2784,7 +2786,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/scene/bim-ingest/agents",
@@ -2820,7 +2822,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/scene/catalog/agents",
@@ -2857,7 +2859,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/scene/pointcloud-ingest/agents",
@@ -2894,7 +2896,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/serve/3d-geovolumes/agents",
@@ -2931,7 +2933,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/serve/3d-tiles-scene/agents",
@@ -2966,7 +2968,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/serve/elevation/agents",
@@ -3001,7 +3003,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/serve/geoservices-featureserver/agents",
@@ -3036,7 +3038,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/serve/geoservices-geocodeserver/agents",
@@ -3071,7 +3073,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/serve/geoservices-geometry-service/agents",
@@ -3106,7 +3108,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/serve/geoservices-imageserver/agents",
@@ -3141,7 +3143,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/serve/geoservices-mapserver/agents",
@@ -3176,7 +3178,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/serve/geoservices-root/agents",
@@ -3211,7 +3213,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/serve/geoservices-vectortileserver/agents",
@@ -3247,7 +3249,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/serve/grpc/agents",
@@ -3285,7 +3287,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/serve/i3s-scene/agents",
@@ -3320,7 +3322,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/serve/odata/agents",
@@ -3356,7 +3358,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/serve/ogc-api-coverages/agents",
@@ -3392,7 +3394,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/serve/ogc-api-edr/agents",
@@ -3428,7 +3430,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/serve/ogc-api-features/agents",
@@ -3463,7 +3465,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/serve/ogc-api-maps/agents",
@@ -3498,7 +3500,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/serve/ogc-api-records/agents",
@@ -3534,7 +3536,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/serve/ogc-api-tiles/agents",
@@ -3569,7 +3571,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/serve/sensorthings/agents",
@@ -3604,7 +3606,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/serve/stac/agents",
@@ -3639,7 +3641,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/serve/terrain-quantized-mesh/agents",
@@ -3674,7 +3676,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/serve/vector-tiles/agents",
@@ -3710,7 +3712,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/serve/wcs/agents",
@@ -3748,7 +3750,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/serve/wfs/agents",
@@ -3784,7 +3786,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/serve/wms/agents",
@@ -3822,7 +3824,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/serve/wmts/agents",
@@ -3859,7 +3861,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/serve/wps/agents",
@@ -3895,7 +3897,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/staticmap/high-dpi/agents",
@@ -3931,7 +3933,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/staticmap/large-dimensions/agents",
@@ -3967,7 +3969,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/staticmap/rich-overlays/agents",
@@ -4004,7 +4006,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/streaming/feature-subscriptions/agents",
@@ -4038,7 +4040,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/styling/auto-suggest/agents",
@@ -4074,7 +4076,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/styling/defaults/agents",
@@ -4108,7 +4110,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/styling/ogc-api-styles/agents",
@@ -4144,7 +4146,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/temporal/animation-api/agents",
@@ -4178,7 +4180,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/temporal/extent-discovery/agents",
@@ -4212,7 +4214,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/temporal/filtering/agents",
@@ -4246,7 +4248,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/temporal/histogram/agents",
@@ -4282,7 +4284,7 @@
     "schema": "honua.agent-note/v1",
     "source_catalog": {
       "path": "docs/gis/data/capability-matrix.v1.json",
-      "sha256": "sha256:064f00957b85dc4401396298bc7933b0b7193a07b25e23de807894bfb3096abb"
+      "sha256": "sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707"
     },
     "stable_urls": {
       "mcp_resource": "honua://operations/temporal/time-series-tiles/agents",
