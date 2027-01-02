@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+from typing import NamedTuple
 import unittest
 import yaml
 
@@ -40,6 +41,14 @@ docker() {
   else echo "$JIT_IMAGE"; fi
 }
 '''
+
+
+class FakeRegistry(NamedTuple):
+    """Refuses the first calls that name `refused`."""
+    failures: int = 2
+    error: str = 'unexpected status: 429 Too Many Requests'
+    refused: str = 'docker.io/honuaio/honua-server:nightly-jit-abc1234-full-amd64'
+    retry_budget: int = 480
 
 
 def _image(compilation, **labels):
@@ -584,13 +593,11 @@ class StoreProfileWorkflowTests(unittest.TestCase):
 
     @classmethod
     def _run_manifest_with_fake_docker(
-            cls, script: str, tags: list[str], refusals: tuple[int, str] = (2, 'unexpected status: 429 Too Many Requests'),
-            *, refused: str = 'docker.io/honuaio/honua-server:nightly-jit-abc1234-full-amd64', retry_budget: int = 480
+            cls, script: str, tags: list[str], registry: FakeRegistry = FakeRegistry()
     ) -> tuple[subprocess.CompletedProcess[str], list[str], list[str]]:
-        failures, error = refusals
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            cls._install_manifest_scripts(root, retry_budget)
+            cls._install_manifest_scripts(root, registry.retry_budget)
             log, sleeps, attempts = root / 'docker.log', root / 'sleeps.log', root / 'attempts'
             attempts.write_text('0', encoding='utf-8')
             bin_dir = root / 'bin'
@@ -614,7 +621,7 @@ class StoreProfileWorkflowTests(unittest.TestCase):
                 'IMAGE_VERSION': '2026.1.0-nightly.gabc1234', 'RELEASE_VERSION': '2026.1.0-nightly.gabc1234',
                 'CANDIDATE_SHA': 'a' * 40, 'REGISTRY_GHCR': 'ghcr.io', 'IMAGE_NAME_GHCR': 'honua-io/honua-server',
                 'LOG': str(log), 'SLEEPS': str(sleeps), 'ATTEMPTS': str(attempts),
-                'FAILURES': str(failures), 'REGISTRY_ERROR': error, 'REFUSED': refused,
+                'FAILURES': str(registry.failures), 'REGISTRY_ERROR': registry.error, 'REFUSED': registry.refused,
                 'GITHUB_OUTPUT': str(root / 'output'), 'ECS_ONLY': 'false',
             }
             result = subprocess.run(['bash', '-c', script], cwd=root, env=env, text=True, capture_output=True)
@@ -638,7 +645,7 @@ class StoreProfileWorkflowTests(unittest.TestCase):
         for error, attempts, waits in cases:
             with self.subTest(error=error):
                 result, calls, delays = self._run_manifest_with_fake_docker(
-                    self._full_manifest_script(), tags, (99, error))
+                    self._full_manifest_script(), tags, FakeRegistry(99, error))
                 self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
                 self.assertIn(error, result.stderr)
                 self.assertEqual((len(calls), delays), (attempts, waits))
@@ -646,7 +653,7 @@ class StoreProfileWorkflowTests(unittest.TestCase):
     def test_nightly_jit_manifest_stops_retrying_when_its_time_budget_is_spent(self):
         result, calls, delays = self._run_manifest_with_fake_docker(
             self._full_manifest_script(), ['docker.io/honuaio/honua-server:nightly-jit-abc1234-full'],
-            (99, 'unexpected status: 429 Too Many Requests'), retry_budget=20)
+            FakeRegistry(failures=99, retry_budget=20))
         self.assertEqual((result.returncode, len(calls), delays), (7, 2, ['15']))
 
     def test_nightly_aot_manifests_retry_a_throttled_registry_and_stop_at_a_permanent_error(self):
@@ -657,11 +664,12 @@ class StoreProfileWorkflowTests(unittest.TestCase):
             reference = f'ghcr.io/honua-io/honua-server:{tag}'
             for command, refused, earlier in [('create', f'{reference}-amd64', 0), ('inspect', f'inspect {reference}', 1)]:
                 with self.subTest(job=job, command=command):
-                    result, calls, delays = self._run_manifest_with_fake_docker(script, [reference], refused=refused)
+                    result, calls, delays = self._run_manifest_with_fake_docker(
+                        script, [reference], FakeRegistry(refused=refused))
                     self.assertEqual((result.returncode, delays), (0, ['15', '30']), result.stderr)
                     self.assertEqual(sum(f'imagetools {command}' in call for call in calls), 3, calls)
                     result, calls, delays = self._run_manifest_with_fake_docker(
-                        script, [reference], (99, 'unexpected status: 401 Unauthorized'), refused=refused)
+                        script, [reference], FakeRegistry(99, 'unexpected status: 401 Unauthorized', refused))
                     self.assertEqual((result.returncode, len(calls), delays), (7, earlier + 1, []), result.stderr)
 
     def test_nightly_manifests_take_the_retry_from_the_commit_of_their_own_workflow(self):
