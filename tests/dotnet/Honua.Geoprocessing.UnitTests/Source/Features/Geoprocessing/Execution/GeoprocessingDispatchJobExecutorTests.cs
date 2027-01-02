@@ -280,21 +280,20 @@ public sealed class GeoprocessingDispatchJobExecutorTests
             .GetOrCreateNamedAsync(Arg.Any<Workspace>(), Arg.Any<int?>(), Arg.Any<CancellationToken>())
             .Returns(new Workspace
             {
-                WorkspaceId = "ws-1-resolved",
-                Kind = WorkspaceKind.Scratch,
-                Label = "ws-1",
-                OwnerId = "admin",
-                State = WorkspaceLifecycleState.Active,
-                CreatedAt = DateTimeOffset.UtcNow
+                WorkspaceId = "ws-1-resolved", Kind = WorkspaceKind.Scratch, Label = "ws-1",
+                OwnerId = "admin", State = WorkspaceLifecycleState.Active, CreatedAt = DateTimeOffset.UtcNow
             });
+        ConfigureAtomicPublish(harness);
+        harness.Service = new WorkspaceLifecycleService(
+            workspaceStore, harness.ArtifactStore, Substitute.For<IRetentionPolicyEvaluator>(),
+            Options.Create(new WorkspaceOptions()), TimeProvider.System, NullLogger<WorkspaceLifecycleService>.Instance);
+        return harness;
+    }
 
-        ((IAtomicWorkspaceStore)harness.ArtifactStore)
-            .PublishAsync(
-                Arg.Any<Artifact>(),
-                Arg.Any<bool>(),
-                Arg.Any<WorkspaceQuota>(),
-                Arg.Any<Func<CancellationToken, Task<bool>>>(),
-                Arg.Any<CancellationToken>())
+    private static void ConfigureAtomicPublish(RealWorkspaceHarness harness)
+        => ((IAtomicWorkspaceStore)harness.ArtifactStore)
+            .PublishAsync(Arg.Any<Artifact>(), Arg.Any<bool>(), Arg.Any<WorkspaceQuota>(),
+                Arg.Any<Func<CancellationToken, Task<bool>>>(), Arg.Any<CancellationToken>())
             .Returns(async call =>
             {
                 harness.CallbackInvoked = true;
@@ -307,16 +306,6 @@ public sealed class GeoprocessingDispatchJobExecutorTests
                 harness.StoredArtifacts.Add(artifact);
                 return artifact;
             });
-
-        harness.Service = new WorkspaceLifecycleService(
-            workspaceStore,
-            harness.ArtifactStore,
-            Substitute.For<IRetentionPolicyEvaluator>(),
-            Options.Create(new WorkspaceOptions()),
-            TimeProvider.System,
-            NullLogger<WorkspaceLifecycleService>.Instance);
-        return harness;
-    }
 
     private sealed class RealWorkspaceHarness
     {

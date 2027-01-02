@@ -182,10 +182,7 @@ public sealed partial class ServerJobArtifactImporterTests
     [InlineData("path")]
     public async Task RefusesBeforeImport(string fault)
     {
-        var artifact = DataUri(
-            """
-            {"type":"Feature","honua:spatialReference":{"schemaVersion":"honua.feature-crs/v1","state":"known","srid":3857},"geometry":{"type":"Point","coordinates":[1,2]},"properties":{}}
-            """);
+        var artifact = DataUri("""{"type":"Feature","honua:spatialReference":{"schemaVersion":"honua.feature-crs/v1","state":"known","srid":3857},"geometry":{"type":"Point","coordinates":[1,2]},"properties":{}}""");
         var jobs = Substitute.For<IGeoprocessingJobService>();
         var job = CompletedJob(artifact.Uri, version: 2);
         if (fault == "failed")

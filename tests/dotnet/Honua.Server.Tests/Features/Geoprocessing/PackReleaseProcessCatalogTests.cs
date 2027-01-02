@@ -45,13 +45,13 @@ public sealed class PackReleaseProcessCatalogTests
     [UnitTest]
     public async Task WarmupService_PopulatesDurableCatalogAndSkipsWhenDisabled()
     {
-        var disabledFixture = CreateDurableFixture(enabled: false);
+        var disabledFixture = CreateDisabledDurableFixture();
         var disabledWarmup = new PackReleaseProcessCatalogWarmupService(
             disabledFixture.Catalog, NullLogger<PackReleaseProcessCatalogWarmupService>.Instance);
         await disabledWarmup.StartAsync(CancellationToken.None);
         await disabledFixture.Store.DidNotReceive().ListBindingsAsync(Arg.Any<CancellationToken>());
 
-        var enabledFixture = CreateDurableFixture(enabled: true);
+        var enabledFixture = CreateDurableFixture();
         enabledFixture.Catalog.GetProcess("honua.gpu.raster_ops").Should().BeNull();
         var warmup = new PackReleaseProcessCatalogWarmupService(
             enabledFixture.Catalog, NullLogger<PackReleaseProcessCatalogWarmupService>.Instance);
@@ -60,14 +60,20 @@ public sealed class PackReleaseProcessCatalogTests
         enabledFixture.Catalog.GetProcess("honua.gpu.raster_ops").Should().NotBeNull();
     }
 
-    private static DurableCatalogFixture CreateDurableFixture(bool enabled = true)
+    private static DurableCatalogFixture CreateDurableFixture()
+        => CreateDurableFixture(new GpuPacksOptions { Enabled = true });
+
+    private static DurableCatalogFixture CreateDisabledDurableFixture()
+        => CreateDurableFixture(new GpuPacksOptions { Enabled = false });
+
+    private static DurableCatalogFixture CreateDurableFixture(GpuPacksOptions gpuOptions)
     {
         var fixture = new DurableCatalogFixture();
         var lockDoc = CreatePackLock();
         ConfigureDurableStore(fixture, lockDoc);
 
         var options = Substitute.For<IOptionsMonitor<GpuPacksOptions>>();
-        options.CurrentValue.Returns(new GpuPacksOptions { Enabled = enabled });
+        options.CurrentValue.Returns(gpuOptions);
         var license = Substitute.For<ILicenseEntitlementService>();
         license.CheckEntitlement(FeatureCatalog.GpuGeoprocessingKey)
             .Returns(new LicenseEntitlementDecision(

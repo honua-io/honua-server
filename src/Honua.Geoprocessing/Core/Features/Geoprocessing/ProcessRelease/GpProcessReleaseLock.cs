@@ -480,10 +480,14 @@ public sealed record GpProcessReleaseLock
                 return null;
             }
 
-            var configurationList = ReadConfigurationReferences(configuration!.Value);
-            var targetList = ReadTargets(targets!.Value);
-            var artifactList = ReadArtifacts(artifacts!.Value);
-            var receiptList = ReadValidationReceipts(receipts!.Value);
+            var configurationList = new List<GpReleaseConfigurationReference>();
+            ReadObjects(configuration!.Value, "configurationReferences[]", item => configurationList.Add(ReadConfigurationReference(item)));
+            var targetList = new List<GpReleaseTarget>();
+            ReadObjects(targets!.Value, "targets[]", item => targetList.Add(ReadTarget(item)));
+            var artifactList = new List<GpReleaseArtifact>();
+            ReadObjects(artifacts!.Value, "artifacts[]", item => artifactList.Add(ReadArtifact(item)));
+            var receiptList = new List<GpReleaseValidationReceipt>();
+            ReadObjects(receipts!.Value, "validation.receipts[]", item => receiptList.Add(ReadValidationReceipt(item)));
 
             GpReleaseManagedPack? managedPack = null;
             if (root.TryGetProperty("managedPack", out var mpElem) && mpElem.ValueKind != JsonValueKind.Null)
@@ -555,96 +559,61 @@ public sealed record GpProcessReleaseLock
             };
         }
 
-        private List<GpReleaseConfigurationReference> ReadConfigurationReferences(JsonElement array)
+        private void ReadObjects(JsonElement array, string path, Action<JsonElement> read)
         {
-            var list = new List<GpReleaseConfigurationReference>();
             foreach (var item in array.EnumerateArray())
             {
                 if (item.ValueKind != JsonValueKind.Object)
                 {
-                    errors.Add("configurationReferences[] must be an object");
+                    errors.Add($"{path} must be an object");
                     continue;
                 }
-
-                RejectUnknown(item, "configurationReferences[]", ["name", "reference"]);
-                list.Add(new GpReleaseConfigurationReference
-                {
-                    Name = String(item, "configurationReferences[]", "name") ?? string.Empty,
-                    Reference = String(item, "configurationReferences[]", "reference") ?? string.Empty,
-                });
+                read(item);
             }
-
-            return list;
         }
 
-        private List<GpReleaseTarget> ReadTargets(JsonElement array)
+        private GpReleaseConfigurationReference ReadConfigurationReference(JsonElement item)
         {
-            var list = new List<GpReleaseTarget>();
-            foreach (var item in array.EnumerateArray())
+            RejectUnknown(item, "configurationReferences[]", ["name", "reference"]);
+            return new GpReleaseConfigurationReference
             {
-                if (item.ValueKind != JsonValueKind.Object)
-                {
-                    errors.Add("targets[] must be an object");
-                    continue;
-                }
-
-                RejectUnknown(item, "targets[]", ["kind", "workerImageDigest", "chartVersion", "jobDefinitionName"]);
-                list.Add(new GpReleaseTarget
-                {
-                    Kind = String(item, "targets[]", "kind") ?? string.Empty,
-                    WorkerImageDigest = String(item, "targets[]", "workerImageDigest") ?? string.Empty,
-                    ChartVersion = OptionalString(item, "targets[]", "chartVersion"),
-                    JobDefinitionName = OptionalString(item, "targets[]", "jobDefinitionName"),
-                });
-            }
-
-            return list;
+                Name = String(item, "configurationReferences[]", "name") ?? string.Empty,
+                Reference = String(item, "configurationReferences[]", "reference") ?? string.Empty,
+            };
         }
 
-        private List<GpReleaseArtifact> ReadArtifacts(JsonElement array)
+        private GpReleaseTarget ReadTarget(JsonElement item)
         {
-            var list = new List<GpReleaseArtifact>();
-            foreach (var item in array.EnumerateArray())
+            RejectUnknown(item, "targets[]", ["kind", "workerImageDigest", "chartVersion", "jobDefinitionName"]);
+            return new GpReleaseTarget
             {
-                if (item.ValueKind != JsonValueKind.Object)
-                {
-                    errors.Add("artifacts[] must be an object");
-                    continue;
-                }
-
-                RejectUnknown(item, "artifacts[]", ["name", "sha256", "sizeBytes"]);
-                list.Add(new GpReleaseArtifact
-                {
-                    Name = String(item, "artifacts[]", "name") ?? string.Empty,
-                    Sha256 = String(item, "artifacts[]", "sha256") ?? string.Empty,
-                    SizeBytes = Integer(item, "artifacts[]", "sizeBytes"),
-                });
-            }
-
-            return list;
+                Kind = String(item, "targets[]", "kind") ?? string.Empty,
+                WorkerImageDigest = String(item, "targets[]", "workerImageDigest") ?? string.Empty,
+                ChartVersion = OptionalString(item, "targets[]", "chartVersion"),
+                JobDefinitionName = OptionalString(item, "targets[]", "jobDefinitionName"),
+            };
         }
 
-        private List<GpReleaseValidationReceipt> ReadValidationReceipts(JsonElement array)
+        private GpReleaseArtifact ReadArtifact(JsonElement item)
         {
-            var list = new List<GpReleaseValidationReceipt>();
-            foreach (var item in array.EnumerateArray())
+            RejectUnknown(item, "artifacts[]", ["name", "sha256", "sizeBytes"]);
+            return new GpReleaseArtifact
             {
-                if (item.ValueKind != JsonValueKind.Object)
-                {
-                    errors.Add("validation.receipts[] must be an object");
-                    continue;
-                }
+                Name = String(item, "artifacts[]", "name") ?? string.Empty,
+                Sha256 = String(item, "artifacts[]", "sha256") ?? string.Empty,
+                SizeBytes = Integer(item, "artifacts[]", "sizeBytes"),
+            };
+        }
 
-                RejectUnknown(item, "validation.receipts[]", ["name", "sha256", "status"]);
-                list.Add(new GpReleaseValidationReceipt
-                {
-                    Name = String(item, "validation.receipts[]", "name") ?? string.Empty,
-                    Sha256 = String(item, "validation.receipts[]", "sha256") ?? string.Empty,
-                    Status = String(item, "validation.receipts[]", "status") ?? string.Empty,
-                });
-            }
-
-            return list;
+        private GpReleaseValidationReceipt ReadValidationReceipt(JsonElement item)
+        {
+            RejectUnknown(item, "validation.receipts[]", ["name", "sha256", "status"]);
+            return new GpReleaseValidationReceipt
+            {
+                Name = String(item, "validation.receipts[]", "name") ?? string.Empty,
+                Sha256 = String(item, "validation.receipts[]", "sha256") ?? string.Empty,
+                Status = String(item, "validation.receipts[]", "status") ?? string.Empty,
+            };
         }
 
         private int ContractInteger(JsonElement element, string name)
