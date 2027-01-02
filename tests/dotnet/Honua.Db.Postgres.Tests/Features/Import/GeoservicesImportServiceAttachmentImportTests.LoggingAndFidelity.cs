@@ -193,6 +193,10 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests
         FeaturesJson = """
             {"features":[{"attributes":{"OBJECTID":1,"Name":"Alpha"},"geometry":{"x":-157.1,"y":21.3}}],
              "exceededTransferLimit":false,"spatialReference":{"wkid":4326}}
+            """,
+        InventoryJson = """
+            {"attachmentGroups":[{"parentObjectId":1,
+             "attachmentInfos":[{"id":1001,"name":"photo1.jpg","contentType":"image/jpeg","size":14}]}]}
             """
     };
 
