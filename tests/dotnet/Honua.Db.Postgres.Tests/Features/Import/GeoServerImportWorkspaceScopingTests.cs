@@ -212,7 +212,10 @@ public sealed class GeoServerImportWorkspaceScopingTests
         {
             ["layer:team-b:soils"] = new GeoServerLayerInfo { Name = "soils", WorkspaceName = "team-b" }
         });
-        type.GetProperty("DataStoresByKey")!.SetValue(instance, new Dictionary<string, GeoServerDataStoreInfo>(StringComparer.OrdinalIgnoreCase));
+        type.GetProperty("DataStoresByKey")!.SetValue(
+            instance,
+            Array.Empty<GeoServerDataStoreInfo>().ToLookup(static store => store.Name, StringComparer.OrdinalIgnoreCase));
+        type.GetProperty("CollidingServiceNames")!.SetValue(instance, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
         type.GetProperty("LayerGroupsById")!.SetValue(instance, new Dictionary<string, GeoServerLayerGroupInfo>(StringComparer.Ordinal)
         {
             ["layergroup:team-b:ops-base"] = new GeoServerLayerGroupInfo { Name = "ops-base", WorkspaceName = "team-b" }
@@ -247,7 +250,21 @@ public sealed class GeoServerImportWorkspaceScopingTests
             Summary = new MigrationApplyPlanSummary()
         };
         return (Task<IReadOnlyList<MigrationApplyExecutionStepResult>>)method.Invoke(
-            service, [filteredResources, request, emptyPlan, CancellationToken.None])!;
+            service, [CreateWorkspaceApplyContext(filteredResources, request, emptyPlan), CancellationToken.None])!;
+    }
+
+    private static object CreateWorkspaceApplyContext(
+        object filteredResources,
+        GeoServerImportRequest request,
+        MigrationApplyPlanArtifact plan)
+    {
+        var type = typeof(GeoServerImportService).GetNestedType("WorkspaceCatalogApplyContext", BindingFlags.NonPublic)!;
+        var instance = Activator.CreateInstance(type)!;
+        type.GetProperty("FilteredResources")!.SetValue(instance, filteredResources);
+        type.GetProperty("Request")!.SetValue(instance, request);
+        type.GetProperty("ApplyPlan")!.SetValue(instance, plan);
+        type.GetProperty("CollidingServiceNames")!.SetValue(instance, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        return instance;
     }
 
     private static Task<MigrationApplyExecutionStepResult> InvokeStepGuardAsync(
