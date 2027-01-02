@@ -90,12 +90,13 @@ public sealed partial class LiveStreamAuthorizationTests
 
         await new LiveStreamAuthorizationFilter().InvokeAsync(EndpointFilterInvocationContext.Create(context), async invocation =>
         {
+            using var stop = new CancellationTokenSource();
             authentication.AuthenticateAsync(Arg.Any<HttpContext>(), Arg.Any<string>()).Returns(async call =>
             {
+                await stop.CancelAsync();
                 await Task.Delay(Timeout.InfiniteTimeSpan, call.ArgAt<HttpContext>(0).RequestAborted);
                 return AuthenticateResult.NoResult();
             });
-            using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
             await Record.ExceptionAsync(() => registry.RefreshAsync(null, stop.Token));
             streamOpen = !invocation.HttpContext.RequestAborted.IsCancellationRequested;
             return Results.Empty;

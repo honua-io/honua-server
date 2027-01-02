@@ -55,7 +55,7 @@ namespace Honua.Server.Tests.Features.Admin;
 [Collection("Database")]
 [Protocol(TestProtocols.Admin)]
 [Operation(Operations.ApprovalManagement)]
-public sealed class AgentProposalReplayIntegrationTests : IAsyncLifetime
+public sealed partial class AgentProposalReplayIntegrationTests : IAsyncLifetime
 {
     private const string Issuer = AdminAuthEndpointsTests.TestOidcIssuer;
     private const string Audience = AdminAuthEndpointsTests.TestOidcAudience;

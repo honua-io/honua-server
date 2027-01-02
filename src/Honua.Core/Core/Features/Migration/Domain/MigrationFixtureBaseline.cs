@@ -11,16 +11,6 @@ using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.FileImport.Services;
 namespace Honua.Core.Features.Migration.Domain;
 
-// Capitalized to match the Status values the baseline artifact requires.
-public static class MigrationMetricBaselineStatuses
-{
-    public const string Pass = "Pass";
-
-    public const string Warn = "Warn";
-
-    public const string Fail = "Fail";
-}
-
 public sealed record MigrationFixtureSizeProfile
 {
     public required string SourceFamily { get; init; }
@@ -42,36 +32,6 @@ public sealed record MigrationFixtureSizeProfile
     public long? ExpectedBytesWritten { get; init; }
 
     public long? ExpectedSourceRequestCount { get; init; }
-}
-
-public sealed record MigrationMetricBaselineBand
-{
-    public required string Metric { get; init; }
-
-    public required string Unit { get; init; }
-
-    public double? WarnAtOrAbove { get; init; }
-
-    public double? FailAtOrAbove { get; init; }
-
-    public double? WarnAtOrBelow { get; init; }
-
-    public double? FailAtOrBelow { get; init; }
-
-    public bool LowerBound { get; init; }
-}
-
-public sealed record MigrationMetricBaseline
-{
-    public required string ProfileName { get; init; }
-
-    public required string SourceFamily { get; init; }
-
-    public required string Size { get; init; }
-
-    public required MigrationFixtureSizeProfile FixtureProfile { get; init; }
-
-    public MigrationMetricBaselineBand[] Bands { get; init; } = [];
 }
 
 public sealed record MigrationMetricBaselineSignal

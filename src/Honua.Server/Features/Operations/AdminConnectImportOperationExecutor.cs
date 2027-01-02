@@ -107,6 +107,7 @@ internal sealed class AdminConnectImportOperationExecutor(
             Query = string.Join('&', query)
         }.Uri;
         AdminOperationRequestValidator.EnsureNormalizedLoopbackPathMatchesTemplate($"/api/v1/admin{template}", uri);
+        var receivedPath = AdminApiKeyPermission.ReceivedPath(uri.AbsolutePath);
         using var message = new HttpRequestMessage(definition.Method, uri);
         message.Headers.Host = current.Request.Host.Value;
         // The replay reads the caller's isolated test schema; hosts honor the header only with HONUA_TEST_SCHEMA_HEADERS on.
@@ -127,7 +128,7 @@ internal sealed class AdminConnectImportOperationExecutor(
         {
             var issued = await dependencies.AdminApiKeyStore.CreateAsync(
                 authorizedUrlImport ? $"import-operation:{context.OperationInstanceId}" : $"approved-operation:{context.ApprovedProposalId}",
-                AdminApiKeyPermission.CreateApprovedOperationGrants(definition.Method.Method, uri.AbsolutePath, context.TenantId),
+                AdminApiKeyPermission.CreateApprovedOperationGrants(definition.Method.Method, receivedPath, context.TenantId),
                 dependencies.Clock.GetUtcNow().AddMinutes(5),
                 context.PrincipalId,
                 cancellationToken).ConfigureAwait(false);
@@ -138,14 +139,14 @@ internal sealed class AdminConnectImportOperationExecutor(
         }
         else if (definition.SideEffect == OperationSideEffectClass.ReadOnly
             && !AdminApiKeyPermission.IsSafeMethod(definition.Method.Method)
-            && !AdminApiKeyPermission.IsAuthorized(current.User, definition.Method.Method, uri.AbsolutePath))
+            && !AdminApiKeyPermission.IsAuthorized(current.User, definition.Method.Method, receivedPath))
         {
             // A read-scoped caller is authorized for the semantic read, but the Admin route is POST
             // and would reject admin:read. Mint a single-use credential for this exact route instead
             // of forwarding a key that cannot call it, and do not widen that credential to other routes.
             var issued = await dependencies.AdminApiKeyStore.CreateAsync(
                 $"read-operation:{OperationId}",
-                AdminApiKeyPermission.CreateApprovedOperationGrants(definition.Method.Method, uri.AbsolutePath, context.TenantId),
+                AdminApiKeyPermission.CreateApprovedOperationGrants(definition.Method.Method, receivedPath, context.TenantId),
                 dependencies.Clock.GetUtcNow().AddMinutes(5),
                 context.PrincipalId,
                 cancellationToken).ConfigureAwait(false);
@@ -166,7 +167,7 @@ internal sealed class AdminConnectImportOperationExecutor(
         {
             var admission = authorizedUrlImport && executionCredential is not null &&
                 current.Features.Get<RateLimitAdmission>() is not null
-                ? new OperationLoopbackAdmission(executionCredential.Id, definition.Method.Method, uri.AbsolutePath, context.TenantId)
+                ? new OperationLoopbackAdmission(executionCredential.Id, definition.Method.Method, receivedPath, context.TenantId)
                 : null;
             OperationLineageHeaders.Apply(
                 message, new OperationLoopbackHop(context, current) { Admission = admission }, dependencies.LineageAttestationStore);

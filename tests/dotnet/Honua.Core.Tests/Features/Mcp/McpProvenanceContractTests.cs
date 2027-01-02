@@ -200,6 +200,42 @@ public sealed class McpProvenanceContractTests
         store.Count.Should().Be(1);
     }
 
+    [Fact]
+    public async Task ReceiptStore_RejectsMismatchedReceiptId_AndEnforcesSingleTenantEmptyTenantIsolation()
+    {
+        var clock = new TestTimeProvider(DateTimeOffset.Parse("2026-12-27T01:00:00Z", System.Globalization.CultureInfo.InvariantCulture));
+        var store = new InMemoryMcpProvenanceReceiptStore(timeProvider: clock);
+        using var payload = JsonDocument.Parse("""{"ok":true}""");
+        var envelope = SampleEnvelope(payload.RootElement) with { ReceiptId = "rcpt_single_tenant_1" };
+
+        var mismatched = new McpProvenanceReceiptRecord
+        {
+            ReceiptId = "rcpt_other",
+            TenantId = string.Empty,
+            ActorId = "principal:alice",
+            ToolName = "honua_query_features",
+            CandidateDigest = envelope.Candidate.ImageDigest,
+            ResultDigest = envelope.ResultDigest,
+            Envelope = envelope,
+            CreatedAt = clock.GetUtcNow(),
+            ExpiresAt = clock.GetUtcNow().AddDays(30),
+        };
+        var saveMismatched = () => store.SaveAsync(mismatched);
+        await saveMismatched.Should().ThrowAsync<ArgumentException>();
+
+        await store.SaveAsync(mismatched with { ReceiptId = envelope.ReceiptId });
+
+        var owner = new McpProvenanceReceiptAccessContext { TenantId = string.Empty, ActorId = "principal:alice" };
+        var peer = new McpProvenanceReceiptAccessContext { TenantId = string.Empty, ActorId = "principal:bob" };
+        var namedTenant = new McpProvenanceReceiptAccessContext { TenantId = "tenant-a", ActorId = "principal:alice" };
+        var singleTenantAdmin = new McpProvenanceReceiptAccessContext { TenantId = string.Empty, ActorId = "admin:1", IsPlatformAdmin = true };
+
+        (await store.TryGetAuthorizedAsync(envelope.ReceiptId, owner)).Should().NotBeNull();
+        (await store.TryGetAuthorizedAsync(envelope.ReceiptId, singleTenantAdmin)).Should().NotBeNull();
+        (await store.TryGetAuthorizedAsync(envelope.ReceiptId, peer)).Should().BeNull();
+        (await store.TryGetAuthorizedAsync(envelope.ReceiptId, namedTenant)).Should().BeNull();
+    }
+
     private static Task SaveSampleAsync(
         InMemoryMcpProvenanceReceiptStore store,
         McpAnswerProvenanceEnvelope envelope,
