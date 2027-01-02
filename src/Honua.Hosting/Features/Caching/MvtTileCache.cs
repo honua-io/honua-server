@@ -274,7 +274,7 @@ internal static class MvtTileCache
             ?? string.Empty;
         var scopeKey = CloudTileCache.FormatScopeKey(tenantId: null, activeSchema);
         var generation = await CloudTileGenerationCache.ResolveAsync(
-            new TileGenerationRequest(input.Storage, input.StorageOptions, input.Services.GetService<IChangeTracker>())
+            TileGenerationRequest.FromServices(input.Services, input.Storage, input.StorageOptions) with
             {
                 ScopeKey = scopeKey
             },

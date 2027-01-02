@@ -4,7 +4,6 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using Honua.Core.Features.Authorization.Abstractions;
-using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
@@ -221,7 +220,7 @@ internal static class WmtsTileCache
         var (tenantId, activeSchema) = CloudTileGenerationCache.ResolveScope(target.Context);
         var scopeKey = CloudTileCache.FormatScopeKey(tenantId, activeSchema);
         var generation = await CloudTileGenerationCache.ResolveAsync(
-            new TileGenerationRequest(target.Storage, target.StorageOptions, target.Context.RequestServices.GetService<IChangeTracker>())
+            TileGenerationRequest.FromServices(target.Context.RequestServices, target.Storage, target.StorageOptions) with
             {
                 ScopeKey = scopeKey
             },
