@@ -579,7 +579,7 @@ public sealed class AttributeRuleEngineTests
             .Status.Should().Be(AttributeRuleExpressionStatus.Violated);
         AttributeRuleExpression.Evaluate("isempty($feature.nullVal)", attrs, expectBoolean: true)
             .Status.Should().Be(AttributeRuleExpressionStatus.Satisfied);
-        AttributeRuleExpression.Evaluate("$feature.flagTrue && !$feature.flagFalse", attrs, expectBoolean: true)
+        AttributeRuleExpression.Evaluate("$feature.flagTrue && $feature.flagFalse == false", attrs, expectBoolean: true)
             .Status.Should().Be(AttributeRuleExpressionStatus.Satisfied);
         AttributeRuleExpression.Evaluate("$feature.flagFalse", attrs, expectBoolean: true)
             .Status.Should().Be(AttributeRuleExpressionStatus.Violated);
