@@ -157,19 +157,19 @@ internal static partial class GmlFormatReader
         => reader.GetAttribute("nil", "http://www.w3.org/2001/XMLSchema-instance")?.Trim() is "true" or "1";
 
     // A repeated property keeps every value, as a list, instead of the last one silently replacing the others.
-    private static void AddAttribute(AttributesTable attributes, string name, string? value)
+    private static void AddAttribute(AttributesTable attributes, string name, object? value)
     {
         if (!attributes.Exists(name))
         {
             attributes.Add(name, value);
         }
-        else if (attributes[name] is List<string?> repeated)
+        else if (attributes[name] is List<object?> repeated)
         {
             repeated.Add(value);
         }
         else
         {
-            attributes[name] = new List<string?> { attributes[name] as string, value };
+            attributes[name] = new List<object?> { attributes[name], value };
         }
     }
 
@@ -177,9 +177,11 @@ internal static partial class GmlFormatReader
     {
         foreach (var name in attributes.GetNames())
         {
-            if (attributes[name] is List<string?> repeated)
+            if (attributes[name] is List<object?> repeated)
             {
-                attributes[name] = repeated.ToArray();
+                attributes[name] = repeated.All(static item => item is null or string)
+                    ? repeated.Cast<string?>().ToArray()
+                    : repeated.ToArray();
             }
         }
 
