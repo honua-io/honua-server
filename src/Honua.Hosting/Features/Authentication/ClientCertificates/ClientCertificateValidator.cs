@@ -549,7 +549,7 @@ internal sealed class ClientCertificateValidator(
         return true;
     }
 
-    private static X509Certificate2? ParseTrustAnchor(string configuredCertificate)
+    internal static X509Certificate2? ParseTrustAnchor(string configuredCertificate)
     {
         if (string.IsNullOrWhiteSpace(configuredCertificate))
         {

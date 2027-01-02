@@ -136,13 +136,23 @@ internal static partial class ClientCertificateTlsObservation
     {
         foreach (var configured in configuredAnchors)
         {
-            if (!ClientCertificateValidator.TryParseTrustAnchor(configured, out var parsed))
+            X509Certificate2? parsed = null;
+            try
             {
-                continue;
-            }
+                parsed = ClientCertificateValidator.ParseTrustAnchor(configured);
+                if (parsed is null)
+                {
+                    continue;
+                }
 
-            anchors.Add(parsed);
-            customChain.ChainPolicy.CustomTrustStore.Add(parsed);
+                anchors.Add(parsed);
+                customChain.ChainPolicy.CustomTrustStore.Add(parsed);
+                parsed = null;
+            }
+            finally
+            {
+                parsed?.Dispose();
+            }
         }
     }
 
