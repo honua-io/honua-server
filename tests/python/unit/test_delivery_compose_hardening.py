@@ -175,9 +175,8 @@ class DeliveryComposeHardeningTests(unittest.TestCase):
 
     def test_trunk_signal_watchdog_includes_ci_routed_and_paginates(self) -> None:
         wf = load_yaml(".github/workflows/trunk-signal-watchdog.yml")
-        steps = wf["jobs"]["watch"]["steps"]
-        check_step = steps[0]["with"]["script"]
-        alarm_step = steps[1]["with"]["script"]
+        check_step = wf["jobs"]["watch"]["steps"][0]["with"]["script"]
+        alarm_step = wf["jobs"]["red-trunk-alarm"]["steps"][0]["with"]["script"]
         self.assertIn("per_page: 100, page", check_step)
         self.assertIn("['CI full', 'CI routed ']", alarm_step)
         self.assertIn("per_page: 100, page", alarm_step)
