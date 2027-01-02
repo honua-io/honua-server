@@ -4,6 +4,7 @@
 using System.Net;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Server.Features.Admin.Models;
 using Honua.TestKit.Attributes;
@@ -106,6 +107,146 @@ public sealed partial class LayerPublishingIntegrationTests
         });
         missingTableStatus.Should().Be(HttpStatusCode.BadRequest, missingTablePayload);
         missingTablePayload.Should().Contain("Table");
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.Admin, TestProtocols.FeatureServer)]
+    [Operation(Operations.Create)]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
+    public async Task PublishSqlQueryLayer_IntoExistingWebMercatorService_ReprojectsOutputAndBoundingBoxFilter()
+    {
+        var baseTable = $"sqlq_base3857_{Guid.NewGuid():N}";
+        var queryTable = $"sqlq_src4326_{Guid.NewGuid():N}";
+        try
+        {
+            await SeedBaseWebMercatorAndSqlQueryTablesAsync(baseTable, queryTable);
+            var sqlLayer = await PublishSqlQueryIntoWebMercatorServiceAsync(baseTable, queryTable);
+            AssertSqlQueryLayerSrids(sqlLayer, expectedStorageSrid: 4326, expectedPublishedSrid: 3857);
+            await AssertWebMercatorSqlQueryOutputAndBboxAsync(sqlLayer.ServiceLayerIndex!.Value);
+        }
+        finally
+        {
+            await _fixture.Postgres.ExecuteDdlUnderLockAsync(
+                $"DROP TABLE IF EXISTS public.{queryTable}; DROP TABLE IF EXISTS public.{baseTable};");
+        }
+    }
+
+    [IntegrationTheory]
+    [InlineData("", null, "Unable to determine the SRID")]
+    [InlineData("(1, ST_MakePoint(1, 2))", 4326, "without an SRID")]
+    [InlineData("(1, NULL), (2, ST_SetSRID(ST_MakePoint(1, 2), 4326)), (3, ST_MakePoint(1, 2))", 4326, "without an SRID")]
+    [InlineData("(1, ST_SetSRID(ST_MakePoint(1, 2), 4326)), (2, ST_SetSRID(ST_MakePoint(1, 2), 3857))", 4326, "more than one SRID")]
+    [Protocol(TestProtocols.Admin)]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
+    public async Task PublishSqlQueryLayer_GeometriesWithoutOneKnownSrid_IsRefused(string rows, int? requestedSrid, string reason)
+    {
+        var table = $"sqlq_srids_{Guid.NewGuid():N}";
+        await _fixture.Postgres.ExecuteDdlUnderLockAsync($"CREATE TABLE public.{table} (id integer PRIMARY KEY, geom geometry);"
+            + (rows.Length == 0 ? string.Empty : $"INSERT INTO public.{table} VALUES {rows};"));
+        try
+        {
+            var (status, payload) = await PostPublishLayerAsync(SqlQueryGeometryRequest(table, requestedSrid));
+
+            status.Should().Be(HttpStatusCode.BadRequest, payload);
+            payload.Should().Contain(reason);
+        }
+        finally
+        {
+            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"DROP TABLE IF EXISTS public.{table};");
+        }
+    }
+
+    private PublishLayerRequest SqlQueryGeometryRequest(string table, int? srid) => new()
+    {
+        LayerName = $"SqlSrids_{table}",
+        ServiceName = _serviceName,
+        PrimaryKey = "id",
+        GeometryColumn = "geom",
+        GeometryType = "Point",
+        Srid = srid,
+        StorageMode = "source",
+        Enabled = true,
+        SqlQuery = new MetadataV2SqlQueryBinding { Sql = $"SELECT id, geom FROM public.{table}" }
+    };
+
+    private async Task SeedBaseWebMercatorAndSqlQueryTablesAsync(string baseTable, string queryTable)
+    {
+        await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
+            CREATE TABLE public.{baseTable} (id integer PRIMARY KEY, name text NOT NULL, geom geometry(Point, 3857) NOT NULL);
+            INSERT INTO public.{baseTable} VALUES (1, 'Anchor', ST_Transform(ST_SetSRID(ST_MakePoint(-157.8583, 21.3069), 4326), 3857));
+            """);
+        await SeedSqlQueryCitiesTableAsync(queryTable);
+    }
+
+    private async Task<PublishedLayerSummary> PublishSqlQueryIntoWebMercatorServiceAsync(string baseTable, string queryTable)
+    {
+        var baseLayer = await PublishLayerAsync(new PublishLayerRequest
+        {
+            Schema = _schema,
+            Table = baseTable,
+            LayerName = $"Base3857_{baseTable}",
+            ServiceName = _serviceName,
+            PrimaryKey = "id",
+            GeometryColumn = "geom",
+            GeometryType = "Point",
+            Srid = 3857,
+            StorageMode = "source",
+            Enabled = true
+        });
+        TrackPublishedLayer(baseLayer);
+
+        var sqlLayer = await PublishLayerAsync(new PublishLayerRequest
+        {
+            LayerName = $"SqlCities4326_{queryTable}",
+            ServiceName = _serviceName,
+            PrimaryKey = "id",
+            GeometryColumn = "geom",
+            GeometryType = "Point",
+            Srid = 4326,
+            StorageMode = "source",
+            Enabled = true,
+            SqlQuery = new MetadataV2SqlQueryBinding { Sql = $"SELECT id, name, geom FROM public.{queryTable}" }
+        });
+        TrackPublishedLayer(sqlLayer);
+        return sqlLayer;
+    }
+
+    private void AssertSqlQueryLayerSrids(PublishedLayerSummary sqlLayer, int expectedStorageSrid, int expectedPublishedSrid)
+    {
+        var snapshot = _fixture.GetCurrentV2GraphSnapshot().Graph;
+        var binding = snapshot.StorageBindings.Single(candidate => candidate.StorageLayerId == sqlLayer.StorageLayerId);
+        var resource = snapshot.Resources.Single(candidate => candidate.Metadata.Id == binding.ResourceId);
+        resource.Spatial!.StorageCrs!.Srid.Should().Be(expectedStorageSrid);
+        resource.Spatial.SpatialReference!.Srid.Should().Be(expectedPublishedSrid);
+    }
+
+    private async Task AssertWebMercatorSqlQueryOutputAndBboxAsync(int layerIndex)
+    {
+        using var defaultResponse = await _client.GetAsync(
+            $"/rest/services/{_serviceName}/FeatureServer/{layerIndex}/query?where=id%3D1&outFields=name&f=json");
+        var defaultPayload = await defaultResponse.Content.ReadAsStringAsync();
+        defaultResponse.StatusCode.Should().Be(HttpStatusCode.OK, defaultPayload);
+        using (var doc = JsonDocument.Parse(defaultPayload))
+        {
+            doc.RootElement.GetProperty("spatialReference").GetProperty("wkid").GetInt32().Should().Be(3857);
+            var geometry = doc.RootElement.GetProperty("features").EnumerateArray()
+                .Should().ContainSingle().Subject.GetProperty("geometry");
+            geometry.GetProperty("x").GetDouble().Should().BeApproximately(-17572704.0, 500.0);
+            geometry.GetProperty("y").GetDouble().Should().BeApproximately(2428561.0, 500.0);
+        }
+
+        using var bboxResponse = await _client.GetAsync(
+            $"/rest/services/{_serviceName}/FeatureServer/{layerIndex}/query?where=1%3D1&outFields=name&geometry=-17580000,2420000,-17565000,2435000&geometryType=esriGeometryEnvelope&inSR=3857&spatialRel=esriSpatialRelIntersects&f=json");
+        var bboxPayload = await bboxResponse.Content.ReadAsStringAsync();
+        bboxResponse.StatusCode.Should().Be(HttpStatusCode.OK, bboxPayload);
+        using var bboxDoc = JsonDocument.Parse(bboxPayload);
+        var names = bboxDoc.RootElement.GetProperty("features").EnumerateArray()
+            .Select(static feature => feature.GetProperty("attributes").GetProperty("name").GetString()!)
+            .ToArray();
+        names.Should().Equal(["Honolulu"]);
     }
 
     private Task SeedSqlQueryCitiesTableAsync(string table) => _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
