@@ -47,7 +47,7 @@ public sealed class ReadinessCheckServiceTests
     {
         var logger = new Honua.TestKit.Helpers.RecordingLogger();
 
-        Honua.Infrastructure.Logging.Log.HealthCheckExecuted(logger, "DatabaseHealth", status, 1.5);
+        Honua.Infrastructure.Logging.Log.HealthCheckExecuted(logger, "DatabaseHealth", (status, 1.5));
 
         logger.Entries.Should().ContainSingle().Which.Level.Should().Be(expected);
     }

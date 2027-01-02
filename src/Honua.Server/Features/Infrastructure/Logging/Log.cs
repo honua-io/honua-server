@@ -120,15 +120,15 @@ internal static partial class Log
         Message = "Applied migration script: {ScriptName}")]
     public static partial void MigrationScriptApplied(ILogger logger, string scriptName);
 
-    internal static void HealthCheckExecuted(ILogger logger, string checkName, string status, double elapsedMs)
+    internal static void HealthCheckExecuted(ILogger logger, string checkName, (string Status, double ElapsedMs) result)
     {
-        if (status == "Unhealthy")
+        if (result.Status == "Unhealthy")
         {
-            HealthCheckFailed(logger, checkName, status, elapsedMs);
+            HealthCheckFailed(logger, checkName, result.Status, result.ElapsedMs);
         }
         else
         {
-            HealthCheckPassed(logger, checkName, status, elapsedMs);
+            HealthCheckPassed(logger, checkName, result.Status, result.ElapsedMs);
         }
     }
 

@@ -11,7 +11,7 @@ namespace Honua.Server.Tests.Infrastructure.Middleware;
 
 public sealed class UnfinishedRequestWarningMiddlewareTests
 {
-    private readonly OneTimerClock _time = new();
+    private readonly ManualTimeProvider _time = new();
     private readonly RecordingLogger<UnfinishedRequestWarningMiddleware> _logger = new();
 
     [UnitTest]
@@ -64,39 +64,5 @@ public sealed class UnfinishedRequestWarningMiddlewareTests
         context.Request.Path = "/rest/services/parcels";
         context.Response.ContentType = contentType;
         return new UnfinishedRequestWarningMiddleware(_ => work, _time, _logger).InvokeAsync(context);
-    }
-
-    private sealed class OneTimerClock : TimeProvider, ITimer
-    {
-        private Action? _callback;
-        private TimeSpan _remaining;
-
-        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
-        {
-            Assert.Equal(Timeout.InfiniteTimeSpan, period);
-            _callback = () => callback(state);
-            _remaining = dueTime;
-            return this;
-        }
-
-        public void Advance(TimeSpan by)
-        {
-            _remaining -= by;
-            if (_remaining <= TimeSpan.Zero)
-            {
-                _callback?.Invoke();
-                _callback = null;
-            }
-        }
-
-        public bool Change(TimeSpan dueTime, TimeSpan period) => throw new NotSupportedException();
-
-        public void Dispose() => _callback = null;
-
-        public ValueTask DisposeAsync()
-        {
-            Dispose();
-            return ValueTask.CompletedTask;
-        }
     }
 }

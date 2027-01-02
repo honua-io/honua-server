@@ -188,13 +188,13 @@ internal sealed class ReadinessCheckService : IReadinessCheckService
         var now = DateTimeOffset.UtcNow;
         if (IsAlertDispatchStalled(now, out var dispatchReason))
         {
-            Log.HealthCheckExecuted(_logger, "AlertDispatch", "Unhealthy", 0);
+            Log.HealthCheckExecuted(_logger, "AlertDispatch", ("Unhealthy", 0));
             return ReadinessResult.NotReady(dispatchReason, ReadinessReasonCodes.AlertDispatchStalled);
         }
 
         if (IsAlertEvaluationStalled(now, out var evaluationReason))
         {
-            Log.HealthCheckExecuted(_logger, "AlertEvaluation", "Unhealthy", 0);
+            Log.HealthCheckExecuted(_logger, "AlertEvaluation", ("Unhealthy", 0));
             return ReadinessResult.NotReady(evaluationReason, ReadinessReasonCodes.AlertEvaluationStalled);
         }
 
@@ -250,11 +250,11 @@ internal sealed class ReadinessCheckService : IReadinessCheckService
 
         if (!isDatabaseHealthy)
         {
-            Log.HealthCheckExecuted(_logger, "DatabaseHealth", "Unhealthy", databaseStopwatch.Elapsed.TotalMilliseconds);
+            Log.HealthCheckExecuted(_logger, "DatabaseHealth", ("Unhealthy", databaseStopwatch.Elapsed.TotalMilliseconds));
             return ReadinessResult.NotReady("Database unavailable", ReadinessReasonCodes.DatabaseUnavailable);
         }
 
-        Log.HealthCheckExecuted(_logger, "DatabaseHealth", "Healthy", databaseStopwatch.Elapsed.TotalMilliseconds);
+        Log.HealthCheckExecuted(_logger, "DatabaseHealth", ("Healthy", databaseStopwatch.Elapsed.TotalMilliseconds));
         return null;
     }
 
@@ -268,7 +268,7 @@ internal sealed class ReadinessCheckService : IReadinessCheckService
         string cacheStatus = isCacheHealthy
             ? (cacheHealthChecker.IsUsingFallback ? "Healthy (fallback)" : "Healthy")
             : "Unhealthy";
-        Log.HealthCheckExecuted(_logger, "CacheHealth", cacheStatus, cacheStopwatch.Elapsed.TotalMilliseconds);
+        Log.HealthCheckExecuted(_logger, "CacheHealth", (cacheStatus, cacheStopwatch.Elapsed.TotalMilliseconds));
 
         return isCacheHealthy
             ? null
@@ -288,14 +288,14 @@ internal sealed class ReadinessCheckService : IReadinessCheckService
 
         if (!canPersistEvents)
         {
-            Log.HealthCheckExecuted(_logger, "FeatureChangeEventStore", "Unhealthy", stopwatch.Elapsed.TotalMilliseconds);
+            Log.HealthCheckExecuted(_logger, "FeatureChangeEventStore", ("Unhealthy", stopwatch.Elapsed.TotalMilliseconds));
             return ReadinessResult.NotReady(
                 "Feature-change event storage unavailable",
                 ReadinessReasonCodes.FeatureChangeEventStorageUnavailable);
         }
 
         var status = _featureChangeEventStoreHealth.IsUsingInMemoryFallback ? "Healthy (fallback)" : "Healthy";
-        Log.HealthCheckExecuted(_logger, "FeatureChangeEventStore", status, stopwatch.Elapsed.TotalMilliseconds);
+        Log.HealthCheckExecuted(_logger, "FeatureChangeEventStore", (status, stopwatch.Elapsed.TotalMilliseconds));
         return null;
     }
 
