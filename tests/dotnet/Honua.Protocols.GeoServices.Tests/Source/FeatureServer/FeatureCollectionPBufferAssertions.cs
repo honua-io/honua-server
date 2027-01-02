@@ -97,8 +97,7 @@ internal static class FeatureCollectionPBufferAssertions
     private static DecodedFeatureResult DecodeFeatureResult(ReadOnlySpan<byte> payload)
     {
         var objectIdFieldName = string.Empty;
-        int? wkid = null;
-        int? latestWkid = null;
+        (int? Wkid, int? LatestWkid) spatialReference = default;
         var fieldNames = new List<string>();
         var integerAttributes = new List<Dictionary<int, long>>();
 
@@ -112,7 +111,7 @@ internal static class FeatureCollectionPBufferAssertions
                     break;
                 case 8:
                     field.WireType.Should().Be(2, "FeatureResult.spatialReference must be length-delimited");
-                    (wkid, latestWkid) = DecodeSpatialReference(bytes);
+                    spatialReference = DecodeSpatialReference(bytes);
                     break;
                 case 13:
                     field.WireType.Should().Be(2, "FeatureResult.fields entry must be length-delimited");
@@ -125,18 +124,19 @@ internal static class FeatureCollectionPBufferAssertions
             }
         });
 
-        var objectIdIndex = fieldNames.IndexOf(objectIdFieldName);
         return new DecodedFeatureResult
         {
             ObjectIdFieldName = objectIdFieldName,
-            Wkid = wkid,
-            LatestWkid = latestWkid,
+            Wkid = spatialReference.Wkid,
+            LatestWkid = spatialReference.LatestWkid,
             FieldCount = fieldNames.Count,
             FeatureCount = integerAttributes.Count,
-            ObjectIds = [.. integerAttributes.Select(values =>
-                values.TryGetValue(objectIdIndex, out var objectId) ? objectId : (long?)null)]
+            ObjectIds = SelectValues(integerAttributes, fieldNames.IndexOf(objectIdFieldName))
         };
     }
+
+    private static long?[] SelectValues(List<Dictionary<int, long>> integerAttributes, int fieldIndex)
+        => [.. integerAttributes.Select(values => values.TryGetValue(fieldIndex, out var value) ? value : (long?)null)];
 
     private static string DecodeFieldName(ReadOnlySpan<byte> payload)
     {
