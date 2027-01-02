@@ -17,9 +17,7 @@ internal sealed record SourceRelationName(string Schema, string Table);
 // materialized view is usually keyed.
 internal static class SourceRelationColumns
 {
-    private const string Sql = """
-        SELECT
-            a.attname,
+    internal const string DataTypeSqlExpression = """
             CASE
                 WHEN t.typtype = 'd' THEN
                     CASE
@@ -30,7 +28,13 @@ internal static class SourceRelationColumns
                 WHEN t.typelem <> 0 AND t.typlen = -1 THEN 'ARRAY'
                 WHEN nt.nspname = 'pg_catalog' THEN format_type(a.atttypid, NULL)
                 ELSE 'USER-DEFINED'
-            END AS data_type,
+            END
+            """;
+
+    private const string Sql = $"""
+        SELECT
+            a.attname,
+            {DataTypeSqlExpression} AS data_type,
             NOT (a.attnotnull OR (t.typtype = 'd' AND t.typnotnull)) AS is_nullable,
             information_schema._pg_char_max_length(
                 information_schema._pg_truetypid(a.*, t.*),
