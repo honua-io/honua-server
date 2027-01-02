@@ -214,6 +214,7 @@ public sealed class SourceFetchTests
                 BuildOutput = Path.Join(root.FullName, "build"),
                 WorkDir = workDir,
                 SourceFetch = new SourceFetch((_, _) => { gitCalled = true; return new ProcessResult(0, "", ""); }),
+                ClientFactory = (_, _) => new object(),
                 UploaderFactory = prefix => new ArtifactUploader(prefix, (_, _, _) => { }),
                 MutableEnv = env,
                 StripEnvironment = true,
