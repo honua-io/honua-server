@@ -1,7 +1,7 @@
 {
   "$schema": "./mcp-tool-roster.v1.schema.json",
   "schemaVersion": 1,
-  "serverSha": "00b166b44ff3ea5056d4cf5425767886c3cb9a30",
+  "serverSha": "460fbf843e080c213bd73f8ffbabe9666729cd18",
   "generatedAt": "2026-12-26T18:16:35Z",
   "regenerate": "bash scripts/ci/generate-mcp-tool-roster.sh",
   "static": [
@@ -29,6 +29,7 @@
     "honua_list_layers",
     "honua_list_proposals",
     "honua_operate_events",
+    "honua_ops_events",
     "honua_ops_findings",
     "honua_ops_health",
     "honua_ops_recent_errors",
@@ -344,6 +345,7 @@
       "honua_list_jobs",
       "honua_list_proposals",
       "honua_operate_events",
+      "honua_ops_events",
       "honua_ops_findings",
       "honua_ops_health",
       "honua_platform_release_status",

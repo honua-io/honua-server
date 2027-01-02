@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Data.Common;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Routing.Features.Routing.Domain;
 
@@ -10,6 +11,7 @@ namespace Honua.Routing.Features.Routing.Providers;
 internal sealed partial class PgRoutingProvider
 {
     private const int WgsSrid = 4326;
+    private const int NetworkReadRetryAfterSeconds = 5;
 
     public async Task<bool> IsNetworkAvailableAsync(CancellationToken cancellationToken = default)
     {
@@ -32,12 +34,20 @@ internal sealed partial class PgRoutingProvider
             return await HasNetworkSchemaAsync(session, dataset, cancellationToken).ConfigureAwait(false)
                 && await HasNetworkRowsAsync(session, dataset, cancellationToken).ConfigureAwait(false);
         }
+        catch (Exception exception) when (MayPassSoon(exception))
+        {
+            _logger.NetworkReadFailed(_networkDatasetId, exception);
+            throw new ServiceUnavailableException("The road network cannot be read at the moment.", NetworkReadRetryAfterSeconds);
+        }
         catch (Exception exception) when (exception is DbException or InvalidOperationException)
         {
             _logger.NetworkProbeFailed(_networkDatasetId, exception);
             return false;
         }
     }
+
+    private static bool MayPassSoon(Exception exception)
+        => exception is ServiceUnavailableException or TimeoutException or DbException { IsTransient: true };
 
     private static Task<bool> HasNetworkSchemaAsync(
         IDatabaseSession session,

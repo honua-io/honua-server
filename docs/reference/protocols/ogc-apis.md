@@ -34,7 +34,7 @@ Honua implements the modern OGC API family — Features, Maps, Tiles, Coverages,
 | --- | --- | --- |
 | GET | `/ogc/features` | Landing page. |
 | GET | `/ogc/features/conformance` | Conformance classes. |
-| GET | `/ogc/features/collections` | Collection list. |
+| GET | `/ogc/features/collections` | Collection list. A collection whose source is unavailable is left out; the request fails only when every collection is unavailable. |
 | GET | `/ogc/features/collections/{collectionId}` | Collection metadata. |
 | GET | `/ogc/features/collections/{collectionId}/queryables` | Filterable properties as JSON Schema. |
 | GET | `/ogc/features/collections/{collectionId}/items` | Feature query. |
@@ -173,7 +173,7 @@ Map rendering and map tileset metadata observe the end-to-end `Limits__Connectio
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/ogc/tiles`, `/ogc/tiles/conformance` | Landing page, conformance. |
-| GET | `/ogc/tiles/collections`, `.../collections/{collectionId}` | Collection discovery. |
+| GET | `/ogc/tiles/collections`, `.../collections/{collectionId}` | Collection discovery. The list leaves out a collection whose source is unavailable; it fails only when every collection is unavailable. |
 | GET | `/ogc/tiles/collections/{collectionId}/tiles`, `.../tiles/{tileMatrixSetId}` | Per-collection tileset metadata. |
 | GET | `/ogc/tiles/collections/{collectionId}/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}` | Tile retrieval (vector or raster). |
 | GET | `/ogc/tiles/tiles`, `.../tiles/{tileMatrixSetId}`, `.../tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}` | Dataset-level tilesets and tiles. A PNG dataset tile combines at most 16 collections; choose them with `collections=a,b,…`. Without `collections`, the advertised tile template names the first 16. Collections are drawn in the order the request names them, the last on top. |

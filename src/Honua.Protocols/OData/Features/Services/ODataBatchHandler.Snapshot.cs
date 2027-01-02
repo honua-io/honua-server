@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Protocols.OData.Models;
@@ -29,5 +30,45 @@ internal sealed partial class ODataBatchHandler
         return DescribeFailedPrecondition(read.Request, read.Layer, existing.Value) is { } failedCondition
             ? (default, isFirst, CreateErrorResponse(read.Request.Id, 412, "PreconditionFailed", failedCondition))
             : (existing.Value, isFirst, null);
+    }
+
+    private static Feature MergePreparedSnapshot(Feature baseline, Feature overlay)
+    {
+        var attributes = MergeAttributeDictionaries(baseline.Attributes, overlay.Attributes);
+        var editValidationAttributes = baseline.EditValidationAttributes is { } priorValidation
+            ? MergeAttributeDictionaries(priorValidation, overlay.Attributes)
+            : null;
+        return Feature.Create(overlay.Id, overlay.Geometry, attributes) with
+        {
+            EditValidationAttributes = editValidationAttributes,
+        };
+    }
+
+    private static Feature MergeCumulativeUpdate(Feature priorUpdate, Feature overlay)
+    {
+        return overlay with
+        {
+            Attributes = MergeAttributeDictionaries(priorUpdate.Attributes, overlay.Attributes),
+            PreserveOmittedMaskedAttributes = priorUpdate.PreserveOmittedMaskedAttributes && overlay.PreserveOmittedMaskedAttributes,
+            PreservedAttributeNames = priorUpdate.PreservedAttributeNames,
+        };
+    }
+
+    private static ImmutableDictionary<string, object?> MergeAttributeDictionaries(
+        IReadOnlyDictionary<string, object?> baseline,
+        IReadOnlyDictionary<string, object?> overlay)
+    {
+        var merged = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var kvp in baseline)
+        {
+            merged[kvp.Key] = kvp.Value;
+        }
+
+        foreach (var kvp in overlay)
+        {
+            merged[kvp.Key] = kvp.Value;
+        }
+
+        return merged.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase);
     }
 }

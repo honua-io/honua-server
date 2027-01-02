@@ -12,7 +12,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Honua.Core.Features.Publishing.Content.Services;
 
-public sealed class ContentPublicationService : IContentPublicationService
+public sealed partial class ContentPublicationService : IContentPublicationService
 {
     private const int VersionPageSize = 100;
     private const int DefaultListLimit = 25;
@@ -24,8 +24,9 @@ public sealed class ContentPublicationService : IContentPublicationService
     // ever leaks, so enforce a minimum length at the capture point.
     private const int MinPublicLinkTokenLength = 16;
 
-    // Links (including revoked ones, kept for audit) are persisted inside the route's
-    // policy document; cap the list so repeated policy updates cannot grow it unbounded.
+    // Links are persisted inside the route's policy document; cap active links and prune
+    // inactive (revoked/expired) entries once the list reaches capacity so repeated
+    // rotations stay bounded while revocation history remains in the events table.
     private const int MaxPublicLinksPerRoute = 100;
 
     // Canonical WGS 84 lon/lat (EPSG:4326) and CRS84 identifiers, matched exactly so
@@ -275,14 +276,14 @@ public sealed class ContentPublicationService : IContentPublicationService
             ContentHash = ResolveContentHash(content.ContentPayload, content.ContentHash),
             ContentPayload = content.ContentPayload,
             ContentVersionId = content.ContentVersionId,
-            SourceMetadataRevision = request.SourceMetadataRevision,
-            SourceMetadataEtag = request.SourceMetadataEtag,
+            SourceMetadataRevision = content.SourceMetadataRevision,
+            SourceMetadataEtag = content.SourceMetadataEtag,
             AppManifestId = content.AppManifestId,
             AppBundleArtifactId = content.AppBundleArtifactId,
-            DefaultViewBbox = request.DefaultViewBbox,
+            DefaultViewBbox = content.DefaultViewBbox,
             Policy = route.Policy,
-            Dependencies = request.Dependencies ?? [],
-            Provenance = request.Provenance ?? [],
+            Dependencies = content.Dependencies ?? [],
+            Provenance = content.Provenance ?? [],
             JobId = request.JobId,
             OperationId = request.OperationId,
             CorrelationId = correlationId,
@@ -313,15 +314,21 @@ public sealed class ContentPublicationService : IContentPublicationService
     private static RepublishContentRequest CarryForwardKeptContent(
         RepublishContentRequest request,
         ContentPublicationVersion? active)
-        => active is { ContentPayload: not null } && KeepsActiveContent(request, active)
+        => active is not null && KeepsActiveContent(request, active)
             ? request with
             {
                 ContentPayload = active.ContentPayload,
+                ContentHash = RequestedOrActive(request.ContentHash, active.ContentHash),
                 SourceContentId = RequestedOrActive(request.SourceContentId, active.SourceContentId),
                 SourcePackageId = RequestedOrActive(request.SourcePackageId, active.SourcePackageId),
                 ContentVersionId = RequestedOrActive(request.ContentVersionId, active.ContentVersionId),
                 AppManifestId = RequestedOrActive(request.AppManifestId, active.AppManifestId),
                 AppBundleArtifactId = RequestedOrActive(request.AppBundleArtifactId, active.AppBundleArtifactId),
+                SourceMetadataRevision = request.SourceMetadataRevision ?? active.SourceMetadataRevision,
+                SourceMetadataEtag = RequestedOrActive(request.SourceMetadataEtag, active.SourceMetadataEtag),
+                DefaultViewBbox = request.DefaultViewBbox ?? active.DefaultViewBbox,
+                Dependencies = request.Dependencies ?? active.Dependencies,
+                Provenance = request.Provenance ?? active.Provenance,
             }
             : request;
 
@@ -450,7 +457,8 @@ public sealed class ContentPublicationService : IContentPublicationService
 
         var access = request.Access ?? current.Access;
 
-        // Public-link mutations operate on a copy of the existing link list.
+        ValidatePublicLinkMutations(request);
+
         var links = current.PublicLink.Links.ToList();
         var publicLinkEnabled = request.PublicLinkEnabled ?? current.PublicLink.Enabled;
         string? createdLinkId = null;
@@ -474,13 +482,7 @@ public sealed class ContentPublicationService : IContentPublicationService
 
         if (request.CreatePublicLink is { } linkRequest)
         {
-            if (links.Count >= MaxPublicLinksPerRoute)
-            {
-                throw new ContentPublicationValidationException(
-                    $"A publication route supports at most {MaxPublicLinksPerRoute} public links (including revoked links).",
-                    code: "publication.publicLink.create.limitExceeded",
-                    path: "/createPublicLink");
-            }
+            EnsurePublicLinkCapacity(links, now);
 
             var (linkExpiresAt, expiryError) = PublicLinkLifetime.Resolve(linkRequest.ExpiresAt, now);
             if (expiryError is not null)

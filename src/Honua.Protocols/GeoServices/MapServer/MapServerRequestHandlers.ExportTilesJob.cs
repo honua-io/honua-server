@@ -265,7 +265,10 @@ internal static partial class MapServerEndpoints
             snapshot.Revision,
             layers,
             DataWatermark: TileExportMapPublicationPolicy.Watermark(snapshot.Revision),
-            SubmissionReuseScope: null);
+            SubmissionReuseScope: null)
+        {
+            ServiceId = service.Metadata.Id,
+        };
 
         var plan = new TileExportJobPlan
         {

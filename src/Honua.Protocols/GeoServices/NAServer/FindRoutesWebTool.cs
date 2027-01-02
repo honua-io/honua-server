@@ -11,7 +11,6 @@ using Honua.Protocols.GeoServices.NAServer;
 using Honua.Protocols.GeoServices.NAServer.Models;
 using Honua.Routing.Features.Routing.Abstractions;
 using Honua.Routing.Features.Routing.Domain;
-using Honua.Routing.Features.Routing.Providers;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Protocols.GeoServices;
@@ -89,20 +88,9 @@ internal static class FindRoutesWebTool
                 NAServerMetadata.Serialize(document, string.Equals(format, "pjson", StringComparison.OrdinalIgnoreCase)),
                 "application/json");
         }
-        catch (NAServerParameterTranslation.NAServerParameterException exception)
+        catch (Exception exception) when (NAServerEndpoints.TryMapWebToolException(context, exception, "FindRoutes") is { } mapped)
         {
-            return StandardErrorHelpers.CreateBadRequest(context, exception.Message);
-        }
-        catch (RoutingSolveBudgetExceededException exception)
-        {
-            return StandardErrorHelpers.CreateBadRequest(context, exception.Message);
-        }
-        catch (RoutingSolveCapacityExceededException exception)
-        {
-            return StandardErrorHelpers.CreateServiceUnavailable(
-                context,
-                exception.Message,
-                RoutingSolveCapacityLimiter.RetryAfterSeconds);
+            return mapped;
         }
     }
 

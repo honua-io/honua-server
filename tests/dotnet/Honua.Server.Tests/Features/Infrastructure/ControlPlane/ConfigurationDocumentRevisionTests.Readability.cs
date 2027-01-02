@@ -80,7 +80,7 @@ public sealed partial class ConfigurationDocumentRevisionTests
     }
 
     [IntegrationTest]
-    public async Task ManagedKeyRingStartup_DamagedPayloadHeader_IsReadableAfterTheDocumentedRepair()
+    public async Task ManagedKeyRingStartup_DamagedPayloadHeader_IsReportedUntilTheDocumentedRepair()
     {
         await using var harness = await CreateHarnessAsync();
         var documents = harness.CreateConfigurationDocuments();
@@ -90,8 +90,8 @@ public sealed partial class ConfigurationDocumentRevisionTests
         await harness.ExecuteAsync(
             $"UPDATE {harness.Table("configuration_documents")} SET payload = '\\x00' WHERE key = @key",
             new NpgsqlParameter("key", Key(broken)));
-        var refused = () => ManagedSecretKeyReferences.ReadAsync(harness.DataSource, harness.Database, default);
-        await refused.Should().ThrowAsync<InvalidOperationException>();
+        var damaged = await ManagedSecretKeyReferences.ReadAsync(harness.DataSource, harness.Database, default);
+        damaged.DamagedSettings.Should().Contain(new DamagedSetting(SavedSettingCopy.Current, RateKind, Key(broken)));
 
         foreach (var table in new[] { "configuration_documents", "configuration_document_revisions" })
         {
@@ -101,7 +101,9 @@ public sealed partial class ConfigurationDocumentRevisionTests
                 """);
         }
 
-        (await refused()).KeyIds.Should().NotBeEmpty();
+        var repaired = await ManagedSecretKeyReferences.ReadAsync(harness.DataSource, harness.Database, default);
+        repaired.KeyIds.Should().NotBeEmpty();
+        repaired.DamagedSettings.Should().BeEmpty();
         (await policies.ListPoliciesAsync()).Should().ContainSingle().Which.Name.Should().Be("Readable");
     }
 
