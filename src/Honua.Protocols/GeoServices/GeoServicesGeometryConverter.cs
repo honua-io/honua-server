@@ -521,8 +521,6 @@ internal static partial class GeoServicesGeometryConverter
     {
         var shells = new List<LinearRing>();
         var holes = new List<LinearRing>();
-        var maxShellArea = 0.0;
-        var maxHoleArea = 0.0;
         var validRingCount = 0;
 
         foreach (var validRing in geometry.Rings!.Select(ring => FilterValidPoints(ring)))
@@ -539,18 +537,15 @@ internal static partial class GeoServicesGeometryConverter
             }
 
             var linearRing = factory.CreateLinearRing(coords);
-            var ringArea = Area.OfRing(coords);
             validRingCount++;
 
             if (Orientation.IsCCW(coords))
             {
                 holes.Add(linearRing);
-                maxHoleArea = Math.Max(maxHoleArea, ringArea);
             }
             else
             {
                 shells.Add(linearRing);
-                maxShellArea = Math.Max(maxShellArea, ringArea);
             }
         }
 
@@ -567,7 +562,6 @@ internal static partial class GeoServicesGeometryConverter
 
         var (resolvedShells, holeAssignments) = AssignPolygonRings(
             (shells, holes),
-            (maxShellArea, maxHoleArea),
             (factory, ringCoverage));
 
         var polygons = resolvedShells.Select(shell =>
@@ -581,7 +575,6 @@ internal static partial class GeoServicesGeometryConverter
 
     private static (List<LinearRing> Shells, Dictionary<LinearRing, List<LinearRing>> HoleAssignments) AssignPolygonRings(
         (List<LinearRing> Shells, List<LinearRing> Holes) rings,
-        (double MaxShellArea, double MaxHoleArea) maxAreas,
         (GeometryFactory Factory, RingCoverageTester RingCoverage) context)
     {
         if (rings.Holes.Count == 0 && rings.Shells.Count <= 1)
@@ -589,14 +582,10 @@ internal static partial class GeoServicesGeometryConverter
             return (rings.Shells, new Dictionary<LinearRing, List<LinearRing>>(ReferenceEqualityComparer.Instance));
         }
 
-        if (rings.Holes.Count > 0 && maxAreas.MaxHoleArea > maxAreas.MaxShellArea)
+        if (ShellContainmentLookup.CreateForReversedWinding(rings, context.Factory, context.RingCoverage) is { } reversedLookup)
         {
-            var reversedLookup = new ShellContainmentLookup(rings.Holes, context.Factory, context.RingCoverage);
-            if (reversedLookup.CoversAnySmallerRing(rings.Shells))
-            {
-                reversedLookup.AssignHoles(rings.Shells);
-                return (rings.Holes, reversedLookup.Assignments);
-            }
+            reversedLookup.AssignHoles(rings.Shells);
+            return (rings.Holes, reversedLookup.Assignments);
         }
 
         var lookup = new ShellContainmentLookup(rings.Shells, context.Factory, context.RingCoverage);

@@ -124,6 +124,11 @@ internal static class GeoServicesJsonFormatReader
 
     private static IFeature ParseFeature(JsonElement element, GeometryParseContext context)
     {
+        if (element.ValueKind != JsonValueKind.Object)
+        {
+            return UnreadableSourceFeature.Unplaced("the feature is not a JSON object");
+        }
+
         NtsGeometry? geometry = null;
         if (element.TryGetProperty("geometry", out var geometryElement) &&
             geometryElement.ValueKind == JsonValueKind.Object)
@@ -280,6 +285,24 @@ internal static class GeoServicesJsonFormatReader
 
     private static NtsGeometry AssemblePolygons(IReadOnlyList<LinearRing> rings, GeometryFactory factory)
     {
+        var polygons = ClassifyPolygonRings(rings, factory)
+            .Select(entry => factory.CreatePolygon(
+                entry.Shell,
+                entry.Holes.Count == 0 ? Array.Empty<LinearRing>() : [.. entry.Holes]))
+            .ToArray();
+
+        return polygons.Length == 1 ? polygons[0] : factory.CreateMultiPolygon(polygons);
+    }
+
+    internal static IReadOnlyList<(LinearRing Shell, IReadOnlyList<LinearRing> Holes)> ClassifyPolygonRings(
+        IReadOnlyList<LinearRing> rings,
+        GeometryFactory factory)
+    {
+        if (rings.Count == 0)
+        {
+            return [];
+        }
+
         var holes = rings.Where(static ring => Orientation.IsCCW(ring.CoordinateSequence)).ToList();
         var shells = rings.Where(static ring => !Orientation.IsCCW(ring.CoordinateSequence)).ToList();
         if (shells.Count == 0)
@@ -288,7 +311,14 @@ internal static class GeoServicesJsonFormatReader
             holes.Clear();
         }
 
-        var lookup = new ShellContainmentLookup(shells, factory, new RingCoverageTester(RingCoverageTester.DefaultWorkLimit));
+        var coverage = new RingCoverageTester(RingCoverageTester.DefaultWorkLimit);
+        var reversedLookup = ShellContainmentLookup.CreateForReversedWinding((shells, holes), factory, coverage);
+        if (reversedLookup is not null)
+        {
+            (shells, holes) = (holes, shells);
+        }
+
+        var lookup = reversedLookup ?? new ShellContainmentLookup(shells, factory, coverage);
         var holesAreMarked = holes.Count > 0;
         lookup.AssignHoles(holes);
         // Equal rings share their holes.
@@ -298,13 +328,11 @@ internal static class GeoServicesJsonFormatReader
             AssignSameWindingHoles(shells, holeAssignments, lookup);
         }
 
-        var polygons = shells.Select(shell =>
+        return shells.Select(shell =>
         {
             holeAssignments.TryGetValue(shell, out var assigned);
-            return factory.CreatePolygon(shell, assigned?.ToArray() ?? Array.Empty<LinearRing>());
+            return (shell, (IReadOnlyList<LinearRing>)(assigned ?? []));
         }).ToArray();
-
-        return polygons.Length == 1 ? polygons[0] : factory.CreateMultiPolygon(polygons);
     }
 
     private static List<LinearRing> ReadPolygonRings(
@@ -428,70 +456,68 @@ internal static class GeoServicesJsonFormatReader
 
     private static Coordinate[] ReadCoordinates(JsonElement coordinateArray, int maxVertices, bool? hasZ, bool? hasM)
     {
+        var layout = new OrdinateLayout { HasZ = hasZ, HasM = hasM };
         if (coordinateArray.EnumerateArray().Any(static element => element.ValueKind == JsonValueKind.Object))
         {
-            return ReadTrueCurveCoordinates(coordinateArray, maxVertices, new OrdinateLayout { HasZ = hasZ, HasM = hasM });
+            return ReadTrueCurveCoordinates(coordinateArray, maxVertices, layout);
         }
 
         var coordinates = new List<Coordinate>();
         foreach (var pair in coordinateArray.EnumerateArray())
         {
-            if (pair.ValueKind != JsonValueKind.Array)
-            {
-                continue;
-            }
-
-            var ordinates = pair.EnumerateArray();
-            if (!ordinates.MoveNext() || !TryGetDouble(ordinates.Current, out var cx))
-            {
-                continue;
-            }
-
-            if (!ordinates.MoveNext() || !TryGetDouble(ordinates.Current, out var cy))
-            {
-                continue;
-            }
-
-            double? z = null;
-            double? m = null;
-            if (ordinates.MoveNext())
-            {
-                var thirdElement = ordinates.Current;
-                var hasFourth = ordinates.MoveNext();
-                if (hasFourth)
-                {
-                    if (TryGetDouble(thirdElement, out var vz))
-                    {
-                        z = vz;
-                    }
-
-                    if (TryGetDouble(ordinates.Current, out var vm))
-                    {
-                        m = vm;
-                    }
-                }
-                else if (TryGetDouble(thirdElement, out var v3))
-                {
-                    if (new OrdinateLayout { HasZ = hasZ, HasM = hasM }.ThirdIsMeasure)
-                    {
-                        m = v3;
-                    }
-                    else
-                    {
-                        z = v3;
-                    }
-                }
-            }
-
+            var vertex = ReadVertex(pair, layout);
             if (coordinates.Count >= maxVertices)
             {
                 throw new InvalidDataException("Geometry vertex count exceeds the maximum allowed.");
             }
 
-            coordinates.Add(CreateCoordinate(cx, cy, z, m));
+            coordinates.Add(vertex);
         }
 
         return coordinates.ToArray();
+    }
+
+    private static Coordinate ReadVertex(JsonElement pair, OrdinateLayout layout)
+    {
+        if (pair.ValueKind != JsonValueKind.Array)
+        {
+            throw new UnreadableGeometryException("a coordinate vertex is not an array of coordinates");
+        }
+
+        var ordinates = pair.EnumerateArray();
+        if (!ordinates.MoveNext() || !TryGetDouble(ordinates.Current, out var cx) ||
+            !ordinates.MoveNext() || !TryGetDouble(ordinates.Current, out var cy))
+        {
+            throw new UnreadableGeometryException("a coordinate vertex does not have two finite numeric ordinates");
+        }
+
+        var (z, m) = ReadOptionalOrdinates(ordinates, layout);
+        return CreateCoordinate(cx, cy, z, m);
+    }
+
+    private static (double? Z, double? M) ReadOptionalOrdinates(
+        JsonElement.ArrayEnumerator ordinates,
+        OrdinateLayout layout)
+    {
+        if (!ordinates.MoveNext())
+        {
+            return (null, null);
+        }
+
+        var thirdElement = ordinates.Current;
+        if (ordinates.MoveNext())
+        {
+            double? z = TryGetDouble(thirdElement, out var vz) ? vz : null;
+            double? m = TryGetDouble(ordinates.Current, out var vm) ? vm : null;
+            return (z, m);
+        }
+
+        if (!TryGetDouble(thirdElement, out var v3))
+        {
+            return (null, null);
+        }
+
+        return layout.ThirdIsMeasure ? (null, v3) : (v3, null);
     }
 
     private static Coordinate[] ReadTrueCurveCoordinates(JsonElement part, int maxVertices, OrdinateLayout layout)
@@ -576,7 +602,7 @@ internal static class GeoServicesJsonFormatReader
                 return true;
             }
 
-            throw new InvalidDataException("GeoServices JSON geometry contains a non-finite coordinate value.");
+            throw new UnreadableGeometryException("a coordinate is outside the range of a double-precision number");
         }
 
         value = 0;
@@ -588,13 +614,24 @@ internal static class GeoServicesJsonFormatReader
         return element.ValueKind switch
         {
             JsonValueKind.String => element.GetString(),
-            JsonValueKind.Number => element.TryGetInt64(out var longValue)
-                ? longValue
-                : element.GetDouble(),
+            JsonValueKind.Number => GetNumberValue(element),
             JsonValueKind.True => true,
             JsonValueKind.False => false,
             JsonValueKind.Null => null,
             _ => element.GetRawText()
         };
+    }
+
+    private static object GetNumberValue(JsonElement element)
+    {
+        if (element.TryGetInt64(out var longValue))
+        {
+            return longValue;
+        }
+
+        var text = element.GetRawText();
+        return element.TryGetDouble(out var number) && ExactNumberText.SurvivesDouble(text, number)
+            ? number
+            : text;
     }
 }

@@ -135,24 +135,39 @@ internal sealed partial class Wfs20Handler
         BinaryExportBuildInput input,
         CancellationToken cancellationToken)
     {
-        var fields = GetProjectedAttributeFields(input.Descriptor.Resource, input.RequestedOutFields ?? input.Query.OutFields).ToArray();
+        var shape = CreateTabularShape(input.Descriptor, input.RequestedOutFields ?? input.Query.OutFields);
+        var fields = shape.AttributeFields.OfType<MetadataV2Field>().ToArray();
+        MetadataV2Field[] exposedFields =
+            [.. fields.Select(field => field with { Name = shape.ExposedFields.ExposedNameOf(field) })];
+        ImmutableArray<Feature> rows = shape.ExposedFields.HasAliasesOrComputed
+            ? [.. input.Rows.Select(row => ExposeAttributes(shape, fields, row))]
+            : input.Rows;
         var srid = input.Query.OutputSrid ?? input.Descriptor.Resource.Spatial?.SpatialReference?.ResolveSrid() ?? 4326;
         var crs = await _crsRegistry.ResolveBySridAsync(srid, cancellationToken).ConfigureAwait(false);
 
         return new FeatureBinaryExportRequest
         {
             Format = input.Format,
-            Resource = input.Descriptor.Resource,
+            Resource = input.Descriptor.Resource with { SchemaFields = exposedFields },
             LayerName = input.Descriptor.LocalName,
-            Fields = fields,
+            Fields = exposedFields,
             GeometryType = input.Descriptor.Resource.Spatial?.GeometryType ?? MetadataV2GeometryType.None,
             Srid = srid,
             SrsName = $"EPSG:{srid}",
             PrjWkt = crs?.Wkt,
             Ordering = input.Ordering,
-            Features = AsAsyncEnumerable(input.Rows, cancellationToken)
+            Features = AsAsyncEnumerable(rows, cancellationToken)
         };
     }
+
+    private static Feature ExposeAttributes(WfsTabularShape shape, MetadataV2Field[] fields, Feature row)
+        => row with
+        {
+            Attributes = fields.ToImmutableDictionary(
+                field => shape.ExposedFields.ExposedNameOf(field),
+                field => shape.ReadValue(row, field),
+                StringComparer.OrdinalIgnoreCase)
+        };
 
     private static async Task<FormattedPlanResult> WriteBinaryExportResultAsync(
         BinaryExportWriteInput input,

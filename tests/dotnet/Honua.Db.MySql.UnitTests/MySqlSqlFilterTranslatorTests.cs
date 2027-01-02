@@ -1,9 +1,11 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers.Binary;
 using System.Globalization;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Models;
 using Honua.Core.Queries.Filters;
 using Honua.Db.MySql;
 using Honua.Db.MySql.Queries.Filters;
@@ -447,6 +449,132 @@ public class MySqlSqlFilterTranslatorTests
         Assert.Equal("@p0 = (`area` > @p1)", _translator.Translate(new BinaryExpression(flag, BinaryOperator.Equal, inner), _resource).Sql);
         Assert.Equal("(`area` IS NULL) IS NULL", _translator.Translate(new UnaryExpression(UnaryOperator.IsNull, new UnaryExpression(UnaryOperator.IsNull, new PropertyReference("area"))), _resource).Sql);
         Assert.Equal("(`area` > @p0) IS NOT NULL", _translator.Translate(new UnaryExpression(UnaryOperator.IsNotNull, inner), _resource).Sql);
+    }
+
+    [Theory]
+    [InlineData(2.8125)]
+    [InlineData(180.0)]
+    public void Translate_WideAndWorldGeographicEnvelope_SplitsWkbAndUsesPlanarIntersects(double maxX)
+    {
+        var filter = new SpatialPredicate(
+            SpatialOperator.Intersects,
+            new PropertyReference("geometry"),
+            new GeometryLiteral(CreateEnvelopeWkb(BoundingBox.Create(-180.0, -90.0, maxX, 90.0)), 4326, "BBOX"));
+
+        var result = _translator.Translate(filter, _resource);
+
+        Assert.Equal(
+            "(MBRIntersects(`geometry`, ST_GeomFromWKB(@p0, 4326, 'axis-order=long-lat')) AND ST_Intersects(ST_SRID(`geometry`, 0), ST_SRID(ST_GeomFromWKB(@p0, 4326, 'axis-order=long-lat'), 0)))",
+            result.Sql);
+        var wkb = Assert.IsType<byte[]>(Assert.Single(result.Parameters));
+        Assert.Equal(6u, BinaryPrimitives.ReadUInt32LittleEndian(wkb.AsSpan(1, 4)));
+        Assert.Equal(2u, BinaryPrimitives.ReadUInt32LittleEndian(wkb.AsSpan(5, 4)));
+    }
+
+    [Theory]
+    [InlineData(SpatialOperator.Contains)]
+    [InlineData(SpatialOperator.Within)]
+    [InlineData(SpatialOperator.Crosses)]
+    [InlineData(SpatialOperator.Touches)]
+    [InlineData(SpatialOperator.Overlaps)]
+    [InlineData(SpatialOperator.Disjoint)]
+    [InlineData(SpatialOperator.Equals)]
+    public void Translate_WideGeographicEnvelopeExactRelations_BindTheUndividedBoxOnPlanarCoordinates(SpatialOperator spatialOperator)
+    {
+        var worldWkb = CreateEnvelopeWkb(BoundingBox.Create(-180.0, -90.0, 180.0, 90.0));
+        var filter = new SpatialPredicate(
+            spatialOperator,
+            new PropertyReference("geometry"),
+            new GeometryLiteral(worldWkb, 4326, "BBOX"));
+
+        var result = _translator.Translate(filter, _resource);
+
+        Assert.Equal(
+            $"ST_{spatialOperator}(ST_SRID(`geometry`, 0), ST_SRID(ST_GeomFromWKB(@p0, 4326, 'axis-order=long-lat'), 0))",
+            result.Sql);
+        Assert.Equal(worldWkb, Assert.IsType<byte[]>(Assert.Single(result.Parameters)));
+    }
+
+    [Theory]
+    [InlineData(SpatialOperator.Contains)]
+    [InlineData(SpatialOperator.Intersects)]
+    public void Translate_AntimeridianCrossingBox_BindsBothHalvesUnchanged(SpatialOperator spatialOperator)
+    {
+        var halves = EnvelopeWkb.MultiPolygon(BoundingBox.Create(170, -20, 180, 20), BoundingBox.Create(-180, -20, -170, 20));
+        var filter = new SpatialPredicate(spatialOperator, new GeometryLiteral(halves, 4326, "BBOX"), new PropertyReference("geometry"));
+
+        var result = _translator.Translate(filter, _resource);
+
+        Assert.Equal(halves, Assert.IsType<byte[]>(Assert.Single(result.Parameters)));
+    }
+
+    [Fact]
+    public void Translate_SubHemisphereGeographicEnvelope_UsesPlanarComparisonWithoutSplitting()
+    {
+        var boxWkb = CreateEnvelopeWkb(BoundingBox.Create(-125.0, 25.0, -65.0, 50.0));
+        var filter = new SpatialPredicate(
+            SpatialOperator.Contains,
+            new GeometryLiteral(boxWkb, 4326, "BBOX"),
+            new PropertyReference("geometry"));
+
+        var result = _translator.Translate(filter, _resource);
+
+        Assert.Equal(
+            "ST_Contains(ST_SRID(ST_GeomFromWKB(@p0, 4326, 'axis-order=long-lat'), 0), ST_SRID(`geometry`, 0))",
+            result.Sql);
+        Assert.Equal(boxWkb, Assert.IsType<byte[]>(Assert.Single(result.Parameters)));
+    }
+
+    [Fact]
+    public void Translate_WideEnvelopeOnMariaDbAndProjectedSrid_KeepsNativeWkbAndPredicate()
+    {
+        var worldWkb = CreateEnvelopeWkb(BoundingBox.Create(-180.0, -90.0, 180.0, 90.0));
+        var mariaDbResult = new MySqlSqlFilterTranslator(MySqlEngineFlavor.MariaDb).Translate(
+            new SpatialPredicate(SpatialOperator.Intersects, new PropertyReference("geometry"), new GeometryLiteral(worldWkb, 4326, "BBOX")),
+            _resource);
+
+        Assert.DoesNotContain("ST_SRID(", mariaDbResult.Sql, StringComparison.Ordinal);
+        Assert.Equal(worldWkb, Assert.IsType<byte[]>(Assert.Single(mariaDbResult.Parameters)));
+
+        var projected = CreateResource("parcels_3857", MetadataV2GeometryType.Polygon, srid: 3857);
+        var projectedResult = _translator.Translate(
+            new SpatialPredicate(SpatialOperator.Intersects, new PropertyReference("geometry"), new GeometryLiteral(worldWkb, 3857, "BBOX")),
+            projected);
+
+        Assert.DoesNotContain("ST_SRID(", projectedResult.Sql, StringComparison.Ordinal);
+        Assert.Equal(worldWkb, Assert.IsType<byte[]>(Assert.Single(projectedResult.Parameters)));
+    }
+
+    [Theory]
+    [InlineData(MySqlEngineFlavor.MariaDb, 4326)]
+    [InlineData(MySqlEngineFlavor.Mysql, 0)]
+    public void Translate_SpatialDistance_NonPointLiteralOnSpherePath_ThrowsNotSupported(MySqlEngineFlavor flavor, int srid)
+    {
+        var translator = new MySqlSqlFilterTranslator(flavor);
+        var pointResource = CreateResource("stations", MetadataV2GeometryType.Point, srid: srid);
+        var filter = new SpatialDistancePredicate(
+            SpatialOperator.DWithin,
+            new PropertyReference("geometry"),
+            new GeometryLiteral(CreateEnvelopeWkb(BoundingBox.Create(0, 0, 1, 1)), srid, "POLYGON"),
+            new Literal(100.0, LiteralType.Number));
+
+        Assert.Throws<NotSupportedException>(() => translator.Translate(filter, pointResource));
+    }
+
+    private static byte[] CreateEnvelopeWkb(BoundingBox box)
+    {
+        var wkb = new byte[1 + 4 + 4 + 4 + (5 * 2 * sizeof(double))];
+        wkb[0] = 1;
+        BinaryPrimitives.WriteUInt32LittleEndian(wkb.AsSpan(1), 3u);
+        BinaryPrimitives.WriteUInt32LittleEndian(wkb.AsSpan(5), 1u);
+        BinaryPrimitives.WriteUInt32LittleEndian(wkb.AsSpan(9), 5u);
+        ReadOnlySpan<double> coords = [box.MinX, box.MinY, box.MaxX, box.MinY, box.MaxX, box.MaxY, box.MinX, box.MaxY, box.MinX, box.MinY];
+        for (var i = 0; i < coords.Length; i++)
+        {
+            BinaryPrimitives.WriteDoubleLittleEndian(wkb.AsSpan(13 + (i * sizeof(double))), coords[i]);
+        }
+
+        return wkb;
     }
 
     private static MetadataV2Object CreateResource(

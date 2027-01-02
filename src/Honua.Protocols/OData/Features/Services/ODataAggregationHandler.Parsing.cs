@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using System.Text.RegularExpressions;
+using Honua.Core.Queries.Filters;
 using Honua.Protocols.OData.Models;
 
 namespace Honua.Protocols.OData.Services;
@@ -73,6 +74,9 @@ internal sealed partial class ODataAggregationHandler
         return null;
     }
 
+    private static bool HasOnlyIdentifierCharacters(string name)
+        => name.EnumerateRunes().All(SqlIdentifier.IsIdentifierPart);
+
     private static void ValidateNoHiddenFields(ParsedAggregation aggregation, IReadOnlySet<string> hiddenFields)
     {
         if (hiddenFields.Count == 0)
@@ -113,9 +117,9 @@ internal sealed partial class ODataAggregationHandler
     [GeneratedRegex(@"^compute\((.+)\)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: RegexTimeoutMilliseconds)]
     private static partial Regex ComputeExpressionRegex();
 
-    [GeneratedRegex(@"^(\w+)\s+with\s+(\w+)\s+as\s+(\w+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: RegexTimeoutMilliseconds)]
+    [GeneratedRegex(@"^(\S+)\s+with\s+(\w+)\s+as\s+(\S+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: RegexTimeoutMilliseconds)]
     private static partial Regex AggregateWithAsRegex();
 
-    [GeneratedRegex(@"^\$count\s+as\s+(\w+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: RegexTimeoutMilliseconds)]
+    [GeneratedRegex(@"^\$count\s+as\s+(\S+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: RegexTimeoutMilliseconds)]
     private static partial Regex AggregateCountAsRegex();
 }

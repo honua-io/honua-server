@@ -1512,4 +1512,46 @@ public class MySqlFeatureQueryBuilderTests
         Assert.Contains("ORDER BY `name` ASC, `ID` DESC LIMIT", withPkResult.Sql, StringComparison.Ordinal);
         Assert.DoesNotContain("`id` ASC", withPkResult.Sql, StringComparison.Ordinal);
     }
+
+    [UnitTheory]
+    [InlineData(SpatialRelationship.Contains)]
+    [InlineData(SpatialRelationship.Intersects)]
+    public void BuildSelectQuery_BufferedNonDistanceRelationship_ThrowsNotSupported(SpatialRelationship relationship)
+    {
+        var filter = SpatialFilter.Create([0x01], relationship, srid: 4326) with { Distance = 1000 };
+        Assert.Throws<NotSupportedException>(() => _builder.BuildSelectQuery(LayerId, new FeatureQuery { SpatialFilter = filter }));
+    }
+
+    [UnitTheory]
+    [InlineData(SpatialRelationship.Contains, "ST_Contains(ST_SRID(ST_GeomFromWKB(@p0, 4326, 'axis-order=long-lat'), 0), ST_SRID(`geom`, 0))")]
+    [InlineData(SpatialRelationship.Within, "ST_Within(ST_SRID(ST_GeomFromWKB(@p0, 4326, 'axis-order=long-lat'), 0), ST_SRID(`geom`, 0))")]
+    [InlineData(SpatialRelationship.Disjoint, "ST_Disjoint(ST_SRID(`geom`, 0), ST_SRID(ST_GeomFromWKB(@p0, 4326, 'axis-order=long-lat'), 0))")]
+    public void BuildSelectQuery_GeographicEnvelopeExactRelations_ApplyPlanarStSridZero(SpatialRelationship relationship, string expected)
+    {
+        var filter = CreateEnvelopeFilter(BoundingBox.Create(-125, 25, -65, 50)) with { SpatialRelationship = relationship };
+        var result = _builder.BuildSelectQuery(LayerId, new FeatureQuery { SpatialFilter = filter });
+        Assert.Contains(expected, result.Sql, StringComparison.Ordinal);
+    }
+
+    [UnitTest]
+    public void BuildSelectQuery_IncludeNullGeometry_AppendsOrGeometryIsNull()
+    {
+        var filter = CreateEnvelopeFilter(BoundingBox.Create(-125, 25, -65, 50)) with { SpatialRelationship = SpatialRelationship.Contains };
+        var result = _builder.BuildSelectQuery(LayerId, new FeatureQuery { SpatialFilter = filter, IncludeNullGeometry = true });
+        Assert.Contains("AND ((ST_Contains(", result.Sql, StringComparison.Ordinal);
+        Assert.Contains(") OR `geom` IS NULL)", result.Sql, StringComparison.Ordinal);
+    }
+
+    [UnitTheory]
+    [InlineData(MySqlEngineFlavor.MariaDb, 4326)]
+    [InlineData(MySqlEngineFlavor.Mysql, 0)]
+    public void BuildSelectQuery_SphereDistanceWithNonPointFilter_ThrowsNotSupported(MySqlEngineFlavor flavor, int srid)
+    {
+        var builder = new MySqlFeatureQueryBuilder(new MySqlLayerMappingRegistry([PointMapping(304, srid)]), flavor);
+        var polygonWkb = new byte[5];
+        polygonWkb[0] = 1;
+        BinaryPrimitives.WriteUInt32LittleEndian(polygonWkb.AsSpan(1), 3u);
+        var query = new FeatureQuery { SpatialFilter = SpatialFilter.CreateDistanceFilter(polygonWkb, distance: 100, srid: srid) };
+        Assert.Throws<NotSupportedException>(() => builder.BuildSelectQuery(304, query));
+    }
 }

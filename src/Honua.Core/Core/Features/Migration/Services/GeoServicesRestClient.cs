@@ -391,39 +391,41 @@ internal sealed partial class GeoServicesRestClient
 
         // The attachment stream outlives this call, so the per-call source client is handed to the
         // download wrapper instead of being disposed here.
-        var effectiveCredentials = await PrepareCredentialsAsync(
-            new TokenMintTarget(normalizedUrl, timeoutSeconds, maxRetries),
-            credentials,
-            cancellationToken).ConfigureAwait(false);
-        var sourceHttpClient = CreateSourceHttpClient(effectiveCredentials);
-        try
-        {
-            var content = await ExecuteSourceRequestAsync(
-                sourceHttpClient,
-                normalizedUrl,
-                $"{normalizedUrl}/{layerId}/{featureObjectId}/attachments/{attachmentId}",
-                timeoutSeconds,
-                maxRetries,
-                effectiveCredentials,
-                (client, serviceId, ct) => client.DownloadAttachmentAsync(
-                    request with { Source = request.Source with { ServiceId = serviceId } },
-                    ct),
-                cancellationToken).ConfigureAwait(false);
-
-            return new GeoServicesAttachmentDownload(new GeoServicesAttachmentDownloadOptions
+        return await ExecuteWithMintedTokenEvictionAsync(
+            new TokenMintTarget(normalizedUrl, timeoutSeconds, maxRetries) { Credentials = credentials },
+            async (effectiveCredentials, ct) =>
             {
-                Content = content.Content,
-                ContentType = content.Info.ContentType ?? "application/octet-stream",
-                ContentLength = content.Info.Size,
-                Owner = sourceHttpClient,
-                IdleTimeout = timeoutSeconds > 0 ? TimeSpan.FromSeconds(timeoutSeconds) : null
-            });
-        }
-        catch
-        {
-            sourceHttpClient.Dispose();
-            throw;
-        }
+                var sourceHttpClient = CreateSourceHttpClient(effectiveCredentials);
+                try
+                {
+                    var content = await ExecuteSourceRequestAsync(
+                        sourceHttpClient,
+                        normalizedUrl,
+                        $"{normalizedUrl}/{layerId}/{featureObjectId}/attachments/{attachmentId}",
+                        timeoutSeconds,
+                        maxRetries,
+                        effectiveCredentials,
+                        (client, serviceId, innerCt) => client.DownloadAttachmentAsync(
+                            request with { Source = request.Source with { ServiceId = serviceId } },
+                            innerCt),
+                        ct).ConfigureAwait(false);
+
+                    return new GeoServicesAttachmentDownload(new GeoServicesAttachmentDownloadOptions
+                    {
+                        Content = content.Content,
+                        ContentType = content.Info.ContentType ?? "application/octet-stream",
+                        ContentLength = content.Info.Size,
+                        Owner = sourceHttpClient,
+                        IdleTimeout = timeoutSeconds > 0 ? TimeSpan.FromSeconds(timeoutSeconds) : null
+                    });
+                }
+                catch
+                {
+                    sourceHttpClient.Dispose();
+                    throw;
+                }
+            },
+            cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<GeoServicesQueryResult> QueryFeaturesAsync(

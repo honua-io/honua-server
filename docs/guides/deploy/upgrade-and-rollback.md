@@ -286,8 +286,11 @@ Proceed only when `readyForCoordinatedDeploy` is `true`, no unexpected migration
 
 ```bash
 # Kubernetes / Helm
-helm upgrade --install honua "$CHART_PATH" --namespace honua --values honua-values.yaml
-kubectl rollout status deployment/honua-server --namespace honua --timeout=600s
+helm upgrade --install honua "$CHART_PATH" \
+  --namespace honua \
+  --values honua-values.yaml \
+  --set-string image.digest="$HONUA_IMAGE_DIGEST"
+kubectl rollout status deployment/honua-honua --namespace honua --timeout=600s
 ```
 
 Single-instance Docker is not zero-downtime: pull the new tag, stop the old container, start the new one with the same env and database, and wait for `/healthz/ready`.
@@ -554,7 +557,7 @@ To return to the previous release when readiness fails, or errors or latency reg
 
 ```bash
 helm rollback honua --namespace honua
-kubectl rollout status deployment/honua-server --namespace honua --timeout=600s
+kubectl rollout status deployment/honua-honua --namespace honua --timeout=600s
 ```
 
 For deploy-API-managed rollouts, `POST .../operations/{operationId}/rollback` drives the platform backend (re-point alias, shift ALB weights back). Single-instance Docker: restart the previous image tag.
