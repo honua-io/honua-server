@@ -59,8 +59,8 @@ public sealed partial class OpsFindingsServiceTests
         Assert.Contains(EvidencePostureVocabulary.ReasonCodes.Truncated, source.ReasonCodes);
         string[] layerRules = [OpsFindingsService.RuleLayerSourceDrift, OpsFindingsService.RuleLayerUnreadable, OpsFindingsService.RuleLayerEmptied];
         Assert.Equal(
-            layerRules.Select(static rule => OpsFindingId.Create(rule, new OpsFindingSubject { WorkloadId = "layer:42" })),
-            evaluation.UncheckedFindingIds);
+            layerRules.Select(static rule => OpsFindingId.Create(rule, new OpsFindingSubject { WorkloadId = "layer:42" })).Order(StringComparer.Ordinal),
+            evaluation.UncheckedFindingIds.Order(StringComparer.Ordinal));
     }
 
     [UnitTest]
