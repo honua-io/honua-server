@@ -287,7 +287,7 @@ public sealed class TenantAdminEndpointsTests : IAsyncLifetime
 
         public bool RequireTenantId(out string resolvedTenantId, out string? reason)
         {
-            resolvedTenantId = TenantId!;
+            resolvedTenantId = tenantId;
             reason = null;
             return true;
         }
