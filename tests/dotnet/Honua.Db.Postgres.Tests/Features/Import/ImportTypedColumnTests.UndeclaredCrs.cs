@@ -351,8 +351,8 @@ public sealed partial class ImportTypedColumnTests
     [InlineData(null)]
     public async Task ImportFileAsync_GmlWithoutSrsNameOrDimension_ReadsTwoDimensionalPositions(int? sourceSrid)
     {
-        var imported = await TryImportAsync(new ImportSource("gml_line", "line.gml", Encoding.UTF8.GetBytes(
-            GmlLine("-157.8 21.3 -157.7 21.4 -157.6 21.5"))) { SourceSrid = sourceSrid });
+        var imported = await TryImportAsync(
+            new ImportSource("gml_line", "line.gml", Encoding.UTF8.GetBytes(GmlLine("-157.8 21.3 -157.7 21.4 -157.6 21.5"))) { SourceSrid = sourceSrid });
 
         imported.Result.Success.Should().BeTrue(imported.Result.ErrorMessage);
         imported.Result.FeatureCount.Should().Be(1);
@@ -363,8 +363,8 @@ public sealed partial class ImportTypedColumnTests
     [Operation(Operations.Import)]
     public async Task ImportFileAsync_ProjectedGmlWithoutSrsNameOrDimension_IsRefusedWithHowToSupplyASourceSrid()
     {
-        var imported = await TryImportAsync(new ImportSource("gml_feet", "feet.gml", Encoding.UTF8.GetBytes(
-            GmlLine("6000000 2100000 6000010 2100010 6000020 2100020"))) { SourceSrid = null });
+        var imported = await TryImportAsync(
+            new ImportSource("gml_feet", "feet.gml", Encoding.UTF8.GetBytes(GmlLine("6000000 2100000 6000010 2100010 6000020 2100020"))) { SourceSrid = null });
 
         imported.Result.Success.Should().BeFalse();
         imported.Result.ErrorCode.Should().Be(ImportValidationErrorCodes.SourceSridRequired);
