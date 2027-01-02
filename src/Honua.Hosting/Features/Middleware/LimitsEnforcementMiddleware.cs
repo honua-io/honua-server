@@ -68,7 +68,11 @@ internal sealed class LimitsEnforcementMiddleware(
         }
         catch (OperationCanceledException) when (originalRequestAborted.IsCancellationRequested)
         {
-            // Client disconnected; no response to write.
+            // Client disconnected before the response started; record 499 for outer telemetry.
+            if (!context.Response.HasStarted)
+            {
+                context.Response.StatusCode = RequestTelemetryClassifier.ClientClosedRequestStatusCode;
+            }
         }
         catch (Exception ex)
         {

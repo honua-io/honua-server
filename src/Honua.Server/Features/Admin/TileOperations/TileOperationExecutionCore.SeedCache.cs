@@ -3,7 +3,6 @@
 
 using System.Collections.Immutable;
 using System.Globalization;
-using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
@@ -96,7 +95,7 @@ internal sealed partial class TileOperationExecutionCore
             ?? string.Empty;
         var scopeKey = CloudTileCache.FormatScopeKey(tenantId: null, activeSchema);
         var generation = await CloudTileGenerationCache.ResolveAsync(
-            new TileGenerationRequest(storage, storageOptions, input.ServiceProvider.GetService<IChangeTracker>())
+            TileGenerationRequest.FromServices(input.ServiceProvider, storage, storageOptions) with
             {
                 ScopeKey = scopeKey
             },

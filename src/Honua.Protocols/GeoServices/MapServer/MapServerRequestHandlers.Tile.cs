@@ -7,7 +7,6 @@ using System.Globalization;
 using Honua.Core.Configuration;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Abstractions;
-using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
@@ -355,13 +354,12 @@ internal static partial class MapServerEndpoints
 
         var (tenantId, activeSchema) = ResolveTileScope(context);
         var tileScopeKey = FormatTileScopePartitionKey(tenantId, activeSchema);
-        var generation = await ResolveTileCacheGenerationAsync(
-            input.Storage,
-            input.StorageOptions,
-            context.RequestServices.GetService<IChangeTracker>(),
-            TimeProvider.System,
-            cancellationToken,
-            tileScopeKey).ConfigureAwait(false);
+        var generation = await CloudTileGenerationCache.ResolveAsync(
+            TileGenerationRequest.FromServices(context.RequestServices, input.Storage, input.StorageOptions) with
+            {
+                ScopeKey = tileScopeKey
+            },
+            cancellationToken).ConfigureAwait(false);
         return BuildMapServerTileCacheKey(
             generation,
             input.StorageOptions,
@@ -427,22 +425,6 @@ internal static partial class MapServerEndpoints
 
     internal static void ResetTileGenerationCacheForTests()
         => CloudTileGenerationCache.ResetForTests();
-
-    // A failed generation read keeps the last observation for that scope, or zero when this process has never seen one, and does not fail the tile request.
-    internal static Task<long> ResolveTileCacheGenerationAsync(
-        ICloudFileStorage? storage,
-        CloudStorageOptions? storageOptions,
-        IChangeTracker? changeTracker,
-        TimeProvider timeProvider,
-        CancellationToken cancellationToken,
-        string? scopeKey = null)
-        => CloudTileGenerationCache.ResolveAsync(
-            new TileGenerationRequest(storage, storageOptions, changeTracker)
-            {
-                TimeProvider = timeProvider,
-                ScopeKey = scopeKey
-            },
-            cancellationToken);
 
     // Part of every cached tile key: raise it when the way a tile is drawn changes, so tiles drawn
     // the previous way are not served from the cache.

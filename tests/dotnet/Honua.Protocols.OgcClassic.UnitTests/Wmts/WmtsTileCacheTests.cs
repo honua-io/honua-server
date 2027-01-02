@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using FluentAssertions;
 using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
@@ -13,7 +14,11 @@ using Honua.Infrastructure.Rendering;
 using Honua.Protocols.Ogc.Classic.Wmts;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 
 namespace Honua.Protocols.OgcClassic.UnitTests.Wmts;
 
@@ -225,6 +230,38 @@ public sealed class WmtsTileCacheTests
         plan.Should().BeNull();
         await storage.DidNotReceiveWithAnyArgs().GetMetadataAsync(default!, default);
     }
+
+    // Observations are process-wide, so the outage gets a schema no other test reads.
+    [UnitTest]
+    public async Task BuildPlanAsync_ChangeTrackerFails_LogsWarningThroughTheHostLogger()
+    {
+        var logger = Substitute.For<ILogger>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        var loggerFactory = Substitute.For<ILoggerFactory>();
+        loggerFactory.CreateLogger(Arg.Any<string>()).Returns(logger);
+        var tracker = Substitute.For<IChangeTracker>();
+        tracker.GetCurrentGenerationAsync(Arg.Any<CancellationToken>())
+            .ThrowsAsync(new InvalidOperationException("change tracker unreachable"));
+        var schema = Substitute.For<ISchemaContext>();
+        schema.CurrentSchema.Returns($"outage_{Guid.NewGuid():N}");
+        await using var provider = new ServiceCollection()
+            .AddSingleton(Substitute.For<ICloudFileStorage>())
+            .AddSingleton(Microsoft.Extensions.Options.Options.Create(EnabledOptions))
+            .AddSingleton(loggerFactory)
+            .AddSingleton(tracker)
+            .AddSingleton(schema)
+            .BuildServiceProvider();
+
+        var plan = await WmtsTileCache.BuildPlanAsync(
+            new DefaultHttpContext { RequestServices = provider }, CreatePlanInput(), CancellationToken.None);
+
+        plan.Should().NotBeNull();
+        plan!.KeyRequest.Generation.Should().Be(0);
+        logger.ReceivedCalls().Should().ContainSingle(static call => IsGenerationReadWarning(call.GetArguments()));
+    }
+
+    private static bool IsGenerationReadWarning(object?[] arguments)
+        => arguments is [LogLevel.Warning, EventId { Id: 1151 }, ..];
 
     private static WmtsTileCachePlanInput CreatePlanInput()
     {

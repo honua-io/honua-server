@@ -12,6 +12,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Domain;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Queries.Filters;
+using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Rendering;
 using Honua.Infrastructure.Services;
 using Honua.Infrastructure.Tiles;
@@ -22,6 +23,7 @@ using Honua.TestKit.Infrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
 
@@ -62,18 +64,11 @@ public sealed class MapServerImageContractTests
         var tracker = Tracker(9);
         var clock = new ManualTimeProvider();
 
-        var missingStore = await MapServerEndpoints.ResolveTileCacheGenerationAsync(
-            storage: null,
-            new CloudStorageOptions { Enabled = true },
-            tracker,
-            clock,
-            CancellationToken.None);
-        var disabled = await MapServerEndpoints.ResolveTileCacheGenerationAsync(
-            Substitute.For<ICloudFileStorage>(),
-            new CloudStorageOptions { Enabled = false },
-            tracker,
-            clock,
-            CancellationToken.None);
+        var withoutStore = CreateGenerationRequest(tracker, clock) with { Storage = null };
+        var withCacheDisabled = CreateGenerationRequest(tracker, clock) with { StorageOptions = new CloudStorageOptions { Enabled = false } };
+
+        var missingStore = await CloudTileGenerationCache.ResolveAsync(withoutStore, CancellationToken.None);
+        var disabled = await CloudTileGenerationCache.ResolveAsync(withCacheDisabled, CancellationToken.None);
 
         missingStore.Should().Be(0);
         disabled.Should().Be(0);
@@ -86,22 +81,20 @@ public sealed class MapServerImageContractTests
     {
         MapServerEndpoints.ResetTileGenerationCacheForTests();
         var clock = new ManualTimeProvider();
-        var storage = Substitute.For<ICloudFileStorage>();
-        var options = new CloudStorageOptions { Enabled = true };
         var observed = Tracker(4);
         var newer = Tracker(11);
         var down = TrackerThrowing(new IOException("database unavailable"));
 
-        var first = await MapServerEndpoints.ResolveTileCacheGenerationAsync(
-            storage, options, observed, clock, CancellationToken.None);
-        var duringFreshness = await MapServerEndpoints.ResolveTileCacheGenerationAsync(
-            storage, options, newer, clock, CancellationToken.None);
+        var first = await CloudTileGenerationCache.ResolveAsync(
+            CreateGenerationRequest(observed, clock), CancellationToken.None);
+        var duringFreshness = await CloudTileGenerationCache.ResolveAsync(
+            CreateGenerationRequest(newer, clock), CancellationToken.None);
 
         clock.Now = clock.Now.AddSeconds(3);
-        var afterOutage = await MapServerEndpoints.ResolveTileCacheGenerationAsync(
-            storage, options, down, clock, CancellationToken.None);
-        var stillHeld = await MapServerEndpoints.ResolveTileCacheGenerationAsync(
-            storage, options, newer, clock, CancellationToken.None);
+        var afterOutage = await CloudTileGenerationCache.ResolveAsync(
+            CreateGenerationRequest(down, clock), CancellationToken.None);
+        var stillHeld = await CloudTileGenerationCache.ResolveAsync(
+            CreateGenerationRequest(newer, clock), CancellationToken.None);
 
         first.Should().Be(4);
         duringFreshness.Should().Be(4);
@@ -118,15 +111,13 @@ public sealed class MapServerImageContractTests
     {
         MapServerEndpoints.ResetTileGenerationCacheForTests();
         var clock = new ManualTimeProvider();
-        var storage = Substitute.For<ICloudFileStorage>();
-        var options = new CloudStorageOptions { Enabled = true };
         var down = TrackerThrowing(new IOException("database unavailable"));
         var recovered = Tracker(8);
 
-        var first = await MapServerEndpoints.ResolveTileCacheGenerationAsync(
-            storage, options, down, clock, CancellationToken.None);
-        var held = await MapServerEndpoints.ResolveTileCacheGenerationAsync(
-            storage, options, recovered, clock, CancellationToken.None);
+        var first = await CloudTileGenerationCache.ResolveAsync(
+            CreateGenerationRequest(down, clock), CancellationToken.None);
+        var held = await CloudTileGenerationCache.ResolveAsync(
+            CreateGenerationRequest(recovered, clock), CancellationToken.None);
 
         first.Should().Be(0);
         held.Should().Be(0);
@@ -416,6 +407,13 @@ public sealed class MapServerImageContractTests
         capturedQueries[0].OrderBy!.Value.Should().ContainSingle()
             .Which.Field.Should().Be("parcel_id");
     }
+
+    private static TileGenerationRequest CreateGenerationRequest(IChangeTracker tracker, TimeProvider clock)
+        => new(Substitute.For<ICloudFileStorage>(), new CloudStorageOptions { Enabled = true }, tracker)
+        {
+            TimeProvider = clock,
+            Logger = NullLogger.Instance
+        };
 
     private static IChangeTracker Tracker(long generation)
     {

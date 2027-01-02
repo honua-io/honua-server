@@ -1,12 +1,15 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Diagnostics;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Tiles;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Middleware;
+using Honua.ServiceDefaults;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Infrastructure.Caching;
 
@@ -17,11 +20,25 @@ internal readonly record struct TileGenerationRequest(
 {
     public TimeProvider? TimeProvider { get; init; }
     public string? ScopeKey { get; init; }
+    public required ILogger Logger { get; init; }
+
+    public static TileGenerationRequest FromServices(
+        IServiceProvider services,
+        ICloudFileStorage? storage,
+        CloudStorageOptions? storageOptions)
+        => new(storage, storageOptions, services.GetService<IChangeTracker>())
+        {
+            Logger = services.GetService<ILoggerFactory>()?.CreateLogger(typeof(CloudTileGenerationCache))
+                ?? NullLogger.Instance
+        };
 }
 
-internal static class CloudTileGenerationCache
+internal static partial class CloudTileGenerationCache
 {
-    private readonly record struct Observation(long Generation, long ObservedTicks);
+    private readonly record struct Observation(
+        long Generation,
+        long ObservedTicks,
+        long? LastFailureReportedTicks = null);
 
     private const int MaxCachedScopes = 1024;
     private static readonly TimeSpan Freshness = TimeSpan.FromSeconds(2);
@@ -70,7 +87,14 @@ internal static class CloudTileGenerationCache
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
         {
-            return HoldPreviousOnFailure(scopeKey, nowTicks);
+            var (held, shouldReport) = HoldPreviousOnFailure(scopeKey, nowTicks);
+            if (shouldReport)
+            {
+                HonuaTelemetry.RecordException(Activity.Current, ex);
+                Log.GenerationReadFailed(request.Logger, scopeKey, held, ex);
+            }
+
+            return held;
         }
     }
 
@@ -92,26 +116,31 @@ internal static class CloudTileGenerationCache
     {
         lock (Gate)
         {
-            StoreLocked(scopeKey, generation, observedTicks);
+            StoreLocked(scopeKey, new Observation(generation, observedTicks));
         }
     }
 
-    private static long HoldPreviousOnFailure(string scopeKey, long nowTicks)
+    private static (long HeldGeneration, bool ShouldReportFailure) HoldPreviousOnFailure(string scopeKey, long nowTicks)
     {
         lock (Gate)
         {
-            var held = ObservationsByScope.TryGetValue(scopeKey, out var previous) ? previous.Generation : 0;
-            StoreLocked(scopeKey, held, nowTicks);
-            return held;
+            var hasPrevious = ObservationsByScope.TryGetValue(scopeKey, out var previous);
+            var held = hasPrevious ? previous.Generation : 0;
+            var shouldReport = !hasPrevious
+                || previous.LastFailureReportedTicks is not { } lastReported
+                || nowTicks - lastReported >= Freshness.Ticks;
+            var reportedTicks = shouldReport ? nowTicks : previous.LastFailureReportedTicks;
+            StoreLocked(scopeKey, new Observation(held, nowTicks, reportedTicks));
+            return (held, shouldReport);
         }
     }
 
-    private static void StoreLocked(string scopeKey, long generation, long observedTicks)
+    private static void StoreLocked(string scopeKey, Observation observation)
     {
         if (!ObservationsByScope.ContainsKey(scopeKey) && ObservationsByScope.Count >= MaxCachedScopes)
         {
             var expired = ObservationsByScope
-                .Where(pair => observedTicks - pair.Value.ObservedTicks >= Freshness.Ticks)
+                .Where(pair => observation.ObservedTicks - pair.Value.ObservedTicks >= Freshness.Ticks)
                 .Select(static pair => pair.Key)
                 .ToArray();
             foreach (var key in expired)
@@ -125,6 +154,19 @@ internal static class CloudTileGenerationCache
             }
         }
 
-        ObservationsByScope[scopeKey] = new Observation(generation, observedTicks);
+        ObservationsByScope[scopeKey] = observation;
+    }
+
+    private static partial class Log
+    {
+        [LoggerMessage(
+            EventId = 1151,
+            Level = LogLevel.Warning,
+            Message = "Failed to resolve cloud tile cache generation for scope {ScopeKey}; holding previous generation {HeldGeneration}")]
+        public static partial void GenerationReadFailed(
+            ILogger logger,
+            string scopeKey,
+            long heldGeneration,
+            Exception exception);
     }
 }

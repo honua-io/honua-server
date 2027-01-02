@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Microsoft.Extensions.Options;
+using Microsoft.Net.Http.Headers;
 
 namespace Honua.Infrastructure.SharedCaching;
 
@@ -25,6 +26,7 @@ internal interface ITileCacheWarmRequester
 internal sealed class HttpTileCacheWarmRequester(IHttpClientFactory httpClientFactory) : ITileCacheWarmRequester
 {
     internal const string HttpClientName = "honua-cache-warmer";
+    internal const string DefaultAcceptEncoding = "gzip, deflate, br";
 
     public async Task<TileWarmOutcome> RequestAsync(Uri targetUri, CancellationToken cancellationToken)
     {
@@ -33,6 +35,11 @@ internal sealed class HttpTileCacheWarmRequester(IHttpClientFactory httpClientFa
             using var client = httpClientFactory.CreateClient(HttpClientName);
             using var request = new HttpRequestMessage(HttpMethod.Get, targetUri);
             request.Headers.TryAddWithoutValidation(HotTileTracker.WarmRequestHeader, "1");
+            if (request.Headers.AcceptEncoding.Count == 0 && client.DefaultRequestHeaders.AcceptEncoding.Count == 0)
+            {
+                request.Headers.TryAddWithoutValidation(HeaderNames.AcceptEncoding, DefaultAcceptEncoding);
+            }
+
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
                 .ConfigureAwait(false);
             return response.IsSuccessStatusCode ? TileWarmOutcome.Warmed : TileWarmOutcome.Failed;

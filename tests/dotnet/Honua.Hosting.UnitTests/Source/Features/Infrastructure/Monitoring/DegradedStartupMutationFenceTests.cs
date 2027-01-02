@@ -311,6 +311,28 @@ public sealed class DegradedStartupMutationFenceTests
         context.Response.StatusCode.Should().Be(StatusCodes.Status204NoContent);
     }
 
+    [UnitTheory]
+    [InlineData(1)]
+    [InlineData(4100)]
+    public async Task WfsFormPost_StartingWithAngleBracket_DoesNotBypassAsXml(int padLength)
+    {
+        var executed = false;
+        var body = $"<GetFeature a={new string('1', padLength)}&service=WFS&version=2.0.0&request=DropStoredQuery&STOREDQUERY_ID=x";
+        var context = Context(
+            HttpMethods.Post,
+            "/wfs",
+            Awaiting(null),
+            body: body,
+            contentType: "application/x-www-form-urlencoded");
+
+        await InvokeAsync(context, () => executed = true);
+
+        executed.Should().BeFalse();
+        context.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        context.Response.Headers[ReadinessReasonCodes.HeaderName].ToString()
+            .Should().Be(ReadinessReasonCodes.DatabaseStartupDegraded);
+    }
+
     [UnitTest]
     public async Task WfsTransaction_WhenDatabaseIsReady_IsNotRefused()
     {
