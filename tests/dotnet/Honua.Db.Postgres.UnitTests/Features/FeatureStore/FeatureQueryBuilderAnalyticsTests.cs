@@ -200,9 +200,8 @@ public sealed partial class FeatureQueryBuilderAnalyticsTests
 
             result.Sql.Should().NotContain("+proj=aeqd");
             result.Sql.Should().NotContain("ST_Transform(geometry, 3857)");
-            result.Sql.Should().Contain($"ST_SetSRID(ST_Extent(pt)::geometry, {srid})");
             result.Sql.Should().Contain($"ST_HexagonGrid(($2 / COALESCE(");
-            result.Sql.Should().Contain($"WHERE srid = {srid} LIMIT 1), 1.0)), bounds.extent::geometry)");
+            result.Sql.Should().Contain($"WHERE srid = {srid} LIMIT 1), 1.0)), ST_SetSRID(s.pt, {srid}))");
         }
     }
 
@@ -383,7 +382,7 @@ public sealed partial class FeatureQueryBuilderAnalyticsTests
 
         result.Sql.Should().Contain("+proj=aeqd");
         result.Sql.Should().Contain("ST_TransformPipeline(c.cell,");
-        result.Sql.Should().Contain("s.plane_id = c.plane_id");
+        result.Sql.Should().Contain("GROUP BY c.plane_id, c.cell, c.center_lat, c.center_lon");
         result.Sql.Should().Contain(AzimuthalGroundPlane.PlaneTileMetres.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
         result.Sql.Should().NotContain("ST_Transform(c.cell, 4326)");
         result.Sql.Should().NotContain("3857");

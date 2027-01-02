@@ -418,9 +418,6 @@ internal sealed partial class FeatureQueryBuilder
                 }
 
                 sql.Append(" FROM grounded),");
-                // Each plane has its own metre grid. Stamp SRID 0 so the grid matches
-                // the projected points; cells are transformed back with that plane's centre.
-                sql.Append(" bounds AS (SELECT plane_id, min(center_lat) AS center_lat, min(center_lon) AS center_lon, ST_SetSRID(ST_Extent(pt)::geometry, 0) AS extent FROM src GROUP BY plane_id),");
                 cellGeometrySql = $"ST_TransformPipeline(c.cell, {inverse})";
             }
             else if (geographic)
@@ -436,18 +433,10 @@ internal sealed partial class FeatureQueryBuilder
                 }
 
                 sql.Append(" FROM filtered),");
-                // The azimuthal plane has no EPSG code. Stamp SRID 0 on the extent
-                // so the grid and the projected points share one planar space.
-                sql.Append(" bounds AS (SELECT ST_SetSRID(ST_Extent(pt)::geometry, 0) AS extent FROM src),");
                 cellGeometrySql = $"ST_TransformPipeline(c.cell, {inverse})";
             }
             else
             {
-                // ST_Extent returns BOX2D (SRID-less); stamp the projected SRID so the grid matches
-                // the projected points.
-                var projectedSrid = query.SpatialReferenceSrid ?? 3857;
-                sql.Append(CultureInfo.InvariantCulture,
-                    $" bounds AS (SELECT ST_SetSRID(ST_Extent(pt)::geometry, {projectedSrid}) AS extent FROM src),");
                 cellGeometrySql = "ST_Transform(c.cell, 4326)";
             }
 
@@ -455,37 +444,36 @@ internal sealed partial class FeatureQueryBuilder
                 ? "ST_HexagonGrid"
                 : "ST_SquareGrid";
 
-            // Cells CTE — generate the grid only over the data envelope.
-            // Intersections include both sides of an edge (and every cell at a
-            // vertex). Assign each input row once, using stable grid coordinates
-            // rather than deduplicating centroids or their weights. Plane-local
-            // grids must not claim a point that was projected into another plane.
+            // Generate candidate grid cells only around each input point rather than across the
+            // full bounding box, so sparse distant points do not expand empty interior cells.
+            // Assign each input row once using stable grid coordinates.
             if (adaptiveGround)
             {
-                sql.Append(CultureInfo.InvariantCulture,
-                    $" cells AS (SELECT b.plane_id, b.center_lat, b.center_lon, (g).geom AS cell, (g).i, (g).j FROM bounds b, LATERAL {gridFunction}({cellSizeParam}, b.extent::geometry) g),");
-                sql.Append(" assigned AS (SELECT DISTINCT ON (s.input_id) s.input_id, c.cell, c.center_lat, c.center_lon");
+                sql.Append(" assigned AS (SELECT DISTINCT ON (s.input_id) s.input_id, (g).geom AS cell, s.plane_id, s.center_lat, s.center_lon");
                 if (weightExpression != null)
                 {
                     sql.Append(", s.weight");
                 }
 
-                sql.Append(" FROM cells c JOIN src s ON s.plane_id = c.plane_id AND ST_Intersects(c.cell, s.pt)");
-                sql.Append(" ORDER BY s.input_id, c.i, c.j)");
+                sql.Append(CultureInfo.InvariantCulture,
+                    $" FROM src s, LATERAL {gridFunction}({cellSizeParam}, ST_SetSRID(s.pt, 0)) g WHERE ST_Intersects((g).geom, ST_SetSRID(s.pt, 0))");
+                sql.Append(" ORDER BY s.input_id, (g).i, (g).j)");
             }
             else
             {
-                var cellSizeExpression = ScaleMetersToProjectedUnits(cellSizeParam, query.SpatialReferenceSrid);
-                sql.Append(CultureInfo.InvariantCulture,
-                    $" cells AS (SELECT (g).geom AS cell, (g).i, (g).j FROM bounds, LATERAL {gridFunction}({cellSizeExpression}, bounds.extent::geometry) g),");
-                sql.Append(" assigned AS (SELECT DISTINCT ON (s.input_id) s.input_id, c.cell");
+                var pointSrid = geographic ? 0 : query.SpatialReferenceSrid ?? 3857;
+                var cellSizeExpression = geographic
+                    ? cellSizeParam
+                    : ScaleMetersToProjectedUnits(cellSizeParam, query.SpatialReferenceSrid);
+                sql.Append(" assigned AS (SELECT DISTINCT ON (s.input_id) s.input_id, (g).geom AS cell");
                 if (weightExpression != null)
                 {
                     sql.Append(", s.weight");
                 }
 
-                sql.Append(" FROM cells c JOIN src s ON ST_Intersects(c.cell, s.pt)");
-                sql.Append(" ORDER BY s.input_id, c.i, c.j)");
+                sql.Append(CultureInfo.InvariantCulture,
+                    $" FROM src s, LATERAL {gridFunction}({cellSizeExpression}, ST_SetSRID(s.pt, {pointSrid})) g WHERE ST_Intersects((g).geom, ST_SetSRID(s.pt, {pointSrid}))");
+                sql.Append(" ORDER BY s.input_id, (g).i, (g).j)");
             }
 
             // Outer query — count or weighted sum per cell, emit GeoJSON in WGS 84.
@@ -502,7 +490,7 @@ internal sealed partial class FeatureQueryBuilder
             }
             sql.Append(CultureInfo.InvariantCulture, $", ST_AsGeoJSON({cellGeometrySql}) AS \"cellGeometry\"");
             sql.Append(" FROM assigned c");
-            sql.Append(adaptiveGround ? " GROUP BY c.cell, c.center_lat, c.center_lon" : " GROUP BY c.cell");
+            sql.Append(adaptiveGround ? " GROUP BY c.plane_id, c.cell, c.center_lat, c.center_lon" : " GROUP BY c.cell");
 
             // ORDER BY count desc, then LIMIT max+1 so the handler detects overflow.
             sql.Append(" ORDER BY \"featureCount\" DESC");
