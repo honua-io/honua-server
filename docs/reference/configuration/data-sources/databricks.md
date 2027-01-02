@@ -43,11 +43,14 @@ Each Honua query is translated to Databricks SQL text and submitted to a SQL War
 over HTTPS with bearer-token (PAT/OAuth) authentication:
 
 1. **Submit** — `POST /api/2.0/sql/statements/` with the SQL statement, the warehouse
-   id, any named parameters, `disposition=INLINE`, `format=JSON_ARRAY`, and a server-side
-   `wait_timeout`.
+   id, any named parameters, `disposition=INLINE`, `format=JSON_ARRAY`, and
+   `wait_timeout=0s`, so the warehouse returns the statement id at once and Honua can cancel
+   the statement by id if the request is aborted or times out. With
+   `Databricks__CommandTimeoutSeconds=5` the submit instead waits up to 5 seconds on the
+   warehouse (`on_wait_timeout=CANCEL`).
 2. **Poll** — when the statement is `PENDING`/`RUNNING`, poll
-   `GET /api/2.0/sql/statements/{statement_id}` on the configured interval until the
-   state is `SUCCEEDED` (or the command-timeout budget elapses).
+   `GET /api/2.0/sql/statements/{statement_id}` after 50 ms, then double the delay up to the
+   configured interval until the state is `SUCCEEDED` (or the command-timeout budget elapses).
 3. **Page** — read the inline `result.data_array` rows and follow
    `result.next_chunk_internal_link` to collect additional chunks.
 
@@ -83,7 +86,7 @@ Bound from the `Databricks` configuration section (environment variables shown w
 | `Databricks__Catalog` | no | Unity Catalog catalog used to qualify tables when a layer does not override it. |
 | `Databricks__Schema` | no | Schema (database) used to qualify tables when a layer does not override it. |
 | `Databricks__CommandTimeoutSeconds` | no (default `120`) | Overall submit + poll budget. |
-| `Databricks__PollIntervalMilliseconds` | no (default `750`) | Delay between status polls. |
+| `Databricks__PollIntervalMilliseconds` | no (default `750`) | Longest delay between status polls. The first poll comes after 50 ms and the delay doubles up to this value. |
 | `Databricks__MaxRetryAttempts` | no (default `3`) | Automatic retries per Statement Execution HTTP call (submit, poll, chunk) on transient failures (HTTP 408/429/5xx, transient network faults). Set `0` to disable. |
 | `Databricks__RetryBaseDelayMilliseconds` | no (default `500`) | Base delay for the exponential backoff (with jitter) applied between retries. |
 

@@ -28,6 +28,7 @@ internal sealed class DatabricksStatementClient
     private const string SubmitPath = "/api/2.0/sql/statements/";
     private const string StatusPathPrefix = "/api/2.0/sql/statements/";
     private const int ShortCancelWaitSeconds = 5;
+    private const int InitialPollDelayMilliseconds = 50;
     internal const long MaxResponseContentBytes = 64L * 1024 * 1024;
 
     private enum SubmitWaitMode
@@ -79,10 +80,9 @@ internal sealed class DatabricksStatementClient
 
         var target = await ResolveExecutionTargetAsync(connectionTarget, cancellationToken).ConfigureAwait(false);
 
-        // Compute the overall deadline before submission so the initial server-side wait counts
-        // toward CommandTimeoutSeconds. Submit asynchronously (0s) whenever the budget exceeds the
-        // 5s minimum server-side wait so PostAsync returns statement_id promptly and polling runs
-        // inside the cancellation-handling try block.
+        // The deadline is set before submission so the submit call counts toward CommandTimeoutSeconds.
+        // An asynchronous submit returns the statement id at once, so a caller abort can always cancel
+        // the statement. Only a budget equal to the API's 5s minimum wait lets the server wait and cancel.
         var deadline = DateTimeOffset.UtcNow.AddSeconds(_options.CommandTimeoutSeconds);
         var waitMode = _options.CommandTimeoutSeconds == ShortCancelWaitSeconds
             ? SubmitWaitMode.CancelOnWait
@@ -283,6 +283,7 @@ internal sealed class DatabricksStatementClient
         CancellationToken cancellationToken)
     {
         var current = response;
+        var pollDelay = Math.Min(InitialPollDelayMilliseconds, _options.PollIntervalMilliseconds);
 
         while (!IsStatementSucceeded(current, wait, cancellationToken))
         {
@@ -292,7 +293,8 @@ internal sealed class DatabricksStatementClient
                     $"Databricks statement did not complete within {_options.CommandTimeoutSeconds}s.");
             }
 
-            await Task.Delay(_options.PollIntervalMilliseconds, cancellationToken).ConfigureAwait(false);
+            await Task.Delay(pollDelay, cancellationToken).ConfigureAwait(false);
+            pollDelay = NextPollDelay(pollDelay, _options.PollIntervalMilliseconds);
 
             var statementId = current.StatementId
                 ?? throw new InvalidOperationException("Databricks statement response did not include a statement id to poll.");
@@ -301,6 +303,9 @@ internal sealed class DatabricksStatementClient
 
         return current;
     }
+
+    internal static int NextPollDelay(int currentDelayMilliseconds, int pollIntervalMilliseconds)
+        => (int)Math.Min(currentDelayMilliseconds * 2L, pollIntervalMilliseconds);
 
     private bool IsStatementSucceeded(
         DatabricksStatementResponse current,

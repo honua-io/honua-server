@@ -27,7 +27,9 @@ public class DatabricksStatementFlowTests
         AttributeColumns = ["name"],
     };
 
-    private static (DatabricksStatementClient Client, StubHttpMessageHandler Handler) CreateClient(StubHttpMessageHandler handler)
+    private static (DatabricksStatementClient Client, StubHttpMessageHandler Handler) CreateClient(
+        StubHttpMessageHandler handler,
+        int pollIntervalMilliseconds = 1)
     {
         var httpClient = new HttpClient(handler) { BaseAddress = new Uri("https://example.cloud.databricks.com") };
         var options = Options.Create(new DatabricksOptions
@@ -36,7 +38,7 @@ public class DatabricksStatementFlowTests
             WarehouseId = "wh123",
             Token = "secret-token",
             CommandTimeoutSeconds = 30,
-            PollIntervalMilliseconds = 1,
+            PollIntervalMilliseconds = pollIntervalMilliseconds,
         });
         return (new DatabricksStatementClient(httpClient, options), handler);
     }
@@ -91,6 +93,41 @@ public class DatabricksStatementFlowTests
         Assert.Equal(HttpMethod.Get, recorded.Requests[1].Method);
         Assert.Contains("abc", recorded.Requests[1].RequestUri!.ToString(), StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task ExecuteAsync_StatementFinishesBeforeFirstPoll_ReturnsWithoutWaitingTheFullPollInterval()
+    {
+        const string pending = """{ "statement_id": "abc", "status": { "state": "PENDING" } }""";
+        const string succeeded = """
+        {
+          "statement_id": "abc",
+          "status": { "state": "SUCCEEDED" },
+          "manifest": { "schema": { "columns": [ { "name": "c", "position": 0 } ] } },
+          "result": { "data_array": [ ["42"] ] }
+        }
+        """;
+        var (client, _) = CreateClient(
+            new StubHttpMessageHandler().EnqueueJson(pending).EnqueueJson(succeeded),
+            pollIntervalMilliseconds: 60_000);
+        using var cancellation = new CancellationTokenSource();
+
+        var execution = client.ExecuteAsync(DatabricksSqlStatement.WithoutParameters("SELECT 1"), cancellation.Token);
+        var firstCompleted = await Task.WhenAny(execution, Task.Delay(TimeSpan.FromSeconds(10), CancellationToken.None));
+        var finishedBeforeThePollInterval = ReferenceEquals(execution, firstCompleted);
+        await cancellation.CancelAsync();
+
+        Assert.True(finishedBeforeThePollInterval);
+        Assert.Single((await execution).Rows);
+    }
+
+    [Theory]
+    [InlineData(50, 750, 100)]
+    [InlineData(400, 750, 750)]
+    [InlineData(750, 750, 750)]
+    [InlineData(1, 1, 1)]
+    [InlineData(int.MaxValue, int.MaxValue, int.MaxValue)]
+    public void NextPollDelay_DoublesUpToTheConfiguredInterval(int current, int interval, int expected)
+        => Assert.Equal(expected, DatabricksStatementClient.NextPollDelay(current, interval));
 
     [Fact]
     public async Task ExecuteAsync_MultipleChunks_FollowsNextChunkLink()
@@ -229,6 +266,7 @@ public class DatabricksStatementFlowTests
             Provider = "databricks",
             Name = "tenant-warehouse",
             IsActive = true,
+            IsEncrypted = false,
             ConnectionString = "Host=tenant.cloud.databricks.com;WarehouseId=wh-tenant;Token=tenant-token",
         };
 
