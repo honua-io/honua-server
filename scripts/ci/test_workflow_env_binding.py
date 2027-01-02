@@ -160,13 +160,15 @@ class WorkflowEnvBindingTests(unittest.TestCase):
     def test_cite_wfs20_binds_env(self) -> None:
         wf = load_workflow("cite-wfs20-conformance.yml")
         job = next(iter(wf["jobs"].values()))
-        for name in ("Generate compliance report comment", "Determine workflow success"):
-            step = step_by_name(job, name)
-            self.assertNotIn("${{ env.COMPLIANCE_STATUS }}", step["run"])
-            self.assertNotIn("${{ env.PASSED_TESTS }}", step["run"])
-            self.assertNotIn("${{ env.TOTAL_TESTS }}", step["run"])
-            self.assertNotIn("${{ matrix.profile }}", step["run"])
-            self.assertEqual((step.get("env") or {}).get("PROFILE"), "${{ matrix.profile }}")
+        self.assertEqual(job.get("uses"), "./.github/workflows/cite-conformance-common.yml")
+        self.assertNotIn("steps", job)
+        common = load_workflow("cite-conformance-common.yml")["jobs"]["cite"]
+        validate = step_by_name(common, "Validate CITE profile")
+        self.assertEqual((validate.get("env") or {}).get("CITE_PROFILE"), "${{ inputs.cite-profile }}")
+        self.assertNotIn("${{", validate["run"])
+        run_suite = step_by_name(common, "Run ${{ inputs.display-name }} CITE conformance tests")
+        self.assertEqual((run_suite.get("env") or {}).get("CITE_PROFILE"), "${{ inputs.cite-profile }}")
+        self.assertNotIn("${{ inputs.cite-profile", run_suite["run"])
 
     def test_gp_release_evidence_binds_and_validates_run_ids(self) -> None:
         wf = load_workflow("gp-release-evidence.yml")

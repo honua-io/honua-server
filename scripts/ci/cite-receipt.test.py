@@ -5,16 +5,19 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = Path(__file__).with_name("cite-receipt.py")
+FRESHNESS_SCRIPT = Path(__file__).with_name("check-cite-status-freshness.sh")
 SPEC = importlib.util.spec_from_file_location("cite_receipt", SCRIPT)
 assert SPEC and SPEC.loader
 MODULE = importlib.util.module_from_spec(SPEC)
@@ -202,6 +205,46 @@ class WorkflowTests(unittest.TestCase):
         emit = next(step for step in normalize["steps"]
                     if step.get("name") == "Emit exact-candidate normalized observations")
         self.assertIn("if [[ ! -f artifacts/cite-evidence/execution-started-at.txt ]]; then", emit["run"])
+
+
+class FreshnessScriptTests(unittest.TestCase):
+    def _run_freshness(self, content: str | None, threshold_days: int = 14) -> subprocess.CompletedProcess[str]:
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory, "cite-status.md")
+            if content is not None:
+                target.write_text(content, encoding="utf-8")
+            env = {**os.environ, "CITE_STATUS_FRESHNESS_DAYS": str(threshold_days)}
+            return subprocess.run(
+                ["bash", str(FRESHNESS_SCRIPT), str(target)],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+    def test_accepts_valid_non_future_dates_within_threshold(self):
+        today = datetime.now(timezone.utc).date()
+        for days_ago in (0, 5, 14):
+            reviewed = (today - timedelta(days=days_ago)).isoformat()
+            with self.subTest(days_ago=days_ago):
+                result = self._run_freshness(f"# CITE Status\n\nLast reviewed: {reviewed}\n")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_rejects_stale_missing_invalid_and_future_review_dates(self):
+        today = datetime.now(timezone.utc).date()
+        cases = {
+            "missing-file": None,
+            "missing-line": "# CITE Status\n\nNo review date here.\n",
+            "unparseable-format": "# CITE Status\n\nLast reviewed: not-a-date\n",
+            "invalid-calendar-date": "# CITE Status\n\nLast reviewed: 2026-13-45\n",
+            "stale-date": f"# CITE Status\n\nLast reviewed: {(today - timedelta(days=15)).isoformat()}\n",
+            "tomorrow": f"# CITE Status\n\nLast reviewed: {(today + timedelta(days=1)).isoformat()}\n",
+            "next-year": f"# CITE Status\n\nLast reviewed: {(today + timedelta(days=365)).isoformat()}\n",
+        }
+        for name, content in cases.items():
+            with self.subTest(case=name):
+                result = self._run_freshness(content)
+                self.assertEqual(result.returncode, 1, f"{name}: {result.stdout}{result.stderr}")
 
 
 if __name__ == "__main__":
