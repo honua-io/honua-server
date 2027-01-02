@@ -56,11 +56,13 @@ internal static class CssColorSpace
         var g = color.G / 255d;
         var b = color.B / 255d;
 
-        var max = Math.Max(r, Math.Max(g, b));
-        var min = Math.Min(r, Math.Min(g, b));
+        var maxChannel = Math.Max(color.R, Math.Max(color.G, color.B));
+        var minChannel = Math.Min(color.R, Math.Min(color.G, color.B));
+        var max = maxChannel / 255d;
+        var min = minChannel / 255d;
         var lightness = (max + min) / 2d;
 
-        if (Math.Abs(max - min) < double.Epsilon)
+        if (maxChannel == minChannel)
         {
             return new CssHslColor(0d, 0d, lightness);
         }
@@ -71,11 +73,11 @@ internal static class CssColorSpace
             : delta / (max + min);
 
         double hue;
-        if (max.Equals(r))
+        if (maxChannel == color.R)
         {
             hue = ((g - b) / delta) + (g < b ? 6d : 0d);
         }
-        else if (max.Equals(g))
+        else if (maxChannel == color.G)
         {
             hue = ((b - r) / delta) + 2d;
         }
