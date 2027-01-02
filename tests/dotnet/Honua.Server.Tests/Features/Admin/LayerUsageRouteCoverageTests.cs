@@ -1,12 +1,14 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text;
+using System.Text.RegularExpressions;
 using FluentAssertions;
 using Honua.TestKit.Attributes;
 
 namespace Honua.Server.Tests.Features.Admin;
 
-public sealed class LayerUsageRouteCoverageTests
+public sealed partial class LayerUsageRouteCoverageTests
 {
     private static readonly string[] UsageMarkers =
     [
@@ -27,14 +29,20 @@ public sealed class LayerUsageRouteCoverageTests
         ["OgcApi/Processes"] = "Geoprocessing job API; serves no published layer directly.",
         ["OgcApi/Records"] = "OGC API Records catalog metadata.",
         ["OgcApi/Styles"] = "Style definitions; serves no layer feature or tile data.",
+        ["OgcClassic"] = "Classic dispatcher shell; WMS/WMTS/WFS layer usage is recorded in service handlers.",
         ["OgcClassic/Wcs20"] = "WCS 2.0 classic query URLs covered by LayerUsageRequestExtractor.",
+        ["OgcClassic/Wps20"] = "WPS 2.0 classic geoprocessing endpoint; not yet instrumented with LayerUsageContext.",
         ["Scene"] = "3D Scene/I3S/GeoVolumes discovery and scene packets; not yet in LayerUsageRequestExtractor.",
         ["SensorThings"] = "SensorThings entity streams; separate telemetry surface.",
         ["Server/Cog"] = "Direct COG artifact streaming by object key, not published layer.",
         ["Server/Coverages"] = "Multidimensional coverage helper endpoints.",
+        ["Server/Grpc"] = "gRPC feature service and attachment links; not yet instrumented with LayerUsageContext.",
         ["Server/Rasters"] = "Raster artifact and colormap admin/utility endpoints.",
         ["Server/Zarr"] = "Direct Zarr store access, not published catalog layer.",
     };
+
+    [GeneratedRegex(@"\b(MapGet|MapPost|MapPut|MapDelete|MapPatch|MapMethods|MapGroup|MapGrpcService)\s*\(", RegexOptions.CultureInvariant)]
+    private static partial Regex RouteRegistrationRegex();
 
     [UnitTest]
     public void EveryPublishedLayerRouteFamily_RecordsUsageOrIsListedExemptWithReason()
@@ -43,15 +51,41 @@ public sealed class LayerUsageRouteCoverageTests
         var families = DiscoverRouteFamilies(repoRoot);
         families.Should().NotBeEmpty();
 
+        var uncovered = FindUncoveredFamilies(families);
+        uncovered.Should().BeEmpty(
+            "every protocol route family must record layer usage after resolution or declare an exemption reason");
+    }
+
+    [UnitTest]
+    public void ContainsUsageMarker_IgnoresCommentOnlyAndStringMarkers()
+    {
+        var commentOnly = """
+            // LayerUsageContext.Record(context);
+            /* ValidateLayerWithAccessV2Async */
+            public static void Map(IEndpointRouteBuilder app) => app.MapGet("/x", () => "LayerUsageContext.");
+            """;
+
+        ContainsUsageMarker(commentOnly).Should().BeFalse();
+        ContainsRouteRegistration(commentOnly).Should().BeTrue();
+        ContainsUsageMarker("public static void Run() => LayerUsageContext.Record(ctx);").Should().BeTrue();
+    }
+
+    [UnitTest]
+    public void DiscoverRouteFamilies_FindsNonEndpointsRouteFile_AndSplitsOgcClassicSubfolders()
+    {
+        var repoRoot = FindRepoRoot();
+        var families = DiscoverRouteFamilies(repoRoot);
+
+        families.Should().ContainKey("Server/Grpc");
+        families.Should().ContainKey("OgcClassic/Wps20");
+    }
+
+    private static List<string> FindUncoveredFamilies(Dictionary<string, List<string>> families)
+    {
         var uncovered = new List<string>();
         foreach (var (family, files) in families.OrderBy(static kvp => kvp.Key, StringComparer.Ordinal))
         {
-            var recordsUsage = files.Any(static file =>
-            {
-                var text = File.ReadAllText(file);
-                return UsageMarkers.Any(marker => text.Contains(marker, StringComparison.Ordinal));
-            });
-
+            var recordsUsage = files.Any(static file => ContainsUsageMarker(File.ReadAllText(file)));
             if (recordsUsage)
             {
                 continue;
@@ -63,8 +97,110 @@ public sealed class LayerUsageRouteCoverageTests
             }
         }
 
-        uncovered.Should().BeEmpty(
-            "every protocol route family must record layer usage after resolution or declare an exemption reason");
+        return uncovered;
+    }
+
+    private static bool ContainsRouteRegistration(string source)
+        => RouteRegistrationRegex().IsMatch(StripCommentsAndStrings(source));
+
+    private static bool ContainsUsageMarker(string source)
+    {
+        var code = StripCommentsAndStrings(source);
+        return UsageMarkers.Any(marker => code.Contains(marker, StringComparison.Ordinal));
+    }
+
+    private static string StripCommentsAndStrings(string text)
+    {
+        var output = new StringBuilder(text.Length);
+        var i = 0;
+        while (i < text.Length)
+        {
+            if (text[i] == '@' && i + 1 < text.Length && text[i + 1] == '"')
+            {
+                i = SkipVerbatimString(text, i + 2);
+            }
+            else if (text[i] == '"')
+            {
+                i = SkipQuotedString(text, i + 1);
+            }
+            else if (text[i] == '/' && i + 1 < text.Length && text[i + 1] == '/')
+            {
+                i = SkipLineComment(text, i + 2, output);
+            }
+            else if (text[i] == '/' && i + 1 < text.Length && text[i + 1] == '*')
+            {
+                i = SkipBlockComment(text, i + 2);
+            }
+            else
+            {
+                output.Append(text[i++]);
+            }
+        }
+
+        return output.ToString();
+    }
+
+    private static int SkipVerbatimString(string text, int index)
+    {
+        while (index < text.Length)
+        {
+            if (text[index] == '"')
+            {
+                if (index + 1 < text.Length && text[index + 1] == '"')
+                {
+                    index += 2;
+                    continue;
+                }
+
+                return index + 1;
+            }
+
+            index++;
+        }
+
+        return index;
+    }
+
+    private static int SkipQuotedString(string text, int index)
+    {
+        while (index < text.Length)
+        {
+            if (text[index] == '\\')
+            {
+                index += 2;
+                continue;
+            }
+
+            if (text[index] == '"')
+            {
+                return index + 1;
+            }
+
+            index++;
+        }
+
+        return index;
+    }
+
+    private static int SkipLineComment(string text, int index, StringBuilder output)
+    {
+        while (index < text.Length && text[index] != '\n')
+        {
+            index++;
+        }
+
+        output.Append('\n');
+        return index;
+    }
+
+    private static int SkipBlockComment(string text, int index)
+    {
+        while (index + 1 < text.Length && !(text[index] == '*' && text[index + 1] == '/'))
+        {
+            index++;
+        }
+
+        return Math.Min(text.Length, index + 2);
     }
 
     private static Dictionary<string, List<string>> DiscoverRouteFamilies(string repoRoot)
@@ -77,16 +213,20 @@ public sealed class LayerUsageRouteCoverageTests
 
     private static void AddFamilies(Dictionary<string, List<string>> families, string rootDir, string? prefix)
     {
-        var endpointFamilies = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var file in Directory.EnumerateFiles(rootDir, "*Endpoints.cs", SearchOption.AllDirectories))
+        var allFiles = Directory.EnumerateFiles(rootDir, "*.cs", SearchOption.AllDirectories).ToList();
+        var routeFamilies = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var file in allFiles)
         {
-            endpointFamilies.Add(ResolveFamilyName(rootDir, file, prefix));
+            if (ContainsRouteRegistration(File.ReadAllText(file)))
+            {
+                routeFamilies.Add(ResolveFamilyName(rootDir, file, prefix));
+            }
         }
 
-        foreach (var file in Directory.EnumerateFiles(rootDir, "*.cs", SearchOption.AllDirectories))
+        foreach (var file in allFiles)
         {
             var family = ResolveFamilyName(rootDir, file, prefix);
-            if (!endpointFamilies.Contains(family))
+            if (!routeFamilies.Contains(family))
             {
                 continue;
             }
@@ -110,12 +250,7 @@ public sealed class LayerUsageRouteCoverageTests
             return $"{prefix}/{parts[0]}";
         }
 
-        if (parts[0] is "GeoServices" or "OgcApi" && parts.Length >= 3)
-        {
-            return $"{parts[0]}/{parts[1]}";
-        }
-
-        if (parts[0] is "OgcClassic" && parts.Length >= 3 && parts[1] is "Wfs20" or "Wcs20")
+        if (parts[0] is "GeoServices" or "OgcApi" or "OgcClassic" && parts.Length >= 3)
         {
             return $"{parts[0]}/{parts[1]}";
         }
