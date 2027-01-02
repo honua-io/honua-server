@@ -24,6 +24,7 @@ internal static class ImportTextEncodings
     private const int Windows1252CodePage = 1252;
     private const int IsoLatinCodePageBase = 28590;
     private const int ScanBufferBytes = 64 * 1024;
+    private const int FlushBufferChars = 4;
     private const string Windows1252Name = "windows-1252";
 
     static ImportTextEncodings() => Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
@@ -73,6 +74,9 @@ internal static class ImportTextEncodings
     internal static Encoding Strict(Encoding encoding, string invalidTextMessage)
         => Encoding.GetEncoding(encoding.CodePage, EncoderFallback.ExceptionFallback, new RejectingDecoderFallback(invalidTextMessage));
 
+    internal static Encoding StrictExceptionEncoding(Encoding encoding)
+        => Encoding.GetEncoding(encoding.CodePage, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
+
     // Text that declares no encoding is UTF-8 when every byte is valid UTF-8; otherwise it is read as
     // Windows-1252, the code page Windows tools save in, and the choice is reported to the caller.
     internal static async Task<ImportTextEncodingChoice> DetectUtf8OrWindows1252Async(
@@ -112,12 +116,67 @@ internal static class ImportTextEncodings
         return bytes.Length;
     }
 
+    internal static bool IsValidFieldBytes(ReadOnlySpan<byte> bytes, Decoder strictDecoder, Span<char> charBuffer)
+    {
+        strictDecoder.Reset();
+        try
+        {
+            strictDecoder.Convert(bytes, charBuffer, flush: false, out _, out _, out _);
+            return true;
+        }
+        catch (DecoderFallbackException)
+        {
+            return false;
+        }
+    }
+
+    internal static bool IsValidCompleteBytes(ReadOnlySpan<byte> bytes, Decoder strictDecoder, Span<char> charBuffer)
+    {
+        strictDecoder.Reset();
+        try
+        {
+            strictDecoder.Convert(bytes, charBuffer, flush: true, out _, out _, out _);
+            return true;
+        }
+        catch (DecoderFallbackException)
+        {
+            return false;
+        }
+    }
+
+    // Decodes a DBF character field whose final multibyte character was cut at the field boundary,
+    // dropping the incomplete trailing bytes; returns null when the field is complete or invalid.
+    internal static string? DecodeCutMultibyteField(ReadOnlySpan<byte> bytes, Decoder strictDecoder, Span<char> charBuffer)
+    {
+        strictDecoder.Reset();
+        int charsUsed;
+        try
+        {
+            strictDecoder.Convert(bytes, charBuffer, flush: false, out _, out charsUsed, out _);
+        }
+        catch (DecoderFallbackException)
+        {
+            return null;
+        }
+
+        Span<char> tailChars = stackalloc char[FlushBufferChars];
+        try
+        {
+            strictDecoder.Convert([], tailChars, flush: true, out _, out _, out _);
+            return null;
+        }
+        catch (DecoderFallbackException)
+        {
+            return new string(charBuffer[..charsUsed]).TrimEnd(' ', '\0');
+        }
+    }
+
     private static Task<bool> IsUtf8Async(Stream stream, CancellationToken cancellationToken)
         => DecodesStrictlyAsync(stream, Utf8, cancellationToken);
 
     private static async Task<bool> DecodesStrictlyAsync(Stream stream, Encoding encoding, CancellationToken cancellationToken)
     {
-        var strict = Encoding.GetEncoding(encoding.CodePage, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
+        var strict = StrictExceptionEncoding(encoding);
         var decoder = strict.GetDecoder();
         var buffer = new byte[ScanBufferBytes];
         var chars = new char[strict.GetMaxCharCount(ScanBufferBytes)];

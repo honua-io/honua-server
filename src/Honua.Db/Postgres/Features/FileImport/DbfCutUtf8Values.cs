@@ -7,23 +7,38 @@ using NetTopologySuite.Features;
 
 namespace Honua.Db.Postgres.Features.FileImport;
 
-// Re-reads raw UTF-8 character fields that had a multibyte character cut at the DBF field width
-// boundary so the incomplete trailing bytes are left out instead of decoded as U+FFFD.
+// Re-reads raw multibyte character fields that had a character cut at the DBF field width
+// boundary so the incomplete trailing bytes are left out instead of decoded as replacement text.
 internal sealed class DbfCutUtf8Values : IDisposable
 {
+    private const int MinCharBufferLength = 8;
     private readonly FileStream? _dbf;
     private readonly DbfStructure _structure;
     private readonly IReadOnlyList<DbfStructure.DbfField> _fields;
     private readonly byte[] _buffer;
+    private readonly bool _isUtf8;
+    private readonly Decoder? _strictDecoder;
+    private readonly char[] _charBuffer;
 
     public DbfCutUtf8Values(string dbfPath, DbfStructure structure, Encoding encoding)
     {
         _structure = structure;
-        _fields = encoding.CodePage == Encoding.UTF8.CodePage
+        _isUtf8 = encoding.CodePage == Encoding.UTF8.CodePage;
+        _fields = !encoding.IsSingleByte
             ? [.. structure.Fields.Where(static field => field.Type == 'C' && field.Length > 0)]
             : [];
         _dbf = _fields.Count == 0 ? null : File.OpenRead(dbfPath);
-        _buffer = _fields.Count == 0 ? [] : new byte[_fields.Max(static field => field.Length)];
+        var maxFieldLength = _fields.Count == 0 ? 0 : _fields.Max(static field => field.Length);
+        _buffer = maxFieldLength == 0 ? [] : new byte[maxFieldLength];
+        if (maxFieldLength == 0 || _isUtf8)
+        {
+            _charBuffer = [];
+            return;
+        }
+
+        var strict = ImportTextEncodings.StrictExceptionEncoding(encoding);
+        _strictDecoder = strict.GetDecoder();
+        _charBuffer = new char[Math.Max(strict.GetMaxCharCount(maxFieldLength), MinCharBufferLength)];
     }
 
     public void Apply(int recordIndex, IAttributesTable attributes)
@@ -45,11 +60,23 @@ internal sealed class DbfCutUtf8Values : IDisposable
             _dbf.Position = recordOffset + field.Offset;
             var cell = _buffer.AsSpan(0, field.Length);
             _dbf.ReadExactly(cell);
-            if (ImportTextEncodings.ValidUtf8PrefixLength(cell) is { } validLength && validLength < cell.Length)
+            if (DecodeCutValue(cell) is { } trimmed)
             {
-                attributes[field.Name] = Encoding.UTF8.GetString(cell[..validLength]).TrimEnd(' ', '\0');
+                attributes[field.Name] = trimmed;
             }
         }
+    }
+
+    private string? DecodeCutValue(ReadOnlySpan<byte> cell)
+    {
+        if (_isUtf8)
+        {
+            return ImportTextEncodings.ValidUtf8PrefixLength(cell) is { } validLength && validLength < cell.Length
+                ? Encoding.UTF8.GetString(cell[..validLength]).TrimEnd(' ', '\0')
+                : null;
+        }
+
+        return ImportTextEncodings.DecodeCutMultibyteField(cell, _strictDecoder!, _charBuffer);
     }
 
     public void Dispose() => _dbf?.Dispose();
