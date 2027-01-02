@@ -3,6 +3,7 @@
 
 using System.Collections.Concurrent;
 using Honua.Core.Features.FileImport.Abstractions;
+using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
@@ -173,6 +174,7 @@ internal sealed partial class UniversalImportJobService
         var claim = Leases?.ClaimFor(next.JobId);
         if (Leases is not null && claim is null)
         {
+            await StopLostJobAsync(next.JobId).ConfigureAwait(false);
             return false;
         }
 
@@ -273,4 +275,188 @@ internal sealed partial class UniversalImportJobService
             TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
     }
+
+    private async Task<CompletedImportOutcome> CompleteImportResultAsync(
+        TerminalProgressContext context,
+        CompletedImportRun run)
+    {
+        var licenseStopped = run.Result.Success && context.LicenseCancellation.IsCancellationRequested;
+        var status = licenseStopped ? "failed" : run.Result.Success ? "completed" : "failed";
+        await TryDrainProgressWriterAsync(context.JobId, context.ProgressWriter).ConfigureAwait(false);
+        var failedFeatures = await PersistCompletedImportProgressAsync(context, run).ConfigureAwait(false);
+        LogCompletedImportResult(context, run, failedFeatures ?? 0);
+        return new CompletedImportOutcome(status, failedFeatures);
+    }
+
+    private async Task<int?> PersistCompletedImportProgressAsync(
+        TerminalProgressContext context,
+        CompletedImportRun run)
+    {
+        const int maxAttempts = 3;
+        int? failedFeatures = null;
+        for (var attempt = 1; attempt <= maxAttempts; attempt++)
+        {
+            try
+            {
+                var current = await _progressStore.GetProgressAsync<ImportProgress>(context.JobId, CancellationToken.None).ConfigureAwait(false);
+                failedFeatures = current?.FailedFeatures ?? 0;
+                if (current is not null)
+                {
+                    var finalProgress = BuildFinalImportProgress(current, run, context.LicenseCancellation);
+                    await TryAdvanceProgressAsync(finalProgress, current).ConfigureAwait(false);
+                }
+
+                return failedFeatures;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                UniversalImportJobLog.ProgressUpdateFailed(_logger, context.JobId, ex);
+            }
+        }
+
+        return failedFeatures;
+    }
+
+    private static ImportProgress BuildFinalImportProgress(
+        ImportProgress current,
+        CompletedImportRun run,
+        CancellationToken licenseCancellation)
+    {
+        var result = run.Result;
+        var licenseStopped = result.Success && licenseCancellation.IsCancellationRequested;
+        var clientErrorMessage = licenseStopped
+            ? "license expired; imported rows were already committed"
+            : result.Success ? result.ErrorMessage : BackgroundImportFailure.From(result).Message;
+        return current with
+        {
+            Status = licenseStopped ? ImportStatus.Failed : result.Success ? ImportStatus.Completed : ImportStatus.Failed,
+            Schema = result.Success && !licenseStopped ? result.Schema : null,
+            PhysicalTableName = result.Success && !licenseStopped ? result.PhysicalTableName : null,
+            ConnectionId = null,
+            FeaturesProcessed = result.FeatureCount,
+            BatchesCommitted = result.Success ? current.BatchesCommitted : 0,
+            CompletedAt = DateTimeOffset.UtcNow,
+            ErrorMessage = clientErrorMessage,
+            ErrorCode = licenseStopped ? null : result.ErrorCode,
+            Warnings = result.Warnings,
+            DetectedSrid = result.DetectedSrid,
+            SourceSrid = result.SourceSrid,
+            StoredSrid = result.StoredSrid,
+            Reprojected = result.Reprojected,
+            CurrentPhase = licenseStopped
+                ? "Failed: license expired after data was committed"
+                : result.Success ? "Import completed" : "Import failed",
+        };
+    }
+
+    private void LogCompletedImportResult(
+        TerminalProgressContext context,
+        CompletedImportRun run,
+        int failedFeatures)
+    {
+        var result = run.Result;
+        var state = run.State;
+        if (result.Success && context.LicenseCancellation.IsCancellationRequested)
+        {
+            UniversalImportJobLog.JobFailed(_logger, context.JobId, state.TableName, state.Format, state.FileSize,
+                "license expired; imported rows were already committed", run.Elapsed.TotalMilliseconds);
+        }
+        else if (result.Success)
+        {
+            UniversalImportJobLog.JobCompleted(_logger, context.JobId, state.TableName, state.Format, state.FileSize,
+                result.FeatureCount, failedFeatures, run.Elapsed.TotalMilliseconds);
+        }
+        else
+        {
+            UniversalImportJobLog.JobFailed(_logger, context.JobId, state.TableName, state.Format, state.FileSize,
+                result.ErrorMessage ?? "Import failed", run.Elapsed.TotalMilliseconds);
+        }
+    }
+
+    private async Task<int?> TryPersistCancelledProgressAsync(TerminalProgressContext context)
+    {
+        try
+        {
+            await TryDrainProgressWriterAsync(context.JobId, context.ProgressWriter).ConfigureAwait(false);
+            var current = await _progressStore.GetProgressAsync<ImportProgress>(context.JobId, CancellationToken.None).ConfigureAwait(false);
+            if (current is not null && !_leaseLost.ContainsKey(context.JobId))
+            {
+                var licenseExpired = context.LicenseCancellation.IsCancellationRequested;
+                var next = IsInterrupting && !licenseExpired
+                    ? AsInterrupted(current)
+                    : current with
+                    {
+                        Status = licenseExpired ? ImportStatus.Failed : ImportStatus.Cancelled,
+                        ErrorMessage = licenseExpired ? "license expired" : current.ErrorMessage,
+                        CurrentPhase = licenseExpired ? "Failed: license expired; partial import is incomplete" : "Cancelled",
+                        CompletedAt = DateTimeOffset.UtcNow,
+                    };
+                await TryAdvanceProgressAsync(next, current).ConfigureAwait(false);
+            }
+
+            return current?.FailedFeatures;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            UniversalImportJobLog.ProgressUpdateFailed(_logger, context.JobId, ex);
+            return null;
+        }
+    }
+
+    private async Task<int?> TryPersistExceptionProgressAsync(TerminalProgressContext context, Exception exception)
+    {
+        try
+        {
+            await TryDrainProgressWriterAsync(context.JobId, context.ProgressWriter).ConfigureAwait(false);
+            var current = await _progressStore.GetProgressAsync<ImportProgress>(context.JobId, CancellationToken.None).ConfigureAwait(false);
+            if (current is not null)
+            {
+                var failure = BackgroundImportFailure.From(exception);
+                var next = current with
+                {
+                    Status = ImportStatus.Failed,
+                    CompletedAt = DateTimeOffset.UtcNow,
+                    ErrorCode = failure.Code,
+                    ErrorMessage = context.LicenseCancellation.IsCancellationRequested ? "license expired" : failure.Message,
+                };
+                await TryAdvanceProgressAsync(next, current).ConfigureAwait(false);
+            }
+
+            return current?.FailedFeatures;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            UniversalImportJobLog.ProgressUpdateFailed(_logger, context.JobId, ex);
+            return null;
+        }
+    }
+
+    private async Task TryDrainProgressWriterAsync(string jobId, SerializedImportProgressWriter? progressWriter)
+    {
+        if (progressWriter is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await progressWriter.CloseAndDrainAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            UniversalImportJobLog.ProgressUpdateFailed(_logger, jobId, ex);
+        }
+    }
+
+    private readonly record struct TerminalProgressContext(
+        string JobId,
+        SerializedImportProgressWriter? ProgressWriter,
+        CancellationToken LicenseCancellation);
+
+    private readonly record struct CompletedImportRun(
+        ImportJobState State,
+        ImportResult Result,
+        TimeSpan Elapsed);
+
+    private readonly record struct CompletedImportOutcome(string Status, int? FailedFeatures);
 }

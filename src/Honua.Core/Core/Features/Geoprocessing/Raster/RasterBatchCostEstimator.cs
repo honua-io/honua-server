@@ -79,9 +79,15 @@ public static class RasterBatchCostEstimator
 
     public static RasterTelemetryOutcome MapOutcome(RasterBatchJobStatus status) => status switch
     {
+        RasterBatchJobStatus.Succeeded => RasterTelemetryOutcome.Succeeded,
         RasterBatchJobStatus.Failed => RasterTelemetryOutcome.Failed,
         RasterBatchJobStatus.Cancelled => RasterTelemetryOutcome.Cancelled,
-        _ => RasterTelemetryOutcome.Succeeded,
+        RasterBatchJobStatus.Submitted
+            or RasterBatchJobStatus.Pending
+            or RasterBatchJobStatus.Runnable
+            or RasterBatchJobStatus.Starting
+            or RasterBatchJobStatus.Running => RasterTelemetryOutcome.InProgress,
+        _ => RasterTelemetryOutcome.Unknown,
     };
 
     // Approximate allocation cost from requested compute resources and observed run seconds.

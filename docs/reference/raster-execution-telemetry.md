@@ -89,7 +89,11 @@ Memory and scratch are sampled while a tool runs, so a short spike can be missed
 `reasonCode` gives a fixed short code next to the class. A job that was cancelled, or that its
 worker stopped for a shutdown, has the outcome `cancelled` and no failure class. A job that the
 worker does not support, or whose stored input fails its check, has the outcome `refused`, a
-reason code and no failure class.
+reason code and no failure class. While an AWS Batch job is non-terminal and no worker summary
+has been written yet, the server maintains a provisional summary with a `batch-*` reason code,
+no failure class, and outcome `in-progress` (or `unknown` if the provider status cannot be
+classified); if the job reaches a terminal state without a worker summary, the server updates
+that provisional summary to `succeeded`, `failed`, or `cancelled`.
 
 ## Labels and privacy
 
