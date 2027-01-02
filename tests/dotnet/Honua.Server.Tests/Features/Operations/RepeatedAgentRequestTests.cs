@@ -53,7 +53,7 @@ public sealed class RepeatedAgentRequestTests : IAsyncLifetime
     [Endpoint("POST /api/v1/admin/proposals/{id}/approve")]
     public async Task AppendFiledTwice_StoresOneRequestAndAddsTheRowsOnce()
     {
-        var created = await FileAsync("create");
+        var created = await FileAsync("createOnly");
         await _host.ApproveCompletedAsync(ProposalId(created));
         var table = (await _mcp.ReadApprovedResourceIdsAsync(ProposalId(created)))["table"];
 
@@ -77,7 +77,7 @@ public sealed class RepeatedAgentRequestTests : IAsyncLifetime
     [Endpoint("POST /mcp")]
     public async Task SameRequest_FromSeveralCallsAtOnce_IsStoredOnce()
     {
-        var answers = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => FileAsync("create")));
+        var answers = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => FileAsync("createOnly")));
 
         answers.Select(ProposalId).Distinct().Should().ContainSingle();
         (await OpenProposalIdsAsync()).Should().ContainSingle();
@@ -122,10 +122,10 @@ public sealed class RepeatedAgentRequestTests : IAsyncLifetime
     [Endpoint("POST /mcp")]
     public async Task SameRequest_FromAnotherKeyOrWithOtherArguments_IsARequestOfItsOwn()
     {
-        var first = await FileAsync("create");
+        var first = await FileAsync("createOnly");
         using var otherAgent = await HumanApprovedOperation.CreateProposerClientAsync(_host.Fixture);
 
-        var fromOtherKey = await FileAsync(new McpJsonRpcClient(otherAgent), "create");
+        var fromOtherKey = await FileAsync(new McpJsonRpcClient(otherAgent), "createOnly");
         var withOtherMode = await FileAsync("replace");
 
         new[] { first, fromOtherKey, withOtherMode }.Select(ProposalId).Should().OnlyHaveUniqueItems();
