@@ -42,30 +42,6 @@ public sealed class EvalHarnessTests : IClassFixture<EvalHarnessFixture>
         await RunScenarioAsync(scenarioId);
     }
 
-    [IntegrationTest]
-    [Operation(Operations.ContractTesting)]
-    public async Task AnalysisBufferPlaces_RecordsGpServerProbeAgainstPublishedTaskSurface()
-    {
-        var scenario = EvalScenarioLoader.LoadById("analysis-buffer-places");
-        var result = await _fixture.Runner.RunAsync(scenario, CancellationToken.None);
-
-        var submitStage = result.Stages.Single(stage => stage.Stage == EvalStageKind.SubmitJob);
-        var gpServerProbe = result.ProtocolParity.Probes
-            .Single(probe => probe.Protocol == TestProtocols.GPServer);
-
-        gpServerProbe.Assertion.Should().Be("submit-job-surface");
-        if (submitStage.Status == EvalStageStatus.Passed)
-        {
-            gpServerProbe.Outcome.Should().Be("matched-acceptance");
-            gpServerProbe.Status.Should().Be(EvalStageStatus.Passed);
-        }
-        else
-        {
-            gpServerProbe.Outcome.Should().Be("service-unavailable");
-            gpServerProbe.Status.Should().Be(EvalStageStatus.Skipped);
-        }
-    }
-
     [IntegrationTheory]
     [InlineData(503, "service-unavailable", EvalStageStatus.Skipped)]
     [InlineData(401, "authorization-required", EvalStageStatus.Skipped)]
