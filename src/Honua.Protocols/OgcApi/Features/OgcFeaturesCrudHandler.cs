@@ -452,9 +452,7 @@ internal sealed partial class OgcFeaturesCrudHandler(
 
         if (deleteResult.IsCommitOutcomeUnknown)
         {
-            return StandardErrorHelpers.CreateInternalServerError(
-                context,
-                OgcFeatureEditFailureMapper.CommitOutcomeUnknownMessage);
+            return OgcFeatureEditFailureMapper.CreateUnknownCommitOutcome(context);
         }
 
         if (deleteResult.IsPreconditionFailure)

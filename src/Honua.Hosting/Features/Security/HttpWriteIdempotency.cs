@@ -171,7 +171,7 @@ internal static partial class HttpWriteIdempotency
         CapturedWrite captured)
     {
         // The write may be stored, so the key stays taken until its reservation ends and a repeat is not stored twice.
-        if (UnreachableDatabase.InterruptedWrite(context))
+        if (UnreachableDatabase.WriteMayBeStored(context))
         {
             return;
         }

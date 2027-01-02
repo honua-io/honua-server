@@ -46,6 +46,24 @@ public sealed partial class OgcFeaturesTransactionExceptionMappingTests
     public Task Batch_WhenTheDatabaseIsLost_SaysTheWriteMayBeStored()
         => AssertLostDatabaseIsReportedAsync(SendBatchAsync);
 
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /ogc/features/collections/{collectionId}/items")]
+    public async Task CreateFeature_RepeatedAfterAnUnknownCommit_IsNotStoredTwice()
+    {
+        var unknown = EditOperationResult.FailureWithUnknownCommitOutcome("commit ack lost");
+        await using var fixture = CreateFixtureWithEditResult(
+            FeatureEditResult.FailureWithUnknownCommitOutcome(createResults: [unknown], updateResults: [], deleteResults: []));
+        await fixture.InitializeAsync();
+        fixture.Client.DefaultRequestHeaders.Add("Idempotency-Key", $"unknown-commit-{Guid.NewGuid():N}");
+
+        using var first = await SendCreateAsync(fixture);
+        using var repeated = await SendCreateAsync(fixture);
+
+        first.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+        repeated.StatusCode.Should().Be(HttpStatusCode.Conflict);
+    }
+
     private static async Task AssertLostDatabaseIsReportedAsync(Func<WebAppFixture, Task<HttpResponseMessage>> sendWriteAsync)
     {
         await using var lostBeforeTheAnswer = CreateFixtureWithUpdateException(() =>

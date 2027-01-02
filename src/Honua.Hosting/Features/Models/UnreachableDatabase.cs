@@ -12,7 +12,7 @@ internal static class UnreachableDatabase
 {
     private const string ItemKey = "Honua.UnreachableDatabase";
 
-    private const string InterruptedWriteItemKey = "Honua.InterruptedWrite";
+    private const string WriteMayBeStoredItemKey = "Honua.WriteMayBeStored";
 
     // SQLSTATE class 53 covers a full disk and too many connections.
     private const string InsufficientResourcesClass = "53";
@@ -22,10 +22,12 @@ internal static class UnreachableDatabase
     internal static void MarkInterruptedWrite(HttpContext context)
     {
         Mark(context);
-        context.Items[InterruptedWriteItemKey] = true;
+        MarkWriteMayBeStored(context);
     }
 
-    internal static bool InterruptedWrite(HttpContext context) => context.Items.ContainsKey(InterruptedWriteItemKey);
+    internal static void MarkWriteMayBeStored(HttpContext context) => context.Items[WriteMayBeStoredItemKey] = true;
+
+    internal static bool WriteMayBeStored(HttpContext context) => context.Items.ContainsKey(WriteMayBeStoredItemKey);
 
     // A full connection pool, a full disk or a slow answer is not an outage: the server was there.
     internal static void MarkWhenCausedBy(HttpContext context, Exception cause)
