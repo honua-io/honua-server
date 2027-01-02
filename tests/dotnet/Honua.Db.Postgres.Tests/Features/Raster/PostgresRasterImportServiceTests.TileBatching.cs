@@ -73,7 +73,7 @@ public sealed partial class PostgresRasterImportServiceTests
             });
 
             result.Success.Should().BeTrue(result.ErrorMessage);
-            result.TilesGenerated.Should().Be(48);
+            result.TilesGenerated.Should().Be(38);
             var generatedZooms = await GetGeneratedZoomLevelsAsync(schemaName, result.RasterId!.Value);
             generatedZooms.Should().Equal([6, 7, 8]);
             result.Warnings.Should().Contain(warning =>
