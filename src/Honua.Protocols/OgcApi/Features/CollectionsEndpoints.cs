@@ -222,6 +222,7 @@ internal static class CollectionsEndpoints
             var editableByPublicationId = await CollectionEditability.ResolveMapAsync(
                 context, visiblePublications, cancellationToken).ConfigureAwait(false);
 
+            var listedCount = visiblePublications.Count;
             var result = await CollectionsCacheHelper.FormatCollectionsResponseAsync(
                 context,
                 outputFormat,
@@ -229,21 +230,26 @@ internal static class CollectionsEndpoints
                 {
                     CacheKey = CollectionsCacheHelper.BuildCollectionsKey(
                         snapshot, context, new OgcCollectionsKeyScope(visiblePublications, editableByPublicationId)),
-                    BuildAsync = () => BuildCollectionsPayloadAsync(new CollectionsBuildArgs
+                    BuildAsync = async () =>
                     {
-                        Request = request,
-                        BaseUrl = baseUrl,
-                        OutputFormat = outputFormat,
-                        VisiblePublications = visiblePublications,
-                        EditableByPublicationId = editableByPublicationId,
-                        Snapshot = snapshot,
-                        FeatureReader = featureReader,
-                        CrsRegistry = crsRegistry,
-                        CoordinateTransformService = coordinateTransformService,
-                        CancellationToken = cancellationToken
-                    })
+                        var payload = await BuildCollectionsPayloadAsync(new CollectionsBuildArgs
+                        {
+                            Request = request,
+                            BaseUrl = baseUrl,
+                            OutputFormat = outputFormat,
+                            VisiblePublications = visiblePublications,
+                            EditableByPublicationId = editableByPublicationId,
+                            Snapshot = snapshot,
+                            FeatureReader = featureReader,
+                            CrsRegistry = crsRegistry,
+                            CoordinateTransformService = coordinateTransformService,
+                            CancellationToken = cancellationToken
+                        }).ConfigureAwait(false);
+                        listedCount = payload.CollectionList.Length;
+                        return payload;
+                    }
                 }).ConfigureAwait(false);
-            OgcFeaturesLog.CollectionsReturned(logger, visiblePublications.Count);
+            OgcFeaturesLog.CollectionsReturned(logger, listedCount);
             return result;
         }
         catch (OperationCanceledException)
@@ -523,26 +529,50 @@ internal static class CollectionsEndpoints
     {
         var logger = args.Request.HttpContext.RequestServices.GetService<ILoggerFactory>()
             ?.CreateLogger("Honua.Protocols.OgcApi.Features.CollectionsEndpoints");
-        var collections = await OgcCommonUtilities.ProjectWithLimitedConcurrencyAsync(
+        var tracker = new OgcCollectionListingTracker(args.Request.HttpContext);
+        var listed = await OgcCommonUtilities.ProjectWithLimitedConcurrencyAsync(
             args.VisiblePublications,
-            async (entry, ct) =>
-            {
-                var built = await CreateCollectionAsync(
-                    entry.Resource, entry.Publication, entry.Service,
-                    args.Snapshot, args.BaseUrl,
-                    (await ResolveCollectionReaderAsync(
-                        args.Request, CollectionLayer(args.Snapshot, (entry.Service, entry.Publication, entry.Resource)), args.FeatureReader)
-                        .ConfigureAwait(false), logger),
-                    args.CrsRegistry, args.CoordinateTransformService, ct).ConfigureAwait(false);
-                var editable = args.EditableByPublicationId is not null
-                    && args.EditableByPublicationId.TryGetValue(entry.Publication.Metadata.Id, out var isEditable)
-                    ? isEditable
-                    : (bool?)null;
-                return built with { Editable = editable };
-            },
+            (entry, ct) => TryCreateListedCollectionAsync(args, entry, (logger, tracker, ct)),
             args.CancellationToken).ConfigureAwait(false);
+        var collections = tracker.Complete(listed.Select(static entry => entry.Collection));
         return CollectionsCacheHelper.FinalizeCollectionsResponse(args, collections);
     }
+
+    private static async Task<ListedCollection> TryCreateListedCollectionAsync(
+        CollectionsBuildArgs args,
+        (MetadataV2Layer Publication, MetadataV2Service Service, MetadataV2Object Resource) entry,
+        (ILogger? Logger, OgcCollectionListingTracker Tracker, CancellationToken CancellationToken) state)
+    {
+        try
+        {
+            var reader = await ResolveCollectionReaderAsync(
+                    args.Request,
+                    CollectionLayer(args.Snapshot, (entry.Service, entry.Publication, entry.Resource)),
+                    args.FeatureReader)
+                .ConfigureAwait(false);
+            var built = await CreateCollectionAsync(
+                entry.Resource, entry.Publication, entry.Service,
+                args.Snapshot, args.BaseUrl, (reader, state.Logger),
+                args.CrsRegistry, args.CoordinateTransformService, state.CancellationToken).ConfigureAwait(false);
+            var editable = args.EditableByPublicationId is not null
+                && args.EditableByPublicationId.TryGetValue(entry.Publication.Metadata.Id, out var isEditable)
+                ? isEditable
+                : (bool?)null;
+            return new ListedCollection(built with { Editable = editable });
+        }
+        catch (Exception ex) when (state.Tracker.TryRecordUnavailable(ex, state.CancellationToken))
+        {
+            if (state.Logger is not null)
+            {
+                var collectionId = LayerValidationHelpers.AdvertisedCollectionId(args.Snapshot, entry.Publication, entry.Resource)
+                    ?? entry.Publication.ServiceLocalId ?? entry.Resource.Metadata.Name;
+                CollectionsEndpointLogging.LogCollectionSourceUnavailable(state.Logger, collectionId, ex);
+            }
+            return new ListedCollection(null);
+        }
+    }
+
+    private sealed record ListedCollection(CollectionInfo? Collection);
 
     private static async Task<CollectionInfo> BuildSingleCollectionPayloadAsync(SingleCollectionBuildArgs args)
     {
@@ -954,4 +984,8 @@ internal static partial class CollectionsEndpointLogging
     [LoggerMessage(EventId = 5205, Level = LogLevel.Error,
         Message = "Collection query failed for ID: {CollectionId}")]
     public static partial void LogCollectionQueryFailed(ILogger logger, string collectionId, Exception exception);
+
+    [LoggerMessage(EventId = 5206, Level = LogLevel.Warning,
+        Message = "Skipping OGC Features collection {CollectionId} because its data source is unavailable.")]
+    public static partial void LogCollectionSourceUnavailable(ILogger logger, string collectionId, Exception exception);
 }

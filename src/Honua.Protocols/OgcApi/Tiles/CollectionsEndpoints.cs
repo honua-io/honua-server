@@ -118,26 +118,19 @@ internal static class CollectionsEndpoints
                 return StandardErrorHelpers.CreateNotFound(context, "No collections are available.");
             }
 
-            var collections = new CollectionInfo[visible.Length];
-            await Parallel.ForEachAsync(
-                visible.Select((entry, index) => (entry, index)),
-                new ParallelOptions
+            var availableCollections = await BuildAvailableCollectionsAsync(
+                visible,
+                new CollectionListingDependencies
                 {
-                    CancellationToken = cancellationToken,
-                    MaxDegreeOfParallelism = Math.Min(visible.Length, 8)
+                    Snapshot = snapshot,
+                    Context = context,
+                    FeatureReader = featureReader,
+                    CoordinateTransformService = coordinateTransformService,
+                    CrsRegistry = crsRegistry,
+                    Logger = logger,
+                    Tracker = new OgcCollectionListingTracker(context)
                 },
-                async (item, token) =>
-                {
-                    collections[item.index] = await CreateCollectionAsync(
-                        item.entry.Resource,
-                        item.entry.Publication,
-                        snapshot,
-                        context,
-                        featureReader,
-                        coordinateTransformService,
-                        crsRegistry,
-                        token);
-                });
+                cancellationToken).ConfigureAwait(false);
 
             var links = OgcCommonUtilities.BuildFormatLinks(
                     request,
@@ -155,7 +148,7 @@ internal static class CollectionsEndpoints
 
             var response = new Collections
             {
-                CollectionList = collections.ToImmutableArray(),
+                CollectionList = availableCollections,
                 Links = links.ToImmutable()
             };
 
@@ -507,6 +500,70 @@ internal static class CollectionsEndpoints
         };
     }
 
+    private sealed record CollectionListingDependencies
+    {
+        public required MetadataV2GraphSnapshot Snapshot { get; init; }
+        public required HttpContext Context { get; init; }
+        public required IFeatureReader FeatureReader { get; init; }
+        public required ICoordinateTransformService CoordinateTransformService { get; init; }
+        public required ICrsRegistry CrsRegistry { get; init; }
+        public required ILogger Logger { get; init; }
+        public required OgcCollectionListingTracker Tracker { get; init; }
+    }
+
+    private static async Task<ImmutableArray<CollectionInfo>> BuildAvailableCollectionsAsync(
+        CollectionVisibilityEntry[] visible,
+        CollectionListingDependencies dependencies,
+        CancellationToken cancellationToken)
+    {
+        var collections = new CollectionInfo?[visible.Length];
+        await Parallel.ForEachAsync(
+            visible.Select((entry, index) => (entry, index)),
+            new ParallelOptions
+            {
+                CancellationToken = cancellationToken,
+                MaxDegreeOfParallelism = Math.Min(visible.Length, 8)
+            },
+            async (item, token) =>
+            {
+                collections[item.index] = await TryCreateCollectionForListingAsync(
+                    item.entry,
+                    dependencies,
+                    token).ConfigureAwait(false);
+            });
+
+        return dependencies.Tracker.Complete(collections);
+    }
+
+    private static async Task<CollectionInfo?> TryCreateCollectionForListingAsync(
+        CollectionVisibilityEntry entry,
+        CollectionListingDependencies dependencies,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await CreateCollectionAsync(
+                entry.Resource,
+                entry.Publication,
+                dependencies.Snapshot,
+                dependencies.Context,
+                dependencies.FeatureReader,
+                dependencies.CoordinateTransformService,
+                dependencies.CrsRegistry,
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (dependencies.Tracker.TryRecordUnavailable(ex, cancellationToken))
+        {
+            var collectionId = LayerValidationHelpers.AdvertisedCollectionId(
+                dependencies.Snapshot,
+                entry.Publication,
+                entry.Resource)
+                ?? entry.Publication.ServiceLocalId
+                ?? entry.Resource.Metadata.Name;
+            OgcTilesCollectionsEndpointLogging.LogCollectionSourceUnavailable(dependencies.Logger, collectionId, ex);
+            return null;
+        }
+    }
 }
 
 internal static partial class OgcTilesCollectionsEndpointLogging
@@ -518,6 +575,10 @@ internal static partial class OgcTilesCollectionsEndpointLogging
     [LoggerMessage(EventId = 5302, Level = LogLevel.Error,
         Message = "Failed to retrieve OGC Tiles collection {CollectionId}.")]
     public static partial void LogCollectionQueryFailed(ILogger logger, string collectionId, Exception exception);
+
+    [LoggerMessage(EventId = 5303, Level = LogLevel.Warning,
+        Message = "Skipping OGC Tiles collection {CollectionId} because its data source is unavailable.")]
+    public static partial void LogCollectionSourceUnavailable(ILogger logger, string collectionId, Exception exception);
 }
 
 internal sealed class OgcTilesCollectionsLog
