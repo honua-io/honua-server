@@ -19,6 +19,8 @@ internal sealed record NestedTilesetLoadOptions(
     string RootTilesetUri,
     Func<string, CancellationToken, Task<Domain.TilesetDocument>> LoadAsync);
 
+internal sealed class TileTransformNotSupportedException(string message) : Exception(message);
+
 internal static class SceneTileCatalog
 {
     internal const int MaxNestingDepth = 128;
@@ -29,6 +31,7 @@ internal static class SceneTileCatalog
     private const double RadiansToDegrees = 180d / Math.PI;
     private const int BoxComponentCount = 12;
     private const int SphereComponentCount = 4;
+    private static readonly double[] _identityTransform = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
     private sealed record WalkPosition(int Lod, int Depth, string BaseDirectory);
 
@@ -165,9 +168,9 @@ internal static class SceneTileCatalog
         return string.Join('/', segments);
     }
 
-    private static void ValidateNodeShape(Domain.TileNode node, int depth)
+    private static void ValidateNode(Domain.TileNode node, NodeTarget target)
     {
-        if (depth > MaxNestingDepth)
+        if (target.Position.Depth > MaxNestingDepth)
         {
             throw new InvalidDataException($"The tileset nests more than {MaxNestingDepth} levels deep.");
         }
@@ -175,6 +178,12 @@ internal static class SceneTileCatalog
         if (node.Content is not null && node.Contents is not null)
         {
             throw new InvalidDataException("Tile cannot contain both content and contents.");
+        }
+
+        if (node.Transform is { } transform && !transform.AsSpan().SequenceEqual(_identityTransform))
+        {
+            throw new TileTransformNotSupportedException(
+                $"Tile '{target.NodeId}' is positioned by a transform, which the gRPC tile service cannot send. Read this scene over HTTP.");
         }
     }
 
@@ -291,7 +300,7 @@ internal static class SceneTileCatalog
             return;
         }
 
-        ValidateNodeShape(target.Node, target.Position.Depth);
+        ValidateNode(target.Node, target);
         var parts = CollectLocalNodeParts(target);
         AddEntriesWithCap(
             accumulator,
@@ -322,7 +331,7 @@ internal static class SceneTileCatalog
         }
 
         context.State.CancellationToken.ThrowIfCancellationRequested();
-        ValidateNodeShape(target.Node, target.Position.Depth);
+        ValidateNode(target.Node, target);
 
         var parts = CollectExpandableNodeParts(target);
         AddEntriesWithCap(
