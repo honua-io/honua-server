@@ -19,6 +19,7 @@ using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.MultiTenancy;
 using Honua.Infrastructure.SharedCaching;
 using Honua.Server.Features.Admin.Exports;
+using Honua.Server.Tests.Infrastructure;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -34,10 +35,12 @@ internal sealed record PromotionScenario
     public bool AnonymousAllowed { get; init; } = true;
     public string? PermanentFilter { get; init; }
     public SqlFragment? RlsFilter { get; init; }
+    public IRowLevelSecurityFilterSource? RlsSource { get; init; }
     public bool HasHiddenField { get; init; }
     public string[]? MaskedFields { get; init; }
     public string? FailOnPublicKeyOnce { get; init; }
     public PublicExportCanaryResult? CanaryResult { get; init; }
+    public Func<PublicExportCanaryResult>? CurrentCanaryResult { get; init; }
     public Func<InMemoryPublicExportStateStore, Task>? OnCanaryCheck { get; init; }
     public MetadataV2GraphSnapshot[]? CurrentSnapshots { get; init; }
     public CdnInvalidationResult InvalidationResult { get; init; } = new(CdnInvalidationOutcome.Submitted, "INV-LATE");
@@ -46,6 +49,8 @@ internal sealed record PromotionScenario
 internal sealed class PromotionHarness
 {
     public required PublicExportPromoter Promoter { get; init; }
+    public required PublicExportPromoterDependencies Dependencies { get; init; }
+    public required ErrorLogCapture PromoterLogs { get; init; }
     public required PublicExportRevocationService Revocation { get; init; }
     public IPublicPublicationDestination? Destination { get; init; }
     public required PublicExportPromotionInput Input { get; init; }
@@ -61,15 +66,13 @@ internal sealed class PromotionHarness
         var publicStorage = new FakePublicStorage(opts.FailOnPublicKeyOnce);
         var stateStore = new InMemoryPublicExportStateStore();
         var (canary, notifier, canaryNotices) = CreateCanaryAndNotifier(opts, stateStore);
-
-        IPublicPublicationDestination? destination = opts.DestinationConfigured
-            ? new PublicPublicationDestination(publicStorage.Storage.Object, new Uri("https://cdn.example.test/"))
-            : null;
+        var destination = CreateDestination(opts, publicStorage);
         var input = BuildInput(opts, privateStorage.Object, descriptor);
         var eligibility = CreateEligibility(opts);
         var graphProvider = CreateGraphProvider(input, opts.CurrentSnapshots);
         var (revocation, invalidationRequests) = CreateRevocationService(
             stateStore, eligibility, graphProvider, destination, notifier, opts.InvalidationResult);
+        var promoterLogs = new ErrorLogCapture();
         var deps = new PublicExportPromoterDependencies
         {
             PrivateStorage = privateStorage.Object,
@@ -78,12 +81,15 @@ internal sealed class PromotionHarness
             Revocation = revocation,
             StateStore = stateStore,
             Canary = canary,
-            OpsNotifier = notifier
+            OpsNotifier = notifier,
+            Logger = promoterLogs.CreateLogger<PublicExportPromoter>()
         };
 
         return new PromotionHarness
         {
             Promoter = new PublicExportPromoter(deps, destination),
+            Dependencies = deps,
+            PromoterLogs = promoterLogs,
             Revocation = revocation,
             Destination = destination,
             Input = input,
@@ -92,6 +98,23 @@ internal sealed class PromotionHarness
             CanaryNotices = canaryNotices,
             InvalidationRequests = invalidationRequests
         };
+    }
+
+    private static PublicPublicationDestination? CreateDestination(PromotionScenario opts, FakePublicStorage publicStorage)
+        => opts.DestinationConfigured
+            ? new PublicPublicationDestination(publicStorage.Storage.Object, new Uri("https://cdn.example.test/"))
+            : null;
+
+    public PublicExportRevocationHostedService CreateHostedService(TimeProvider timeProvider)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(Destination!);
+        services.AddSingleton(Revocation);
+        services.AddSingleton(new PublicExportCanaryVerifier(Dependencies));
+        return new PublicExportRevocationHostedService(
+            services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<PublicExportRevocationHostedService>.Instance,
+            timeProvider);
     }
 
     private static (IPublicExportCanary Canary, IPublicExportOpsNotifier Notifier, List<PublicExportCanaryFailure> Notices)
@@ -106,7 +129,7 @@ internal sealed class PromotionHarness
                 {
                     await opts.OnCanaryCheck(stateStore).ConfigureAwait(false);
                 }
-                return opts.CanaryResult ?? PublicExportCanaryResult.Readable;
+                return opts.CurrentCanaryResult?.Invoke() ?? opts.CanaryResult ?? PublicExportCanaryResult.Readable;
             });
         var notifier = new Mock<IPublicExportOpsNotifier>();
         notifier.Setup(n => n.NotifyCanaryFailedAsync(It.IsAny<PublicExportCanaryFailure>(), It.IsAny<CancellationToken>()))
@@ -180,6 +203,7 @@ internal sealed class PromotionHarness
                 CdnInvalidation = new CdnInvalidationService(invalidator.Object, NullLogger<CdnInvalidationService>.Instance),
                 OpsNotifier = notifier,
                 Configuration = config,
+                SweepRequest = new PublicExportSweepRequest(),
                 Destination = destination,
                 StatusReader = statusReader.Object
             },
@@ -203,7 +227,7 @@ internal sealed class PromotionHarness
 
         var services = new ServiceCollection();
         services.AddSingleton(evaluator.Object);
-        services.AddSingleton(rlsSource.Object);
+        services.AddSingleton(opts.RlsSource ?? rlsSource.Object);
         services.AddSingleton(fieldMaskSource.Object);
         return new PublicExportEligibility(
             services.BuildServiceProvider(),

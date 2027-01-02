@@ -36,7 +36,7 @@ internal sealed class FakePublicStorage
         mock.Setup(s => s.GetMetadataAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string key, CancellationToken _) => CreateCloudFileOrNull(key));
         mock.Setup(s => s.ListFilesAsync(It.IsAny<string?>(), It.IsAny<int>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string? prefix, int _, bool _, CancellationToken _) => ListByPrefix(prefix));
+            .ReturnsAsync((string? prefix, int maxResults, bool _, CancellationToken _) => [.. ListByPrefix(prefix).Take(maxResults)]);
         mock.Setup(s => s.DeleteAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string key, CancellationToken _) =>
             {

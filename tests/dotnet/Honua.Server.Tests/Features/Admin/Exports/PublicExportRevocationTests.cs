@@ -22,7 +22,7 @@ using NSubstitute;
 namespace Honua.Server.Tests.Features.Admin.Exports;
 
 [Collection("Unit")]
-public sealed class PublicExportRevocationTests
+public sealed partial class PublicExportRevocationTests
 {
     [UnitTest]
     public async Task OnAdministrativeAccessChange_WhenLayerRestrictedByServiceName_DeletesObjectsRewritesCatalogInvalidatesAndCompletes()
@@ -264,30 +264,27 @@ public sealed class PublicExportRevocationTests
     }
 
     [UnitTest]
-    public async Task CloudStorageStateStore_WhenListingReachesPageLimit_FailsClosed()
+    public async Task SweepEligibility_WithMorePromotedExportsThanOneListingPage_RevokesRestrictedExportAndRewritesCatalog()
     {
-        var fullPage = Enumerable.Range(0, CloudStoragePublicExportStateStore.MaxStateRecords)
-            .Select(i => new CloudFile
-            {
-                FileId = $"exports/_public/promoted/pub-{i}.json",
-                FileName = $"pub-{i}.json",
-                StoragePath = $"exports/_public/promoted/pub-{i}.json",
-                ContentType = "application/json",
-                SizeBytes = 10,
-                UploadedAt = DateTimeOffset.UtcNow,
-                Provider = CloudStorageProvider.AwsS3
-            })
-            .ToArray();
-        var storage = new Mock<ICloudFileStorage>();
-        storage.Setup(s => s.ListFilesAsync(It.IsAny<string?>(), It.IsAny<int>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(fullPage);
-        var store = new CloudStoragePublicExportStateStore(storage.Object, Options.Create(new CloudStorageOptions()));
+        const int otherExports = 1200;
+        var store = CreateStateStore(new FakePublicStorage(), providerPrefix: null, publishPrefix: null);
+        for (var i = 0; i < otherExports; i++)
+        {
+            await store.SavePromotedAsync(
+                PromotedParcels() with { PublicationId = $"export-{i}", ServiceId = "svc-roads", ResourceId = "res-roads" },
+                CancellationToken.None);
+        }
 
-        var listPromoted = () => store.ListPromotedAsync(CancellationToken.None);
-        var listRevocations = () => store.ListPendingRevocationsAsync(CancellationToken.None);
+        await store.SavePromotedAsync(PromotedParcels(), CancellationToken.None);
+        var harness = RevocationHarness.Create(new RevocationScenario { AnonymousAllowed = false, StateStoreOverride = store });
 
-        await listPromoted.Should().ThrowAsync<InvalidOperationException>().WithMessage("*listing limit*");
-        await listRevocations.Should().ThrowAsync<InvalidOperationException>().WithMessage("*listing limit*");
+        await harness.Service.SweepEligibilityAsync(CancellationToken.None);
+
+        harness.PublicStorage.Objects.Keys.Should()
+            .NotContain(key => key.StartsWith("data/publications/parcels/", StringComparison.Ordinal));
+        (await store.ListPromotedAsync(CancellationToken.None)).Should().HaveCount(otherExports)
+            .And.NotContain(record => record.PublicationId == "parcels");
+        (await store.ListPendingRevocationsAsync(CancellationToken.None)).Should().BeEmpty();
     }
 
     [UnitTheory]

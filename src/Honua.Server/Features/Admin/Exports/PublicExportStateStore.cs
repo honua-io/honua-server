@@ -107,7 +107,6 @@ internal sealed class CloudStoragePublicExportStateStore(
     private const string JsonContentType = "application/json";
     private const string PromotedFolder = "_public/promoted/";
     private const string RevocationFolder = "_public/revocations/";
-    internal const int MaxStateRecords = 1000;
 
     private string RootPrefix
     {
@@ -153,7 +152,7 @@ internal sealed class CloudStoragePublicExportStateStore(
 
     public async Task<IReadOnlyList<PromotedExportRecord>> ListPromotedAsync(CancellationToken cancellationToken)
     {
-        var files = await ListAllOrFailClosedAsync(PromotedFolder, cancellationToken).ConfigureAwait(false);
+        var files = await ListAllAsync(PromotedFolder, cancellationToken).ConfigureAwait(false);
         var records = new List<PromotedExportRecord>();
         foreach (var file in files)
         {
@@ -201,7 +200,7 @@ internal sealed class CloudStoragePublicExportStateStore(
 
     public async Task<IReadOnlyList<PublicExportRevocationRecord>> ListPendingRevocationsAsync(CancellationToken cancellationToken)
     {
-        var files = await ListAllOrFailClosedAsync(RevocationFolder, cancellationToken).ConfigureAwait(false);
+        var files = await ListAllAsync(RevocationFolder, cancellationToken).ConfigureAwait(false);
         var records = new List<PublicExportRevocationRecord>();
         foreach (var file in files)
         {
@@ -225,25 +224,13 @@ internal sealed class CloudStoragePublicExportStateStore(
     private static string ResolveObjectKey(CloudFile file)
         => !string.IsNullOrWhiteSpace(file.FileId) ? file.FileId : file.StoragePath;
 
-    private async Task<IReadOnlyList<CloudFile>> ListAllOrFailClosedAsync(
-        string folder,
-        CancellationToken cancellationToken)
-    {
-        // Storage adds its own key prefix to a listing, but not to a whole key.
-        var files = await storage.ListFilesAsync(
+    // Storage adds its own key prefix to a listing, but not to a whole key.
+    private Task<IReadOnlyList<CloudFile>> ListAllAsync(string folder, CancellationToken cancellationToken)
+        => storage.ListFilesAsync(
             ExportStore.ListFolder(options.Value, folder),
-            maxResults: MaxStateRecords,
+            maxResults: int.MaxValue,
             includeMetadata: false,
-            cancellationToken)
-            .ConfigureAwait(false);
-        if (files.Count >= MaxStateRecords)
-        {
-            throw new InvalidOperationException(
-                $"Public export state under '{folder}' reached the {MaxStateRecords}-record listing limit and cannot be enumerated safely.");
-        }
-
-        return files;
-    }
+            cancellationToken);
 
     private async Task PutJsonBytesAsync(
         string key,

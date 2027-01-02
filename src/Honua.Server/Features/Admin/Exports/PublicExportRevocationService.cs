@@ -1,10 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Runtime.ExceptionServices;
 using Honua.Core.Features.Infrastructure.Abstractions;
-using Honua.Core.Features.Metadata.Abstractions;
-using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.SharedCaching;
 using Microsoft.Extensions.Configuration;
@@ -20,6 +17,7 @@ internal sealed partial class PublicExportRevocationService(
     TimeProvider? timeProvider = null) : IPublicExportAccessChangeListener
 {
     internal const string ReasonAccessRestricted = "access-restricted";
+    internal const string ReasonPolicyUnverified = "policy-unverified";
     internal const string ReasonUnpublished = "unpublished";
     internal const string DistributionIdSetting = "SharedCache:CloudFront:DistributionId";
 
@@ -34,56 +32,6 @@ internal sealed partial class PublicExportRevocationService(
     ];
 
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
-
-    public async Task OnAdministrativeAccessChangeAsync(
-        string? serviceId,
-        IReadOnlyCollection<int>? layerIds,
-        CancellationToken cancellationToken = default)
-    {
-        var unpublishCheckFailure = await SweepEligibilityAsync(cancellationToken).ConfigureAwait(false);
-        if (unpublishCheckFailure is not null)
-        {
-            ExceptionDispatchInfo.Capture(unpublishCheckFailure).Throw();
-        }
-    }
-
-    // Re-evaluates every promoted export. A failed unpublish check for one export is logged and
-    // returned rather than thrown: the other exports are still evaluated and that export waits
-    // for the next sweep. Failures that stop the whole sweep (graph, promoted list) still throw.
-    internal async Task<Exception?> SweepEligibilityAsync(CancellationToken cancellationToken)
-    {
-        if (deps.Destination is null)
-        {
-            return null;
-        }
-
-        var promoted = await deps.StateStore.ListPromotedAsync(cancellationToken).ConfigureAwait(false);
-        if (promoted.Count == 0)
-        {
-            return null;
-        }
-
-        var snapshot = await deps.GraphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        var changeId = ResolveCurrentChangeId();
-
-        Exception? firstUnpublishCheckFailure = null;
-        foreach (var export in promoted)
-        {
-            if (!await StillEligibleAsync(export, snapshot, cancellationToken).ConfigureAwait(false))
-            {
-                await RequestRevocationAsync(
-                    new PublicExportRevocationRequest(export.PublicationId, ReasonAccessRestricted, changeId),
-                    cancellationToken).ConfigureAwait(false);
-                continue;
-            }
-
-            var failure = await TryRevokeIfUnpublishedAsync(
-                export, changeId, cancellationToken).ConfigureAwait(false);
-            firstUnpublishCheckFailure ??= failure;
-        }
-
-        return firstUnpublishCheckFailure;
-    }
 
     public Task<PublicExportRevocationRecord> RevokeUnpublishedAsync(
         string publicationId,
@@ -441,63 +389,6 @@ internal sealed partial class PublicExportRevocationService(
         return failed;
     }
 
-    private async Task<Exception?> TryRevokeIfUnpublishedAsync(
-        PromotedExportRecord export,
-        string changeId,
-        CancellationToken cancellationToken)
-    {
-        bool unpublished;
-        try
-        {
-            unpublished = await IsUnpublishedAsync(export, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
-        {
-            LogUnpublishCheckFailed(logger, export.PublicationId, ex);
-            return ex;
-        }
-
-        if (unpublished)
-        {
-            await RequestRevocationAsync(
-                new PublicExportRevocationRequest(export.PublicationId, ReasonUnpublished, changeId),
-                cancellationToken).ConfigureAwait(false);
-        }
-
-        return null;
-    }
-
-    private async Task<bool> IsUnpublishedAsync(
-        PromotedExportRecord export,
-        CancellationToken cancellationToken)
-    {
-        if (deps.PrivateStorage is null || deps.PrivateStorageOptions is null)
-        {
-            return false;
-        }
-
-        var store = ExportStore.Create(deps.PrivateStorage, deps.PrivateStorageOptions.Value, export.PublicationId);
-        var pointer = await store.ReadPointerAsync(cancellationToken).ConfigureAwait(false);
-        if (pointer is null)
-        {
-            return true;
-        }
-
-        var marker = await store.ReadUnpublishedAsync(cancellationToken).ConfigureAwait(false);
-        return marker is not null && pointer.SwitchedAt <= marker.UnpublishedAt;
-    }
-
-    private async Task<bool> StillEligibleAsync(
-        PromotedExportRecord export,
-        MetadataV2GraphSnapshot snapshot,
-        CancellationToken cancellationToken)
-    {
-        var target = new PublicExportLayerTarget(export.ServiceId, export.ResourceId, export.LayerId);
-        var result = await deps.Eligibility.EvaluateSnapshotAsync(
-            snapshot, target, cancellationToken).ConfigureAwait(false);
-        return result.IsEligible;
-    }
-
     private string ResolveCurrentChangeId()
         => deps.HttpContextAccessor?.HttpContext is { } context
             ? AuditContextResolver.ResolveCorrelationId(context)
@@ -510,9 +401,4 @@ internal sealed partial class PublicExportRevocationService(
         Message = "Public export revocation {RevocationId} for {PublicationId} failed at step {State}; retrying.")]
     private static partial void LogRevocationStepFailed(
         ILogger logger, string revocationId, string publicationId, PublicExportRevocationState state, Exception exception);
-
-    [LoggerMessage(EventId = 10341, Level = LogLevel.Warning,
-        Message = "Failed to check unpublish state for promoted export {PublicationId}; deferring to next sweep.")]
-    private static partial void LogUnpublishCheckFailed(
-        ILogger logger, string publicationId, Exception exception);
 }
