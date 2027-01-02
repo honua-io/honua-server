@@ -335,6 +335,162 @@ public sealed class OgcApiFeaturesMigrationInventoryScannerTests
 
     [Trait("Tier", "Fast")]
     [Fact]
+    public async Task ScanSourceAsync_PagedCollections_FollowsNextLinksAcrossPages()
+    {
+        var pages = new Dictionary<string, (string[] Ids, string? NextHref)>(StringComparer.Ordinal)
+        {
+            ["/ogcapi/collections"] = (["roads", "parcels"], "https://demo.example/ogcapi/collections?offset=2"),
+            ["/ogcapi/collections?offset=2"] = (["buildings", "hydrants"], null)
+        };
+        using var handler = new PagedCollectionsOgcHandler(pages);
+        using var httpClient = new HttpClient(handler) { BaseAddress = new Uri("https://demo.example") };
+        var scanner = CreateScanner(httpClient);
+
+        var artifact = await scanner.ScanSourceAsync(new OgcApiFeaturesScanRequest
+        {
+            ServiceUrl = "https://demo.example/ogcapi/",
+            TimeoutSeconds = 5
+        });
+
+        artifact.ScanCompleteness.Status.Should().Be("complete");
+        artifact.Resources.Select(static r => r.Name).Should().Equal("buildings", "hydrants", "parcels", "roads");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ScanSourceAsync_PagedCollectionsExceedingMaxCollections_CapsAndReportsPartialCompleteness()
+    {
+        var pages = new Dictionary<string, (string[] Ids, string? NextHref)>(StringComparer.Ordinal)
+        {
+            ["/ogcapi/collections"] = (["roads", "parcels"], "https://demo.example/ogcapi/collections?offset=2"),
+            ["/ogcapi/collections?offset=2"] = (["buildings", "hydrants"], null)
+        };
+        using var handler = new PagedCollectionsOgcHandler(pages);
+        using var httpClient = new HttpClient(handler) { BaseAddress = new Uri("https://demo.example") };
+        var scanner = CreateScanner(httpClient);
+
+        var artifact = await scanner.ScanSourceAsync(new OgcApiFeaturesScanRequest
+        {
+            ServiceUrl = "https://demo.example/ogcapi/",
+            MaxCollections = 3,
+            TimeoutSeconds = 5
+        });
+
+        artifact.Resources.Should().HaveCount(3);
+        artifact.ScanCompleteness.Status.Should().Be("partial");
+        artifact.ScanCompleteness.Warnings.Should().Contain(w => w.Contains("(3)", StringComparison.Ordinal));
+        artifact.ScanCompleteness.MissingArtifacts.Should().Contain(m => m.StartsWith("collections:truncated:", StringComparison.Ordinal));
+        artifact.OverallCompatibility.Level.Should().Be("partial");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ScanSourceAsync_PagedCollectionsReachingMaxCollectionsAtPageBoundary_ReportsPartialCompleteness()
+    {
+        var pages = new Dictionary<string, (string[] Ids, string? NextHref)>(StringComparer.Ordinal)
+        {
+            ["/ogcapi/collections"] = (["roads", "parcels"], "https://demo.example/ogcapi/collections?offset=2"),
+            ["/ogcapi/collections?offset=2"] = (["buildings", "hydrants"], null)
+        };
+        using var handler = new PagedCollectionsOgcHandler(pages);
+        using var httpClient = new HttpClient(handler) { BaseAddress = new Uri("https://demo.example") };
+        var scanner = CreateScanner(httpClient);
+
+        var artifact = await scanner.ScanSourceAsync(new OgcApiFeaturesScanRequest
+        {
+            ServiceUrl = "https://demo.example/ogcapi/",
+            MaxCollections = 2,
+            TimeoutSeconds = 5
+        });
+
+        artifact.Resources.Select(static r => r.Name).Should().Equal("parcels", "roads");
+        artifact.ScanCompleteness.Status.Should().Be("partial");
+        artifact.ScanCompleteness.Warnings.Should().Contain(w => w.Contains("(2)", StringComparison.Ordinal));
+        artifact.ScanCompleteness.MissingArtifacts.Should().Contain(m => m.StartsWith("collections:truncated:", StringComparison.Ordinal));
+        artifact.OverallCompatibility.Level.Should().Be("partial");
+        handler.RequestedPaths.Should().NotContain("/ogcapi/collections?offset=2");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ScanSourceAsync_PagedCollectionsWithCycle_StopsWithoutLoopingAndReportsPartial()
+    {
+        var pages = new Dictionary<string, (string[] Ids, string? NextHref)>(StringComparer.Ordinal)
+        {
+            ["/ogcapi/collections"] = (["roads"], "https://demo.example/ogcapi/collections?offset=1"),
+            ["/ogcapi/collections?offset=1"] = (["parcels"], "https://demo.example/ogcapi/collections")
+        };
+        using var handler = new PagedCollectionsOgcHandler(pages);
+        using var httpClient = new HttpClient(handler) { BaseAddress = new Uri("https://demo.example") };
+        var scanner = CreateScanner(httpClient);
+
+        var artifact = await scanner.ScanSourceAsync(new OgcApiFeaturesScanRequest
+        {
+            ServiceUrl = "https://demo.example/ogcapi/",
+            TimeoutSeconds = 5
+        });
+
+        artifact.Resources.Select(static r => r.Name).Should().Equal("parcels", "roads");
+        artifact.ScanCompleteness.Status.Should().Be("partial");
+        artifact.ScanCompleteness.MissingArtifacts.Should().Contain("collections:paging-cycle");
+        handler.RequestedPaths.Count(static p => p == "/ogcapi/collections").Should().Be(1);
+    }
+
+    private static OgcApiFeaturesMigrationScanner CreateScanner(HttpClient httpClient)
+        => new(
+            httpClient,
+            NullLogger<OgcApiFeaturesMigrationScanner>.Instance,
+            static (_, _) => Task.FromResult<IPAddress[]>([IPAddress.Parse("8.8.8.8")]));
+
+    private sealed class PagedCollectionsOgcHandler(
+        Dictionary<string, (string[] Ids, string? NextHref)> pages) : HttpMessageHandler
+    {
+        public List<string> RequestedPaths { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var path = request.RequestUri!.PathAndQuery;
+            RequestedPaths.Add(path);
+            var json = ResolveJson(path);
+            return Task.FromResult<HttpResponseMessage>(json is null
+                ? new Honua.TestKit.CallerOwnedHttpResponseMessage(HttpStatusCode.NotFound)
+                : new Honua.TestKit.CallerOwnedHttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json")
+                });
+        }
+
+        private string? ResolveJson(string path)
+        {
+            if (pages.TryGetValue(path, out var page))
+            {
+                return BuildCollectionsPageJson(page.Ids, page.NextHref);
+            }
+
+            return path switch
+            {
+                "/ogcapi/" => """{"title":"Paged OGC","links":[{"rel":"conformance","href":"https://demo.example/ogcapi/conformance","type":"application/json"},{"rel":"data","href":"https://demo.example/ogcapi/collections","type":"application/json"}]}""",
+                "/ogcapi/conformance" => """{"conformsTo":["http://www.opengis.net/spec/ogcapi-features-1/1.0/conf/core","http://www.opengis.net/spec/ogcapi-features-1/1.0/conf/geojson"]}""",
+                _ when path.EndsWith("/queryables", StringComparison.Ordinal) || path.EndsWith("/schema", StringComparison.Ordinal) => """{"type":"object","properties":{"name":{"type":"string"}}}""",
+                _ when path.Contains("/items", StringComparison.Ordinal) => """{"type":"FeatureCollection","numberMatched":1,"links":[{"rel":"next","href":"https://demo.example/ogcapi/next","type":"application/geo+json"}],"features":[{"type":"Feature","id":"1","geometry":{"type":"Point","coordinates":[0,0]},"properties":{"name":"a"}}]}""",
+                _ => null
+            };
+        }
+
+        private static string BuildCollectionsPageJson(string[] ids, string? nextHref)
+        {
+            var collections = ids.Select(static id => $$"""
+                {"id":"{{id}}","title":"{{id}}","storageCrs":"http://www.opengis.net/def/crs/OGC/1.3/CRS84","crs":["http://www.opengis.net/def/crs/EPSG/0/4326"],"links":[{"rel":"items","href":"https://demo.example/ogcapi/collections/{{id}}/items","type":"application/geo+json"},{"rel":"queryables","href":"https://demo.example/ogcapi/collections/{{id}}/queryables","type":"application/schema+json"},{"rel":"describedby","href":"https://demo.example/ogcapi/collections/{{id}}/schema","type":"application/schema+json"}]}
+                """);
+            var links = nextHref is null
+                ? string.Empty
+                : $$""", "links":[{"rel":"next","href":"{{nextHref}}","type":"application/json"}]""";
+            return $$"""{"collections":[{{string.Join(",", collections)}}]{{links}}}""";
+        }
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
     public async Task ScanSourceAsync_WithSameHostRedirect_FollowsRedirectAndScans()
     {
         using var httpClient = new HttpClient(new FixtureOgcApiFeaturesHandler())
