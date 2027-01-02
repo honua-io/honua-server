@@ -13,7 +13,7 @@ public sealed record XmlDocumentLimits(long MaxCharactersInDocument, XmlReaderLi
 // refused (WMS 1.1.1 capabilities carry one); nothing it declares is expanded or resolved.
 // Documents Honua parses for authentication (SAML) use SecureXmlDocumentParser in Honua.Hosting,
 // which refuses a DOCTYPE outright.
-public static class RemoteXmlDocumentParser
+public static partial class RemoteXmlDocumentParser
 {
     public const int DefaultMaxElementDepth = 128;
 

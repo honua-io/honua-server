@@ -22,10 +22,4 @@ internal static class SecureXmlDocumentParser
         ArgumentException.ThrowIfNullOrWhiteSpace(xml);
         return RemoteXmlDocumentParser.ParseProhibitingDtd(xml, loadOptions, maxCharactersInDocument);
     }
-
-    public static XDocument Parse(string xml, LoadOptions loadOptions, XmlDocumentLimits limits)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(xml);
-        return RemoteXmlDocumentParser.ParseProhibitingDtd(xml, loadOptions, limits);
-    }
 }

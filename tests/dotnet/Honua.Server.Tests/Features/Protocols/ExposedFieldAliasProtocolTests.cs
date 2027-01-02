@@ -135,6 +135,36 @@ public sealed class ExposedFieldAliasProtocolTests : IAsyncLifetime
 
     [IntegrationTest]
     [Protocol(TestProtocols.Wfs20)]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    [Endpoint("GET /wfs")]
+    public async Task GetFeatureCsv_PublicationAliasesAndComputedField_ReturnsExposedHeadersAndEvaluatedValues()
+    {
+        var fullLines = await ReadCsvLinesAsync(
+            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={TypeName}" +
+            $"&OUTPUTFORMAT=csv&SORTBY={ExposedPopulationName}");
+        var fullHeaders = fullLines[0].Split(',');
+        fullHeaders.Should().Contain([ExposedPopulationName, ComputedFieldName]);
+        fullHeaders.Should().NotContain([PhysicalPopulationName, PhysicalGeometryName]);
+
+        var residentsIndex = Array.IndexOf(fullHeaders, ExposedPopulationName);
+        var computedIndex = Array.IndexOf(fullHeaders, ComputedFieldName);
+        var fullRows = fullLines.Skip(1).Select(static line => line.Split(',')).ToArray();
+        fullRows.Select(row => row[residentsIndex]).Should().Equal("1000", "2500", "4000");
+        fullRows.Select(row => double.Parse(row[computedIndex], CultureInfo.InvariantCulture))
+            .Should().Equal(1d, 2.5d, 4d);
+
+        var projectedLines = await ReadCsvLinesAsync(
+            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={TypeName}" +
+            $"&OUTPUTFORMAT=csv&PROPERTYNAME=name,{ExposedPopulationName},{ComputedFieldName}&SORTBY={ExposedPopulationName}");
+        projectedLines[0].Should().Be($"typeName,id,name,{ExposedPopulationName},{ComputedFieldName},geometry");
+        var projectedRows = projectedLines.Skip(1).Select(static line => line.Split(',')).ToArray();
+        projectedRows.Select(row => row[3]).Should().Equal("1000", "2500", "4000");
+        projectedRows.Select(row => double.Parse(row[4], CultureInfo.InvariantCulture))
+            .Should().Equal(1d, 2.5d, 4d);
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.Wfs20)]
     [InterfaceOperation(TestProtocols.Wfs20, "GetPropertyValue")]
     [Endpoint("GET /wfs")]
     public async Task GetPropertyValue_AliasedNamesInValueReferenceSortAndFilter_ReturnsStoredValues()
@@ -389,5 +419,13 @@ public sealed class ExposedFieldAliasProtocolTests : IAsyncLifetime
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, body);
         return JsonDocument.Parse(body);
+    }
+
+    private async Task<string[]> ReadCsvLinesAsync(string path)
+    {
+        using var response = await _fixture.Client.GetAsync(path);
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        return body.Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries);
     }
 }
