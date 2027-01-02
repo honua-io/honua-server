@@ -394,7 +394,7 @@ public sealed class GpProcessReleaseLockTests
     public void ParseV2_RejectsAdmissionLimitFloatAtOrAbovePythonExponentBoundary(string field)
     {
         var root = JsonNode.Parse(CommittedV2Lock)!.AsObject();
-        root["managedPack"]!["admissionLimits"]!.AsObject()[field] = 1e15;
+        root["managedPack"]!["admissionLimits"]!.AsObject()[field] = JsonNode.Parse("1000000000000000.0");
 
         var parse = () => GpProcessReleaseLock.Parse(root.ToJsonString());
 
