@@ -276,13 +276,18 @@ public sealed class AuditFixODataBatch4Tests
         IFeatureReader reader,
         IFeatureWriter writer,
         IFeatureLockService? lockService)
+        => BuildBatchServiceProvider((reader, writer), CreateParcelsGraphProvider(), lockService);
+
+    internal static ServiceProvider BuildBatchServiceProvider(
+        (IFeatureReader Reader, IFeatureWriter Writer) store,
+        IMetadataV2GraphProvider graphProvider,
+        IFeatureLockService? lockService = null)
     {
-        var graphProvider = CreateParcelsGraphProvider();
         var postgisProvider = Substitute.For<IFeatureDataProvider>();
         postgisProvider.ProviderName.Returns(DataProviderNames.Postgis);
         postgisProvider.Capabilities.Returns(FeatureProviderCapabilities.ReadWritePostgis);
-        postgisProvider.Reader.Returns(reader);
-        postgisProvider.Writer.Returns(writer);
+        postgisProvider.Reader.Returns(store.Reader);
+        postgisProvider.Writer.Returns(store.Writer);
         var batchRouter = new FeatureProviderQueryRouter(
             Substitute.For<ISecureConnectionRegistry>(),
             new FeatureDataProviderRegistry([postgisProvider]));
@@ -293,7 +298,7 @@ public sealed class AuditFixODataBatch4Tests
         services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
         services.AddSingleton<IMetadataV2GraphProvider>(graphProvider);
         services.AddSingleton<IAccessPolicyEvaluator>(new AccessPolicyEvaluator());
-        services.AddSingleton(new ODataFeatureProviderResolver(reader, writer, batchRouter));
+        services.AddSingleton(new ODataFeatureProviderResolver(store.Reader, store.Writer, batchRouter));
         if (lockService is not null)
         {
             services.AddSingleton(lockService);
@@ -339,7 +344,7 @@ public sealed class AuditFixODataBatch4Tests
                 new FeatureMutationEventService(Substitute.For<IFeatureChangeEventPublisher>())),
             NullLogger<ODataBatchOperationHandler>.Instance);
 
-    private sealed class RecordingFeatureWriter : IFeatureWriter
+    internal sealed class RecordingFeatureWriter : IFeatureWriter
     {
         public FeatureEditBatch? CapturedBatch { get; private set; }
 

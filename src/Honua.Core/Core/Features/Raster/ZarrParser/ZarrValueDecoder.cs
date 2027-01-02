@@ -97,6 +97,12 @@ public static class ZarrValueDecoder
         return double.IsFinite(value);
     }
 
+    public static long? GetSignedFillValue(object? fillValue)
+        => fillValue is not null && TrySignedFill(fillValue, out var value) ? value : null;
+
+    public static ulong? GetUnsignedFillValue(object? fillValue)
+        => fillValue is not null && TryUnsignedFill(fillValue, out var value) ? value : null;
+
     // Honua's nodata policy is explicit at each caller. Compare source scalars before
     // widening integers: adjacent int64/uint64 values can share one double value.
     internal static DecodedScalar DecodeWithFill(ReadOnlySpan<byte> data, string dtype, object? fillValue)

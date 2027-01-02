@@ -92,13 +92,26 @@ class RetiredCacheTests(unittest.TestCase):
         self.commit()
         self.assertEqual(self.check().returncode, 0)
 
-    def test_recorded_runs_lambda_preview_and_redaction_pass(self):
+    def test_recorded_runs_and_redaction_pass(self):
         for path in ["eng/ci/fixtures/shard-promotion/reconciliation.json",
-                     "scripts/cloud/lambda-certification.py",
                      "src/Honua.Geoprocessing/Core/Features/Geoprocessing/Diagnostics/GpDiagnosticRedactor.cs"]:
             self.write(path, "Redis\n")
         self.commit()
         self.assertEqual(self.check().returncode, 0)
+
+    def test_lambda_preview_files_are_no_longer_exempt(self):
+        paths = [
+            "scripts/cloud/lambda-certification.md",
+            "scripts/cloud/lambda-certification.py",
+            "scripts/cloud/test-certify-lambda-preview.py",
+        ]
+        for path in paths:
+            self.write(path, "Redis\n")
+        self.commit()
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        for path in paths:
+            self.assertIn(f"{path}:1:", result.stdout)
 
     def test_neighbours_of_scoped_exemptions_fail(self):
         neighbours = ["eng/ci/fixtures/other/reconciliation.json", "scripts/cloud/ecs-certification.py",

@@ -10,5 +10,5 @@ namespace Honua.Protocols.GeoServices.FeatureServer;
 internal static partial class AttachmentEndpoints
 {
     internal static Task HandleQueryAttachmentsForMapServer(HttpContext context)
-        => HandleQueryAttachments(context);
+        => HandleQueryAttachmentsCoreAsync(context, "MapServer");
 }

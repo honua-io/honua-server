@@ -5,7 +5,6 @@ using System.Collections.Immutable;
 using FluentAssertions;
 using Grpc.Core;
 using Honua.Core.Features.FeatureStore.Domain;
-using Honua.Core.Features.Shared.Models;
 using Honua.Server.Features.Protocols.Grpc;
 using Honua.TestKit.Attributes;
 using NSubstitute;
