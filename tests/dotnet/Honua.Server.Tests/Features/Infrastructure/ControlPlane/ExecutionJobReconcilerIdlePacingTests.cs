@@ -25,7 +25,7 @@ public sealed class ExecutionJobReconcilerIdlePacingTests
         source.ListBackendReconciliationCandidateIdsAsync(Arg.Any<CancellationToken>())
             .Returns(_ => polls.Record(Array.Empty<string>()));
         using var service = NewService(source, wake);
-        // Without a wake the idle waits before the fourth poll are 1, 2 and 4 busy intervals long.
+        // Three unheard waits in a row last 1, 2 and 4 busy intervals.
         var belowThreeIdleIntervals = 6 * IdlePollPacer.DefaultBusyInterval;
 
         await service.StartAsync(CancellationToken.None);
@@ -40,13 +40,13 @@ public sealed class ExecutionJobReconcilerIdlePacingTests
 
         async Task WakeAfterEachPollAsync()
         {
-            for (var poll = 1; poll <= 3; poll++)
+            for (var poll = 1; poll <= 4; poll++)
             {
                 await polls.WaitForAsync(poll);
                 wake.Wake();
             }
 
-            await polls.WaitForAsync(4);
+            await polls.WaitForAsync(5);
         }
     }
 
