@@ -24,11 +24,9 @@ internal sealed class OpsShownFindings
             .ToDictionary(static finding => finding.Id, StringComparer.Ordinal);
     }
 
-    // A finding that follows the latest report only, such as a health event or a watchdog incident, does not list
-    // the earlier reports as evidence. They share its id.
     internal OpsFinding? For(OpsExternalEvent externalEvent, OpsFinding? reported)
         => _byEvidence.GetValueOrDefault(OpsExternalEventMapper.EvidenceOf(externalEvent))
-            ?? (reported is null ? null : _byId.GetValueOrDefault(reported.Id));
+            ?? (reported is not null && OpsExternalEventMapper.FollowsOneIncident(reported) ? _byId.GetValueOrDefault(reported.Id) : null);
 
     internal static async Task<OpsShownFindings> ReadAsync(
         IOpsExternalEventStore store, DateTimeOffset now, CancellationToken cancellationToken)

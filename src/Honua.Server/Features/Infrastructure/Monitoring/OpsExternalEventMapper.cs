@@ -260,6 +260,10 @@ internal static class OpsExternalEventMapper
         "rds-recovered",
     };
 
+    // Such a finding lists only its latest report as evidence, and all reports of the incident share its id.
+    internal static bool FollowsOneIncident(OpsFinding finding)
+        => StateFamily(finding) is HealthFamily or OpsWatchdogEventMapper.Rule;
+
     private static string? StateFamily(OpsFinding finding) => finding.Rule switch
     {
         "watchdog-incident" => "watchdog-incident",

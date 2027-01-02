@@ -99,6 +99,20 @@ public sealed class OpsStoredEventReaderTests
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
+    public async Task ReportOfAProblemThatEnded_DoesNotNameTheFindingOfItsReturn()
+    {
+        var low = Report("aws.rds", "RDS DB Instance Event", """{"EventCategories":["low storage"]}""");
+        var extended = low with { Detail = """{"EventCategories":["configuration change"],"EventID":"RDS-EVENT-0218"}""", After = TimeSpan.FromHours(1) };
+        EventReport[] reports = [low, extended, low with { After = TimeSpan.FromHours(2) }];
+
+        var items = await ListAsync(Start.AddHours(3), reports);
+
+        var shown = Findings(Start.AddHours(3), reports).Should().ContainSingle().Subject;
+        items.Select(static item => item.FindingId).Should().Equal(null, null, shown.Id);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
     public async Task EventOfAnAlarm_NamesItsFindingOnlyWhileTheAlarmIsOpen()
     {
         EventReport[] reports = [OpsReleaseFindingsTests.ServingAlarm(0, "ALARM"), OpsReleaseFindingsTests.ServingAlarm(5, "OK")];
