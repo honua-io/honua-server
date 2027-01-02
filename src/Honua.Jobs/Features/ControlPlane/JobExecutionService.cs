@@ -1251,7 +1251,7 @@ internal sealed partial class JobExecutionService : BackgroundService
             }
         };
 
-        final = ExecutionJobCancellationHelper.KeepPolicyFailure(job, final);
+        final = ExecutionJobCancellationHelper.SettleTerminal(job, final);
         return (final, final.Status);
     }
 
@@ -1297,7 +1297,7 @@ internal sealed partial class JobExecutionService : BackgroundService
                     ? [.. current.Warnings, CommittedCancellationWarning] : current.Warnings,
                 CurrentPhase = current.CommittedEffectReferences.Count > 0 ? "Cancelled after committed effects" : "Cancelled"
             };
-            cancelled = ExecutionJobCancellationHelper.KeepPolicyFailure(current, cancelled);
+            cancelled = ExecutionJobCancellationHelper.SettleTerminal(current, cancelled);
             if (!await jobStore.TrySetAsync(cancelled, cancellationToken: cancellationToken).ConfigureAwait(false))
             {
                 cancellationTokens.Remove(current.OperationId, workerId);
@@ -1466,7 +1466,7 @@ internal sealed partial class JobExecutionService : BackgroundService
             }
 
             var now = DateTimeOffset.UtcNow;
-            var failed = latestBeforeFail with
+            var failed = ExecutionJobCancellationHelper.SettleTerminal(latestBeforeFail, latestBeforeFail with
             {
                 Status = ExecutionJobStatus.Failed,
                 UpdatedAt = now,
@@ -1478,7 +1478,7 @@ internal sealed partial class JobExecutionService : BackgroundService
                 ErrorCode = outlivedMaxDuration ? null : end.Code,
                 Warnings = warnings ?? latestBeforeFail.Warnings,
                 CurrentPhase = allowRetry ? "Failed (abandoned)" : "Failed"
-            };
+            });
             if (!await jobStore.TrySetAsync(failed, cancellationToken: cancellationToken).ConfigureAwait(false))
             {
                 cancellationTokens.Remove(latestBeforeFail.OperationId, workerId);

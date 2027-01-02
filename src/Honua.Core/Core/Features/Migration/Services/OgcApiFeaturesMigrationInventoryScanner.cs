@@ -60,10 +60,14 @@ public static class OgcApiFeaturesMigrationInventoryScanner
         var hasTransactionalConformance = HasTransactionalConformance(snapshot.ConformanceClasses);
         var sourceCrsDeclarations = snapshot.CrsDeclarations;
 
+        var resolveCollectionId = MigrationStableIds.CreateResolver(
+            collections.Select(static collection => collection.Id),
+            ToStableId);
+
         for (var index = 0; index < collections.Length; index++)
         {
             var collection = collections[index];
-            var resourceId = $"collection:{ToStableId(collection.Id)}";
+            var resourceId = $"collection:{resolveCollectionId(collection.Id)}";
             dependencies.AddRange(BuildCollectionDependencies(collection, resourceId, baseUri));
             dependencies.AddRange(BuildVendorExtensionDependencies(collection.VendorExtensions, resourceId));
 

@@ -27,7 +27,10 @@ Section          = Source | Scope | Compute | Map | Output ;
 
 Source           = "source" Identifier Object ;
 Scope            = "scope" Object ;
-Compute          = "compute" Identifier Object ;
+Compute          = "compute" Identifier ComputeObject ;
+ComputeObject    = "{" [ ComputeField { ComputeField } [ "," ] ] "}" ;
+ComputeField     = "op" "=" Identifier [ "," ]                (* the only bareword value *)
+                 | Field ;
 Map              = "map" Object ;
 Output           = "output" Identifier Object ;
 
@@ -45,8 +48,7 @@ Value            = Reference
                  | String
                  | "true" | "false" | "null"
                  | Array
-                 | Object
-                 | Identifier ;
+                 | Object ;
 
 Reference        = "@" Identifier { "." Identifier } [ "(" ")" ] ;
 

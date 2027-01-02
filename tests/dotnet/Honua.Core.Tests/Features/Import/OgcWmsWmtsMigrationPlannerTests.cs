@@ -9,7 +9,7 @@ using Honua.Core.Features.FileImport.Services;
 
 namespace Honua.Core.Tests.Features.Import;
 
-public sealed class OgcWmsWmtsMigrationPlannerTests
+public sealed partial class OgcWmsWmtsMigrationPlannerTests
 {
     private const string WmsContainerId = "service:wms";
     private const string WmtsContainerId = "service:wmts";

@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Edit;
 using Honua.Core.Features.Metadata.Domain.V2;
 
 namespace Honua.Core.Features.AttributeRules;
@@ -126,7 +127,9 @@ public static class AttributeRuleEngine
                 return;
             }
 
-            var result = AttributeRuleExpression.Evaluate(rule.ScriptExpression, Current, expectBoolean: false);
+            var result = TargetsDecimalField(rule.FieldName)
+                ? AttributeRuleExpression.EvaluateDecimal(rule.ScriptExpression, Current)
+                : AttributeRuleExpression.Evaluate(rule.ScriptExpression, Current, expectBoolean: false);
             if (result.Status == AttributeRuleExpressionStatus.Unsupported)
             {
                 unsupported?.OnUnsupported(resource, rule);
@@ -143,6 +146,10 @@ public static class AttributeRuleEngine
             _working[rule.FieldName] = result.Value;
             (_calculatedFields ??= []).Add(rule.FieldName);
         }
+
+        private bool TargetsDecimalField(string fieldName)
+            => CompiledResourceFieldIndex.For(resource).FieldsByName.TryGetValue(fieldName, out var field)
+               && field.Type == MetadataV2FieldType.Decimal;
 
         public void ApplyConstraint(MetadataV2AttributeRule rule)
         {

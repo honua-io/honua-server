@@ -125,10 +125,14 @@ public static partial class FeatureEditGate
             ? FrozenSet<string>.Empty
             : subtypeDomainFields;
         var options = new AttributeValidationOptions { SubtypeDomainFields = effectiveSubtypeDomainFields };
+        var fieldsByName = CompiledResourceFieldIndex.For(resource).FieldsByName;
         var calculated = result.CalculatedFields
             .Where(field => trackingFields is null || !trackingFields.Contains(field))
             .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(field => field, field => result.Attributes[field], StringComparer.OrdinalIgnoreCase);
+            .ToDictionary(
+                field => field,
+                field => CoerceCalculatedValue(fieldsByName, field, result.Attributes[field]),
+                StringComparer.OrdinalIgnoreCase);
         // Server-derived writes may target non-editable fields, but still obey their schema.
         var calculatedValidation = FeatureAttributeValidator.Validate(resource, calculated, options);
         if (!calculatedValidation.IsValid || subtypeIsReplaced)
@@ -139,6 +143,14 @@ public static partial class FeatureEditGate
         var retainedValidation = ValidateFieldsLosingSubtypeDomain(new FallbackDomainCheck(check, row, result), subtypeDomainFields, options);
         return retainedValidation.IsValid ? calculatedValidation : retainedValidation;
     }
+
+    private static object? CoerceCalculatedValue(
+        FrozenDictionary<string, MetadataV2Field> fieldsByName,
+        string fieldName,
+        object? value)
+        => fieldsByName.TryGetValue(fieldName, out var field) && field.Type == MetadataV2FieldType.Decimal
+            ? ExactAttributeValues.FormatDecimalNumber(value) ?? value
+            : value;
 
     private readonly record struct FallbackDomainCheck(
         FeatureEditCheck Check,

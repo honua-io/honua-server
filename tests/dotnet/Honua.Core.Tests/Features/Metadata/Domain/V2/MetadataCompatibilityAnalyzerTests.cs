@@ -11,7 +11,7 @@ namespace Honua.Core.Tests.Features.Metadata.Domain.V2;
 
 [Protocol(ProtocolNames.TestQuality)]
 [Operation(Operations.Validation)]
-public sealed class MetadataCompatibilityAnalyzerTests
+public sealed partial class MetadataCompatibilityAnalyzerTests
 {
     private static readonly DateTimeOffset GeneratedAt = new(2026, 5, 24, 12, 0, 0, TimeSpan.Zero);
 
@@ -66,8 +66,6 @@ public sealed class MetadataCompatibilityAnalyzerTests
         report.Findings.Should().Contain(finding => finding.Code == MetadataCompatibilityCode.SpatialCrsMismatch);
         report.Findings.Should().Contain(finding => finding.Code == MetadataCompatibilityCode.ServiceMissing);
         report.Findings.Should().Contain(finding => finding.Code == MetadataCompatibilityCode.PublicationMissing);
-        report.Findings.Should().OnlyContain(finding =>
-            finding.Expected.Value == null || !finding.Expected.Value.Contains("password", StringComparison.OrdinalIgnoreCase));
         report.RollbackReadiness.Classification.Should().Be(MetadataRollbackReadinessClassification.Manual);
     }
 

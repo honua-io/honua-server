@@ -143,12 +143,14 @@ Scans a WMTS endpoint, translates its migration plan, and exports eligible XYZ/T
 
 - **Auth:** `RequireAdminAuthorization` and `RequirePlatformAdminAuthorization`.
 - **Safety gate:** Both `dryRun` and `applyMode` default to **`false`** on this endpoint (unlike coverage import). Calling without either `dryRun: true` or `applyMode: true` returns `400 Bad Request`.
+- **Tile matrix set automation eligibility:** A tile matrix set is eligible for automated export when it advertises a recognized well-known scale set (`WebMercatorQuad`, `GoogleMapsCompatible`, `WorldCRS84Quad`, `GoogleCRS84Quad`) without conflicting matrix dimensions, or when every scanned `TileMatrix` matches a standard WebMercator/CRS84/WGS84 world grid (power-of-two dimensions, square tiles, standard scale denominator, and world top-left origin). Regional or non-standard grids are classified as `manual-review`.
+- **Content-type detection:** Each fetched tile's media type is detected from its validated image signature and stored as that detected content type, which can differ from the requested `tileFormat`.
 - **Safety limits (`OgcTileCacheExportSafetyLimits`):**
   - `DefaultMinZoom = 0`, `DefaultMaxZoom = 2`.
   - `MaxAutomatedZoomLevel = 6` (zooms above `6` are reclassified as manual review with `OGC_WMTS_TILE_CACHE_ZOOM_THRESHOLD_EXCEEDED`).
   - `MaxAutomatedTileCount = 1024`.
   - `MaxTileBytes = 4 MiB` (`4 * 1024 * 1024` bytes) per fetched tile response.
-  - Defaults when omitted: `tileFormat = "image/png"`, `styleIdentifier = "default"`, `requestTimeoutSeconds = 30`.
+  - Defaults when omitted: `tileFormat = "image/png"`, `styleIdentifier` uses the layer's advertised default WMTS style (falling back to `"default"`), `requestTimeoutSeconds = 30`.
 
 ### Request (`OgcTileCacheExportApiRequest`)
 
@@ -159,7 +161,7 @@ Scans a WMTS endpoint, translates its migration plan, and exports eligible XYZ/T
 | `layerIdentifiers` | string[] | No | Optional filter of WMTS layer identifiers. |
 | `tileMatrixSetIdentifiers` | string[] | No | Optional filter of tile matrix set identifiers. |
 | `tileFormat` | string | No | Defaults to `"image/png"`. |
-| `styleIdentifier` | string | No | Defaults to `"default"`. |
+| `styleIdentifier` | string | No | Defaults to the layer's advertised default WMTS style, or `"default"` when none is advertised. |
 | `minZoom` | int | No | Defaults to `0`. Must be `>= 0` and `<= maxZoom`. |
 | `maxZoom` | int | No | Defaults to `2`. Must be `>= 0` and `>= minZoom`. |
 | `window` | object | No | Optional tile index window `{ minColumn, maxColumn, minRow, maxRow }`. |
@@ -194,4 +196,4 @@ Tile-set compatibility codes emitted in `tileSets[].code` include `OGC_WMTS_TILE
 
 - `400 Bad Request`: Invalid/missing body, missing `serviceUrl`, neither `dryRun` nor `applyMode` set, invalid zoom range, non-positive `requestTimeoutSeconds`, failed URL validation, or `ArgumentException`.
 - `499 Client Closed Request`: Returned if the caller cancels the request (`cancellationToken.IsCancellationRequested`).
-- `502 Bad Gateway`: Returned with the `OgcTileCacheExportResult` JSON payload when `result.Success` is `false`.
+- `502 Bad Gateway`: Returned with the `OgcTileCacheExportResult` JSON payload when `result.Success` is `false` (including non-dry-run exports where tiles were attempted, threw, or were refused by host policy and no tiles were persisted or already present).

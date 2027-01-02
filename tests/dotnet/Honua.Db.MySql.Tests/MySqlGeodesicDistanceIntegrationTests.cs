@@ -1,8 +1,12 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers.Binary;
 using System.Globalization;
+using Honua.Core.Features.Catalog.Domain;
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Db.MySql;
+using Honua.Db.MySql.Features.FeatureStore.Services;
 using Honua.Db.MySql.Features.Infrastructure;
 using Honua.TestKit.Attributes;
 using MySqlConnector;
@@ -39,6 +43,44 @@ public sealed class MySqlGeodesicDistanceIntegrationTests
 
         AssertMetres(parallel, OneDegreeLongitudeAt60NMeters);
         AssertMetres(meridian, HundredthDegreeMeridianAt60NMeters);
+    }
+
+    [UnitTest]
+    public void BuildSelectQuery_Srid0PolygonDistanceFilter_ThrowsNotSupported()
+    {
+        var srid0Builder = CreateSrid0PointBuilder();
+        Assert.Throws<NotSupportedException>(() => srid0Builder.BuildSelectQuery(1, new FeatureQuery
+        {
+            SpatialFilter = SpatialFilter.CreateDistanceFilter(CreatePolygonWkb(), distance: 1000, srid: 0)
+        }));
+    }
+
+    private static MySqlFeatureQueryBuilder CreateSrid0PointBuilder()
+        => new(new MySqlLayerMappingRegistry([new MySqlLayerMapping
+        {
+            LayerId = 1,
+            TableName = "stations",
+            GeometryColumn = "geom",
+            PrimaryKeyColumn = "id",
+            Srid = 0,
+            AttributeColumns = [],
+            GeometryType = GeometryType.Point
+        }]));
+
+    private static byte[] CreatePolygonWkb()
+    {
+        var wkb = new byte[1 + 4 + 4 + 4 + (5 * 2 * sizeof(double))];
+        wkb[0] = 1;
+        BinaryPrimitives.WriteUInt32LittleEndian(wkb.AsSpan(1), 3u);
+        BinaryPrimitives.WriteUInt32LittleEndian(wkb.AsSpan(5), 1u);
+        BinaryPrimitives.WriteUInt32LittleEndian(wkb.AsSpan(9), 5u);
+        ReadOnlySpan<double> coords = [0, 0, 1, 0, 1, 1, 0, 1, 0, 0];
+        for (var i = 0; i < coords.Length; i++)
+        {
+            BinaryPrimitives.WriteDoubleLittleEndian(wkb.AsSpan(13 + (i * sizeof(double))), coords[i]);
+        }
+
+        return wkb;
     }
 
     private static async Task<double> MeasureAsync(MySqlConnection connection, string leftWkt, string rightWkt)

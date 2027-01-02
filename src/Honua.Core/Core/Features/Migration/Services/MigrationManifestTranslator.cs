@@ -25,6 +25,8 @@ public static partial class MigrationManifestTranslator
         var identityRemaps = new List<MigrationManifestIdentityRemap>();
         var manualReviewItems = new List<MigrationManifestReviewItem>();
         var unsupportedItems = new List<MigrationManifestReviewItem>();
+        var allocatedResourceNames = new HashSet<string>(StringComparer.Ordinal);
+        var allocatedStyleNames = new HashSet<string>(StringComparer.Ordinal);
         var sourceProtocol = GetSourceProtocol(inventory);
 
         var serviceIdentity = BuildServiceIdentity(inventory, targetServiceName, options?.ImportTarget);
@@ -45,7 +47,10 @@ public static partial class MigrationManifestTranslator
             }
 
             var action = IsPartial(resource.Compatibility.Level) ? "manual-review" : "publish";
-            var targetResourceName = NormalizeName(resource.Name, fallback: resource.Id);
+            var targetResourceName = AllocateUniqueName(
+                NormalizeName(resource.Name, fallback: resource.Id),
+                resource.Id,
+                allocatedResourceNames);
             var targetResourceId = BuildTargetId("resource", targetServiceName, targetResourceName);
             var identity = BuildResourceIdentity(
                 inventory,
@@ -123,7 +128,10 @@ public static partial class MigrationManifestTranslator
                 unsupportedItems);
 
             var action = IsCompatible(style.Compatibility.Level) ? "import" : "manual-review";
-            var targetStyleName = NormalizeName(style.Name, fallback: style.Id);
+            var targetStyleName = AllocateUniqueName(
+                NormalizeName(style.Name, fallback: style.Id),
+                style.Id,
+                allocatedStyleNames);
             var targetStyleId = BuildTargetId("style", targetServiceName, targetStyleName);
 
             styleActions.Add(new MigrationManifestStyleAction
@@ -245,73 +253,87 @@ public static partial class MigrationManifestTranslator
     }
 
     private static (string Classification, string? Reason, string? SuggestedTargetStyleId) ClassifyRenderer(
-        string rendererKind,
-        int? categoryCount,
-        bool hasExternalSymbol,
+        RendererClassificationInput input,
         string targetServiceName,
         string targetResourceName)
     {
-        if (string.Equals(rendererKind, "simple", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(input.RendererKind, "simple", StringComparison.OrdinalIgnoreCase))
         {
-            var suggested = $"target:style:{targetServiceName}:{targetResourceName}:simple";
-            if (hasExternalSymbol)
-            {
-                return (
-                    MigrationManifestRendererClassifications.Assisted,
-                    "Simple renderer references one or more external symbol URLs; target apply must mirror or replace the external symbol assets before binding the suggested target style.",
-                    suggested);
-            }
-
-            return (
-                MigrationManifestRendererClassifications.Automated,
-                null,
-                suggested);
+            return ClassifySimpleRenderer(input, targetServiceName, targetResourceName);
         }
 
-        if (string.Equals(rendererKind, "uniqueValue", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(input.RendererKind, "uniqueValue", StringComparison.OrdinalIgnoreCase))
         {
-            if (categoryCount is { } count && count > RendererAssistedCategoryLimit)
-            {
-                return (
-                    MigrationManifestRendererClassifications.ManualReview,
-                    $"Renderer 'uniqueValue' advertises {count} categories, exceeding the {RendererAssistedCategoryLimit}-category assisted lane; operator must review and consolidate categories before migration.",
-                    null);
-            }
-
-            return (
-                MigrationManifestRendererClassifications.Assisted,
-                "Renderer 'uniqueValue' captured; target apply recreates the category bindings during the assisted style step.",
+            return ClassifyCategorizedRenderer(
+                input.CategoryCount,
+                "uniqueValue",
                 $"target:style:{targetServiceName}:{targetResourceName}:unique-value");
         }
 
-        if (string.Equals(rendererKind, "classBreaks", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(input.RendererKind, "classBreaks", StringComparison.OrdinalIgnoreCase))
         {
-            if (categoryCount is { } breaks && breaks > RendererAssistedCategoryLimit)
-            {
-                return (
-                    MigrationManifestRendererClassifications.ManualReview,
-                    $"Renderer 'classBreaks' advertises {breaks} breaks, exceeding the {RendererAssistedCategoryLimit}-break assisted lane; operator must review and simplify class breaks before migration.",
-                    null);
-            }
-
-            return (
-                MigrationManifestRendererClassifications.Assisted,
-                "Renderer 'classBreaks' captured; target apply recreates the class-break bindings during the assisted style step.",
+            return ClassifyCategorizedRenderer(
+                input.CategoryCount,
+                "classBreaks",
                 $"target:style:{targetServiceName}:{targetResourceName}:class-breaks");
         }
 
-        if (ManualReviewRendererKinds.Contains(rendererKind))
+        if (ManualReviewRendererKinds.Contains(input.RendererKind))
         {
             return (
                 MigrationManifestRendererClassifications.ManualReview,
-                $"Renderer '{rendererKind}' uses dictionary lookups, raster shading, or other Esri-specific drawing strategies that this slice does not translate automatically.",
+                $"Renderer '{input.RendererKind}' uses dictionary lookups, raster shading, or other Esri-specific drawing strategies that this slice does not translate automatically.",
                 null);
         }
 
         return (
             MigrationManifestRendererClassifications.Unsupported,
-            $"Renderer kind '{rendererKind}' is not recognized by the automated lane and cannot be migrated by this slice.",
+            $"Renderer kind '{input.RendererKind}' is not recognized by the automated lane and cannot be migrated by this slice.",
             null);
+    }
+
+    private static (string Classification, string? Reason, string? SuggestedTargetStyleId) ClassifySimpleRenderer(
+        RendererClassificationInput input,
+        string targetServiceName,
+        string targetResourceName)
+    {
+        var suggested = $"target:style:{targetServiceName}:{targetResourceName}:simple";
+        return input.Complication switch
+        {
+            SimpleRendererComplication.ExternalSymbol => (
+                MigrationManifestRendererClassifications.Assisted,
+                "Simple renderer references one or more external symbol URLs; target apply must mirror or replace the external symbol assets before binding the suggested target style.",
+                suggested),
+            SimpleRendererComplication.ComplexExpression => (
+                MigrationManifestRendererClassifications.Assisted,
+                "Simple renderer uses a complex expression; target apply must translate or review the expression before binding the suggested target style.",
+                suggested),
+            _ => (MigrationManifestRendererClassifications.Automated, null, suggested)
+        };
+    }
+
+    private static (string Classification, string? Reason, string? SuggestedTargetStyleId) ClassifyCategorizedRenderer(
+        int? categoryCount,
+        string rendererKind,
+        string suggestedTargetStyleId)
+    {
+        var isUniqueValue = string.Equals(rendererKind, "uniqueValue", StringComparison.Ordinal);
+        if (categoryCount is { } count && count > RendererAssistedCategoryLimit)
+        {
+            var (unitPlural, laneUnit, action) = isUniqueValue
+                ? ("categories", "category", "review and consolidate categories")
+                : ("breaks", "break", "review and simplify class breaks");
+            return (
+                MigrationManifestRendererClassifications.ManualReview,
+                $"Renderer '{rendererKind}' advertises {count} {unitPlural}, exceeding the {RendererAssistedCategoryLimit}-{laneUnit} assisted lane; operator must {action} before migration.",
+                null);
+        }
+
+        var bindingLabel = isUniqueValue ? "category" : "class-break";
+        return (
+            MigrationManifestRendererClassifications.Assisted,
+            $"Renderer '{rendererKind}' captured; target apply recreates the {bindingLabel} bindings during the assisted style step.",
+            suggestedTargetStyleId);
     }
 
     private static (string Classification, string? Reason) ClassifyLabelClass(string? expression, string? engine)

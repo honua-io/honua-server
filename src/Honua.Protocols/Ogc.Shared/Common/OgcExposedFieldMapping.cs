@@ -167,6 +167,11 @@ internal sealed class OgcExposedFieldMapping
         return matched;
     }
 
+    public object? ReadValue(MetadataV2Field field, IReadOnlyDictionary<string, object?> physicalAttributes)
+        => IsComputed(field)
+            ? EvaluateComputed(field, physicalAttributes)
+            : physicalAttributes.GetValueOrDefault(field.Name);
+
     public object? EvaluateComputed(MetadataV2Field field, IReadOnlyDictionary<string, object?> physicalAttributes)
     {
         if (!IsComputed(field) || !_index.PhysicalToField.ContainsKey(field.Name))

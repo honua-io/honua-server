@@ -1258,13 +1258,11 @@ internal sealed class StreamingQueryFormatter
 
         // Ensure objectId is always present in attributes
         var objectIdWritten = false;
-        var hasObjectIdAliasKey = false;
         if (feature.Attributes != null)
         {
             foreach (var kvp in feature.Attributes)
             {
                 var fieldName = kvp.Key;
-                hasObjectIdAliasKey |= fieldName.Equals("OBJECTID", StringComparison.OrdinalIgnoreCase);
 
                 // Skip fields not in outFields if specified
                 if (outFieldLookup != null && !outFieldLookup.Contains(fieldName))
@@ -1287,23 +1285,13 @@ internal sealed class StreamingQueryFormatter
                     continue;
                 }
 
-                WriteJsonValue(writer, fieldName, FeatureAttributeValueNormalizer.NormalizeBoolean(kvp.Value), stringifyComplexValues: true, temporalFieldTypes, cancellationToken);
+                WriteJsonValue(writer, fieldName, FeatureAttributeValueNormalizer.Normalize(kvp.Value), stringifyComplexValues: true, temporalFieldTypes, cancellationToken);
             }
         }
 
         if (!objectIdWritten)
         {
             writer.WriteNumber(objectIdFieldName, GeoServicesObjectIdFieldResolver.ResolveObjectIdValue(feature, objectIdFieldName));
-        }
-
-        // The materialized GeoServices formatter exposes the GSR conventional
-        // uppercase OBJECTID alias when all fields are requested. Keep the streaming
-        // path byte-for-byte equivalent for that common default projection.
-        if (outFieldLookup is null &&
-            objectIdFieldName.Equals(FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase) &&
-            !hasObjectIdAliasKey)
-        {
-            writer.WriteNumber("OBJECTID", GeoServicesObjectIdFieldResolver.ResolveObjectIdValue(feature, objectIdFieldName));
         }
 
         writer.WriteEndObject(); // End attributes
