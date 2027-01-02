@@ -98,9 +98,14 @@
       "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
       "targets": [
         {
-          "expr": "sum(rate(honua_alerts_deliveries_succeeded_total[5m])) by (channel) or sum(rate(honua_alerts_deliveries_failed_total[5m])) by (channel)",
-          "legendFormat": "{{outcome}}",
+          "expr": "sum(rate(honua_alerts_deliveries_succeeded_total[5m])) by (channel)",
+          "legendFormat": "succeeded ({{channel}})",
           "refId": "A"
+        },
+        {
+          "expr": "sum(rate(honua_alerts_deliveries_failed_total[5m])) by (channel)",
+          "legendFormat": "failed ({{channel}})",
+          "refId": "B"
         }
       ],
       "title": "Alert Dispatch Rate by Outcome",
