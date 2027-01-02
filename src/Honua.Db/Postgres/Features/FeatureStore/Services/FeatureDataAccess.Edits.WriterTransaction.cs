@@ -21,17 +21,39 @@ namespace Honua.Db.Postgres.Features.FeatureStore.Services;
 
 internal sealed partial class FeatureDataAccess
 {
-    private sealed class PostgresFeatureWriterTransaction(
+    internal sealed class PostgresFeatureWriterTransaction(
         FeatureDataAccess owner,
         DbConnection connection,
-        NpgsqlTransaction transaction) : IFeatureWriterTransaction
+        DbTransaction transaction) : IFeatureWriterTransaction
     {
         private readonly FeatureDataAccess _owner = owner;
         private readonly DbConnection _connectionLease = connection;
-        private readonly NpgsqlConnection _connection = connection.RequireNpgsqlConnection();
-        private readonly NpgsqlTransaction _transaction = transaction;
+        private readonly NpgsqlConnection? _connection = transaction is NpgsqlTransaction
+            ? connection.RequireNpgsqlConnection()
+            : null;
+        private readonly DbTransaction _transaction = transaction;
         private bool _completed;
         private bool _disposed;
+
+        private NpgsqlConnection RequireNpgsqlConnection()
+            => _connection ?? _connectionLease.RequireNpgsqlConnection();
+
+        private NpgsqlTransaction RequireNpgsqlTransaction()
+            => _transaction as NpgsqlTransaction
+                ?? throw new InvalidOperationException("Feature writer operations require an NpgsqlTransaction.");
+
+        private void DiscardStagedBlobs()
+        {
+            if (_transaction is NpgsqlTransaction npgsqlTransaction)
+            {
+                _owner.DiscardPendingAttachmentBlobs(npgsqlTransaction);
+            }
+        }
+
+        private Task FlushStagedBlobsAsync()
+            => _transaction is NpgsqlTransaction npgsqlTransaction
+                ? _owner.FlushPendingAttachmentBlobsAsync(npgsqlTransaction)
+                : Task.CompletedTask;
 
         public Task<FeatureEditResult> ApplyEditsAsync(
             int layerId,
@@ -43,8 +65,8 @@ internal sealed partial class FeatureDataAccess
             return _owner.ApplyEditsWithinTransactionAsync(
                 layerId,
                 editBatch,
-                _connection,
-                _transaction,
+                RequireNpgsqlConnection(),
+                RequireNpgsqlTransaction(),
                 cancellationToken);
         }
 
@@ -70,7 +92,7 @@ internal sealed partial class FeatureDataAccess
             }
 
             var inserted = await PostgresGrpcApplyEditsReceipt.TryWriteAsync(
-                _connection, _transaction, _owner._grpcEditReceiptTable,
+                RequireNpgsqlConnection(), RequireNpgsqlTransaction(), _owner._grpcEditReceiptTable,
                 receipt.Scope, receipt.Payload, receipt.ExpiresAt.ToUniversalTime(),
                 _owner._queryTimeoutSeconds, cancellationToken).ConfigureAwait(false);
             if (!inserted)
@@ -100,7 +122,7 @@ internal sealed partial class FeatureDataAccess
             {
                 await CommitEditTransactionAsync(_transaction, cancellationToken).ConfigureAwait(false);
                 _completed = true;
-                await _owner.FlushPendingAttachmentBlobsAsync(_transaction).ConfigureAwait(false);
+                await FlushStagedBlobsAsync().ConfigureAwait(false);
                 return FeatureWriterTransactionCommitOutcome.Committed;
             }
             catch (FeatureEditCommitOutcomeUnknownException)
@@ -109,8 +131,16 @@ internal sealed partial class FeatureDataAccess
                 // mask the explicit unknown outcome (or imply that the writes were undone).
                 // Do not delete blobs: a rolled-back commit would still reference them.
                 _completed = true;
-                _owner.DiscardPendingAttachmentBlobs(_transaction);
+                DiscardStagedBlobs();
                 return FeatureWriterTransactionCommitOutcome.Unknown;
+            }
+            catch (PostgresException)
+            {
+                // CommitEditTransactionAsync only rethrows confirmed server rejections,
+                // for which PostgreSQL has already rolled back and completed the transaction.
+                _completed = true;
+                DiscardStagedBlobs();
+                throw;
             }
         }
 
@@ -122,8 +152,16 @@ internal sealed partial class FeatureDataAccess
                 return;
             }
 
-            _owner.DiscardPendingAttachmentBlobs(_transaction);
-            await _transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            DiscardStagedBlobs();
+            try
+            {
+                await _transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (InvalidOperationException ex) when (ex.Message.Contains("has completed", StringComparison.Ordinal))
+            {
+                // The provider has already completed the transaction; nothing remains to roll back.
+            }
+
             _completed = true;
         }
 
@@ -150,7 +188,7 @@ internal sealed partial class FeatureDataAccess
         }
     }
 
-    private async Task<bool> ApplyOrderedEditOperationAsync(
+    internal async Task<bool> ApplyOrderedEditOperationAsync(
         int layerId,
         FeatureEditOperation operation,
         NpgsqlConnection connection,
@@ -196,6 +234,10 @@ internal sealed partial class FeatureDataAccess
                         createResults.Add(createdResult with { OperationEvidence = created.Evidence });
                         return true;
                     }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        throw;
+                    }
                     // Intentionally broad: per-operation failure in an ordered batch; sanitize via
                     // GetSafeEditOperationError (avoids leaking SQL/provider internals) and let the
                     // rest of the batch continue.
@@ -211,30 +253,19 @@ internal sealed partial class FeatureDataAccess
                     var feature = operation.Feature
                         ?? throw new InvalidOperationException("Ordered update operation is missing the feature payload.");
 
-                    FeatureMutationOutboxScope.Current?.BeginRowAttempt?.Invoke("update");
-                    try
-                    {
-                        var updated = await ApplyBatchUpdateAsync(feature,
-                            new(new(connection, transaction, new(_tableName, layerId, (null, feature.Id))),
-                                (writeCheck, OwnerEditGuard.Find(ownerGuards, feature.Id)), preconditions), cancellationToken).ConfigureAwait(false);
-                        var updatedResult = EditOperationResult.Success(
-                            updated.Value.Id,
-                            feature.Attributes.GetValueOrDefault("globalId")?.ToString());
-                        updateResults.Add(updatedResult with { OperationEvidence = updated.Evidence });
-                        return true;
-                    }
-                    catch (FeatureEditPreconditionFailedException ex)
-                    {
-                        updateResults.Add(EditOperationResult.PreconditionFailed(feature.Id) with { PreconditionFailureFeature = ex.CurrentFeature });
-                        return false;
-                    }
-                    // Intentionally broad: per-operation failure in an ordered batch; sanitize via
-                    // GetSafeEditOperationError and let the rest of the batch continue.
-                    catch (Exception ex) when (ex is not OutOfMemoryException)
-                    {
-                        updateResults.Add(CreateFailedOperationResult(ex, "Update", feature.Id));
-                        return false;
-                    }
+                    return await ApplyOrderedUpdateAsync(
+                        feature,
+                        new OrderedUpdateContext
+                        {
+                            LayerId = layerId,
+                            Connection = connection,
+                            Transaction = transaction,
+                            Preconditions = preconditions,
+                            WriteCheck = writeCheck,
+                            OwnerGuards = ownerGuards,
+                            UpdateResults = updateResults,
+                        },
+                        cancellationToken).ConfigureAwait(false);
                 }
 
             case FeatureEditOperationKind.Delete:
@@ -286,6 +317,10 @@ internal sealed partial class FeatureDataAccess
                         deleteResults.Add(EditOperationResult.Failure($"Feature {objectId} not found", objectId: objectId));
                         return false;
                     }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        throw;
+                    }
                     catch (FeatureEditPreconditionFailedException ex)
                     {
                         deleteResults.Add(EditOperationResult.PreconditionFailed(objectId) with { PreconditionFailureFeature = ex.CurrentFeature });
@@ -302,6 +337,52 @@ internal sealed partial class FeatureDataAccess
 
             default:
                 throw new InvalidOperationException($"Unsupported ordered edit operation kind '{operation.Kind}'.");
+        }
+    }
+
+    private readonly struct OrderedUpdateContext
+    {
+        public required int LayerId { get; init; }
+        public required NpgsqlConnection Connection { get; init; }
+        public NpgsqlTransaction? Transaction { get; init; }
+        public Dictionary<long, FeatureEditPrecondition>? Preconditions { get; init; }
+        public SqlFragment? WriteCheck { get; init; }
+        public ImmutableArray<OwnerEditGuard> OwnerGuards { get; init; }
+        public required ImmutableArray<EditOperationResult>.Builder UpdateResults { get; init; }
+    }
+
+    private async Task<bool> ApplyOrderedUpdateAsync(
+        Feature feature,
+        OrderedUpdateContext context,
+        CancellationToken cancellationToken)
+    {
+        FeatureMutationOutboxScope.Current?.BeginRowAttempt?.Invoke("update");
+        try
+        {
+            var updated = await ApplyBatchUpdateAsync(
+                feature,
+                new(new(context.Connection, context.Transaction, new(_tableName, context.LayerId, (null, feature.Id))),
+                    (context.WriteCheck, OwnerEditGuard.Find(context.OwnerGuards, feature.Id)), context.Preconditions),
+                cancellationToken).ConfigureAwait(false);
+            var updatedResult = EditOperationResult.Success(
+                updated.Value.Id,
+                feature.Attributes.GetValueOrDefault("globalId")?.ToString());
+            context.UpdateResults.Add(updatedResult with { OperationEvidence = updated.Evidence });
+            return true;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (FeatureEditPreconditionFailedException ex)
+        {
+            context.UpdateResults.Add(EditOperationResult.PreconditionFailed(feature.Id) with { PreconditionFailureFeature = ex.CurrentFeature });
+            return false;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            context.UpdateResults.Add(CreateFailedOperationResult(ex, "Update", feature.Id));
+            return false;
         }
     }
 }
