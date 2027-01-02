@@ -115,7 +115,7 @@ public sealed class PackReleaseProcessCatalogTests
         fixture.Catalog = new PackReleaseProcessCatalog(fixture.Store, options, license)
         {
             Clock = fixture.Clock,
-            Logger = new SignaledLogger(fixture.Logged),
+            Logger = CreateSignaledLogger(fixture.Logged),
         };
         return fixture;
     }
@@ -157,20 +157,21 @@ public sealed class PackReleaseProcessCatalogTests
         });
     }
 
-    private sealed class SignaledLogger(
-        TaskCompletionSource<(LogLevel Level, Exception? Exception)> logged) : ILogger<PackReleaseProcessCatalog>
+    private static ILogger<PackReleaseProcessCatalog> CreateSignaledLogger(
+        TaskCompletionSource<(LogLevel Level, Exception? Exception)> logged)
     {
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter)
-            => logged.TrySetResult((logLevel, exception));
+        var logger = Substitute.For<ILogger<PackReleaseProcessCatalog>>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+#pragma warning disable CA1873 // NSubstitute matcher expressions do not evaluate logging arguments at runtime.
+        logger.When(item => item.Log(
+                Arg.Any<LogLevel>(),
+                Arg.Any<EventId>(),
+                Arg.Any<Arg.AnyType>(),
+                Arg.Any<Exception?>(),
+                Arg.Any<Func<Arg.AnyType, Exception?, string>>()))
+            .Do(call => logged.TrySetResult(((LogLevel)call.Args()[0]!, call.Args()[3] as Exception)));
+#pragma warning restore CA1873
+        return logger;
     }
 
     private static GpProcessReleaseLock CreatePackLock() => new()
