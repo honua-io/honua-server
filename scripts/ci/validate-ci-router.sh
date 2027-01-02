@@ -87,6 +87,7 @@ if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture ci-gp-kind-lifecycle-matrix "${PYTHON_BIN}" scripts/ci/gp-kind-lifecycle-matrix.test.py
   run_fixture ci-review-paths "${PYTHON_BIN}" scripts/ci/review_paths.test.py
   run_fixture ci-multi-project-shard "${PYTHON_BIN}" scripts/ci/test-multi-project-shard.py
+  run_fixture ci-nuget-lock-to-cyclonedx "${PYTHON_BIN}" scripts/ci/test-nuget-lock-to-cyclonedx.py
   run_fixture ci-shard-projects "${PYTHON_BIN}" scripts/ci/test-shard-projects.py
   run_fixture ci-summarize-arm64-gc-benchmark "${PYTHON_BIN}" scripts/ci/test-summarize-arm64-gc-benchmark.py
   run_fixture ci-aot-container-fixture "${PYTHON_BIN}" -m unittest discover -s scripts/ci -p 'test_aot_container_fixture.py' -v
