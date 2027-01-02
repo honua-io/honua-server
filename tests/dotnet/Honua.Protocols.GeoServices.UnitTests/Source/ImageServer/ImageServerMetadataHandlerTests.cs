@@ -415,17 +415,41 @@ public class ImageServerMetadataHandlerTests
     [Operation(Operations.GetServiceInfo)]
     public async Task GetServiceInfoAsync_NullSrid_DefaultsToWgs84()
     {
-        SetupLayerAndRasters(srid: null);
+        var raster = CreateTestRasterInfo(srid: null) with
+        {
+            Extent = new RasterExtent { XMin = 0, YMin = 0, XMax = 1, YMax = 1, Srid = null }
+        };
+        _rasterStore.ListRastersAsync(1, Arg.Any<CancellationToken>())
+            .Returns([raster]);
         _rasterStore.GetStatisticsAsync(1, 100, null, Arg.Any<RasterIdentifyRendering?>(), Arg.Any<CancellationToken>())
             .Returns(Array.Empty<RasterStatistics>());
-        _rasterStore.GetExtentAsync(1, 100, Arg.Any<CancellationToken>())
-            .Returns(new RasterExtent { XMin = 0, YMin = 0, XMax = 1, YMax = 1, Srid = null });
 
         var context = CreateImageServerContext();
         var result = await _handler.GetServiceInfoAsync(context, 1);
 
         var jsonResult = result.Should().BeOfType<JsonHttpResult<ImageServerServiceInfo>>().Which;
         jsonResult.Value!.SpatialReference.Wkid.Should().Be(4326);
+        jsonResult.Value.FullExtent.Should().NotBeNull();
+        jsonResult.Value.FullExtent!.SpatialReference.Wkid.Should().Be(4326);
+    }
+
+    [UnitTheory]
+    [Operation(Operations.GetServiceInfo)]
+    [InlineData("1BB", "U1")]
+    [InlineData("2BUI", "U2")]
+    [InlineData("4BUI", "U4")]
+    public async Task GetServiceInfoAsync_SubBytePixelTypes_MapToCanonicalPixelType(string storedPixelType, string expectedPixelType)
+    {
+        var raster = CreateTestRasterInfo() with { PixelType = storedPixelType };
+        _rasterStore.ListRastersAsync(1, Arg.Any<CancellationToken>()).Returns([raster]);
+        _rasterStore.GetStatisticsAsync(1, 100, null, Arg.Any<RasterIdentifyRendering?>(), Arg.Any<CancellationToken>())
+            .Returns(Array.Empty<RasterStatistics>());
+
+        var context = CreateImageServerContext();
+        var result = await _handler.GetServiceInfoAsync(context, 1);
+
+        var jsonResult = result.Should().BeOfType<JsonHttpResult<ImageServerServiceInfo>>().Which;
+        jsonResult.Value!.PixelType.Should().Be(expectedPixelType);
     }
 
     [UnitTest]

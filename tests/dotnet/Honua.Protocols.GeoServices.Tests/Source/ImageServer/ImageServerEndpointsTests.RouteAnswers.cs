@@ -91,7 +91,8 @@ public partial class ImageServerEndpointsTests
             ("renderingRule", ThreeStopColormap)),
         ["rasterFunctionInfos"] = new(
             answer => NamesOf(answer.GetProperty("rasterFunctionInfos")).Should().Equal(
-                "None", "Identity", "Stretch", "Colormap", "Clip", "ExtractBand", "BandArithmetic")),
+                "None", "Identity", "Stretch", "Colormap", "Clip", "ExtractBand", "BandArithmetic",
+                "Hillshade", "Slope", "Aspect")),
         ["rasterAttributeTable"] = new(
             answer =>
             {

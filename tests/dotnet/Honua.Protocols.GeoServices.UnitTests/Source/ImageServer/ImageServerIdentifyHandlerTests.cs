@@ -22,7 +22,7 @@ using NSubstitute;
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer;
 
 [Protocol(TestProtocols.ImageServer)]
-public class ImageServerIdentifyHandlerTests
+public partial class ImageServerIdentifyHandlerTests
 {
     private readonly TestMetadataV2GraphProvider _graphProvider = ImageServerTestFixtures.BuildGraphWithLayer(1);
     private readonly IRasterStore _rasterStore = Substitute.For<IRasterStore>();
@@ -352,7 +352,7 @@ public class ImageServerIdentifyHandlerTests
 
         var jsonResult = result.Should().BeOfType<JsonHttpResult<IdentifyResponse>>().Which;
         jsonResult.Value!.Properties.Should().ContainKey("PixelSize");
-        jsonResult.Value.Properties!["PixelSize"].Should().Be(30);
+        jsonResult.Value.Properties!["PixelSize"].Should().Be(30d);
     }
 
     [UnitTest]
@@ -388,8 +388,7 @@ public class ImageServerIdentifyHandlerTests
         _rasterStore.GetPrimaryRasterInfoAsync(1, Arg.Any<CancellationToken>())
             .Returns(CreateTestRasterInfo());
 
-        // JSON geometry exceeding 1000 char limit
-        var padding = new string(' ', 1001);
+        var padding = new string(' ', (int)new Honua.Core.Configuration.GeometryLimits().MaxGeometrySize + 1);
         var context = CreateImageServerContext();
         var request = CreateRequest($"{{\"x\":10,\"y\":20,\"padding\":\"{padding}\"}}");
         var result = await _handler.IdentifyAsync(context, 1, request);

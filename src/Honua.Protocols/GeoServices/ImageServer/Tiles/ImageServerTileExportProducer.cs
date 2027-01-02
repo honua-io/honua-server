@@ -47,7 +47,8 @@ internal sealed class ImageServerTileExportProducer(IServiceScopeFactory scopeFa
         var descriptor = (TileExportRasterSourceDescriptor)plan.Source;
         var (layerId, snapshot, resolved) = await ResolvePinnedLayerAsync(
             services, descriptor, cancellationToken).ConfigureAwait(false);
-        var mergeStrategy = ImageServerV2Lookups.ResolveMergeStrategy(resolved.Resource, descriptor.MosaicRule);
+        var mosaicRule = ParseMosaicRule(descriptor.MosaicRule);
+        var mergeStrategy = ImageServerV2Lookups.ResolveMergeStrategy(resolved.Resource, mosaicRule);
         var (timestamp, timeStart) = ResolveTimeSelection(descriptor.TimeSelection);
         var cogResolver = await ResolveCogOnlyResolverAsync(
             new CogLayerLookup
@@ -67,6 +68,7 @@ internal sealed class ImageServerTileExportProducer(IServiceScopeFactory scopeFa
             Plan = plan,
             LayerId = layerId,
             MergeStrategy = mergeStrategy,
+            MosaicRule = mosaicRule,
             RasterFormat = ResolveRasterFormat(plan.TileImageFormat),
             Timestamp = timestamp,
             TimeStart = timeStart,
@@ -108,6 +110,7 @@ internal sealed class ImageServerTileExportProducer(IServiceScopeFactory scopeFa
         public required TileExportJobPlan Plan { get; init; }
         public required int LayerId { get; init; }
         public required RasterMergeStrategy MergeStrategy { get; init; }
+        public required ImageServerMosaicRule MosaicRule { get; init; }
         public required RasterFormat RasterFormat { get; init; }
         public DateTimeOffset? Timestamp { get; init; }
         public DateTimeOffset? TimeStart { get; init; }
@@ -172,45 +175,78 @@ internal sealed class ImageServerTileExportProducer(IServiceScopeFactory scopeFa
         foreach (var tile in TileExportGridPlanner.Create(context.Plan).Tiles)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (context.CogResolver is not null)
+            var bytes = context.CogResolver is not null
+                ? await ReadCogTileAsync(context, tile, cancellationToken).ConfigureAwait(false)
+                : await ReadStoredTileAsync(context, tile, cancellationToken).ConfigureAwait(false);
+            if (bytes is not null)
             {
-                if (await ReadCogTileAsync(context, tile, cancellationToken).ConfigureAwait(false) is { } cogBytes)
-                {
-                    yield return new TilePackageWriter.PackagedTile(tile.Level, tile.Column, tile.Row, cogBytes);
-                }
-
-                continue;
+                yield return new TilePackageWriter.PackagedTile(tile.Level, tile.Column, tile.Row, bytes);
             }
-
-            var envelope = ImageServerMosaicHelpers.CreateTileEnvelope(tile.Level, tile.Row, tile.Column);
-            var selected = await context.RasterStore.QueryRastersAsync(
-                context.LayerId,
-                new RasterSelectionQuery { Geometry = envelope, GeometrySrid = 3857, Timestamp = context.Timestamp, TimeStart = context.TimeStart },
-                cancellationToken).ConfigureAwait(false);
-            if (selected.Length == 0)
-            {
-                continue;
-            }
-
-            var rendered = selected.Length == 1
-                ? await context.RasterStore.GetImageTileAsync(
-                    context.LayerId, selected[0].Id, tile.Level, tile.Row, tile.Column, context.RasterFormat, cancellationToken).ConfigureAwait(false)
-                : await context.RasterStore.GetMosaicImageTileAsync(
-                    context.LayerId,
-                    Array.ConvertAll(selected, static raster => raster.Id),
-                    context.MergeStrategy,
-                    tile.Level,
-                    tile.Row,
-                    tile.Column,
-                    context.RasterFormat,
-                    cancellationToken).ConfigureAwait(false);
-            if (rendered is null || rendered.Value.Data.Length == 0)
-            {
-                continue;
-            }
-
-            yield return new TilePackageWriter.PackagedTile(tile.Level, tile.Column, tile.Row, rendered.Value.Data);
         }
+    }
+
+    private static async Task<byte[]?> ReadStoredTileAsync(
+        RenderTileContext context,
+        TileExportCoordinate tile,
+        CancellationToken cancellationToken)
+    {
+        var isLockRaster = context.MosaicRule.Method == MosaicMethod.LockRaster;
+        var selected = await context.RasterStore.QueryRastersAsync(
+            context.LayerId,
+            new RasterSelectionQuery
+            {
+                Geometry = ImageServerMosaicHelpers.CreateTileEnvelope(tile.Level, tile.Row, tile.Column),
+                GeometrySrid = 3857,
+                Timestamp = isLockRaster ? null : context.Timestamp,
+                TimeStart = isLockRaster ? null : context.TimeStart,
+            },
+            cancellationToken).ConfigureAwait(false);
+        selected = context.MosaicRule.RestrictToLockedRasters(selected);
+        if (selected.Length == 0)
+        {
+            return null;
+        }
+
+        var rendered = selected.Length == 1
+            ? await context.RasterStore.GetImageTileAsync(
+                context.LayerId, selected[0].Id, tile.Level, tile.Row, tile.Column, context.RasterFormat, cancellationToken).ConfigureAwait(false)
+            : await context.RasterStore.GetMosaicImageTileAsync(
+                BuildMosaicTileRequest(context, selected, tile),
+                cancellationToken).ConfigureAwait(false);
+        return rendered is { Data.Length: > 0 } found ? found.Data : null;
+    }
+
+    private static RasterMosaicTileRequest BuildMosaicTileRequest(
+        RenderTileContext context,
+        RasterInfo[] selected,
+        TileExportCoordinate tile) => new()
+        {
+            LayerId = context.LayerId,
+            RasterIds = Array.ConvertAll(selected, static raster => raster.Id),
+            MergeStrategy = context.MergeStrategy,
+            Ordering = context.MosaicRule.ToOrdering(),
+            AttributeSort = context.MosaicRule.ToAttributeSort(),
+            Format = context.RasterFormat,
+            Level = tile.Level,
+            Row = tile.Row,
+            Col = tile.Column,
+        };
+
+    private static ImageServerMosaicRule ParseMosaicRule(string? rawMosaicRule)
+    {
+        if (!ImageServerMosaicRule.TryParse(rawMosaicRule, out var rule, out var error, out var isNotImplemented))
+        {
+            throw isNotImplemented
+                ? new NotSupportedException(error)
+                : new ArgumentException(error, nameof(rawMosaicRule));
+        }
+
+        if (!rule.IsSupportedByTileExport)
+        {
+            throw new NotSupportedException(ImageServerMosaicRule.TileExportUnsupportedMethodMessage);
+        }
+
+        return rule;
     }
 
     private static int ParseLayerId(string layerId)

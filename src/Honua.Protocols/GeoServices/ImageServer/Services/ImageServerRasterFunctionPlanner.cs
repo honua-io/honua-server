@@ -49,25 +49,31 @@ internal sealed class ImageServerRasterFunctionException : Exception
     }
 }
 
+internal readonly record struct RasterFunctionDescriptor(string Name, string Description);
+
 internal sealed class ImageServerRasterFunctionPlanner
 {
     public const int MaxChainDepth = 8;
 
-    private static readonly HashSet<string> SupportedFunctions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "Identity",
-        "Stretch",
-        "Colormap",
-        "Clip",
-        "ExtractBand",
-        "BandArithmetic",
-        "Hillshade",
-        "Slope",
-        "Aspect",
-    };
+    internal static readonly RasterFunctionDescriptor[] SupportedFunctionDescriptors =
+    [
+        new("Identity", "Passes the source raster through unchanged."),
+        new("Stretch", "Applies a stretch (esriRasterStretchType) to enhance contrast."),
+        new("Colormap", "Maps single-band pixel values to RGBA using explicit [value, r, g, b] stops, a named ColorrampName, or an inline algorithmic/multipart Colorramp object."),
+        new("Clip", "Clips the raster to a clipping geometry or extent."),
+        new("ExtractBand", "Selects and reorders output bands by 0-based band index (BandIds)."),
+        new("BandArithmetic", "Derives an analytic band from two source bands: Method 1 (NDVI), 2 (SAVI) or 18 (NDWI), with 1-based BandIndexes such as \"4 3\"."),
+        new("Hillshade", "Computes shaded relief from elevation using sun azimuth, altitude, and z-factor."),
+        new("Slope", "Computes terrain slope from elevation in degrees or percent rise."),
+        new("Aspect", "Computes terrain aspect (downslope compass direction) from elevation."),
+    ];
+
+    private static readonly HashSet<string> SupportedFunctions = new(
+        SupportedFunctionDescriptors.Select(static d => d.Name),
+        StringComparer.OrdinalIgnoreCase);
 
     private static readonly string SupportedFunctionsText =
-        "Identity, Stretch, Colormap, Clip, ExtractBand, BandArithmetic, Hillshade, Slope, Aspect.";
+        string.Join(", ", SupportedFunctionDescriptors.Select(static d => d.Name)) + ".";
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static", Justification = "Retains the instance API used by dependency-injected consumers.")]
     public RasterFunctionPlan Plan(RasterFunctionDocument document)
@@ -893,11 +899,20 @@ internal sealed class ImageServerRasterFunctionPlanner
                 return RenderingRuleMapping.Invalid("Colormap stop value must be a finite number.");
             }
 
-            var red = ClampChannel(stop[1]);
-            var green = ClampChannel(stop[2]);
-            var blue = ClampChannel(stop[3]);
-            var alpha = stop.GetArrayLength() >= 5 ? ClampChannel(stop[4]) : (byte)255;
-            entries.Add(new RasterColormapEntry(value, red, green, blue, alpha));
+            if (ParseChannel(stop[1]) is not { } red ||
+                ParseChannel(stop[2]) is not { } green ||
+                ParseChannel(stop[3]) is not { } blue)
+            {
+                return RenderingRuleMapping.Invalid("Colormap stop RGB channels must be numbers.");
+            }
+
+            var alpha = stop.GetArrayLength() >= 5 ? ParseChannel(stop[4]) : (byte)255;
+            if (alpha is null)
+            {
+                return RenderingRuleMapping.Invalid("Colormap stop alpha channel must be a number.");
+            }
+
+            entries.Add(new RasterColormapEntry(value, red, green, blue, alpha.Value));
         }
 
         return RenderingRuleMapping.Executable(null, new RasterColormap { Entries = entries });
@@ -917,20 +932,16 @@ internal sealed class ImageServerRasterFunctionPlanner
         return false;
     }
 
-    private static byte ClampChannel(JsonElement element)
+    private static byte? ParseChannel(JsonElement element)
     {
-        if (element.ValueKind == JsonValueKind.Number && element.TryGetDouble(out var value))
+        if (element.ValueKind == JsonValueKind.Number &&
+            element.TryGetDouble(out var value) &&
+            !double.IsNaN(value))
         {
-            if (double.IsNaN(value))
-            {
-                return 0;
-            }
-
-            // Clamp in double space so +Infinity saturates to 255 instead of wrapping via int.MinValue.
             return (byte)Math.Clamp(Math.Round(value, MidpointRounding.AwayFromZero), 0.0, 255.0);
         }
 
-        return 0;
+        return null;
     }
 
     private static RenderingRuleMapping MapStretchArguments(Dictionary<string, object?> arguments)

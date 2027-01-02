@@ -4,6 +4,7 @@
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.ControlPlane.Abstractions;
+using Honua.Protocols.GeoServices;
 using Honua.Protocols.GeoServices.MapServer.Models;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -48,6 +49,35 @@ public sealed class MapServerExportTilesJobEndpointTests
             var result = await fixture.Client.GetAsync(
                 $"/rest/services/{serviceId}/MapServer/jobs/{jobId}/results/out_service_url");
             (await result.Content.ReadAsStringAsync()).Should().NotContain("out_service_url\":{\"value");
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Export)]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/estimateExportTilesSize")]
+    public async Task EstimateExportTilesSize_CompactV2StorageFormatType_ReportsTheDurablePackage()
+    {
+        var fixture = await CreateDurableFixtureAsync();
+        try
+        {
+            foreach (var storageFormat in new[] { "", "&storageFormat=zip" })
+            {
+                using var response = await fixture.Client.GetAsync(
+                    $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/estimateExportTilesSize?f=json" +
+                    $"&storageFormatType={ExportTilesRequestParser.CompactV2StorageMode}{storageFormat}" +
+                    "&exportExtent=-180,-85,180,85&exportExtentSR=4326&levels=0,1&maxTiles=1000");
+                var content = await response.Content.ReadAsStringAsync();
+                var estimate = JsonSerializer.Deserialize(content, MapServerJsonContext.Default.ExportTilesEstimateResponse);
+
+                estimate.Should().NotBeNull($"estimate response was: {content}");
+                estimate!.TilePackage.Should().BeTrue();
+                estimate.StorageFormat.Should().Be("tpkx");
+                estimate.ContentType.Should().Be("application/octet-stream");
+            }
         }
         finally
         {

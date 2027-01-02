@@ -57,6 +57,12 @@ internal static partial class ImageServerSoapEndpoints
             return CreateSoapFault(error!, StatusCodes.Status400BadRequest, request.SoapNamespace);
         }
 
+        if (kind == CatalogSoapResultKind.Items)
+        {
+            values["resultRecordCount"] = ResolveMaxRecordCount(request.HttpContext)
+                .ToString(CultureInfo.InvariantCulture);
+        }
+
         var revalidation = await RevalidateRasterPublicationAsync(
             request.Resolution,
             request.HttpContext,
@@ -221,6 +227,14 @@ internal static partial class ImageServerSoapEndpoints
         if (!TryGetPayload<CatalogQueryResponse>(result, out var response))
         {
             return (null, CreateSoapFaultFromResult(result, "Image catalog query failed.", request.SoapNamespace));
+        }
+
+        if (response.ExceededTransferLimit)
+        {
+            return (null, CreateSoapFault(
+                "Catalog query exceeded the maximum record count. Narrow the filter to avoid truncated results.",
+                StatusCodes.Status400BadRequest,
+                request.SoapNamespace));
         }
 
         var geometrySrid = response.Features
@@ -700,7 +714,8 @@ internal static partial class ImageServerSoapEndpoints
             {
                 if (!TryReadSoapDouble(point, "X", out var x) || !TryReadSoapDouble(point, "Y", out var y))
                 {
-                    continue;
+                    error = $"{partName} geometry point requires finite numeric X and Y coordinates.";
+                    return false;
                 }
 
                 writer.WriteStartArray();
@@ -732,7 +747,8 @@ internal static partial class ImageServerSoapEndpoints
         {
             if (!TryReadSoapDouble(point, "X", out var x) || !TryReadSoapDouble(point, "Y", out var y))
             {
-                continue;
+                error = "Multipoint geometry point requires finite numeric X and Y coordinates.";
+                return false;
             }
 
             writer.WriteStartArray();
@@ -852,10 +868,14 @@ internal static partial class ImageServerSoapEndpoints
     }
 
     private static bool TryReadSoapDouble(XElement parent, string localName, out double value)
-        => double.TryParse(
-               DirectChildText(parent, localName),
-               NumberStyles.Float | NumberStyles.AllowThousands,
-               CultureInfo.InvariantCulture,
-               out value)
-           && double.IsFinite(value);
+    {
+        if (ParseSoapDouble(DirectChildText(parent, localName)) is { } parsed)
+        {
+            value = parsed;
+            return true;
+        }
+
+        value = 0;
+        return false;
+    }
 }

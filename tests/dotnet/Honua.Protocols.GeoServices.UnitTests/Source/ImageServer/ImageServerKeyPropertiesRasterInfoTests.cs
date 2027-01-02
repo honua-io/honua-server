@@ -379,8 +379,7 @@ public sealed class ImageServerKeyPropertiesRasterInfoTests
             RasterMergeStrategy.Min, null, 256, Arg.Any<RasterIdentifyRendering?>(), Arg.Any<CancellationToken>())
             .Returns([new RasterHistogram { Band = 3, BinCount = 1, Min = 30, Max = 39, Counts = [300] }]);
         var handler = new ImageServerRasterMetadataHandler(graph, store, NullLogger<ImageServerRasterMetadataHandler>.Instance);
-        var result = await handler.ReadHistogramsAsync(1, rasters,
-            RasterMergeStrategy.Min, CancellationToken.None);
+        var result = await handler.ReadHistogramsAsync(CompleteWithinBudget(rasters), CancellationToken.None);
         result.Should().ContainSingle().Which.SourceBand.Should().Be(3);
         await graph.DidNotReceive().GetCurrentAsync(Arg.Any<CancellationToken>());
         await store.DidNotReceive().ListRastersAsync(Arg.Any<int>(), Arg.Any<CancellationToken>());
@@ -400,13 +399,20 @@ public sealed class ImageServerKeyPropertiesRasterInfoTests
                 new RasterHistogram { Band = 3, BinCount = 1, Min = 30, Max = 39, Counts = [300] }
             ]);
         var handler = new ImageServerRasterMetadataHandler(graph, store, NullLogger<ImageServerRasterMetadataHandler>.Instance);
-        var result = await handler.ReadHistogramsAsync(1, new[] { Raster }, RasterMergeStrategy.Min,
-            CancellationToken.None, [3]);
+        var result = await handler.ReadHistogramsAsync(CompleteWithinBudget([Raster]) with { Bands = [3] }, CancellationToken.None);
         result.Should().ContainSingle().Which.SourceBand.Should().Be(3);
         await store.Received(1).GetHistogramsAsync(1, Raster.Id,
             Arg.Is<int[]>(bands => bands.SequenceEqual(new[] { 3 })), 256,
             Arg.Any<RasterIdentifyRendering?>(), Arg.Any<CancellationToken>());
     }
+
+    private static HistogramReadRequest CompleteWithinBudget(RasterInfo[] rasters) => new()
+    {
+        LayerId = 1,
+        Rasters = rasters,
+        MergeStrategy = RasterMergeStrategy.Min,
+        OnBudgetExceeded = () => Assert.Fail("The histogram read must finish within its budget."),
+    };
 
     [UnitTest]
     public void StatisticsBudgetKey_SeparatesBandSelectionsFromAllBands()
@@ -415,6 +421,17 @@ public sealed class ImageServerKeyPropertiesRasterInfoTests
         var first = ImageServerStatisticsBudget.CreateStatisticsOperationKey(null, 1, [7], RasterMergeStrategy.Min, [1]);
         var third = ImageServerStatisticsBudget.CreateStatisticsOperationKey(null, 1, [7], RasterMergeStrategy.Min, [3]);
         first.Should().NotBe(all).And.NotBe(third);
+    }
+
+    [UnitTheory]
+    [InlineData("1BB", "U1")]
+    [InlineData("2BUI", "U2")]
+    [InlineData("4BUI", "U4")]
+    public void BuildResponse_SubBytePixelTypes_MapToCanonicalPixelType(string storedPixelType, string expectedPixelType)
+    {
+        var response = ImageServerKeyPropertiesHandler.BuildResponse(Raster with { PixelType = storedPixelType });
+
+        response.DataType.Should().Be(expectedPixelType);
     }
 
     [UnitTheory]

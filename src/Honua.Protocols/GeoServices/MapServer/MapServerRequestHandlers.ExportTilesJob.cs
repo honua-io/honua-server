@@ -31,19 +31,19 @@ namespace Honua.Protocols.GeoServices.MapServer;
 // synchronous flat-ZIP / exploded-TPK behavior byte-for-byte.
 internal static partial class MapServerEndpoints
 {
-    private const string CompactV2StorageMode = "esriMapCacheStorageModeCompactV2";
-
     private static bool IsCompactV2Requested(Dictionary<string, StringValues> values)
-    {
-        var storageFormatType = GetValue(values, "storageFormatType");
-        if (!string.IsNullOrWhiteSpace(storageFormatType)
-            && string.Equals(storageFormatType.Trim(), CompactV2StorageMode, StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
+        => ExportTilesRequestParser.IsCompactV2Requested(
+            GetValue(values, "storageFormatType"), GetValue(values, "storageFormat"));
 
+    private static string? ResolveStorageFormat(
+        HttpContext context, Dictionary<string, StringValues> values, ExportTilesFormatMode mode)
+    {
         var storageFormat = GetValue(values, "storageFormat");
-        return storageFormat?.Trim().ToLowerInvariant() is "tpkx" or "compact" or "compactv2";
+        return mode == ExportTilesFormatMode.Estimate
+            && context.RequestServices.GetService<ITileExportJobService>() is not null
+            ? ExportTilesRequestParser.ResolveDurableEstimateStorageFormat(
+                GetValue(values, "storageFormatType"), storageFormat)
+            : storageFormat;
     }
 
     private static async Task<IResult> SubmitDurableExportAsync(

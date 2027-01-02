@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -140,6 +141,165 @@ public sealed class ImageServerFindHandlerTests
         json.Value!.Images.Should().ContainSingle().Which.Id.Should().Be(2);
     }
 
+    [UnitTest]
+    [Operation(Operations.Query)]
+    public async Task FindAsync_HighLatitudeGeographic4326_RanksByGeodesicDistance()
+    {
+        var reader = Substitute.For<IImageServerCatalogReader>();
+        reader.ReadAsync(1, Arg.Any<ImageServerCatalogQuery>(), Arg.Any<CancellationToken>())
+            .Returns(new ImageServerCatalogPage
+            {
+                Items =
+                [
+                    CreateItem((1, 1.2, 60.0, 4326)),
+                    CreateItem((2, 0.0, 61.0, 4326)),
+                ],
+                TotalCount = 2,
+                ExceededTransferLimit = false,
+                AggregateExtent = null,
+            });
+        var handler = new ImageServerFindHandler(_graphProvider, reader, NullLogger<ImageServerFindHandler>.Instance);
+        var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["toGeometry"] = """{"x":0,"y":60,"spatialReference":{"wkid":4326}}""",
+            ["maxCount"] = "1",
+        };
+
+        var result = await handler.FindAsync(CreateContext(), 1, values, CancellationToken.None);
+
+        var json = result.Should().BeOfType<JsonHttpResult<ImageServerFindResponse>>().Which;
+        json.Value!.Images.Should().ContainSingle().Which.Id.Should().Be(1);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    public async Task FindAsync_WebMercatorAlias900913And3857_RanksNearestWithoutTransform()
+    {
+        var reader = Substitute.For<IImageServerCatalogReader>();
+        reader.ReadAsync(1, Arg.Any<ImageServerCatalogQuery>(), Arg.Any<CancellationToken>())
+            .Returns(new ImageServerCatalogPage
+            {
+                Items =
+                [
+                    CreateItem((1, 500, 0, 3857)),
+                    CreateItem((2, 10, 0, 3857)),
+                ],
+                TotalCount = 2,
+                ExceededTransferLimit = false,
+                AggregateExtent = null,
+            });
+        var handler = new ImageServerFindHandler(_graphProvider, reader, NullLogger<ImageServerFindHandler>.Instance);
+        var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["toGeometry"] = """{"x":0,"y":0,"spatialReference":{"wkid":900913}}""",
+            ["maxCount"] = "1",
+        };
+
+        var result = await handler.FindAsync(CreateContext(), 1, values, CancellationToken.None);
+
+        var json = result.Should().BeOfType<JsonHttpResult<ImageServerFindResponse>>().Which;
+        json.Value!.Images.Should().ContainSingle().Which.Id.Should().Be(2);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    public async Task FindAsync_NullFootprintSridAgainstDeclaredTargetSrid_DoesNotCompareMismatchedCoordinates()
+    {
+        var reader = Substitute.For<IImageServerCatalogReader>();
+        reader.ReadAsync(1, Arg.Any<ImageServerCatalogQuery>(), Arg.Any<CancellationToken>())
+            .Returns(new ImageServerCatalogPage
+            {
+                Items =
+                [
+                    CreateItem((1, 0, 0, null)),
+                    CreateItem((2, 50, 0, 3857)),
+                ],
+                TotalCount = 2,
+                ExceededTransferLimit = false,
+                AggregateExtent = null,
+            });
+        var handler = new ImageServerFindHandler(_graphProvider, reader, NullLogger<ImageServerFindHandler>.Instance);
+        var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["toGeometry"] = """{"x":0,"y":0,"spatialReference":{"wkid":3857}}""",
+            ["maxCount"] = "1",
+        };
+
+        var result = await handler.FindAsync(CreateContext(), 1, values, CancellationToken.None);
+
+        var json = result.Should().BeOfType<JsonHttpResult<ImageServerFindResponse>>().Which;
+        json.Value!.Images.Should().ContainSingle().Which.Id.Should().Be(2);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    public async Task FindAsync_WhenCatalogPageExceedsTransferLimit_ReportsExceededTransferLimit()
+    {
+        var reader = Substitute.For<IImageServerCatalogReader>();
+        reader.ReadAsync(1, Arg.Any<ImageServerCatalogQuery>(), Arg.Any<CancellationToken>())
+            .Returns(new ImageServerCatalogPage
+            {
+                Items =
+                [
+                    CreateItem((1, 10, 0, 3857)),
+                    CreateItem((2, 20, 0, 3857)),
+                ],
+                TotalCount = 1200,
+                ExceededTransferLimit = true,
+                AggregateExtent = null,
+            });
+        var handler = new ImageServerFindHandler(_graphProvider, reader, NullLogger<ImageServerFindHandler>.Instance);
+        var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["toGeometry"] = """{"x":0,"y":0,"spatialReference":{"wkid":3857}}""",
+            ["maxCount"] = "2",
+        };
+
+        var context = CreateContext();
+        var result = await handler.FindAsync(context, 1, values, CancellationToken.None);
+        await result.ExecuteAsync(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+        context.Response.Body.Position = 0;
+        using var doc = await JsonDocument.ParseAsync(context.Response.Body);
+        doc.RootElement.TryGetProperty("exceededTransferLimit", out var exceeded).Should().BeTrue();
+        exceeded.GetBoolean().Should().BeTrue();
+    }
+
+    [UnitTheory]
+    [Operation(Operations.Query)]
+    [InlineData(3857, 2)]
+    [InlineData(4326, 3)]
+    public async Task FindAsync_TargetWithoutSpatialReference_RanksInEachImagesOwnReference(
+        int footprintSrid, long nearestObjectId)
+    {
+        var reader = Substitute.For<IImageServerCatalogReader>();
+        reader.ReadAsync(1, Arg.Any<ImageServerCatalogQuery>(), Arg.Any<CancellationToken>())
+            .Returns(new ImageServerCatalogPage
+            {
+                Items =
+                [
+                    CreateItem((1, 0, 80, footprintSrid)),
+                    CreateItem((2, 0, 61, footprintSrid)),
+                    CreateItem((3, 1.2, 60, footprintSrid)),
+                ],
+                TotalCount = 3,
+                ExceededTransferLimit = false,
+                AggregateExtent = null,
+            });
+        var handler = new ImageServerFindHandler(_graphProvider, reader, NullLogger<ImageServerFindHandler>.Instance);
+        var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["toGeometry"] = """{"x":0,"y":60}""",
+            ["maxCount"] = "1",
+        };
+
+        var result = await handler.FindAsync(CreateContext(), 1, values, CancellationToken.None);
+
+        var json = result.Should().BeOfType<JsonHttpResult<ImageServerFindResponse>>().Which;
+        json.Value!.Images.Should().ContainSingle().Which.Id.Should().Be(nearestObjectId);
+    }
+
     private static DefaultHttpContext CreateContext(ICoordinateTransformService? transform = null)
     {
         var masks = Substitute.For<IFieldMaskSource>();
@@ -155,7 +315,7 @@ public sealed class ImageServerFindHandlerTests
         });
     }
 
-    private static ImageServerCatalogItem CreateItem((long ObjectId, double CenterX, double CenterY, int Srid) item) => new()
+    private static ImageServerCatalogItem CreateItem((long ObjectId, double CenterX, double CenterY, int? Srid) item) => new()
     {
         ObjectId = item.ObjectId,
         Name = $"raster-{item.ObjectId}",

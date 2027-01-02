@@ -9,6 +9,10 @@ public sealed class ImageServerFindResponse
 {
     [JsonPropertyName("images")]
     public ImageServerFindImage[] Images { get; init; } = [];
+
+    [JsonPropertyName("exceededTransferLimit")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ExceededTransferLimit { get; init; }
 }
 
 public sealed class ImageServerFindImage

@@ -660,7 +660,6 @@ public sealed record ExportImageRequest
 public sealed class IdentifyRequest
 {
     [Required(ErrorMessage = "Geometry is required")]
-    [StringLength(1000, ErrorMessage = "Geometry is too long")]
     public required string Geometry { get; init; }
 
     [StringLength(50, ErrorMessage = "GeometryType is too long")]
@@ -678,8 +677,7 @@ public sealed class IdentifyRequest
     [StringLength(8192, ErrorMessage = "MultidimensionalDefinition is too long")]
     public string? MultidimensionalDefinition { get; init; }
 
-    [Range(1, 1000, ErrorMessage = "PixelSize must be between 1 and 1000")]
-    public int? PixelSize { get; init; }
+    public double? PixelSize { get; init; }
 
     [StringLength(100, ErrorMessage = "Time is too long")]
     public string? Time { get; init; }

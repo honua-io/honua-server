@@ -7,6 +7,7 @@ using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Infrastructure.Models;
 using Honua.Protocols.GeoServices.ImageServer.Models;
+using Honua.Protocols.GeoServices.ImageServer.Raster;
 using Honua.Protocols.GeoServices.ImageServer.Services;
 using Honua.ServiceDefaults;
 using Microsoft.AspNetCore.Http;
@@ -46,7 +47,7 @@ internal sealed class ImageServerRasterItemHandler
                 PixelSizeY = transform is { Length: >= 6 } ? Math.Abs(transform[5]) : null,
                 Extent = BuildExtent(raster.Extent, spatialReference),
                 BandCount = raster.BandCount,
-                PixelType = ImageServerKeyPropertiesHandler.MapPixelType(raster.PixelType),
+                PixelType = ImageServerPixelTypes.ToServicePixelType(raster.PixelType) ?? "U8",
             };
             return Task.FromResult<(IResult Result, int Count)>((
                 Results.Json(response, ImageServerJsonContext.Default.RasterItemInfoResponse), 1));

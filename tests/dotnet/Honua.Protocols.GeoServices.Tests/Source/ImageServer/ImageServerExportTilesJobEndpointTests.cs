@@ -10,6 +10,7 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Protocols.GeoServices.ImageServer.Handlers;
 using Honua.Protocols.GeoServices.ImageServer.Models;
 using Honua.Protocols.GeoServices.ImageServer.Services;
 using Honua.TestKit;
@@ -93,6 +94,41 @@ public sealed class ImageServerExportTilesJobEndpointTests
 
     [IntegrationTest]
     [Operation(Operations.Export)]
+    [Endpoint("GET /rest/services/{id}/ImageServer/exportTiles")]
+    public async Task ExportTiles_InvalidOrUnsupportedMosaicRule_ReturnsErrorEnvelope()
+    {
+        var fixture = await CreateDurableFixtureAsync();
+        try
+        {
+            foreach (var storageFormat in new[] { "", $"&storageFormatType={ImageServerExportTilesHandler.CompactV2StorageMode}" })
+            {
+                foreach (var (mosaicRule, expectedCode) in new[]
+                {
+                    ("{not-json", 400),
+                    ("""{"mosaicMethod":"esriMosaicCenter"}""", 501),
+                    ("""{"mosaicMethod":"esriMosaicSeamline"}""", 501),
+                })
+                {
+                    using var response = await fixture.Client.GetAsync(
+                        $"/rest/services/{TestLayerId}/ImageServer/exportTiles?f=json{storageFormat}" +
+                        "&exportExtent=-180,-85,180,85&exportExtentSR=4326&levels=0,1&format=png&maxTiles=1000" +
+                        $"&mosaicRule={Uri.EscapeDataString(mosaicRule)}");
+
+                    using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                    var error = body.RootElement.GetProperty("error");
+                    error.GetProperty("code").GetInt32().Should().Be(expectedCode);
+                    error.GetRawText().Should().Contain("mosaicRule");
+                }
+            }
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Export)]
     [Endpoint("POST /rest/services/{id}/ImageServer/jobs/{jobId}/cancel")]
     [Endpoint("GET /rest/services/{id}/ImageServer/jobs/{jobId}/results/out_service_url")]
     public async Task ExportTiles_CancelAndResult_NumericLayer()
@@ -104,15 +140,12 @@ public sealed class ImageServerExportTilesJobEndpointTests
 
             var cancel = await fixture.Client.PostAsync(
                 $"/rest/services/{TestLayerId}/ImageServer/jobs/{jobId}/cancel", content: null);
-            var cancelBody = await cancel.Content.ReadAsStringAsync();
-            cancelBody.Should().Contain("esriJobCancelled");
+            cancel.StatusCode.Should().Be(HttpStatusCode.OK);
+            (await cancel.Content.ReadAsStringAsync()).Should().Contain("esriJobCancelled");
 
-            // A cancelled (non-succeeded) job has no result package; the route surfaces the sanitized
-            // precondition rather than a URL.
             var result = await fixture.Client.GetAsync(
                 $"/rest/services/{TestLayerId}/ImageServer/jobs/{jobId}/results/out_service_url");
-            var resultBody = await result.Content.ReadAsStringAsync();
-            resultBody.Should().NotContain("out_service_url\":{\"value");
+            await result.AssertGeoServicesErrorAsync(400);
 
             var server = $"/rest/services/{TestLayerId}/ImageServer";
             await fixture.ShouldDeliverTheStoredPackageAsync(
@@ -138,15 +171,21 @@ public sealed class ImageServerExportTilesJobEndpointTests
             var jobId = await SubmitCompactJobAsync(fixture, $"/rest/services/{serviceId}/ImageServer/exportTiles");
 
             var status = await fixture.Client.GetAsync($"/rest/services/{serviceId}/ImageServer/jobs/{jobId}");
-            (await status.Content.ReadAsStringAsync()).Should().Contain(jobId);
+            status.StatusCode.Should().Be(HttpStatusCode.OK);
+            var statusBody = JsonSerializer.Deserialize(
+                await status.Content.ReadAsStringAsync(),
+                ImageServerJsonContext.Default.ImageServerExportTilesJobStatusResponse);
+            statusBody!.JobId.Should().Be(jobId);
+            statusBody.JobStatus.Should().Be("esriJobSubmitted");
 
             var cancel = await fixture.Client.PostAsync(
                 $"/rest/services/{serviceId}/ImageServer/jobs/{jobId}/cancel", content: null);
+            cancel.StatusCode.Should().Be(HttpStatusCode.OK);
             (await cancel.Content.ReadAsStringAsync()).Should().Contain("esriJobCancelled");
 
             var result = await fixture.Client.GetAsync(
                 $"/rest/services/{serviceId}/ImageServer/jobs/{jobId}/results/out_service_url");
-            (await result.Content.ReadAsStringAsync()).Should().NotContain("out_service_url\":{\"value");
+            await result.AssertGeoServicesErrorAsync(400);
 
             var server = $"/rest/services/{serviceId}/ImageServer";
             await fixture.ShouldDeliverTheStoredPackageAsync(

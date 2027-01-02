@@ -13,6 +13,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Protocols.GeoServices.ImageServer.Models;
+using Honua.Protocols.GeoServices.ImageServer.Raster;
 using Honua.Protocols.GeoServices.ImageServer.Services;
 using Honua.Infrastructure.Models;
 using Honua.ServiceDefaults;
@@ -242,7 +243,7 @@ internal sealed class ImageServerMetadataHandler
                 PixelSizeX = CalculatePixelSize(coverageGrid is null ? rasters : [referenceRaster], extent.Value),
                 PixelSizeY = CalculatePixelSize(coverageGrid is null ? rasters : [referenceRaster], extent.Value, isHeight: true),
                 BandCount = referenceRaster.BandCount,
-                PixelType = MapPixelType(referenceRaster.PixelType),
+                PixelType = ImageServerPixelTypes.ToServicePixelType(referenceRaster.PixelType) ?? "U8",
                 MinPixelSize = MinPixelSize,
                 MaxPixelSize = MaxPixelSize,
                 // Desktop GSR clients will not draw outside these. Zero is the GSR "no limit" sentinel
@@ -376,23 +377,6 @@ internal sealed class ImageServerMetadataHandler
         RasterMergeStrategy.Min => "Min",
         _ => "First"
     };
-
-    private static string MapPixelType(string postgisPixelType)
-    {
-        // Map PostGIS pixel types to GSR pixel types
-        return postgisPixelType.ToUpperInvariant() switch
-        {
-            "8BUI" => "U8",
-            "8BSI" => "S8",
-            "16BUI" => "U16",
-            "16BSI" => "S16",
-            "32BUI" => "U32",
-            "32BSI" => "S32",
-            "32BF" => "F32",
-            "64BF" => "F64",
-            _ => "U8" // Default fallback
-        };
-    }
 
     private static ImageServerTimeInfo? BuildTimeInfo(
         (string? StartTimeField, string? EndTimeField, string? TrackIdField) timeHints,

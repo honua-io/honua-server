@@ -5,13 +5,17 @@ using System.Net;
 using System.Net.Http;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
+using Honua.TestKit.Helpers;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer;
@@ -159,8 +163,19 @@ public class ImageServerRasterMetadataTests : IClassFixture<ImageServerRasterMet
         var infos = json.RootElement.GetProperty("rasterFunctionInfos");
         infos.GetArrayLength().Should().BeGreaterThan(0);
         var names = infos.EnumerateArray().Select(e => e.GetProperty("name").GetString()).ToArray();
-        names.Should().Contain("Stretch");
-        names.Should().Contain("Clip");
+        names.Should().Contain(
+        [
+            "None",
+            "Identity",
+            "Stretch",
+            "Colormap",
+            "Clip",
+            "ExtractBand",
+            "BandArithmetic",
+            "Hillshade",
+            "Slope",
+            "Aspect",
+        ]);
 
         using var rasterFunctionInfosContent = new FormUrlEncodedContent(new[] { new KeyValuePair<string, string>("f", "json") });
         var postResponse = await _fixture.Client.PostAsync(
@@ -293,5 +308,93 @@ public class ImageServerRasterMetadataTests : IClassFixture<ImageServerRasterMet
         var missingLayer = await _fixture.Client.GetAsync(
             "/rest/services/99999/ImageServer/histograms?f=json");
         await missingLayer.AssertGeoServicesErrorAsync(404);
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /rest/services/{id}/ImageServer/statistics")]
+    [Operation(Operations.Metadata)]
+    public async Task Statistics_CogOnlyLayer_ReturnsComputedStatisticsAndHonorsEntitlement()
+    {
+        var services = CreateCogOnlyStatisticsServices();
+
+        await using var entitledApp = await CreateCogAppAsync(services, HonuaEdition.Pro);
+        var okResponse = await entitledApp.Client.GetAsync($"/rest/services/{TestLayerId}/ImageServer/statistics?f=json");
+        okResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var okJson = JsonDocument.Parse(await okResponse.Content.ReadAsStringAsync());
+        var stats = okJson.RootElement.GetProperty("statistics");
+        stats.GetArrayLength().Should().Be(1);
+        stats[0].GetProperty("min").GetDouble().Should().Be(10);
+        stats[0].GetProperty("max").GetDouble().Should().Be(30);
+        stats[0].GetProperty("mean").GetDouble().Should().BeApproximately(20, 1e-6);
+
+        await using var unentitledApp = await CreateCogAppAsync(services, HonuaEdition.Community);
+        var deniedResponse = await unentitledApp.Client.GetAsync($"/rest/services/{TestLayerId}/ImageServer/statistics?f=json");
+        await deniedResponse.AssertGeoServicesErrorAsync(402);
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /rest/services/{id}/ImageServer/histograms")]
+    [Operation(Operations.Metadata)]
+    public async Task Histograms_WhenBudgetExpires_ReturnsRetryableServiceUnavailable()
+    {
+        var store = CreateRasterStoreSubstitute();
+        store.GetHistogramsAsync(Arg.Any<int>(), Arg.Any<long>(), Arg.Any<int[]?>(), Arg.Any<int>(), Arg.Any<RasterIdentifyRendering?>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromException<RasterHistogram[]>(new TimeoutException("simulated budget expiry")));
+
+        await using var timeoutApp = new WebAppFixture().ConfigureServices(s =>
+        {
+            s.RemoveAll<IRasterStore>();
+            s.AddSingleton(store);
+        });
+        await timeoutApp.InitializeAsync();
+
+        var response = await timeoutApp.Client.GetAsync($"/rest/services/{TestLayerId}/ImageServer/histograms?f=json");
+        await response.AssertGeoServicesErrorAsync(503);
+    }
+
+    private static async Task<WebAppFixture> CreateCogAppAsync(
+        (IRasterStore RasterStore, ICogStore CogStore, ICogTileResolver TileResolver) doubles,
+        HonuaEdition edition)
+    {
+        var app = new WebAppFixture()
+            .WithTestLicense(edition)
+            .ConfigureServices(s =>
+            {
+                s.RemoveAll<IRasterStore>();
+                s.RemoveAll<ICogStore>();
+                s.RemoveAll<ICogTileResolver>();
+                s.AddSingleton(doubles.RasterStore);
+                s.AddSingleton(doubles.CogStore);
+                s.AddSingleton(doubles.TileResolver);
+            });
+        await app.InitializeAsync();
+        return app;
+    }
+
+    private static (IRasterStore RasterStore, ICogStore CogStore, ICogTileResolver TileResolver) CreateCogOnlyStatisticsServices()
+    {
+        var rasterStore = Substitute.For<IRasterStore>();
+        rasterStore.ListRastersAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(Array.Empty<RasterInfo>());
+        var extent = new RasterExtent { XMin = -13638811.83098057, YMin = 4539747.983913188, XMax = -13619243.951739565, YMax = 4559315.863154193 };
+        var registration = new CogRegistration
+        {
+            Id = 7,
+            LayerId = TestLayerId,
+            Name = "cog-stats-test",
+            Provider = CloudStorageProvider.AwsS3,
+            Bucket = "fixtures",
+            ObjectKey = "cog/stats-3857.tif",
+            Metadata = new CogMetadata(512, 512, 1, "uint8", 3857, "DEFLATE", 256, 256, [new(0, 512, 512, 0, [], []), new(1, 256, 256, 0, [], [])], extent),
+            CreatedAt = DateTimeOffset.UnixEpoch,
+        };
+        var cogStore = Substitute.For<ICogStore>();
+        cogStore.ListByLayerAsync(TestLayerId, Arg.Any<CancellationToken>()).Returns([registration]);
+        var samples = new byte[256 * 256];
+        Array.Fill(samples, (byte)10, 0, samples.Length / 2);
+        Array.Fill(samples, (byte)30, samples.Length / 2, samples.Length / 2);
+        var tileResolver = Substitute.For<ICogTileResolver>();
+        tileResolver.GetTileAsync(Arg.Is<CogRegistration>(r => r.Id == 7), 11, 791, 327, RasterFormat.Raw, Arg.Any<CancellationToken>())
+            .Returns(new RasterResult { Data = samples, ContentType = "application/octet-stream", Width = 256, Height = 256 });
+        return (rasterStore, cogStore, tileResolver);
     }
 }

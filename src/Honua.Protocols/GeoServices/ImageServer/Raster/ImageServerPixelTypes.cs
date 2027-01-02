@@ -7,7 +7,7 @@ internal static class ImageServerPixelTypes
 {
     internal const string Unknown = "UNKNOWN";
 
-    internal static string? ToEsriPixelType(string? storedPixelType)
+    internal static string? ToServicePixelType(string? storedPixelType)
         => storedPixelType?.ToUpperInvariant() switch
         {
             "1BB" => "U1",
@@ -27,5 +27,5 @@ internal static class ImageServerPixelTypes
     internal static bool IsNative(string? requestedPixelType, string? storedPixelType)
         => string.IsNullOrWhiteSpace(requestedPixelType)
            || string.Equals(requestedPixelType.Trim(), Unknown, StringComparison.OrdinalIgnoreCase)
-           || string.Equals(requestedPixelType.Trim(), ToEsriPixelType(storedPixelType), StringComparison.OrdinalIgnoreCase);
+           || string.Equals(requestedPixelType.Trim(), ToServicePixelType(storedPixelType), StringComparison.OrdinalIgnoreCase);
 }

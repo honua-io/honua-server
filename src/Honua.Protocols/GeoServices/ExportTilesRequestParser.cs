@@ -22,6 +22,21 @@ internal readonly record struct ExportTilesPackageResult
 
 internal static class ExportTilesRequestParser
 {
+    internal const string CompactV2StorageMode = "esriMapCacheStorageModeCompactV2";
+
+    internal static bool IsCompactV2Requested(string? storageFormatType, string? storageFormat)
+        => string.Equals(storageFormatType?.Trim(), CompactV2StorageMode, StringComparison.OrdinalIgnoreCase)
+            || IsCompactStorageFormat(storageFormat);
+
+    // A durable export packages a compact cache whatever storageFormat says, so its estimate names that package.
+    internal static string? ResolveDurableEstimateStorageFormat(string? storageFormatType, string? storageFormat)
+        => IsCompactV2Requested(storageFormatType, storageFormat) && !IsCompactStorageFormat(storageFormat)
+            ? "tpkx"
+            : storageFormat;
+
+    private static bool IsCompactStorageFormat(string? storageFormat)
+        => storageFormat?.Trim().ToLowerInvariant() is "tpkx" or "compact" or "compactv2";
+
     internal static string? ValidateExportBy(string? exportByValue)
     {
         if (string.IsNullOrWhiteSpace(exportByValue))
@@ -64,7 +79,7 @@ internal static class ExportTilesRequestParser
                     TilePackage = tilePackage,
                     StorageFormat = "zip",
                     ContentType = "application/zip",
-                    Error = "storageFormat 'tpkx'/'compact' (Esri compact bundle cache) is not supported. Use storageFormat=tpk for an exploded tile package or storageFormat=zip for a flat archive."
+                    Error = "storageFormat 'tpkx'/'compact' (compact bundle cache) is not supported. Use storageFormat=tpk for an exploded tile package or storageFormat=zip for a flat archive."
                 },
             _ => new()
             {
