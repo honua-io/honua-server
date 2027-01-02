@@ -2,8 +2,13 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using System.Security.Claims;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.ControlPlane;
+using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -13,15 +18,18 @@ using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Tiles;
+using Honua.Geoprocessing;
 using Honua.Server.Features.Protocols.Cog;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Infrastructure;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.Cog;
@@ -196,6 +204,79 @@ public sealed class CogStandaloneTileTests
         outcome.AdmissionDenial!.StatusCode.Should().Be(413);
         outcome.AdmissionDenial.Breach!.Dimension.Should().Be("maxOutputCells");
         counters.TileReadCount.Should().Be(0);
+    }
+
+    [UnitTest]
+    public async Task HandleTileAsync_WhenResolverReportsReadFailed_Returns503ServiceUnavailable()
+    {
+        var unreadableReader = Substitute.For<ICloudRangeReader>();
+        unreadableReader.Provider.Returns(CloudStorageProvider.AwsS3);
+        unreadableReader.GetObjectMetadataAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(new CloudObjectMetadata { SizeBytes = 0, ETag = string.Empty }));
+        var registration = CreateRegistration(
+            11,
+            new CogMetadata(
+                256,
+                256,
+                3,
+                "uint8",
+                3857,
+                "NONE",
+                256,
+                256,
+                [],
+                new RasterExtent { XMin = -20037508.342789244, YMin = -20037508.342789244, XMax = 20037508.342789244, YMax = 20037508.342789244, Srid = 3857 }),
+            new PersistedCogSpec(null, string.Empty, 0));
+        var store = Substitute.For<ICogStore>();
+        store.GetAsync(11, Arg.Any<CancellationToken>()).Returns(registration);
+        var (graph, authorizer) = CreatePublicAuthorizedGraph();
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var service = CreateEndpointService(store, new CogTileResolver([unreadableReader], new CogMetadataExtractor(), store, cache, NullLogger<CogTileResolver>.Instance), (graph, authorizer));
+        var context = new DefaultHttpContext { RequestServices = new ServiceCollection().AddLogging().BuildServiceProvider() };
+        context.Request.Path = "/api/v1/cloud-rasters/11/tiles/WebMercatorQuad/8/0/0.png";
+        context.Response.Body = new MemoryStream();
+
+        var result = await service.HandleTileAsync(
+            new CogTileRouteInput { Context = context, Id = 11, TileMatrixSetId = "WebMercatorQuad", Z = 8, X = 0, Y = 0, Format = "png" },
+            CancellationToken.None);
+        await result.ExecuteAsync(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+    }
+
+    private static CogTileEndpointService CreateEndpointService(
+        ICogStore store,
+        CogTileResolver resolver,
+        (IMetadataV2GraphProvider Graph, ILayerAccessAuthorizer Authorizer) access)
+    {
+        return new CogTileEndpointService(new CogTileEndpointDependencies
+        {
+            Store = store,
+            Resolver = resolver,
+            GraphProvider = access.Graph,
+            LayerAccessAuthorizer = access.Authorizer,
+            ProblemWriter = new CogUnsupportedProblemWriter(
+                new NativeGeoprocessingWorkers(new RuntimeProfileAvailability(Substitute.For<IExecutionJobDefinitionRegistry>()))),
+            TileMatrixSets = new TileMatrixSetRegistry(Options.Create(new TileMatrixSetDefinitionOptions())),
+        });
+    }
+
+    private static (IMetadataV2GraphProvider Graph, ILayerAccessAuthorizer Authorizer) CreatePublicAuthorizedGraph()
+    {
+        var graph = new TestMetadataV2GraphBuilder()
+            .AddResource("res-cog-11", "cog-raster", MetadataV2ObjectType.RasterDataset)
+            .AddStorageBinding("bind-cog-11", "res-cog-11", "rasters:1", storageLayerId: 1)
+            .AddService("svc-cog-11", "cog-service", protocols: [ServiceProtocols.Wms])
+            .AddPublication("pub-cog-11", "svc-cog-11", "res-cog-11", layerIndex: 1, storageBindingId: "bind-cog-11", publicationType: MetadataV2LayerType.WmsLayer)
+            .BuildProvider();
+
+        var authorizer = Substitute.For<ILayerAccessAuthorizer>();
+        authorizer.AuthorizePublicationAsync(
+                Arg.Any<ClaimsPrincipal>(), Arg.Any<MetadataV2Layer>(), Arg.Any<MetadataV2Object>(),
+                Arg.Any<MetadataV2Service?>(), Arg.Any<AuthorizationOperation>(), Arg.Any<CancellationToken>())
+            .Returns(AccessDecision.Allowed());
+
+        return (graph, authorizer);
     }
 
     private static bool HasPersistedEtag(byte[]? payload, string expectedEtag)

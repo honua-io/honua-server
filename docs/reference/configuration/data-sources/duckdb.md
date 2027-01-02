@@ -45,8 +45,9 @@ Set these values in the storage binding's `options`:
 The server reads the object using the managed connection's AWS credentials and role, including its
 external ID if configured. Each request stages a private copy using the object's ETag, and DuckDB
 queries the staged snapshot from an isolated in-memory database. Each object must be at most
-128 MiB. The server allows up to eight staged objects per process at a time and releases them when
-the request finishes. Grant the role read access to the published key. Publish the layer through
+128 MiB. The server downloads up to eight objects per process at a time. A request that needs
+another download waits up to two seconds for one to finish, then returns HTTP 503 with a
+`Retry-After` header. Grant the role read access to the published key. Publish the layer through
 FeatureServer or OGC API Features for read queries.
 
 ### Standalone development configuration
