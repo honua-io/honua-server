@@ -26,6 +26,57 @@ internal sealed partial class MySqlFeatureQueryBuilder
             return;
         }
 
+        EnsureSpatialFilterSupported(mapping, filter);
+
+        var geomCol = mapping.QuotedGeometryColumn;
+        var filterGeom = AppendFilterGeometryParam(filter, mapping, _engineFlavor, ref paramIndex, parameters);
+        var usePlanar = IsGeographicEnvelopeOnMySql(mapping, filter);
+        var exactGeom = usePlanar ? MySqlSpatialSql.ToPlanar(geomCol) : geomCol;
+        var exactFilter = usePlanar ? MySqlSpatialSql.ToPlanar(filterGeom) : filterGeom;
+
+        var clause = filter.SpatialRelationship switch
+        {
+            SpatialRelationship.Intersects when CanUseEnvelopeOnlyPointIntersects(query, mapping, filter) =>
+                $"MBRIntersects({geomCol}, {filterGeom})",
+            SpatialRelationship.Intersects =>
+                $"MBRIntersects({geomCol}, {filterGeom}) AND ST_Intersects({exactGeom}, {exactFilter})",
+            SpatialRelationship.EnvelopeIntersects =>
+                $"MBRIntersects({geomCol}, {filterGeom})",
+            // GSR semantics: filter geometry is within/contains feature geometry, so filter comes first.
+            SpatialRelationship.Within =>
+                $"ST_Within({exactFilter}, {exactGeom})",
+            SpatialRelationship.Contains =>
+                $"ST_Contains({exactFilter}, {exactGeom})",
+            SpatialRelationship.Crosses =>
+                $"ST_Crosses({exactGeom}, {exactFilter})",
+            SpatialRelationship.Touches =>
+                $"ST_Touches({exactGeom}, {exactFilter})",
+            SpatialRelationship.Overlaps =>
+                $"ST_Overlaps({exactGeom}, {exactFilter})",
+            SpatialRelationship.Disjoint =>
+                $"ST_Disjoint({exactGeom}, {exactFilter})",
+            SpatialRelationship.Equals =>
+                $"ST_Equals({exactGeom}, {exactFilter})",
+            SpatialRelationship.WithinDistance when filter.Distance.HasValue =>
+                BuildDistanceClause(geomCol, filterGeom, filter, mapping, withinDistance: true, _engineFlavor, ref paramIndex, parameters),
+            SpatialRelationship.BeyondDistance when filter.Distance.HasValue =>
+                BuildDistanceClause(geomCol, filterGeom, filter, mapping, withinDistance: false, _engineFlavor, ref paramIndex, parameters),
+            _ => throw MySqlUnsupportedFeature.Create(
+                $"Spatial relationship '{filter.SpatialRelationship}' is not supported by the MySQL/MariaDB provider.")
+        };
+
+        if (query.IncludeNullGeometry)
+        {
+            sb.Append(CultureInfo.InvariantCulture, $" AND (({clause}) OR {geomCol} IS NULL)");
+        }
+        else
+        {
+            sb.Append(CultureInfo.InvariantCulture, $" AND {clause}");
+        }
+    }
+
+    private static void EnsureSpatialFilterSupported(MySqlLayerMapping mapping, SpatialFilter filter)
+    {
         if (filter.Srid.HasValue
             && filter.Srid.Value > 0
             && SpatialReferenceExtensions.NormalizeWebMercatorSrid(filter.Srid.Value)
@@ -44,56 +95,13 @@ internal sealed partial class MySqlFeatureQueryBuilder
                 "Check FeatureProviderCapabilities.SupportsNearestNeighbor before invoking.");
         }
 
-        var geomCol = mapping.QuotedGeometryColumn;
-        var filterGeom = AppendFilterGeometryParam(filter, mapping, _engineFlavor, ref paramIndex, parameters);
-
-        var clause = filter.SpatialRelationship switch
+        if (filter.Distance is > 0
+            && filter.SpatialRelationship is not (SpatialRelationship.WithinDistance or SpatialRelationship.BeyondDistance))
         {
-            // Envelope-only windowing path, mirroring the Postgres builder's
-            // CanUseEnvelopeOnlyPointIntersects: a viewport/tile bbox filter explicitly marked
-            // AllowEnvelopeOnly by the adapter may use the envelope predicate for point layers
-            // (MBR-vs-point IS the exact envelope-window semantic for points). This matters
-            // beyond performance on MySQL: geographic SRSes (e.g. EPSG:4326) interpret polygon
-            // edges as geodesics and reject pole-touching whole-hemisphere envelope rings as
-            // invalid (ST_IsValid = 0), so ST_Intersects against a zoom-0 tile envelope silently
-            // matches zero rows while MBRIntersects windows correctly.
-            SpatialRelationship.Intersects when CanUseEnvelopeOnlyPointIntersects(query, mapping, filter) =>
-                $"MBRIntersects({geomCol}, {filterGeom})",
-            SpatialRelationship.Intersects when IsGeographicEnvelopeOnMySql(mapping, filter) =>
-                $"MBRIntersects({geomCol}, {filterGeom}) AND ST_Intersects(ST_SRID({geomCol}, 0), ST_SRID({filterGeom}, 0))",
-            // MBRIntersects is index-eligible (uses SPATIAL index when available); ST_Intersects
-            // refines the candidates to exact intersection. MySQL/MariaDB plan this combo well.
-            SpatialRelationship.Intersects =>
-                $"MBRIntersects({geomCol}, {filterGeom}) AND ST_Intersects({geomCol}, {filterGeom})",
-            SpatialRelationship.EnvelopeIntersects =>
-                $"MBRIntersects({geomCol}, {filterGeom})",
-            // GSR semantics: esriSpatialRelWithin = filter geometry is within feature geometry.
-            // MySQL/MariaDB: ST_Within(filter, feature) = filter is within feature.
-            SpatialRelationship.Within =>
-                $"ST_Within({filterGeom}, {geomCol})",
-            // GSR semantics: esriSpatialRelContains = filter geometry contains feature geometry.
-            // MySQL/MariaDB: ST_Contains(filter, feature) = filter contains feature.
-            SpatialRelationship.Contains =>
-                $"ST_Contains({filterGeom}, {geomCol})",
-            SpatialRelationship.Crosses =>
-                $"ST_Crosses({geomCol}, {filterGeom})",
-            SpatialRelationship.Touches =>
-                $"ST_Touches({geomCol}, {filterGeom})",
-            SpatialRelationship.Overlaps =>
-                $"ST_Overlaps({geomCol}, {filterGeom})",
-            SpatialRelationship.Disjoint =>
-                $"ST_Disjoint({geomCol}, {filterGeom})",
-            SpatialRelationship.Equals =>
-                $"ST_Equals({geomCol}, {filterGeom})",
-            SpatialRelationship.WithinDistance when filter.Distance.HasValue =>
-                BuildDistanceClause(geomCol, filterGeom, filter, mapping, withinDistance: true, _engineFlavor, ref paramIndex, parameters),
-            SpatialRelationship.BeyondDistance when filter.Distance.HasValue =>
-                BuildDistanceClause(geomCol, filterGeom, filter, mapping, withinDistance: false, _engineFlavor, ref paramIndex, parameters),
-            _ => throw MySqlUnsupportedFeature.Create(
-                $"Spatial relationship '{filter.SpatialRelationship}' is not supported by the MySQL/MariaDB provider.")
-        };
-
-        sb.Append(CultureInfo.InvariantCulture, $" AND {clause}");
+            throw MySqlUnsupportedFeature.Create(
+                $"Buffered distance filters are not supported with spatial relationship '{filter.SpatialRelationship}' in the MySQL/MariaDB provider. " +
+                "Use WithinDistance or BeyondDistance, or pre-buffer the filter geometry before querying.");
+        }
     }
 
     private static bool CanUseEnvelopeOnlyPointIntersects(
@@ -148,20 +156,26 @@ internal sealed partial class MySqlFeatureQueryBuilder
         MySqlLayerMapping mapping,
         MySqlEngineFlavor engineFlavor)
     {
-        if (engineFlavor == MySqlEngineFlavor.Mysql
+        var plainWkb = WkbSridNormalizer.RemoveEmbeddedSrid(filter.Geometry);
+        if (MySqlGeographicEnvelope.IsGeographicOnMySql(mapping.Srid, engineFlavor)
             && filter.IsSimpleEnvelope
-            && filter is { EnvelopeMinX: { } minX, EnvelopeMinY: { } minY, EnvelopeMaxX: { } maxX, EnvelopeMaxY: { } maxY }
-            && GeographicSridClassifier.IsGeographicSrid(mapping.Srid))
+            && !IsPlanarOnlyRelationship(filter.SpatialRelationship)
+            && filter is { EnvelopeMinX: { } minX, EnvelopeMinY: { } minY, EnvelopeMaxX: { } maxX, EnvelopeMaxY: { } maxY })
         {
-            var envelope = BoundingBox.Create(minX, minY, maxX, maxY);
-            if (MySqlGeographicEnvelope.NeedsSplit(envelope))
-            {
-                return MySqlGeographicEnvelope.SplitAtCentreMeridian(envelope);
-            }
+            return MySqlGeographicEnvelope.SplitIfNeeded(plainWkb, BoundingBox.Create(minX, minY, maxX, maxY));
         }
 
-        return WkbSridNormalizer.RemoveEmbeddedSrid(filter.Geometry);
+        return plainWkb;
     }
+
+    private static bool IsPlanarOnlyRelationship(SpatialRelationship relationship)
+        => relationship is SpatialRelationship.Within
+            or SpatialRelationship.Contains
+            or SpatialRelationship.Crosses
+            or SpatialRelationship.Touches
+            or SpatialRelationship.Overlaps
+            or SpatialRelationship.Disjoint
+            or SpatialRelationship.Equals;
 
     private static string BuildDistanceClause(
         string geomCol,
@@ -193,6 +207,8 @@ internal sealed partial class MySqlFeatureQueryBuilder
                 $"(layer SRID is {mapping.Srid}). ST_Distance_Sphere is documented as a WGS84 spherical approximation; " +
                 $"pre-project the layer to EPSG:4326 before issuing distance filters.");
         }
+
+        MySqlSpatialSql.EnsureDistanceFilterGeometrySupported(filter.Geometry, mapping.Srid, engineFlavor);
 
         var distanceMeters = ConvertDistanceToMeters(filter.Distance!.Value, filter.DistanceUnit);
         var distanceParam = $"@p{paramIndex++}";

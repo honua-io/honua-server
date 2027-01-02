@@ -1,52 +1,12 @@
 {
-  "// Production configuration example for monitoring and resilience": "",
-  "CircuitBreaker": {
-    "FailureThreshold": 5,
-    "DurationOfBreakSeconds": 30,
-    "SuccessThreshold": 3,
-    "TimeoutSeconds": 30,
-    "InitialRetryDelayMs": 500,
-    "MaxRetryDelayMs": 5000,
-    "MaxRetryAttempts": 3
-  },
-  "ExternalServices": {
-    "CircuitBreaker": {
-      "GeoServicesRest": {
-        "FailureThreshold": 3,
-        "DurationOfBreakSeconds": 60,
-        "SuccessThreshold": 2,
-        "TimeoutSeconds": 45,
-        "InitialRetryDelayMs": 1000,
-        "MaxRetryDelayMs": 10000,
-        "MaxRetryAttempts": 2
-      },
-      "GeoServerRest": {
-        "FailureThreshold": 5,
-        "DurationOfBreakSeconds": 30,
-        "SuccessThreshold": 3,
-        "TimeoutSeconds": 60,
-        "InitialRetryDelayMs": 500,
-        "MaxRetryDelayMs": 5000,
-        "MaxRetryAttempts": 3
-      },
-      "Webhooks": {
-        "FailureThreshold": 10,
-        "DurationOfBreakSeconds": 120,
-        "SuccessThreshold": 5,
-        "TimeoutSeconds": 30,
-        "InitialRetryDelayMs": 2000,
-        "MaxRetryDelayMs": 30000,
-        "MaxRetryAttempts": 5
-      },
-      "IdentityProvider": {
-        "FailureThreshold": 3,
-        "DurationOfBreakSeconds": 60,
-        "SuccessThreshold": 2,
-        "TimeoutSeconds": 30,
-        "InitialRetryDelayMs": 1000,
-        "MaxRetryDelayMs": 10000,
-        "MaxRetryAttempts": 2
-      }
+  "Database": {
+    "StartupResilience": {
+      "DegradedStartEnabled": false,
+      "RetryMigrationsInBackground": true,
+      "RetryBaseDelay": "00:00:02",
+      "RetryMaxDelay": "00:01:00",
+      "MaxRetryAttempts": 0,
+      "DatabaseStartingWait": "00:01:00"
     }
   },
   "RateLimiting": {
@@ -90,25 +50,15 @@
       "DefaultRecordCount": 1000,
       "MaxOffset": 1000000,
       "MaxBboxAreaSqKm": 100000000,
-      "QueryTimeoutSeconds": 30
+      "QueryTimeout": "00:00:30"
     }
   },
   "Logging": {
     "LogLevel": {
       "Default": "Information",
       "Honua.Infrastructure.Monitoring": "Debug",
-      "Honua.Infrastructure.Resilience": "Information",
+      "Honua.Core.Features.Infrastructure.Resilience": "Information",
       "System.Net.Http.HttpClient": "Warning"
     }
-  },
-  "Metrics": {
-    "Enabled": true,
-    "CollectionIntervalSeconds": 30,
-    "RetentionDays": 7
-  },
-  "HealthChecks": {
-    "Enabled": true,
-    "TimeoutSeconds": 30,
-    "CacheDurationSeconds": 60
   }
 }

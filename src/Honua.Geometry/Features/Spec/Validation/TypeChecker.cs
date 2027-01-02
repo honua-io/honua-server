@@ -11,6 +11,7 @@ internal sealed class TypeChecker
     private readonly SpecDocument _document;
     private readonly IOperatorCatalog _operators;
     private readonly IReadOnlyDictionary<string, TypeRef> _locals;
+    private readonly HashSet<string> _computeIds;
     private readonly List<SpecDiagnostic> _diagnostics = [];
 
     public TypeChecker(
@@ -21,6 +22,7 @@ internal sealed class TypeChecker
         _document = document;
         _operators = operators;
         _locals = locals;
+        _computeIds = document.Compute.Select(static step => step.Id).ToHashSet(StringComparer.Ordinal);
     }
 
     public IReadOnlyList<SpecDiagnostic> Diagnostics => _diagnostics;
@@ -66,22 +68,24 @@ internal sealed class TypeChecker
 
                 if (field.Value is ReferenceNode reference)
                 {
-                    if (_locals.TryGetValue(reference.Root, out var referenced) && !referenced.IsAssignableTo(port.Type))
+                    if (_locals.TryGetValue(reference.Root, out var referenced)
+                        && !port.Accepts(referenced)
+                        && !IsUnresolvedStep(reference.Root, referenced))
                     {
                         _diagnostics.Add(SpecDiagnostic.Error(
                             SpecDiagnosticCode.TypeMismatch,
-                            $"Input '{field.Key}' on operator '{signature.Name}' expects {port.Type} but '{reference.Canonical}' resolves to {referenced}.",
+                            $"Input '{field.Key}' on operator '{signature.Name}' expects {port.ExpectedTypes} but '{reference.Canonical}' resolves to {referenced}.",
                             reference.Span));
                     }
                 }
                 else if (field.Value is not null)
                 {
                     var literal = InferLiteralType(field.Value);
-                    if (!literal.IsAssignableTo(port.Type))
+                    if (!port.Accepts(literal))
                     {
                         _diagnostics.Add(SpecDiagnostic.Error(
                             SpecDiagnosticCode.TypeMismatch,
-                            $"Input '{field.Key}' on operator '{signature.Name}' expects {port.Type} but received {literal}.",
+                            $"Input '{field.Key}' on operator '{signature.Name}' expects {port.ExpectedTypes} but received {literal}.",
                             field.Value.Span));
                     }
                 }
@@ -96,6 +100,10 @@ internal sealed class TypeChecker
                 step.Span));
         }
     }
+
+    // A type that could not be resolved is not evidence of a mismatch.
+    private bool IsUnresolvedStep(string id, TypeRef type)
+        => type.Kind == SpecTypeKind.Unknown && _computeIds.Contains(id);
 
     private void CheckParameters(ComputeStep step, OperatorSignature signature)
     {

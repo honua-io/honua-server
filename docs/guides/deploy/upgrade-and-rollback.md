@@ -286,8 +286,11 @@ Proceed only when `readyForCoordinatedDeploy` is `true`, no unexpected migration
 
 ```bash
 # Kubernetes / Helm
-helm upgrade --install honua "$CHART_PATH" --namespace honua --values honua-values.yaml
-kubectl rollout status deployment/honua-server --namespace honua --timeout=600s
+helm upgrade --install honua "$CHART_PATH" \
+  --namespace honua \
+  --values honua-values.yaml \
+  --set-string image.digest="$HONUA_IMAGE_DIGEST"
+kubectl rollout status deployment/honua-honua --namespace honua --timeout=600s
 ```
 
 Single-instance Docker is not zero-downtime: pull the new tag, stop the old container, start the new one with the same env and database, and wait for `/healthz/ready`.
@@ -322,7 +325,7 @@ Migrate-only mode works the same way in the native-AOT and JIT images. It:
 - ignores `HONUA_SKIP_MIGRATIONS`, so it can share the serving replicas' environment;
 - refuses to run inside AWS Lambda, where a failed init is retried. Run it as a container task or Job.
 
-Standard output carries one JSON line; logs go to standard error. The summary (`format: honua.migrate-only/v1`) has these fields:
+Standard output carries one JSON line; logs go to standard error, one JSON object per line outside Development. The summary (`format: honua.migrate-only/v1`) has these fields:
 
 | Field | Meaning |
 |---|---|
@@ -554,7 +557,7 @@ To return to the previous release when readiness fails, or errors or latency reg
 
 ```bash
 helm rollback honua --namespace honua
-kubectl rollout status deployment/honua-server --namespace honua --timeout=600s
+kubectl rollout status deployment/honua-honua --namespace honua --timeout=600s
 ```
 
 For deploy-API-managed rollouts, `POST .../operations/{operationId}/rollback` drives the platform backend (re-point alias, shift ALB weights back). Single-instance Docker: restart the previous image tag.

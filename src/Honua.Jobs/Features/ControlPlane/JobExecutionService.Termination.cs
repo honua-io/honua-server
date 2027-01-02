@@ -142,7 +142,7 @@ internal sealed partial class JobExecutionService
                 ? job.CommittedEffectReferences.Count > 0 ? "Cancelled after committed effects" : "Cancelled"
                 : "Failed"
         };
-        return ExecutionJobCancellationHelper.KeepPolicyFailure(job, terminated);
+        return ExecutionJobCancellationHelper.SettleTerminal(job, terminated);
     }
 
     private async Task CompleteTerminationAsync(ExecutionJobRecord terminal, CancellationToken cancellationToken)

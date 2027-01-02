@@ -5,7 +5,6 @@ using Honua.Core.Features.AuditLog;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Compliance;
 using Honua.Core.Features.Compliance.Services;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -234,24 +233,17 @@ public sealed class EncryptionPostureProviderTests
         unverified.HybridTlsPosture.Should().Be("unverified");
     }
 
-    private static InMemoryEncryptionPostureProvider CreateProvider(
-        IAuditLog? audit = null,
-        IConfiguration? configuration = null) =>
+    private static InMemoryEncryptionPostureProvider CreateProvider(IAuditLog? audit = null) =>
         new(
             new TestOptionsMonitor<ComplianceOptions>(new ComplianceOptions()),
-            BuildScopeFactory(audit ?? NullAuditLog.Instance, configuration),
+            BuildScopeFactory(audit ?? NullAuditLog.Instance),
             TimeProvider.System,
             NullLogger<InMemoryEncryptionPostureProvider>.Instance);
 
-    private static IServiceScopeFactory BuildScopeFactory(IAuditLog audit, IConfiguration? configuration = null)
+    private static IServiceScopeFactory BuildScopeFactory(IAuditLog audit)
     {
         var services = new ServiceCollection();
         services.AddSingleton(audit);
-        if (configuration is not null)
-        {
-            services.AddSingleton(configuration);
-        }
-
         return services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
     }
 }

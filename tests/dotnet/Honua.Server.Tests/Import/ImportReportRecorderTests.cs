@@ -44,6 +44,18 @@ public sealed class ImportReportRecorderTests
     }
 
     [UnitTest]
+    public void RecordUnlisted_RowsAreCountedOnly_SaysThatTheListIsNotComplete()
+    {
+        var recorder = new ImportReportRecorder(_store, "report", NullLogger.Instance);
+
+        recorder.RecordUnlisted(ImportRowCategories.UnreadableRow, 3);
+
+        var report = recorder.ApplyTo(EmptyReport());
+        report.RowsRejected.Should().Be(3);
+        report.RowListTruncated.Should().BeTrue();
+    }
+
+    [UnitTest]
     public async Task RecordAsync_RowSourceOverTheRowLimit_ListsTheRowWithoutItsSource()
     {
         var recorder = new ImportReportRecorder(_store, "report", NullLogger.Instance);

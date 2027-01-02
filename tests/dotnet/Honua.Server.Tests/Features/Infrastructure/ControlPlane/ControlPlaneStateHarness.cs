@@ -18,6 +18,7 @@ using Honua.Server.Features.Protocols.Wfs20;
 using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using System.Text.RegularExpressions;
@@ -199,6 +200,8 @@ internal sealed partial class ControlPlaneStateHarness : IAsyncDisposable
     public PostgresConfigurationDocuments CreateConfigurationDocuments(ManagedKeyRingProtection managedRing)
         => new(_jobs.Database, new ManagedDataProtection(_sharedKeyRing, managedRing));
     public PostgresConfigurationDocuments CreateConfigurationDocuments(IDataProtectionProvider keyRing) => new(_jobs.Database, new ManagedDataProtection(keyRing));
+    public PostgresConfigurationDocuments CreateConfigurationDocuments(ILogger<PostgresConfigurationDocuments> logger)
+        => new(_jobs.Database, new ManagedDataProtection(_sharedKeyRing), logger);
     public JobStoreDatabase Database => _jobs.Database;
     public PostgresOidcProviderStore CreateOidcStore() => new(CreateConfigurationDocuments());
     public Honua.Infrastructure.RateLimiting.PostgresRateLimitCounterStore CreateRateCounterStore() => new(_jobs.Database);

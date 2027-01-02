@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
-using System.Text.Json;
 
 namespace Honua.Core.Features.Metadata.Domain.V2;
 
@@ -158,16 +157,14 @@ public static partial class MetadataCompatibilityAnalyzer
                 MetadataCompatibilityCoverageState.Uncovered));
         }
 
-        CompareCanonicalFieldTokens(
-            sourceResource,
-            sourceField,
-            targetResource,
-            targetField,
-            ExtractTokens(sourceField.Extensions, DomainIdKey, DomainKey, DomainsKey),
-            ExtractTokens(targetField.Extensions, DomainIdKey, DomainKey, DomainsKey),
-            MetadataCompatibilityCode.FieldDomainMismatch,
-            "domain",
-            findings);
+        if (!CompareCanonicalFieldDomain((sourceResource, sourceField), (targetResource, targetField), findings))
+        {
+            CompareCanonicalFieldTokens(
+                sourceResource, sourceField, targetResource, targetField,
+                ExtractTokens(sourceField.Extensions, DomainIdKey, DomainKey, DomainsKey),
+                ExtractTokens(targetField.Extensions, DomainIdKey, DomainKey, DomainsKey),
+                MetadataCompatibilityCode.FieldDomainMismatch, "domain", findings);
+        }
 
         CompareCanonicalFieldTokens(
             sourceResource,
@@ -179,6 +176,34 @@ public static partial class MetadataCompatibilityAnalyzer
             MetadataCompatibilityCode.FieldIndexMissing,
             "index",
             findings);
+    }
+
+    private static bool CompareCanonicalFieldDomain(
+        (MetadataV2Object Resource, MetadataV2Field Field) source,
+        (MetadataV2Object Resource, MetadataV2Field Field) target,
+        List<MetadataCompatibilityFinding> findings)
+    {
+        var expectedDomain = source.Field.Domain is null ? string.Empty : FormatFieldDomain(source.Field.Domain);
+        var actualDomain = target.Field.Domain is null ? string.Empty : FormatFieldDomain(target.Field.Domain);
+        if (string.Equals(expectedDomain, actualDomain, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        findings.Add(Finding(
+            MetadataCompatibilityCode.FieldDomainMismatch,
+            MetadataCompatibilityFindingSeverity.Warning,
+            MetadataCompatibilityFindingKind.Field,
+            GetFieldSemanticId(source.Resource, source.Field),
+            MetadataSemanticArtifactKind.Field,
+            source.Resource.Metadata.Id,
+            source.Field.Title ?? source.Field.Name,
+            "The target field domain metadata does not match the proposed field domain metadata.",
+            Value("domain", expectedDomain.Length == 0 ? "none" : expectedDomain, FieldDetails(source.Resource, source.Field)),
+            Value("domain", actualDomain.Length == 0 ? "none" : actualDomain, FieldDetails(target.Resource, target.Field)),
+            MetadataCompatibilityRequiredAction.UpdateField,
+            MetadataCompatibilityCoverageState.NotApplicable));
+        return true;
     }
 
     private static void CompareCanonicalFieldTokens(

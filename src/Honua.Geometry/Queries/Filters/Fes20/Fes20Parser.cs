@@ -45,17 +45,46 @@ public static class Fes20Parser
                 RootElementReason);
         }
 
-        var firstChild = filterElement.Elements().FirstOrDefault();
-        if (firstChild == null)
+        var children = filterElement.Elements().ToArray();
+        if (children.Length == 0)
         {
             throw Fes20ParseException.Reportable("Filter element must contain at least one child element");
         }
 
-        ValidateExpressionDepth(firstChild, depth: 1);
-        var expression = ParseExpression(firstChild, defaultSrid);
+        var expression = children.Length == 1
+            ? ParseSingleFilterChild(children[0], defaultSrid)
+            : ParseMultipleFilterChildren(children);
         EnsureWithinGuard(() => FilterParserGuard.EnsureExpressionTree(expression));
         return expression;
     }
+
+    private static FilterExpression ParseSingleFilterChild(XElement child, int defaultSrid)
+    {
+        ValidateExpressionDepth(child, depth: 1);
+        return ParseExpression(child, defaultSrid);
+    }
+
+    private static FilterExpression ParseMultipleFilterChildren(XElement[] children)
+    {
+        if (!children.All(IsResourceIdElement))
+        {
+            throw Fes20ParseException.Reportable(
+                "Filter element must contain exactly 1 predicate child element or only ResourceId elements");
+        }
+
+        EnsureWithinGuard(() => FilterParserGuard.EnsureLogicalOperandCount(children.Length));
+
+        FilterExpression result = ParseResourceId(children[0]);
+        for (var i = 1; i < children.Length; i++)
+        {
+            result = new BinaryExpression(result, BinaryOperator.Or, ParseResourceId(children[i]));
+        }
+
+        return result;
+    }
+
+    private static bool IsResourceIdElement(XElement element)
+        => element.Name.NamespaceUri() == FesNamespace && element.Name.LocalName == "ResourceId";
 
     // Surfaces shared guard failures as the parser's own exception type so every
     // rejection from this parser maps to the same response.
@@ -232,13 +261,13 @@ public static class Fes20Parser
 
     private static UnaryExpression ParseNot(XElement element, int defaultSrid)
     {
-        var child = element.Elements().FirstOrDefault();
-        if (child == null)
+        var children = element.Elements().ToArray();
+        if (children.Length != 1)
         {
             throw Fes20ParseException.Reportable("Not element must contain exactly 1 child element");
         }
 
-        return new UnaryExpression(UnaryOperator.Not, ParseExpression(child, defaultSrid));
+        return new UnaryExpression(UnaryOperator.Not, ParseExpression(children[0], defaultSrid));
     }
 
     private static BinaryExpression ParseComparison(XElement element, BinaryOperator op, int defaultSrid)
@@ -314,40 +343,48 @@ public static class Fes20Parser
 
     private static UnaryExpression ParseIsNull(XElement element, int defaultSrid)
     {
-        var child = element.Elements().FirstOrDefault();
-        if (child == null)
+        var children = element.Elements().ToArray();
+        if (children.Length != 1)
         {
-            throw Fes20ParseException.Reportable("PropertyIsNull element must contain exactly 1 child element");
+            throw Fes20ParseException.Reportable($"{DescribeElementName(element.Name)} element must contain exactly 1 child element");
         }
 
-        var property = ParseExpression(child, defaultSrid);
+        var property = ParseExpression(children[0], defaultSrid);
         return new UnaryExpression(UnaryOperator.IsNull, property);
     }
 
     private static BinaryExpression ParseBetween(XElement element, int defaultSrid)
     {
-        var valueRef = element.Elements().FirstOrDefault(e => e.Name.LocalName == "ValueReference");
-        var lowerBoundary = element.Elements().FirstOrDefault(e => e.Name.LocalName == "LowerBoundary");
-        var upperBoundary = element.Elements().FirstOrDefault(e => e.Name.LocalName == "UpperBoundary");
+        var children = element.Elements().ToArray();
+        var valueRef = FindSingleChild(children, "ValueReference");
+        var lowerBoundary = FindSingleChild(children, "LowerBoundary");
+        var upperBoundary = FindSingleChild(children, "UpperBoundary");
 
-        if (valueRef == null || lowerBoundary == null || upperBoundary == null)
+        if (children.Length != 3 || valueRef is null || lowerBoundary is null || upperBoundary is null)
         {
-            throw Fes20ParseException.Reportable("PropertyIsBetween element must contain ValueReference, LowerBoundary, and UpperBoundary elements");
+            throw Fes20ParseException.Reportable(
+                "PropertyIsBetween element must contain exactly 1 ValueReference, 1 LowerBoundary, and 1 UpperBoundary element");
         }
 
         var property = ParseExpression(valueRef, defaultSrid);
-        var lowerChild = lowerBoundary.Elements().FirstOrDefault()
-            ?? throw Fes20ParseException.Reportable("LowerBoundary element must contain a child element");
-        var upperChild = upperBoundary.Elements().FirstOrDefault()
-            ?? throw Fes20ParseException.Reportable("UpperBoundary element must contain a child element");
-        var lower = ParseExpression(lowerChild, defaultSrid);
-        var upper = ParseExpression(upperChild, defaultSrid);
+        var lower = ParseBoundaryExpression(lowerBoundary, "LowerBoundary", defaultSrid);
+        var upper = ParseBoundaryExpression(upperBoundary, "UpperBoundary", defaultSrid);
 
-        // Convert to: property >= lower AND property <= upper
-        var greaterEqual = new BinaryExpression(property, BinaryOperator.GreaterThanOrEqual, lower);
-        var lessEqual = new BinaryExpression(property, BinaryOperator.LessThanOrEqual, upper);
+        return new BinaryExpression(
+            new BinaryExpression(property, BinaryOperator.GreaterThanOrEqual, lower),
+            BinaryOperator.And,
+            new BinaryExpression(property, BinaryOperator.LessThanOrEqual, upper));
+    }
 
-        return new BinaryExpression(greaterEqual, BinaryOperator.And, lessEqual);
+    private static XElement? FindSingleChild(XElement[] children, string localName)
+        => children.Where(c => c.Name.LocalName == localName).Take(2).ToArray() is [var match] ? match : null;
+
+    private static FilterExpression ParseBoundaryExpression(XElement boundary, string boundaryName, int defaultSrid)
+    {
+        var children = boundary.Elements().ToArray();
+        return children.Length == 1
+            ? ParseExpression(children[0], defaultSrid)
+            : throw Fes20ParseException.Reportable($"{boundaryName} element must contain exactly 1 child element");
     }
 
     private static SpatialPredicate ParseBBox(XElement element, int defaultSrid)
@@ -542,7 +579,7 @@ public static class Fes20Parser
         EnsureWithinGuard(() => FilterParserGuard.EnsureStringLiteralLength(value.Length, "Literal"));
         var type = element.Attribute("type")?.Value;
 
-        return InferLiteralType(value, type);
+        return Fes20LiteralParser.Parse(value, type);
     }
 
     private static GeometryLiteral ParseGeometry(XElement element, int defaultSrid)
@@ -574,8 +611,8 @@ public static class Fes20Parser
             throw Fes20ParseException.Reportable("Envelope must contain lowerCorner and upperCorner elements");
         }
 
-        var lowerParts = lowerCorner.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        var upperParts = upperCorner.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var lowerParts = lowerCorner.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var upperParts = upperCorner.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
 
         if (lowerParts.Length < 2 || upperParts.Length < 2)
         {
@@ -792,12 +829,17 @@ public static class Fes20Parser
 
     private static Literal ParseTemporalPosition(string value)
     {
-        if (DateOnly.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var dateOnly))
+        var trimmed = value.Trim();
+        if (DateOnly.TryParseExact(trimmed, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var dateOnly))
         {
             return new Literal(dateOnly, LiteralType.Date);
         }
 
-        if (DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var timestamp))
+        if (DateTimeOffset.TryParse(
+            value,
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+            out var timestamp))
         {
             return new Literal(timestamp, LiteralType.DateTime);
         }
@@ -852,6 +894,7 @@ public static class Fes20Parser
 
     private static Coordinate[] ParseCoordinateSequence(XElement element, AxisOrder axisOrder, ref int totalVertices)
     {
+        ValidateCurveSegments(element);
         var positions = new List<Coordinate>();
         foreach (var candidate in element.Descendants().Where(static candidate => candidate.Name.NamespaceUri() == GmlNamespace))
         {
@@ -875,6 +918,19 @@ public static class Fes20Parser
         }
 
         return positions.ToArray();
+    }
+
+    private static void ValidateCurveSegments(XElement element)
+    {
+        foreach (var segment in element.Descendants()
+            .Where(static node => node.Name.NamespaceUri() == GmlNamespace && node.Name.LocalName == "segments")
+            .SelectMany(static container => container.Elements()))
+        {
+            if (segment.Name.NamespaceUri() != GmlNamespace || segment.Name.LocalName != "LineStringSegment")
+            {
+                throw Fes20ParseException.Reportable($"Unsupported GML curve segment '{DescribeElementName(segment.Name)}'.");
+            }
+        }
     }
 
     private static Coordinate[] ParsePosList(XElement posListElement, AxisOrder axisOrder, ref int totalVertices)
@@ -1040,52 +1096,6 @@ public static class Fes20Parser
                 trimmed.EndsWith(":84", StringComparison.OrdinalIgnoreCase)) ||
                (trimmed.Contains("://www.opengis.net/def/crs/OGC/", StringComparison.OrdinalIgnoreCase) &&
                 trimmed.EndsWith("/84", StringComparison.OrdinalIgnoreCase));
-    }
-
-    private static Literal InferLiteralType(string value, string? typeHint)
-    {
-        if (typeHint != null)
-        {
-            try
-            {
-                return typeHint.ToLowerInvariant() switch
-                {
-                    "string" or "xs:string" => new Literal(value, LiteralType.Text),
-                    "int" or "integer" or "xs:int" or "xs:integer" => new Literal(int.Parse(value, CultureInfo.InvariantCulture), LiteralType.Number),
-                    "double" or "xs:double" or "decimal" or "xs:decimal" => new Literal(ParseFiniteDouble(value, typeHint), LiteralType.Number),
-                    "boolean" or "xs:boolean" => new Literal(bool.Parse(value), LiteralType.Boolean),
-                    "date" or "xs:date" or "datetime" or "xs:datetime" => new Literal(
-                        DateTimeOffset.Parse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
-                        LiteralType.DateTime),
-                    _ => new Literal(value, LiteralType.Text)
-                };
-            }
-            catch (FormatException ex)
-            {
-                throw new Fes20ParseException($"Cannot parse literal value '{value}' as {typeHint}: {ex.Message}", ex);
-            }
-            catch (OverflowException ex)
-            {
-                throw new Fes20ParseException($"Literal value '{value}' overflows type {typeHint}: {ex.Message}", ex);
-            }
-        }
-
-        // An untyped FES literal takes its type from the property schema during
-        // normalization. Preserve its lexical form here (including leading zeroes).
-        return new Literal(value, LiteralType.Text);
-    }
-
-    private static double ParseFiniteDouble(string value, string typeHint)
-    {
-        var parsed = double.Parse(value, CultureInfo.InvariantCulture);
-        if (!double.IsFinite(parsed))
-        {
-            throw new Fes20ParseException(
-                $"Literal value '{value}' is not a finite {typeHint} number.",
-                $"Literal value must be a finite {typeHint} number.");
-        }
-
-        return parsed;
     }
 
     private static string ConvertFesPatternToSql(string pattern, string wildCard, string singleChar, string escapeChar)

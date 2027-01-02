@@ -51,7 +51,7 @@ internal static partial class ExecutionJobSubmissionHelper
             }
 
             var now = DateTimeOffset.UtcNow;
-            var failedJob = ExecutionJobCancellationHelper.KeepPolicyFailure(current, current with
+            var failedJob = ExecutionJobCancellationHelper.SettleTerminal(current, current with
             {
                 Status = ExecutionJobStatus.Failed,
                 UpdatedAt = now,

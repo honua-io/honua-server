@@ -4,6 +4,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Honua.Geoprocessing;
+using Honua.Ai.Protocols.Mcp.Discovery;
 using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Ai.Protocols.Mcp.Mrtr;
 using Honua.Ai.Protocols.Mcp.Prompts;
@@ -87,7 +88,7 @@ internal sealed partial class McpDataAccessSurface
             var response = method switch
             {
                 "server/discover" when httpContext.Items.ContainsKey(McpModernProtocol.RequestItemKey) =>
-                    new McpJsonRpcResponse { Id = request.Id, Result = McpModernResults.Discover() },
+                    new McpJsonRpcResponse { Id = request.Id, Result = McpModernResults.Discover(ViewInstructions(httpContext, requestView: null)) },
                 "skills/list" when httpContext.Items.ContainsKey(McpModernProtocol.RequestItemKey) => ListSkills(request),
                 "skills/get" when httpContext.Items.ContainsKey(McpModernProtocol.RequestItemKey) => GetSkill(request),
                 "initialize" when httpContext.Items.ContainsKey(McpModernProtocol.RequestItemKey) =>
@@ -233,6 +234,8 @@ internal sealed partial class McpDataAccessSurface
                 Logging = listChanged ? new McpEmptyCapability() : null
             },
 
+            Instructions = ViewInstructions(httpContext, requestedView),
+
             // State how the issued session is kept so a client or harness can record
             // the topology that answered it (shared, stateless, or in-memory).
             Meta = httpContext.RequestServices?.GetService<McpSessionManager>() is { } sessions
@@ -288,11 +291,7 @@ internal sealed partial class McpDataAccessSurface
             return ErrorResponse(request.Id, McpErrorMapper.InvalidArgument(viewError!));
         }
 
-        var effectiveView = McpWorkflowViewNegotiation.ResolveEffectiveView(
-            requestView,
-            SessionWorkflowView(httpContext),
-            ProfileDefaultWorkflowView(httpContext),
-            McpWorkflowViewNegotiation.ReadHttpView(httpContext.Request));
+        var effectiveView = EffectiveView(httpContext, requestView);
 
         if (effectiveView is null && httpContext.User.Identity?.IsAuthenticated != true)
         {
@@ -374,6 +373,16 @@ internal sealed partial class McpDataAccessSurface
             .GetService<IOptionsMonitor<McpWorkflowViewOptions>>()?
             .CurrentValue.DefaultView
         ?? McpWorkflowViewCatalog.DefaultViewName;
+
+    private static string? EffectiveView(HttpContext httpContext, string? requestView) =>
+        McpWorkflowViewNegotiation.ResolveEffectiveView(
+            requestView,
+            SessionWorkflowView(httpContext),
+            ProfileDefaultWorkflowView(httpContext),
+            McpWorkflowViewNegotiation.ReadHttpView(httpContext.Request));
+
+    private static string ViewInstructions(HttpContext httpContext, string? requestView) =>
+        McpWorkflowViewGuide.Instructions(httpContext.Request, EffectiveView(httpContext, requestView));
 
     private static string UnknownViewMessage(string requested) =>
         $"Unknown workflow view '{requested}'. Published views: "
@@ -561,7 +570,7 @@ internal sealed partial class McpDataAccessSurface
                 // tool name is part of the tools/call `params` payload.
                 return ErrorResponse(
                     request.Id,
-                    McpErrorMapper.InvalidArgument($"Unknown MCP tool '{parameters.Name}'."));
+                    McpErrorMapper.InvalidArgument($"Unknown MCP tool '{parameters.Name}'. {ListCapabilitiesTool.ToolName} names the tools of each workflow view."));
             }
 
             isDynamicTool = true;
@@ -612,8 +621,14 @@ internal sealed partial class McpDataAccessSurface
         }
 
         if (invocationStarted) result = McpInputGuidance.Enrich(tool, parameters.Arguments, result);
-        // Audited even when the governed-proposal evidence check refused the call before the tool ran.
         var errorCode = result.IsError ? ExtractErrorCode(result) : null;
+        if (IsHelpedByAnotherView(errorCode)
+            && McpWorkflowViewGuide.OtherViewNote(httpContext.Request, EffectiveView(httpContext, requestView: null), tool.Name) is { } note)
+        {
+            result.Content = [.. result.Content, new McpContentBlock { Text = note }];
+        }
+
+        // Audited even when the governed-proposal evidence check refused the call before the tool ran.
         await AuditAsync(httpContext, McpAccessAudit.ToolCall(tool.Name, parameters.Arguments, errorCode)).ConfigureAwait(false);
         RecordAgentUsage(httpContext, new AgentUsageCall
         {
@@ -627,6 +642,13 @@ internal sealed partial class McpDataAccessSurface
             ? new McpJsonRpcResponse { Id = request.Id, Result = McpModernResults.InputRequired(inputRequired) }
             : ToolResultResponse(request.Id, tool, result);
     }
+
+    // An operation result carries its own status and no error code. A caller refused for access needs
+    // another credential, not another view.
+    private static bool IsHelpedByAnotherView(string? errorCode)
+        => errorCode is not (null or McpErrorMapper.Codes.Unauthenticated
+            or McpErrorMapper.Codes.PermissionDenied
+            or McpErrorMapper.Codes.InsufficientScope);
 
     private static McpJsonRpcResponse ToolResultResponse(JsonElement? id, IMcpTool? tool, McpToolsCallResult result)
         => SuccessResponse(id, McpUntrustedDataFrame.FrameToolResult(tool, result), McpJsonContext.Default.McpToolsCallResult);

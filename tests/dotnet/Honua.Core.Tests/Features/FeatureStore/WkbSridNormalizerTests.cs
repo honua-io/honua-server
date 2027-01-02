@@ -203,6 +203,41 @@ public sealed class WkbSridNormalizerTests
         }
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void ExtractCollectionGeometries_CollectionWithEmbeddedSrids_ReturnsNormalizedChildGeometries()
+    {
+        var first = CreatePoint(0x20000001u, 2);
+        var second = CreatePoint(0x20000001u, 2);
+        var collection = new byte[1 + (3 * sizeof(uint)) + first.Length + second.Length];
+        collection[0] = 1;
+        BinaryPrimitives.WriteUInt32LittleEndian(collection.AsSpan(1), 0x20000004u);
+        BinaryPrimitives.WriteUInt32LittleEndian(collection.AsSpan(5), 4326u);
+        BinaryPrimitives.WriteUInt32LittleEndian(collection.AsSpan(9), 2u);
+        first.CopyTo(collection, 13);
+        second.CopyTo(collection, 13 + first.Length);
+
+        var parts = WkbSridNormalizer.ExtractCollectionGeometries(collection);
+
+        Assert.NotNull(parts);
+        Assert.Equal(2, parts.Count);
+        Assert.Equal(WkbSridNormalizer.RemoveEmbeddedSrid(first), parts[0]);
+        Assert.Equal(WkbSridNormalizer.RemoveEmbeddedSrid(second), parts[1]);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void ExtractCollectionGeometries_NonCollectionOrMalformed_ReturnsNull()
+    {
+        var singlePoint = CreatePoint(0x20000001u, 2);
+        var withTrailingJunk = WrapCollection(WkbSridNormalizer.RemoveEmbeddedSrid(singlePoint), 1).Concat(new byte[] { 0xFF }).ToArray();
+
+        Assert.Null(WkbSridNormalizer.ExtractCollectionGeometries(singlePoint));
+        Assert.Null(WkbSridNormalizer.ExtractCollectionGeometries([0x01]));
+        Assert.Null(WkbSridNormalizer.ExtractCollectionGeometries(withTrailingJunk));
+        Assert.Null(WkbSridNormalizer.ExtractCollectionGeometries(WrapCollection(EmptyGeometry(1003u), uint.MaxValue)));
+    }
+
     private static byte[] EmptyGeometry(uint type)
     {
         var wkb = new byte[9];

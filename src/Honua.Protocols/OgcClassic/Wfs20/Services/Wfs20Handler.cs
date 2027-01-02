@@ -221,12 +221,11 @@ internal sealed partial class Wfs20Handler
         });
     }
 
-    private static ImmutableArray<string>? ResolveProjectedFields(
-        MetadataV2Object resource,
-        string? propertyName,
-        IReadOnlyDictionary<string, string>? fieldAliases = null)
+    private static ImmutableArray<string>? ResolveProjectedFields(WfsFeatureQueryRequest request)
     {
-        var requestedProperties = ParseQualifiedList(propertyName);
+        var resource = request.Descriptor.Resource;
+        var fieldAliases = request.Descriptor.Publication.FieldAliases;
+        var requestedProperties = ParseQualifiedList(request.PropertyName);
         if (requestedProperties.Length == 0)
         {
             return null;
@@ -279,14 +278,34 @@ internal sealed partial class Wfs20Handler
             }
         }
 
-        if (resource.Metadata.Name.Equals("Other", StringComparison.Ordinal) &&
-            !resolved.Any(existing => existing.Equals("string1", StringComparison.OrdinalIgnoreCase)) &&
-            GetVisibleAttributeFields(resource).Any(field => field.Name.Equals("string1", StringComparison.OrdinalIgnoreCase)))
+        if (IsGmlOutputFormat(request.OutputFormat))
         {
-            resolved.Insert(0, "string1");
+            AppendRequiredGmlFields(resource, resolved);
         }
 
         return resolved.ToImmutable();
+    }
+
+    private static bool IsGmlOutputFormat(string? normalizedFormat)
+        => string.IsNullOrWhiteSpace(normalizedFormat)
+            || string.Equals(normalizedFormat, Wfs20Utilities.OutputFormats.Gml32, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(normalizedFormat, Wfs20Utilities.OutputFormats.Gml32Simplified, StringComparison.OrdinalIgnoreCase);
+
+    private static void AppendRequiredGmlFields(MetadataV2Object resource, ImmutableArray<string>.Builder resolved)
+    {
+        var integerPrimaryId = resource.FindDeclaredIntegerPrimaryIdField()?.Name;
+        foreach (var field in GetVisibleAttributeFields(resource))
+        {
+            if (field.Nullable
+                || field.Name.Equals(FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase)
+                || (integerPrimaryId is not null && field.Name.Equals(integerPrimaryId, StringComparison.OrdinalIgnoreCase))
+                || resolved.Any(existing => existing.Equals(field.Name, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            resolved.Add(field.Name);
+        }
     }
 
     private static ImmutableArray<OrderByClause>? ParseSortBy(
@@ -466,33 +485,6 @@ internal sealed partial class Wfs20Handler
             : null;
     }
 
-    private static int? ParseSrid(string? srsName)
-    {
-        if (string.IsNullOrWhiteSpace(srsName))
-        {
-            return null;
-        }
-
-        if (IsCrs84Request(srsName))
-        {
-            return SpatialReference.WGS84.Wkid;
-        }
-
-        if (SpatialReferenceHelpers.TryParseSrid(srsName) is { } parsedSrid)
-        {
-            return parsedSrid;
-        }
-
-        var lastSlash = srsName.LastIndexOf('/');
-        if (lastSlash >= 0 &&
-            int.TryParse(srsName[(lastSlash + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out var uri))
-        {
-            return uri;
-        }
-
-        return null;
-    }
-
     private async ValueTask<int> ResolveRequestedOutputSridAsync(
         MetadataV2Object resource,
         string? srsName,
@@ -587,48 +579,15 @@ internal sealed partial class Wfs20Handler
         };
     }
 
-    private static FeatureCollectionResponseMetadata BuildFeatureCollectionResponseMetadata(
-        string wfsUrl,
-        IReadOnlyList<WfsFeatureTypeDescriptor> selectedTypes,
-        string? outputFormat,
-        string? count,
-        string? sortBy,
-        string? bbox,
-        string? filter,
-        string? resourceId,
-        string? propertyName,
-        string? srsName,
-        string? resultType,
-        int offset,
-        int pageSize,
-        long totalMatched,
-        int returnedCount,
-        IReadOnlyList<string>? pagingTypeNames = null)
+    private static FeatureCollectionResponseMetadata BuildFeatureCollectionResponseMetadata(WfsPagingRequest pagingRequest)
     {
-        var isHitsRequest = string.Equals(resultType, "hits", StringComparison.OrdinalIgnoreCase);
-        var pagingRequest = new WfsPagingRequest
-        {
-            WfsUrl = wfsUrl,
-            SelectedTypes = selectedTypes,
-            OutputFormat = outputFormat,
-            SortBy = sortBy,
-            Bbox = bbox,
-            Filter = filter,
-            ResourceId = resourceId,
-            PropertyName = propertyName,
-            SrsName = srsName,
-            ResultType = isHitsRequest ? null : resultType,
-            Offset = offset,
-            PageSize = pageSize,
-            TotalMatched = totalMatched,
-            PagingTypeNames = pagingTypeNames
-        };
-
+        var isHitsRequest = string.Equals(pagingRequest.ResultType, "hits", StringComparison.OrdinalIgnoreCase);
+        var normalized = isHitsRequest ? pagingRequest with { ResultType = null } : pagingRequest;
         return new FeatureCollectionResponseMetadata(
-            BuildFeatureCollectionSchemaLocation(wfsUrl, selectedTypes),
+            BuildFeatureCollectionSchemaLocation(pagingRequest.WfsUrl, pagingRequest.SelectedTypes),
             isHitsRequest
-                ? BuildHitsPagingLinks(pagingRequest)
-                : BuildResultsPagingLinks(pagingRequest));
+                ? BuildHitsPagingLinks(normalized)
+                : BuildResultsPagingLinks(normalized));
     }
 
     private static string BuildFeatureCollectionSchemaLocation(
@@ -645,8 +604,9 @@ internal sealed partial class Wfs20Handler
         {
             var typeNames = string.Join(",", group.Select(descriptor => descriptor.QualifiedName));
             values.Add(group.Key);
-            values.Add(
-                $"{wfsUrl}?SERVICE=WFS&VERSION={Wfs20Utilities.Version}&REQUEST=DescribeFeatureType&TYPENAMES={Uri.EscapeDataString(typeNames)}");
+            values.Add(AppendWfsQueryString(
+                wfsUrl,
+                $"SERVICE=WFS&VERSION={Wfs20Utilities.Version}&REQUEST=DescribeFeatureType&TYPENAMES={Uri.EscapeDataString(typeNames)}"));
         }
 
         return string.Join(" ", values);
@@ -708,8 +668,8 @@ internal sealed partial class Wfs20Handler
         AppendQueryPart(queryParts, "SORTBY", request.SortBy);
         AppendQueryPart(queryParts, "BBOX", request.Bbox);
         AppendQueryPart(queryParts, "FILTER", request.Filter);
-        AppendQueryPart(queryParts, "CQL_FILTER", WfsCqlFilterHelper.Current);
-        AppendQueryPart(queryParts, "VIEWPARAMS", WfsCqlFilterHelper.CurrentViewParams);
+        AppendQueryPart(queryParts, "CQL_FILTER", request.CqlFilter);
+        AppendQueryPart(queryParts, "VIEWPARAMS", request.ViewParams);
         AppendQueryPart(queryParts, "RESOURCEID", request.ResourceId);
         AppendQueryPart(queryParts, "PROPERTYNAME", request.PropertyName);
         AppendQueryPart(queryParts, "SRSNAME", request.SrsName);
@@ -719,8 +679,13 @@ internal sealed partial class Wfs20Handler
             AppendQueryPart(queryParts, "RESULTTYPE", request.ResultType);
         }
 
-        return $"{request.WfsUrl}?{string.Join("&", queryParts)}";
+        return AppendWfsQueryString(request.WfsUrl, string.Join("&", queryParts));
     }
+
+    private static string AppendWfsQueryString(string wfsUrl, string queryString)
+        => wfsUrl.Contains('?', StringComparison.Ordinal)
+            ? $"{wfsUrl}&{queryString}"
+            : $"{wfsUrl}?{queryString}";
 
     private sealed record WfsPagingRequest
     {
@@ -730,6 +695,8 @@ internal sealed partial class Wfs20Handler
         public string? SortBy { get; init; }
         public string? Bbox { get; init; }
         public string? Filter { get; init; }
+        public string? CqlFilter { get; init; }
+        public string? ViewParams { get; init; }
         public string? ResourceId { get; init; }
         public string? PropertyName { get; init; }
         public string? SrsName { get; init; }
@@ -986,27 +953,23 @@ internal sealed partial class Wfs20Handler
         LayerQueryPlanSet planSet,
         CancellationToken cancellationToken)
     {
-        var fields = planSet.Plans
-            .Select(plan => GetProjectedAttributeFields(plan.Descriptor.Resource, plan.RequestedOutFields ?? plan.Query.OutFields).ToArray())
-            .ToArray();
-        var headers = fields.SelectMany(static group => group).Select(static field => field.Name)
-            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        var includeGeometry = planSet.Plans.Any(plan => HasGeometry(plan.Descriptor.Resource));
-        var csv = WriteCsvHeader(new WfsCsvColumns(headers) { IncludeGeometry = includeGeometry });
+        var columns = planSet.CsvColumns ?? BuildCsvColumns(
+            planSet.Plans
+                .Select(static plan => new WfsCsvProjection(plan.Descriptor, plan.RequestedOutFields ?? plan.Query.OutFields))
+                .ToArray());
+        var csv = WriteCsvHeader(columns);
+        if (planSet.Plans.IsEmpty)
+        {
+            return new FormattedPlanResult(Results.Content(csv.ToString(), MediaTypes.Csv, Encoding.UTF8), 0);
+        }
+
         var count = 0;
         Feature? singleFeature = null;
         for (var i = 0; i < planSet.Plans.Length; i++)
         {
             var plan = planSet.Plans[i];
-            // Align each projection to the combined header once. Null leaves a blank cell for absent fields.
-            var byName = new Dictionary<string, MetadataV2Field>(fields[i].Length, StringComparer.OrdinalIgnoreCase);
-            foreach (var field in fields[i])
-            {
-                byName[field.Name] = field;
-            }
-
-            var alignedFields = headers.Select(header => byName.GetValueOrDefault(header)).ToArray();
-            var shape = new WfsCsvShape(plan.Descriptor, alignedFields) { IncludeGeometry = includeGeometry };
+            var shape = AlignToHeaders(
+                CreateTabularShape(plan.Descriptor, plan.RequestedOutFields ?? plan.Query.OutFields), columns);
             var rows = await QuerySourceRowsAsync(plan, plan.Query, cancellationToken).ConfigureAwait(false);
             if (count == 0 && rows.Length == 1)
             {
@@ -1023,15 +986,52 @@ internal sealed partial class Wfs20Handler
         };
     }
 
-    private sealed record WfsCsvShape(WfsFeatureTypeDescriptor Descriptor, MetadataV2Field?[] AttributeFields)
+    private static WfsTabularShape AlignToHeaders(WfsTabularShape shape, WfsCsvColumns columns)
+    {
+        // Align each projection to the combined header once. Null leaves a blank cell for absent fields.
+        var byExposedName = shape.AttributeFields.OfType<MetadataV2Field>()
+            .ToDictionary(field => shape.ExposedFields.ExposedNameOf(field), StringComparer.OrdinalIgnoreCase);
+        return shape with
+        {
+            AttributeFields = [.. columns.AttributeHeaders.Select(header => byExposedName.GetValueOrDefault(header))],
+            IncludeGeometry = columns.IncludeGeometry
+        };
+    }
+
+    // The first field wins when an alias equals another field's name, as it does when a name is resolved.
+    private static WfsTabularShape CreateTabularShape(
+        WfsFeatureTypeDescriptor descriptor,
+        ImmutableArray<string>? outFields)
+    {
+        var exposed = OgcExposedFieldMapping.For(descriptor.Resource, descriptor.Publication.FieldAliases);
+        var fields = GetProjectedAttributeFields(descriptor.Resource, outFields)
+            .DistinctBy(field => exposed.ExposedNameOf(field), StringComparer.OrdinalIgnoreCase);
+        return new WfsTabularShape(descriptor, [.. fields], exposed);
+    }
+
+    private sealed record WfsTabularShape(
+        WfsFeatureTypeDescriptor Descriptor,
+        MetadataV2Field?[] AttributeFields,
+        OgcExposedFieldMapping ExposedFields)
     {
         public bool IncludeGeometry { get; init; }
 
+        public IEnumerable<string> ExposedNames
+            => AttributeFields.OfType<MetadataV2Field>().Select(ExposedFields.ExposedNameOf);
+
         // A store returns its declared integer primary key as the feature id, so that column is filled from there.
-        public string? ObjectIdFieldName { get; } = Descriptor.Resource.FindDeclaredIntegerPrimaryIdField()?.Name;
+        private string? ObjectIdFieldName { get; } = Descriptor.Resource.FindDeclaredIntegerPrimaryIdField()?.Name;
+
+        public object? ReadValue(Feature feature, MetadataV2Field field)
+        {
+            var value = ExposedFields.ReadValue(field, feature.Attributes);
+            return IsNullValue(value) && field.Name.Equals(ObjectIdFieldName, StringComparison.OrdinalIgnoreCase)
+                ? feature.Id
+                : value;
+        }
     }
 
-    private void AppendCsvRows(StringBuilder csv, WfsCsvShape shape, ImmutableArray<Feature> features)
+    private void AppendCsvRows(StringBuilder csv, WfsTabularShape shape, ImmutableArray<Feature> features)
     {
         var typeName = EscapeCsv(shape.Descriptor.QualifiedName);
         foreach (var feature in features)
@@ -1045,12 +1045,7 @@ internal sealed partial class Wfs20Handler
                     continue;
                 }
 
-                var value = feature.Attributes.GetValueOrDefault(field.Name);
-                if (IsNullValue(value) && field.Name.Equals(shape.ObjectIdFieldName, StringComparison.OrdinalIgnoreCase))
-                {
-                    value = feature.Id;
-                }
-
+                var value = shape.ReadValue(feature, field);
                 csv.Append(EscapeCsv(ConvertFieldValueToInvariantString(value, field)));
             }
 
@@ -1256,9 +1251,7 @@ internal sealed partial class Wfs20Handler
 
         foreach (var (field, localName) in projection.Attributes)
         {
-            var value = OgcExposedFieldMapping.IsComputed(field)
-                ? projection.ExposedFields.EvaluateComputed(field, feature.Attributes)
-                : feature.Attributes.TryGetValue(field.Name, out var rawValue) ? rawValue : null;
+            var value = projection.ExposedFields.ReadValue(field, feature.Attributes);
             if (IsNullValue(value))
             {
                 if (field.Nullable)
@@ -1460,10 +1453,12 @@ internal sealed partial class Wfs20Handler
 
     private static IResult CreateEmptyFeatureCollectionResult(
         string normalizedFormat,
-        string? schemaLocation = null,
-        string? next = null,
-        string? previous = null)
+        FeatureCollectionResponseMetadata? metadata = null,
+        WfsCsvColumns? csvColumns = null)
     {
+        var schemaLocation = metadata?.SchemaLocation;
+        var next = metadata?.PagingLinks.Next;
+        var previous = metadata?.PagingLinks.Previous;
         if (string.Equals(normalizedFormat, Wfs20Utilities.OutputFormats.GeoJson, StringComparison.OrdinalIgnoreCase) ||
             string.Equals(normalizedFormat, Wfs20Utilities.OutputFormats.Json, StringComparison.OrdinalIgnoreCase))
         {
@@ -1480,7 +1475,8 @@ internal sealed partial class Wfs20Handler
 
         if (string.Equals(normalizedFormat, Wfs20Utilities.OutputFormats.Csv, StringComparison.OrdinalIgnoreCase))
         {
-            return Results.Content("typeName,id\n", MediaTypes.Csv, Encoding.UTF8);
+            var csvHeader = WriteCsvHeader(csvColumns ?? new WfsCsvColumns([]));
+            return Results.Content(csvHeader.ToString(), MediaTypes.Csv, Encoding.UTF8);
         }
 
         var xml = WriteXmlDocument(writer =>
@@ -1723,11 +1719,7 @@ internal sealed partial class Wfs20Handler
         {
             return field.Type switch
             {
-                MetadataV2FieldType.DateTime when DateTimeOffset.TryParse(
-                    text,
-                    CultureInfo.InvariantCulture,
-                    DateTimeStyles.None,
-                    out var dateTimeOffset) => FormatXmlDateTimeOffset(dateTimeOffset),
+                MetadataV2FieldType.DateTime => FormatDateTimeString(text),
                 MetadataV2FieldType.Date when DateOnly.TryParse(
                     text,
                     CultureInfo.InvariantCulture,
@@ -1745,11 +1737,31 @@ internal sealed partial class Wfs20Handler
         return ConvertToInvariantString(value);
     }
 
+    private static string FormatDateTimeString(string text)
+    {
+        if (DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed)
+            && parsed.Kind == DateTimeKind.Unspecified)
+        {
+            return FormatXmlDateTime(parsed);
+        }
+
+        return DateTimeOffset.TryParse(
+            text,
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal,
+            out var dateTimeOffset)
+            ? FormatXmlDateTimeOffset(dateTimeOffset)
+            : text;
+    }
+
     private static string FormatXmlDateTime(DateTime value)
     {
         if (value.Kind == DateTimeKind.Unspecified)
         {
-            return value.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture);
+            var format = value.Millisecond == 0
+                ? "yyyy-MM-dd'T'HH:mm:ss"
+                : "yyyy-MM-dd'T'HH:mm:ss.fff";
+            return value.ToString(format, CultureInfo.InvariantCulture);
         }
 
         return FormatXmlDateTimeOffset(new DateTimeOffset(value.ToUniversalTime(), TimeSpan.Zero));
@@ -1948,6 +1960,8 @@ internal sealed partial class Wfs20Handler
     {
         public PublicationEditStore? EditStore { get; set; }
 
+        public string? ServiceName => Service?.Metadata.Name ?? Service?.Metadata.Id;
+
         public string FeatureIdPrefix { get; } = $"{NamespacePrefix}.{LocalName}.";
 
         // Feature id prefixes of other types that extend this one, such as "roads.a.b." for "roads.a.";
@@ -2073,7 +2087,10 @@ internal sealed partial class Wfs20Handler
 
     private readonly record struct LayerQueryPlanSet(
         ImmutableArray<LayerQueryPlan> Plans,
-        long TotalMatched);
+        long TotalMatched)
+    {
+        public WfsCsvColumns? CsvColumns { get; init; }
+    }
 
     private readonly record struct ResourceIdResolution(
         ImmutableArray<long>? ObjectIds,

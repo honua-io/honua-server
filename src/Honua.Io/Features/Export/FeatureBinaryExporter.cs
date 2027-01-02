@@ -72,7 +72,7 @@ internal sealed class FeatureBinaryExporter(ILogger<FeatureBinaryExporter> logge
         BinaryWriterInput input,
         CancellationToken cancellationToken)
     {
-        var scratchDir = Path.Join(Path.GetTempPath(), "honua-export", Guid.NewGuid().ToString("N"));
+        var scratchDir = ExportScratch.NewPath();
         ExportScratch.Create(scratchDir);
         var gpkgPath = Path.Join(scratchDir, "export.gpkg");
         try

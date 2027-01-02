@@ -36,8 +36,6 @@ public enum SpecTokenType
 
     Dot,
 
-    Unit,
-
     Boolean,
 
     Null

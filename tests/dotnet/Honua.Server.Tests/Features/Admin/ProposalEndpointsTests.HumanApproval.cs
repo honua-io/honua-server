@@ -2,32 +2,18 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
-using System.Security.Claims;
-using Honua.Ai.Protocols.Mcp.Resources;
-using Honua.Core.Features.MultiTenancy.Abstractions;
-using Honua.Infrastructure.MultiTenancy;
-using Honua.Infrastructure.Security;
-using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.Logging.Abstractions;
 using System.Net.Http.Json;
 using System.Text.Json;
-using Honua.Infrastructure.Models;
 using Honua.Server.Features.Admin;
-using Honua.Server.Features.Admin.Models;
 using FluentAssertions;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
-using Honua.Core.Features.Guardrails.Abstractions;
 using Honua.Core.Features.Guardrails.Domain;
 using Honua.Core.Features.Operations.Domain;
-using IOperationInstanceStore = Honua.Core.Features.Operations.Abstractions.IOperationInstanceStore;
-using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Honua.Server.Tests.Features.Admin;
 

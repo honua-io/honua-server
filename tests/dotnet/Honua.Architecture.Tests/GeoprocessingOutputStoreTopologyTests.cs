@@ -13,6 +13,19 @@ namespace Honua.Architecture.Tests;
 public sealed class GeoprocessingOutputStoreTopologyTests : IDisposable
 {
     private const string Prefix = "Geoprocessing__OutputStaging__";
+    private const string ColonPrefix = "Geoprocessing:OutputStaging:";
+
+    private static readonly Regex RawStagingSettingRegex = new(
+        @"(?:" + Prefix + @"[A-Za-z0-9_]+|" + ColonPrefix + @"[A-Za-z0-9_]+)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex MergeKeyRegex = new(
+        @"^\s*<<\s*:",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex EnvironmentKeyRegex = new(
+        @"^\s*environment\s*:",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private static readonly HashSet<string> ExcludedDirectories = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -166,6 +179,41 @@ public sealed class GeoprocessingOutputStoreTopologyTests : IDisposable
 
     [Fact]
     [Trait("Category", "Architecture")]
+    public void Denominator_MixedMapAndListFormService_FailsClosed()
+    {
+        var settings = FormatMapSettings(TestContract());
+        var compose =
+            $"services:\n  server:\n    environment:\n{settings}\n\n" +
+            $"  worker:\n    environment:\n{settings}\n\n" +
+            $"  sidecar:\n    environment:\n      - {Prefix}Enabled=true\n";
+        var root = CreateTree(("deploy/compose.yml", compose));
+
+        var act = () => LoadTopologies(root);
+        act.Should().Throw<Xunit.Sdk.XunitException>().WithMessage("*teach this gate the new topology shape*");
+    }
+
+    [Theory]
+    [Trait("Category", "Architecture")]
+    [InlineData("    environment:\n      <<: *shared\n")]
+    [InlineData($"    environment:\n      <<: *shared\n      {Prefix}StoreReference: other\n")]
+    [InlineData("    environment: *shared # alias with comment\n")]
+    [InlineData($"    environment:\n      {Prefix}Enabled: 'true'\n")]
+    [InlineData($"    environment:\n      {Prefix}Enabled: true # on\n")]
+    [InlineData($"    environment:\n      {Prefix}Enabled: ${{STAGING:-true}}\n")]
+    public void Denominator_UnresolvedSiblingServiceForm_FailsClosed(string workerEnvironment)
+    {
+        var settings = FormatMapSettings(TestContract());
+        var compose =
+            $"services:\n  server:\n    environment: &shared\n{settings}\n\n" +
+            $"  worker:\n{workerEnvironment}";
+        var root = CreateTree(("deploy/compose.yml", compose));
+
+        var act = () => LoadTopologies(root);
+        act.Should().Throw<Xunit.Sdk.XunitException>().WithMessage("*teach this gate the new topology shape*");
+    }
+
+    [Fact]
+    [Trait("Category", "Architecture")]
     public void Denominator_SkipsBuildOutputAndNestedCheckouts()
     {
         var unattested = BareContainerPathTopology();
@@ -252,7 +300,12 @@ public sealed class GeoprocessingOutputStoreTopologyTests : IDisposable
 
     private static string ComposeTopology(GeoprocessingOutputStagingOptions options)
     {
-        var settings = string.Join('\n', new[]
+        var settings = FormatMapSettings(options);
+        return $"services:\n  server:\n    environment: &shared\n{settings}\n\n  worker:\n    environment: *shared\n";
+    }
+
+    private static string FormatMapSettings(GeoprocessingOutputStagingOptions options)
+        => string.Join('\n', new[]
         {
             $"      {Prefix}Enabled: \"true\"",
             $"      {Prefix}Provider: {options.Provider}",
@@ -269,9 +322,6 @@ public sealed class GeoprocessingOutputStoreTopologyTests : IDisposable
             $"      {Prefix}SweepGrace: {options.SweepGrace.ToString(null, CultureInfo.InvariantCulture)}",
             $"      {Prefix}OrphanRetention: {options.OrphanRetention.ToString(null, CultureInfo.InvariantCulture)}",
         });
-
-        return $"services:\n  server:\n    environment: &shared\n{settings}\n\n  worker:\n    environment: *shared\n";
-    }
 
     private static string BareContainerPathTopology()
         => "services:\n  worker:\n    environment:\n"
@@ -315,12 +365,19 @@ public sealed class GeoprocessingOutputStoreTopologyTests : IDisposable
         foreach (var relative in DiscoverStagingManifests(root))
         {
             var text = File.ReadAllText(Path.Join(root, relative));
-            var enabled = ParseServices(relative, text)
+            var (services, parsedSettingCount) = ParseServices(relative, text);
+            var enabled = services
                 .Where(service => service.Settings.TryGetValue("Enabled", out var value)
                     && string.Equals(value, "true", StringComparison.OrdinalIgnoreCase))
                 .ToArray();
             enabled.Should().NotBeEmpty($"{relative} configures referenced output staging but no service could be "
                 + "parsed as enabling it; teach this gate the new topology shape rather than leaving it unchecked");
+            var rawSettingCount = CountUncommentedStagingSettings(text);
+            parsedSettingCount.Should().Be(
+                rawSettingCount,
+                $"{relative} declares {rawSettingCount} Geoprocessing output staging settings but only "
+                + $"{parsedSettingCount} could be parsed; teach this gate the new topology shape rather than "
+                + "silently dropping entries");
             results.AddRange(enabled.Select(service => (relative, service.Service, service.Settings)));
         }
 
@@ -423,8 +480,47 @@ public sealed class GeoprocessingOutputStoreTopologyTests : IDisposable
             || (text.Contains("\"Geoprocessing\"", StringComparison.OrdinalIgnoreCase)
                 && text.Contains("\"OutputStaging\"", StringComparison.OrdinalIgnoreCase));
 
-    private static List<(string Service, IReadOnlyDictionary<string, string> Settings)> ParseServices(
-        string file, string text)
+    private static int CountUncommentedStagingSettings(string text)
+    {
+        var count = 0;
+        var lines = text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        foreach (var line in lines)
+        {
+            count += RawStagingSettingRegex.Count(StripYamlComment(line));
+        }
+
+        return count;
+    }
+
+    private static string StripYamlComment(string line)
+    {
+        var quote = '\0';
+        for (var i = 0; i < line.Length; i++)
+        {
+            var ch = line[i];
+            if (quote == '\0' && (ch == '"' || ch == '\''))
+            {
+                quote = ch;
+                continue;
+            }
+
+            if (ch == quote && (ch == '\'' || i == 0 || line[i - 1] != '\\'))
+            {
+                quote = '\0';
+                continue;
+            }
+
+            if (quote == '\0' && ch == '#' && (i == 0 || char.IsWhiteSpace(line[i - 1])))
+            {
+                return line[..i];
+            }
+        }
+
+        return line;
+    }
+
+    private static (List<(string Service, IReadOnlyDictionary<string, string> Settings)> Services, int ParsedSettingCount)
+        ParseServices(string file, string text)
     {
         var lines = text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
         var anchors = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
@@ -432,10 +528,13 @@ public sealed class GeoprocessingOutputStoreTopologyTests : IDisposable
         var services = new List<(string, IReadOnlyDictionary<string, string>)>();
         var aliases = new List<(string Service, string Anchor)>();
         var service = string.Empty;
+        var parsedSettingCount = 0;
         Dictionary<string, string>? current = null;
 
         foreach (var line in lines)
         {
+            RejectUnsupportedLine(file, line);
+
             var serviceMatch = Regex.Match(line, "^  ([A-Za-z0-9._-]+):\\s*$");
             if (serviceMatch.Success)
             {
@@ -444,9 +543,12 @@ public sealed class GeoprocessingOutputStoreTopologyTests : IDisposable
                 continue;
             }
 
-            var environmentMatch = Regex.Match(line, "^    environment:\\s*(?:(&|\\*)([A-Za-z0-9._-]+))?\\s*$");
-            if (environmentMatch.Success && service.Length > 0)
+            if (EnvironmentKeyRegex.IsMatch(StripYamlComment(line)))
             {
+                var environmentMatch = Regex.Match(line, "^    environment:\\s*(?:(&|\\*)([A-Za-z0-9._-]+))?\\s*$");
+                (environmentMatch.Success && service.Length > 0).Should().BeTrue(
+                    $"{file} declares an environment block shape ('{line.Trim()}') that this gate cannot parse; "
+                    + "teach this gate the new topology shape rather than silently dropping entries");
                 current = null;
                 if (environmentMatch.Groups[1].Value == "*")
                 {
@@ -484,7 +586,15 @@ public sealed class GeoprocessingOutputStoreTopologyTests : IDisposable
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
             if (settingMatch.Success)
             {
-                current[settingMatch.Groups[1].Value] = settingMatch.Groups[2].Value;
+                var key = settingMatch.Groups[1].Value;
+                var value = settingMatch.Groups[2].Value;
+                if (string.Equals(key, "Enabled", StringComparison.OrdinalIgnoreCase))
+                {
+                    ValidateEnabledSetting(file, service, value);
+                }
+
+                current[key] = value;
+                parsedSettingCount++;
             }
         }
 
@@ -495,7 +605,23 @@ public sealed class GeoprocessingOutputStoreTopologyTests : IDisposable
             services.Add((aliasService, anchors[anchor]));
         }
 
-        return services;
+        return (services, parsedSettingCount);
+    }
+
+    private static void RejectUnsupportedLine(string file, string line)
+    {
+        MergeKeyRegex.IsMatch(StripYamlComment(line)).Should().BeFalse(
+            $"{file} uses a YAML merge key that this gate cannot resolve; "
+            + "teach this gate the new topology shape rather than silently dropping entries");
+    }
+
+    private static void ValidateEnabledSetting(string file, string service, string value)
+    {
+        var isBooleanLiteral = string.Equals(value, "true", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(value, "false", StringComparison.OrdinalIgnoreCase);
+        isBooleanLiteral.Should().BeTrue(
+            $"{file}:{service} declares an unrecognised Enabled value '{value}'; "
+            + "teach this gate the new topology shape rather than silently treating it as disabled");
     }
 
     public void Dispose() => Directory.Delete(_root, recursive: true);
