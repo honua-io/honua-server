@@ -2,13 +2,13 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using System.Security.Claims;
 using System.Text.Json;
 using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.Guardrails.Domain;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.MultiTenancy.Abstractions;
-using Honua.Core.Features.Security;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Authentication;
 using Honua.Ai.Protocols.Mcp.Models;
@@ -87,9 +87,23 @@ internal sealed class IngestJobArtifactTool(ILogger<IngestJobArtifactTool> logge
 
         await McpCentralApprovalGate.EnsureToolAuthorizedAsync(httpContext, this, cancellationToken)
             .ConfigureAwait(false);
+        var principal = McpAuthorizationHelper.EnsurePrincipal(httpContext);
         var argument = McpToolHelpers.ParseArguments(arguments, McpJsonContext.Default.McpIngestJobArtifactArgument);
         RequireServerJobArtifact(argument);
-        await RequireSourceJobReadAsync(httpContext, argument, cancellationToken).ConfigureAwait(false);
+
+        var command = BuildImportCommand(httpContext, argument, principal);
+        var imports = httpContext.RequestServices.GetService<IFileImportService>();
+        var jobService = httpContext.RequestServices.GetService<IGeoprocessingJobService>();
+        if (imports is null || jobService is null)
+        {
+            throw new GeoprocessingPreconditionFailedException("Job artifact import is unavailable in this composition.");
+        }
+
+        await ServerJobArtifactImporter.PreviewAsync(
+            command,
+            new ServerJobArtifactImportContext(principal, jobService, imports) { Services = httpContext.RequestServices },
+            cancellationToken).ConfigureAwait(false);
+
         return await McpApprovedToolCall.ProposeAsync(
             httpContext,
             new McpToolCallProposal
@@ -131,27 +145,9 @@ internal sealed class IngestJobArtifactTool(ILogger<IngestJobArtifactTool> logge
                 McpJsonContext.Default.McpIngestJobArtifactOutput);
         }
 
-        var tenant = httpContext.RequestServices.GetService<ITenantContext>();
-        if (tenant is null || !tenant.RequireTenantId(out var tenantId, out _))
-        {
-            throw new GeoprocessingValidationException("A tenant is required to import a job artifact.");
-        }
-
+        var command = BuildImportCommand(httpContext, argument, principal);
         var receipt = await ServerJobArtifactImporter.ImportAsync(
-            new ServerJobArtifactImportCommand(
-                argument.IntentId ?? string.Empty,
-                tenantId,
-                McpAuthorizationHelper.ResolveActorId(principal),
-                argument.Schema ?? string.Empty,
-                argument.Table ?? string.Empty,
-                new DatasetImportServerJobArtifactReference(
-                    argument.TargetId ?? string.Empty,
-                    argument.JobId ?? string.Empty,
-                    argument.ResultPackageId ?? string.Empty,
-                    argument.ArtifactId ?? string.Empty,
-                    argument.ReferenceSha256 ?? string.Empty),
-                argument.TargetSrid ?? 0,
-                argument.SourceSrid),
+            command,
             principal,
             jobService,
             imports,
@@ -159,7 +155,8 @@ internal sealed class IngestJobArtifactTool(ILogger<IngestJobArtifactTool> logge
             httpContext.RequestServices,
             cancellationToken).ConfigureAwait(false);
 
-        var connection = await TryResolveCatalogConnectionIdAsync(httpContext.RequestServices, cancellationToken).ConfigureAwait(false);
+        var connection = await McpCatalogConnectionResolver.ResolveAsync(httpContext.RequestServices, cancellationToken)
+            .ConfigureAwait(false);
         var warnings = new List<string>();
         if (connection.ConnectionId is null)
         {
@@ -189,28 +186,33 @@ internal sealed class IngestJobArtifactTool(ILogger<IngestJobArtifactTool> logge
             McpJsonContext.Default.McpIngestJobArtifactOutput);
     }
 
-    private static async Task<CatalogConnectionMatch> TryResolveCatalogConnectionIdAsync(
-        IServiceProvider services,
-        CancellationToken cancellationToken)
-    {
-        var configuration = services.GetService<IConfiguration>();
-        var match = await CatalogConnectionDiscovery.FindUniqueAsync(
-            services, configuration?["ConnectionStrings:DefaultConnection"], cancellationToken).ConfigureAwait(false);
-        return new CatalogConnectionMatch(match.Connection?.ConnectionId.ToString("D"), match.Ambiguous);
-    }
-
-    private readonly record struct CatalogConnectionMatch(string? ConnectionId, bool Ambiguous);
-
-    // The approved replay runs as the approving person, so the agent's own read access to the source job is
-    // checked when it proposes.
-    private static async Task RequireSourceJobReadAsync(
+    private static ServerJobArtifactImportCommand BuildImportCommand(
         HttpContext httpContext,
         McpIngestJobArtifactArgument argument,
-        CancellationToken cancellationToken)
+        ClaimsPrincipal principal)
     {
-        var jobs = httpContext.RequestServices.GetRequiredService<IGeoprocessingJobService>();
-        _ = await jobs.GetJobAsync(argument.JobId ?? string.Empty, McpAuthorizationHelper.EnsurePrincipal(httpContext), cancellationToken)
-            .ConfigureAwait(false);
+        var tenant = httpContext.RequestServices.GetService<ITenantContext>();
+        if (tenant is null || !tenant.RequireTenantId(out var tenantId, out _))
+        {
+            throw new GeoprocessingValidationException("A tenant is required to import a job artifact.");
+        }
+
+        var actorId = McpApprovedToolCall.ReplayedProposer(httpContext)
+            ?? McpAuthorizationHelper.ResolveActorId(principal);
+        return new ServerJobArtifactImportCommand(
+            argument.IntentId ?? string.Empty,
+            tenantId,
+            actorId,
+            argument.Schema ?? string.Empty,
+            argument.Table ?? string.Empty,
+            new DatasetImportServerJobArtifactReference(
+                argument.TargetId ?? string.Empty,
+                argument.JobId ?? string.Empty,
+                argument.ResultPackageId ?? string.Empty,
+                argument.ArtifactId ?? string.Empty,
+                argument.ReferenceSha256 ?? string.Empty),
+            argument.TargetSrid ?? 0,
+            argument.SourceSrid);
     }
 
     private static void RequireServerJobArtifact(McpIngestJobArtifactArgument argument)

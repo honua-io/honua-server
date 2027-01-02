@@ -5,11 +5,14 @@ using System.Security.Claims;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Ai.Protocols.Mcp.Tools;
+using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.MultiTenancy.Domain;
+using Honua.Core.Features.Operations.Abstractions;
+using Honua.Core.Features.Operations.Domain;
 using Honua.Geoprocessing;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -97,6 +100,125 @@ public sealed class IngestJobArtifactToolTests
         output.RootElement.GetProperty("contentSha256").GetString().Should().Be(ContentDigest);
     }
 
+    [UnitTest]
+    public async Task InvokeAsync_FreshInstallWithoutPreRegisteredConnection_EnsuresBuiltInCatalogConnection()
+    {
+        var builtInId = Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+        var importedData = Substitute.For<IImportedDataConnection>();
+        importedData.EnsureConnectionIdAsync(Arg.Any<CancellationToken>()).Returns(builtInId);
+
+        var tool = CreateTool();
+        var receipt = new ServerJobArtifactImportReceipt(
+            IntentId: "intent-1",
+            Schema: "public",
+            Table: "imported_parcels",
+            PhysicalTable: "imported_parcels",
+            FeatureCount: 5,
+            SourceSrid: 4326,
+            TargetSrid: 4326,
+            ContentSha256: ContentDigest,
+            CrsState: "declared");
+        var httpContext = CreateAdminHttpContext(
+            tenantId: "tenant-a",
+            receipt: receipt,
+            configureServices: services => services.AddSingleton(importedData));
+        using var document = JsonDocument.Parse(ValidArgumentsJson());
+
+        var result = await tool.InvokeAsync(httpContext, document.RootElement, CancellationToken.None);
+
+        result.IsError.Should().BeFalse();
+        using var output = JsonDocument.Parse(result.Content[0].Text!);
+        output.RootElement.GetProperty("connectionId").GetString().Should().Be(builtInId.ToString("D"));
+        output.RootElement.GetProperty("warnings").GetArrayLength().Should().Be(0);
+    }
+
+    [UnitTheory]
+    [InlineData("missing_srid")]
+    [InlineData("uppercase_sha")]
+    public async Task ProposeAsync_WithInvalidTargetSridOrReferenceSha256_RejectsBeforeFilingProposal(string variant)
+    {
+        var invoker = Substitute.For<IOperationInvoker>();
+        invoker.SubmitAsync(Arg.Any<OperationRequest>(), Arg.Any<OperationPolicyContext>(), Arg.Any<CancellationToken>())
+            .Returns(new OperationHandle
+            {
+                OperationInstanceId = "op-1",
+                OperationId = McpApprovedToolCall.OperationId,
+                CorrelationId = "corr-1",
+                Status = OperationHandleStatus.RequiresApproval,
+                ProposalId = "prop-1",
+                CreatedAt = DateTimeOffset.UtcNow,
+                UpdatedAt = DateTimeOffset.UtcNow,
+            });
+        var tool = CreateTool();
+        var httpContext = CreateAdminHttpContext(
+            tenantId: "tenant-a",
+            configureServices: services => services.AddSingleton(invoker));
+        var json = variant == "missing_srid"
+            ? $$"""
+                {
+                  "intentId": "intent-1",
+                  "kind": "{{DatasetImportSourceKinds.ServerJobArtifact}}",
+                  "targetId": "target-1",
+                  "jobId": "job-1",
+                  "resultPackageId": "job-1:v1",
+                  "artifactId": "job-1:artifact:1",
+                  "referenceSha256": "{{ReferenceDigest}}",
+                  "schema": "public",
+                  "table": "imported_parcels"
+                }
+                """
+            : ValidArgumentsJson().Replace(ReferenceDigest, ReferenceDigest.ToUpperInvariant(), StringComparison.Ordinal);
+        using var document = JsonDocument.Parse(json);
+
+        var act = () => tool.ProposeAsync(httpContext, document.RootElement, CancellationToken.None);
+
+        await act.Should().ThrowAsync<GeoprocessingValidationException>();
+        await invoker.DidNotReceiveWithAnyArgs().SubmitAsync(default!, default!, default);
+    }
+
+    [UnitTest]
+    public async Task InvokeAsync_ApprovedReplayByDifferentApprovers_UsesProposerActorIdInLedgerScope()
+    {
+        var capturedScopes = new List<ServerJobArtifactImportScope>();
+        var receipt = new ServerJobArtifactImportReceipt(
+            IntentId: "intent-1",
+            Schema: "public",
+            Table: "imported_parcels",
+            PhysicalTable: "imported_parcels",
+            FeatureCount: 12,
+            SourceSrid: 4326,
+            TargetSrid: 4326,
+            ContentSha256: ContentDigest,
+            CrsState: "declared");
+        var ledger = Substitute.For<IServerJobArtifactImportLedger>();
+        ledger.GetOrImportAsync(
+                Arg.Do<ServerJobArtifactImportScope>(scope => capturedScopes.Add(scope)),
+                Arg.Any<Func<IServerJobArtifactImportAttempt, CancellationToken, Task<ServerJobArtifactImportReceipt>>>(),
+                Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(receipt));
+
+        var tool = CreateTool();
+        using var document = JsonDocument.Parse(ValidArgumentsJson());
+        var coverage = new OperationApprovalCoverage("prop-1", "op-1", "hash-1");
+
+        var firstContext = CreateAdminHttpContext(tenantId: "tenant-a", actorId: "approver-a", ledger: ledger);
+        using (McpApprovedToolCall.BeginApprovedReplay(firstContext, coverage, proposerActorId: "agent-proposer"))
+        {
+            await tool.InvokeAsync(firstContext, document.RootElement, CancellationToken.None);
+        }
+
+        var secondContext = CreateAdminHttpContext(tenantId: "tenant-a", actorId: "approver-b", ledger: ledger);
+        using (McpApprovedToolCall.BeginApprovedReplay(secondContext, coverage, proposerActorId: "agent-proposer"))
+        {
+            await tool.InvokeAsync(secondContext, document.RootElement, CancellationToken.None);
+        }
+
+        capturedScopes.Should().HaveCount(2);
+        capturedScopes[0].ActorId.Should().Be("agent-proposer");
+        capturedScopes[1].ActorId.Should().Be("agent-proposer");
+        capturedScopes[1].Should().Be(capturedScopes[0]);
+    }
+
     private static IngestJobArtifactTool CreateTool()
         => new(NullLogger<IngestJobArtifactTool>.Instance);
 
@@ -115,21 +237,27 @@ public sealed class IngestJobArtifactToolTests
         }
         """;
 
-    private static DefaultHttpContext CreateAdminHttpContext(string? tenantId, ServerJobArtifactImportReceipt? receipt = null)
+    private static DefaultHttpContext CreateAdminHttpContext(
+        string? tenantId,
+        ServerJobArtifactImportReceipt? receipt = null,
+        string actorId = "admin-1",
+        IServerJobArtifactImportLedger? ledger = null,
+        Action<IServiceCollection>? configureServices = null)
     {
         var services = new ServiceCollection();
         AddAdminAuthorization(services);
         services.AddSingleton(Substitute.For<IFileImportService>());
         services.AddSingleton(Substitute.For<IGeoprocessingJobService>());
-        services.AddSingleton(CreateLedger(receipt));
+        services.AddSingleton(ledger ?? CreateLedger(receipt));
         services.AddSingleton(CreateTenantContext(tenantId));
+        configureServices?.Invoke(services);
 
         return new DefaultHttpContext
         {
             RequestServices = services.BuildServiceProvider(),
             User = new ClaimsPrincipal(new ClaimsIdentity(
                 [
-                    new Claim(ClaimTypes.NameIdentifier, "admin-1"),
+                    new Claim(ClaimTypes.NameIdentifier, actorId),
                     new Claim(ClaimTypes.Role, "admin"),
                 ],
                 "Test")),

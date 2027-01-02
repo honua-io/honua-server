@@ -2,6 +2,8 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Ai.Protocols.Mcp;
@@ -9,6 +11,8 @@ using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Ai.Protocols.Mcp.Tools;
 using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.Import.Abstractions;
+using Honua.Core.Features.Import.Domain;
+using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.MultiTenancy.Abstractions;
@@ -32,8 +36,16 @@ namespace Honua.Server.Tests.Features.Protocols.Mcp;
 [Protocol(TestProtocols.Mcp)]
 public sealed class McpCentralApprovalGateTests
 {
-    private const string ValidArtifactArguments =
-        """{"kind":"server-job-artifact","targetId":"target-1","jobId":"job-1","resultPackageId":"job-1:v1","artifactId":"artifact-1","referenceSha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","schema":"honua_data","table":"imported_out","intentId":"intent-1","targetSrid":4326}""";
+    private static readonly string InlineGeoJsonArtifact =
+        "data:application/geo+json;base64,"
+        + Convert.ToBase64String(Encoding.UTF8.GetBytes(
+            """{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[0,0]},"properties":{"id":1}}]}"""));
+
+    private static readonly string InlineGeoJsonArtifactSha256 =
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(InlineGeoJsonArtifact)));
+
+    private static readonly string ValidArtifactArguments =
+        $$"""{"kind":"server-job-artifact","targetId":"target-1","jobId":"job-1","resultPackageId":"job-1:v1","artifactId":"job-1:artifact:1","referenceSha256":"{{InlineGeoJsonArtifactSha256}}","schema":"honua_data","table":"imported_out","intentId":"intent-1","targetSrid":4326}""";
 
     [UnitTest]
     public void EveryRegisteredTool_SideEffectClassMatchesReadOnlyAnnotation()
@@ -81,7 +93,7 @@ public sealed class McpCentralApprovalGateTests
             Arg.Any<OperationPolicyContext>(),
             Arg.Any<CancellationToken>());
         await harness.ImportService.DidNotReceiveWithAnyArgs().ImportFileAsync(default!, default);
-        await harness.JobService.Received(1).GetJobAsync("job-1", Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>());
+        await harness.JobService.Received().GetJobAsync("job-1", Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>());
     }
 
     [UnitTest]
@@ -392,8 +404,29 @@ public sealed class McpCentralApprovalGateTests
         private static ImportArtifactHarness Build(AuthorizationResult authorizationResult)
         {
             var services = new ServiceCollection();
-            services.AddSingleton(Substitute.For<IFileImportService>());
-            services.AddSingleton(Substitute.For<IGeoprocessingJobService>());
+            var importService = Substitute.For<IFileImportService>();
+            importService.Limits.Returns(new ImportLimits());
+            services.AddSingleton(importService);
+
+            var jobService = Substitute.For<IGeoprocessingJobService>();
+            jobService.GetJobAsync("job-1", Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
+                .Returns(new ExecutionJobRecord
+                {
+                    OperationId = "job-1",
+                    Version = 1,
+                    Status = ExecutionJobStatus.Succeeded,
+                    CreatedAt = DateTimeOffset.UtcNow,
+                    UpdatedAt = DateTimeOffset.UtcNow,
+                    ArtifactReferences = [InlineGeoJsonArtifact],
+                    Spec = new ExecutionJobSpec
+                    {
+                        TargetKind = BatchComputeTargetKind.LocalProcess,
+                        Backend = "local",
+                        Kind = ExecutionJobKind.Geoprocessing,
+                        WorkloadName = "test",
+                    },
+                });
+            services.AddSingleton(jobService);
             services.AddSingleton(Substitute.For<IServerJobArtifactImportLedger>());
 
             var authorization = Substitute.For<IAuthorizationService>();
