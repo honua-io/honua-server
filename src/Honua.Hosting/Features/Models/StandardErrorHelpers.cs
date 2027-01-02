@@ -123,7 +123,7 @@ internal static class StandardErrorHelpers
 
     internal static IResult CreateInterruptedWrite(HttpContext context)
     {
-        UnreachableDatabase.Mark(context);
+        UnreachableDatabase.MarkInterruptedWrite(context);
         return CreateServiceUnavailable(
             context, ExceptionMapper.InterruptedWriteDetail, ExceptionMapper.DatabaseUnavailableRetryAfterSeconds);
     }

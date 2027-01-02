@@ -106,6 +106,18 @@ public sealed class DatabaseOutageRecoveryIntegrationTests
             answer.Should().Contain("503", path);
             response.Headers.Contains("Retry-After").Should().BeTrue($"{path} answered {(int)response.StatusCode}: {answer}");
         }
+
+        using var first = await client.SendAsync(WithIdempotencyKey(Writes[1]));
+        using var repeated = await client.SendAsync(WithIdempotencyKey(Writes[1]));
+        first.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        repeated.StatusCode.Should().Be(HttpStatusCode.Conflict, "the first write may be stored");
+    }
+
+    private static HttpRequestMessage WithIdempotencyKey((string Path, string MediaType, string Body) write)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, write.Path) { Content = new StringContent(write.Body, Encoding.UTF8, write.MediaType) };
+        request.Headers.Add("Idempotency-Key", "interrupted-write");
+        return request;
     }
 
     private static PostgreSqlContainer BuildRestartableContainer()

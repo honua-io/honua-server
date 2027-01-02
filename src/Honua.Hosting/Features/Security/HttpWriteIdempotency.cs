@@ -170,6 +170,12 @@ internal static partial class HttpWriteIdempotency
         WriteIdempotencyScope scope,
         CapturedWrite captured)
     {
+        // The write may be stored, so the key stays taken until its reservation ends and a repeat is not stored twice.
+        if (UnreachableDatabase.InterruptedWrite(context))
+        {
+            return;
+        }
+
         if (context.Response.StatusCode is < 200 or > 299)
         {
             await scope.Store.ReleaseAsync(captured.Reservation, scope.LogUnavailable).ConfigureAwait(false);
