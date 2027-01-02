@@ -96,6 +96,7 @@ internal sealed partial class ZarrTileService
         {
             Request = requestWithRender,
             CellMargin = ZarrTileSlicePlanner.CellMarginFor(renderSpec.Resampling),
+            AdmitsMarginRead = ResolveMarginReadBudget(context),
         });
         if (plan.Decision.Outcome == "allow"
             && plan.Reads.Length > 0

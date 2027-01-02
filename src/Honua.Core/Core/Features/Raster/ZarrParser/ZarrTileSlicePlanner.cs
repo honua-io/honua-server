@@ -29,6 +29,8 @@ public sealed record ZarrTileSliceRequest
     public int? TargetPixelHeight { get; init; }
 
     public int CellMargin { get; init; }
+
+    public Func<ZarrCoverageSubsetPlan, bool>? AdmitsMarginRead { get; init; }
 }
 
 public sealed record ZarrTileSlicePlanResult(ZarrTileSlicePlan? Plan, string? Error);
@@ -197,7 +199,7 @@ public static class ZarrTileSlicePlanner
         return new ZarrTileSlicePlanResult(plan, null);
     }
 
-    // A margin that would exceed the read limits is dropped, so it never refuses a window that fits without it.
+    // A margin that breaks the read limits or the caller's budget is dropped, so it never refuses a window that fits without it.
     private static ZarrCoverageSubsetPlan WithCellMargin(
         ZarrCoverageSubsetPlan requested,
         GridWindow window,
@@ -216,9 +218,10 @@ public static class ZarrTileSlicePlanner
             stop[dimension] = Math.Min(requested.Array.Shape[dimension], stop[dimension] + request.CellMargin);
         }
 
-        var widened = requested.Request with { Start = start, Stop = stop };
-        return ZarrSubsetReader.FitsReadLimits(requested.Array, widened, MaxReadBytesWithMargin(request.MaxOutputBytes))
-            ? requested with { Request = widened }
+        var widened = requested with { Request = requested.Request with { Start = start, Stop = stop } };
+        return ZarrSubsetReader.FitsReadLimits(widened.Array, widened.Request, MaxReadBytesWithMargin(request.MaxOutputBytes))
+               && request.AdmitsMarginRead?.Invoke(widened) is not false
+            ? widened
             : requested;
     }
 

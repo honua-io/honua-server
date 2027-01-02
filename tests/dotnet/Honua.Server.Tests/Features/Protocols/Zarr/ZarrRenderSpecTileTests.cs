@@ -13,6 +13,7 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
+using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Raster.Rendering;
 using Honua.Core.Features.Raster.ZarrParser;
@@ -168,6 +169,24 @@ public sealed class ZarrRenderSpecTileTests
         ReadPlan(bilinearPlan.Body).Should().Be(("allow", marginedCellBytes));
     }
 
+    [UnitTheory]
+    [InlineData(RasterAdmissionOptions.DefaultMaxRanges, 1024)]
+    [InlineData(17 * 17, 1025)]
+    public async Task HandleAsync_BilinearTileUnderAdmissionRangeBudget_DropsOnlyAMarginThatBreaksIt(
+        int maxRanges,
+        int expectedCellsPerAxis)
+    {
+        const string bilinear = "?rescale=0,100&resampling=bilinear";
+        var admission = new InMemoryRasterAdmissionPolicy(new RasterAdmissionOptions { MaxRanges = maxRanges });
+        var harness = await CreateHarnessAsync(gridSize: 2048, chunkSize: 64, admission);
+
+        var tile = await harness.GetTileAsync(bilinear, (1, 0, 0));
+        var plan = await harness.GetTilePlanAsync(bilinear, (1, 0, 0));
+
+        tile.StatusCode.Should().Be(StatusCodes.Status200OK);
+        ReadPlan(plan.Body).Should().Be(("allow", (long)expectedCellsPerAxis * expectedCellsPerAxis * sizeof(float)));
+    }
+
     private static (string? Outcome, long OutputBytes) ReadPlan(byte[] body)
     {
         using var plan = JsonDocument.Parse(body);
@@ -294,9 +313,12 @@ public sealed class ZarrRenderSpecTileTests
         return ZarrTileCacheKey.ResolveTenantAuthKey(ctx);
     }
 
-    private static async Task<ZarrTileHarness> CreateHarnessAsync(int gridSize = 4)
+    private static async Task<ZarrTileHarness> CreateHarnessAsync(
+        int gridSize = 4,
+        int chunkSize = 1024,
+        IRasterAdmissionPolicy? admission = null)
     {
-        var (registration, reader) = await CreateRegistrationAndReaderAsync(gridSize);
+        var (registration, reader) = await CreateRegistrationAndReaderAsync(gridSize, chunkSize);
         var store = Substitute.For<IZarrStore>();
         store.ListByLayerAsync(LayerId, Arg.Any<CancellationToken>()).Returns([registration]);
 
@@ -317,17 +339,19 @@ public sealed class ZarrRenderSpecTileTests
             registry,
             NullLogger<ZarrEndpointsLog>.Instance,
             Options.Create(new LimitsOptions()));
-        return new ZarrTileHarness(service, reader);
+        return new ZarrTileHarness(service, reader, admission);
     }
 
-    private static async Task<(ZarrRegistration Registration, RecordingRangeReader Reader)> CreateRegistrationAndReaderAsync(int gridSize)
+    private static async Task<(ZarrRegistration Registration, RecordingRangeReader Reader)> CreateRegistrationAndReaderAsync(
+        int gridSize,
+        int chunkSize)
     {
         var objects = ZarrFixtureBuilder.BuildGroupedZlib(
             root: RootPath,
             rows: gridSize,
             cols: gridSize,
-            chunkRows: Math.Min(gridSize, 1024),
-            chunkCols: Math.Min(gridSize, 1024),
+            chunkRows: Math.Min(gridSize, chunkSize),
+            chunkCols: Math.Min(gridSize, chunkSize),
             sample: static (row, col) => (row * 25f) + (col * 5f),
             srid: 3857,
             xMin: -WorldExtent,
@@ -361,7 +385,10 @@ public sealed class ZarrRenderSpecTileTests
         return authorizer;
     }
 
-    private sealed class ZarrTileHarness(ZarrTileService service, RecordingRangeReader reader)
+    private sealed class ZarrTileHarness(
+        ZarrTileService service,
+        RecordingRangeReader reader,
+        IRasterAdmissionPolicy? admission)
     {
         public int ReadCount => reader.Reads.Count;
 
@@ -370,7 +397,7 @@ public sealed class ZarrRenderSpecTileTests
             (int Z, int X, int Y)? tile = null)
         {
             var (z, x, y) = tile ?? (0, 0, 0);
-            using var provider = new ServiceCollection().AddLogging().BuildServiceProvider();
+            using var provider = BuildRequestServices();
             var context = new DefaultHttpContext { RequestServices = provider };
             context.Request.Path = $"/api/v1/datacubes/{LayerId}/tiles/WebMercatorQuad/{z}/{x}/{y}";
             context.Request.QueryString = new QueryString(queryString);
@@ -390,7 +417,7 @@ public sealed class ZarrRenderSpecTileTests
             (int Z, int X, int Y)? tile = null)
         {
             var (z, x, y) = tile ?? (0, 0, 0);
-            using var provider = new ServiceCollection().AddLogging().BuildServiceProvider();
+            using var provider = BuildRequestServices();
             var context = new DefaultHttpContext { RequestServices = provider };
             context.Request.Path = $"/api/v1/datacubes/{LayerId}/tiles/WebMercatorQuad/{z}/{x}/{y}/plan";
             context.Request.QueryString = new QueryString(queryString);
@@ -407,6 +434,17 @@ public sealed class ZarrRenderSpecTileTests
             var result = await service.HandleTilePlanAsync(context, target, CancellationToken.None);
             await result.ExecuteAsync(context);
             return (context.Response.StatusCode, ((MemoryStream)context.Response.Body).ToArray());
+        }
+
+        private ServiceProvider BuildRequestServices()
+        {
+            var services = new ServiceCollection().AddLogging();
+            if (admission is not null)
+            {
+                services.AddSingleton(admission);
+            }
+
+            return services.BuildServiceProvider();
         }
     }
 }
