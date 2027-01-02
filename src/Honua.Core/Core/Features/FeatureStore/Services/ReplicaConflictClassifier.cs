@@ -94,9 +94,19 @@ public static class ReplicaConflictClassifier
     // present on only one side (server snapshots omit spatialReference when SRID is unknown).
     // Two non-null spatialReference objects are still compared so differing SRIDs stay distinct.
     public static bool GeometriesEqual(JsonElement left, JsonElement right)
-        => JsonElementsEqual(left, right, ignoreOneSidedSpatialReference: true);
+    {
+        if (left.ValueKind == JsonValueKind.Object && right.ValueKind == JsonValueKind.Object)
+        {
+            return GeometryObjectsEqual(left, right);
+        }
 
-    private static bool JsonElementsEqual(JsonElement left, JsonElement right, bool ignoreOneSidedSpatialReference)
+        return JsonElementsEqual(left, right);
+    }
+
+    private static bool GeometryObjectsEqual(JsonElement left, JsonElement right)
+        => GeometryPropertiesMatch(left, right) && GeometryPropertiesMatch(right, left);
+
+    private static bool JsonElementsEqual(JsonElement left, JsonElement right)
     {
         if (left.ValueKind == JsonValueKind.Number && right.ValueKind == JsonValueKind.Number)
         {
@@ -112,7 +122,7 @@ public static class ReplicaConflictClassifier
 
         return left.ValueKind switch
         {
-            JsonValueKind.Object => ObjectsEqual(left, right, ignoreOneSidedSpatialReference),
+            JsonValueKind.Object => PropertiesMatch(left, right) && PropertiesMatch(right, left),
             JsonValueKind.Array => ArraysEqual(left, right),
             JsonValueKind.String => string.Equals(left.GetString(), right.GetString(), StringComparison.Ordinal),
             JsonValueKind.True or JsonValueKind.False or JsonValueKind.Null or JsonValueKind.Undefined => true,
@@ -120,14 +130,12 @@ public static class ReplicaConflictClassifier
         };
     }
 
-    private static bool ObjectsEqual(JsonElement left, JsonElement right, bool ignoreOneSidedSpatialReference)
+    private static bool GeometryPropertiesMatch(JsonElement source, JsonElement target)
     {
-        var leftCount = 0;
-        foreach (var prop in left.EnumerateObject())
+        foreach (var prop in source.EnumerateObject())
         {
-            var isSpatialRef = ignoreOneSidedSpatialReference
-                && string.Equals(prop.Name, "spatialReference", StringComparison.Ordinal);
-            if (!right.TryGetProperty(prop.Name, out var rightValue))
+            var isSpatialRef = string.Equals(prop.Name, "spatialReference", StringComparison.Ordinal);
+            if (!target.TryGetProperty(prop.Name, out var targetValue))
             {
                 if (isSpatialRef)
                 {
@@ -137,39 +145,32 @@ public static class ReplicaConflictClassifier
                 return false;
             }
 
-            if (isSpatialRef && (prop.Value.ValueKind == JsonValueKind.Null || rightValue.ValueKind == JsonValueKind.Null))
+            if (isSpatialRef && (prop.Value.ValueKind == JsonValueKind.Null || targetValue.ValueKind == JsonValueKind.Null))
             {
-                leftCount++;
                 continue;
             }
 
-            if (!JsonElementsEqual(prop.Value, rightValue, ignoreOneSidedSpatialReference: false))
+            if (!JsonElementsEqual(prop.Value, targetValue))
             {
                 return false;
             }
-
-            leftCount++;
         }
 
-        var rightCount = 0;
-        foreach (var prop in right.EnumerateObject())
+        return true;
+    }
+
+    private static bool PropertiesMatch(JsonElement source, JsonElement target)
+    {
+        foreach (var prop in source.EnumerateObject())
         {
-            var isSpatialRef = ignoreOneSidedSpatialReference
-                && string.Equals(prop.Name, "spatialReference", StringComparison.Ordinal);
-            if (!left.TryGetProperty(prop.Name, out _))
+            if (!target.TryGetProperty(prop.Name, out var targetValue)
+                || !JsonElementsEqual(prop.Value, targetValue))
             {
-                if (isSpatialRef)
-                {
-                    continue;
-                }
-
                 return false;
             }
-
-            rightCount++;
         }
 
-        return leftCount == rightCount;
+        return true;
     }
 
     private static bool ArraysEqual(JsonElement left, JsonElement right)
@@ -183,7 +184,7 @@ public static class ReplicaConflictClassifier
         using var rightEnum = right.EnumerateArray();
         while (leftEnum.MoveNext() && rightEnum.MoveNext())
         {
-            if (!JsonElementsEqual(leftEnum.Current, rightEnum.Current, ignoreOneSidedSpatialReference: false))
+            if (!JsonElementsEqual(leftEnum.Current, rightEnum.Current))
             {
                 return false;
             }

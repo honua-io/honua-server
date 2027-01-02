@@ -109,22 +109,7 @@ public sealed class GeocodingOperationsEndpointsTests : IAsyncLifetime
     [Endpoint("GET /api/v1/admin/operations/geocoding/providers")]
     public async Task GetProviders_WithTwoProvidersAndFailoverDisabled_MatchesAcrossAdminAndOperationsEndpoints()
     {
-        var providerA = Substitute.For<IGeocodeProvider>();
-        providerA.Name.Returns("provider-a");
-        providerA.Capabilities.Returns(new Honua.Geocoding.Features.Geocoding.Domain.GeocodeProviderCapabilities());
-        var providerB = Substitute.For<IGeocodeProvider>();
-        providerB.Name.Returns("provider-b");
-        providerB.Capabilities.Returns(new Honua.Geocoding.Features.Geocoding.Domain.GeocodeProviderCapabilities());
-
-        var coordinator = Substitute.For<IGeocodeProviderCoordinator>();
-        coordinator.GetAllProviders().Returns([providerA, providerB]);
-        coordinator.GetProvider().Returns(providerA);
-        coordinator.CheckAllProvidersHealthAsync(Arg.Any<CancellationToken>())
-            .Returns([
-                new Honua.Geocoding.Features.Geocoding.Domain.GeocodeProviderHealth { ProviderName = "provider-a", IsHealthy = true },
-                new Honua.Geocoding.Features.Geocoding.Domain.GeocodeProviderHealth { ProviderName = "provider-b", IsHealthy = true },
-            ]);
-
+        var coordinator = CreateTwoProviderCoordinator();
         await using var fixture = new WebAppFixture()
             .ConfigureServices(services =>
             {
@@ -148,5 +133,25 @@ public sealed class GeocodingOperationsEndpointsTests : IAsyncLifetime
         opsData.GetProperty("failoverEnabled").GetBoolean().Should().BeFalse();
         adminData.GetProperty("defaultProvider").GetString().Should().Be("provider-a");
         opsData.GetProperty("defaultProvider").GetString().Should().Be("provider-a");
+    }
+
+    private static IGeocodeProviderCoordinator CreateTwoProviderCoordinator()
+    {
+        var providerA = Substitute.For<IGeocodeProvider>();
+        providerA.Name.Returns("provider-a");
+        providerA.Capabilities.Returns(new Honua.Geocoding.Features.Geocoding.Domain.GeocodeProviderCapabilities());
+        var providerB = Substitute.For<IGeocodeProvider>();
+        providerB.Name.Returns("provider-b");
+        providerB.Capabilities.Returns(new Honua.Geocoding.Features.Geocoding.Domain.GeocodeProviderCapabilities());
+
+        var coordinator = Substitute.For<IGeocodeProviderCoordinator>();
+        coordinator.GetAllProviders().Returns([providerA, providerB]);
+        coordinator.GetProvider().Returns(providerA);
+        coordinator.CheckAllProvidersHealthAsync(Arg.Any<CancellationToken>())
+            .Returns([
+                new Honua.Geocoding.Features.Geocoding.Domain.GeocodeProviderHealth { ProviderName = "provider-a", IsHealthy = true },
+                new Honua.Geocoding.Features.Geocoding.Domain.GeocodeProviderHealth { ProviderName = "provider-b", IsHealthy = true },
+            ]);
+        return coordinator;
     }
 }

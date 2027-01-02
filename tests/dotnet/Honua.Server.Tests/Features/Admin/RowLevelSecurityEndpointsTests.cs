@@ -289,35 +289,7 @@ public sealed partial class RowLevelSecurityEndpointsTests : IAsyncLifetime
             visibleToSample.Should().NotContain(r => r.ObjectId == hiddenObjectId);
 
             // Prove licensing and write-RBAC are active by updating a visible 'sample' row.
-            var visibleObjectId = visibleToSample[0].ObjectId;
-            var visibleUpdateJson =
-                "[{\"attributes\":{\"objectid\":" + visibleObjectId.ToString(CultureInfo.InvariantCulture) + ",\"description\":\"rls-visible-update\"}}]";
-            var visibleUpdate = await SendEditorEditAsync(
-                claimCategory: "sample",
-                path: $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/updateFeatures",
-                form: [new KeyValuePair<string, string>("features", visibleUpdateJson)],
-                resultsProperty: "updateResults");
-            visibleUpdate.Success.Should().BeTrue("an editor with a Pro license must be able to update a visible row");
-
-            // deleteFeatures of the hidden objectId must return HTTP 200 with per-row failure from the RLS guard.
-            var deleteResult = await SendEditorEditAsync(
-                claimCategory: "sample",
-                path: $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/deleteFeatures",
-                form: [new KeyValuePair<string, string>("objectIds", hiddenObjectId.ToString(CultureInfo.InvariantCulture))],
-                resultsProperty: "deleteResults");
-            deleteResult.Success.Should().BeFalse("an RLS-hidden row must not be deletable via its OBJECTID");
-            deleteResult.ErrorDescription.Should().Contain("Feature not found");
-
-            // updateFeatures of the hidden objectId must likewise return HTTP 200 with per-row failure.
-            var updateFeatureJson =
-                "[{\"attributes\":{\"objectid\":" + hiddenObjectId.ToString(CultureInfo.InvariantCulture) + ",\"category\":\"pwned\"}}]";
-            var updateResult = await SendEditorEditAsync(
-                claimCategory: "sample",
-                path: $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/updateFeatures",
-                form: [new KeyValuePair<string, string>("features", updateFeatureJson)],
-                resultsProperty: "updateResults");
-            updateResult.Success.Should().BeFalse("an RLS-hidden row must not be updatable via its OBJECTID");
-            updateResult.ErrorDescription.Should().Contain("Feature not found");
+            await AssertVisibleEditAndHiddenRowDenialsAsync(visibleToSample[0].ObjectId, hiddenObjectId);
 
             // The row still exists and is unchanged: drop the policy and re-query unrestricted.
             _ = await adminClient.DeleteAsync($"/api/v1/admin/rls-policies/{policyId.Value}");
@@ -460,6 +432,31 @@ public sealed partial class RowLevelSecurityEndpointsTests : IAsyncLifetime
                 return (objectId, category);
             })
             .ToList();
+    }
+
+    private async Task AssertVisibleEditAndHiddenRowDenialsAsync(long visibleObjectId, long hiddenObjectId)
+    {
+        var layerBase = $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}";
+        var visibleUpdateJson =
+            "[{\"attributes\":{\"objectid\":" + visibleObjectId.ToString(CultureInfo.InvariantCulture) + ",\"description\":\"rls-visible-update\"}}]";
+        var visibleUpdate = await SendEditorEditAsync(
+            "sample", $"{layerBase}/updateFeatures",
+            [new KeyValuePair<string, string>("features", visibleUpdateJson)], "updateResults");
+        visibleUpdate.Success.Should().BeTrue("an editor with a Pro license must be able to update a visible row");
+
+        var deleteResult = await SendEditorEditAsync(
+            "sample", $"{layerBase}/deleteFeatures",
+            [new KeyValuePair<string, string>("objectIds", hiddenObjectId.ToString(CultureInfo.InvariantCulture))], "deleteResults");
+        deleteResult.Success.Should().BeFalse("an RLS-hidden row must not be deletable via its OBJECTID");
+        deleteResult.ErrorDescription.Should().Contain("Feature not found");
+
+        var updateFeatureJson =
+            "[{\"attributes\":{\"objectid\":" + hiddenObjectId.ToString(CultureInfo.InvariantCulture) + ",\"category\":\"pwned\"}}]";
+        var updateResult = await SendEditorEditAsync(
+            "sample", $"{layerBase}/updateFeatures",
+            [new KeyValuePair<string, string>("features", updateFeatureJson)], "updateResults");
+        updateResult.Success.Should().BeFalse("an RLS-hidden row must not be updatable via its OBJECTID");
+        updateResult.ErrorDescription.Should().Contain("Feature not found");
     }
 
     private async Task<(bool Success, string? ErrorDescription)> SendEditorEditAsync(

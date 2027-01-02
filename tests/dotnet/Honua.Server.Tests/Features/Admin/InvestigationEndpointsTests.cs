@@ -160,6 +160,39 @@ public sealed partial class InvestigationEndpointsTests : IAsyncLifetime
     [Endpoint("GET /api/v1/admin/investigations")]
     public async Task ListInvestigations_ReturnsPage()
     {
+        var (firstId, secondId, thirdId) = await SeedInvestigationsForListingAsync();
+
+        using var page1Doc = await GetJsonDocumentAsync("/api/v1/admin/investigations?pageSize=2");
+        var page1Items = page1Doc.RootElement.GetProperty("items");
+        page1Items.GetArrayLength().Should().Be(2);
+        page1Items[0].GetProperty("investigationId").GetString().Should().Be(thirdId);
+        page1Items[0].GetProperty("title").GetString().Should().Be("beta disk");
+        page1Items[0].GetProperty("status").GetString().Should().Be("open");
+        page1Items[0].GetProperty("createdBy").GetString().Should().Be("alice");
+        page1Items[0].GetProperty("summary").GetString().Should().Be("summary-3");
+        page1Items[1].GetProperty("investigationId").GetString().Should().Be(secondId);
+        page1Items[1].GetProperty("linkCount").GetInt32().Should().Be(1);
+
+        var nextCursor = page1Doc.RootElement.GetProperty("nextCursor").GetString();
+        nextCursor.Should().NotBeNullOrWhiteSpace();
+        using var page2Doc = await GetJsonDocumentAsync($"/api/v1/admin/investigations?pageSize=2&cursor={Uri.EscapeDataString(nextCursor!)}");
+        var page2Items = page2Doc.RootElement.GetProperty("items");
+        page2Items.GetArrayLength().Should().Be(1);
+        page2Items[0].GetProperty("investigationId").GetString().Should().Be(firstId);
+        page2Items[0].GetProperty("pinCount").GetInt32().Should().Be(1);
+        if (page2Doc.RootElement.TryGetProperty("nextCursor", out var trailingCursor))
+        {
+            trailingCursor.ValueKind.Should().Be(JsonValueKind.Null);
+        }
+
+        using var filteredDoc = await GetJsonDocumentAsync("/api/v1/admin/investigations?status=closed&createdBy=bob&titleContains=alpha");
+        var filteredItems = filteredDoc.RootElement.GetProperty("items");
+        filteredItems.GetArrayLength().Should().Be(1);
+        filteredItems[0].GetProperty("investigationId").GetString().Should().Be(secondId);
+    }
+
+    private async Task<(string FirstId, string SecondId, string ThirdId)> SeedInvestigationsForListingAsync()
+    {
         var baseTime = DateTimeOffset.UtcNow.AddMinutes(-10);
         var first = await _store.CreateAsync("alpha outage", "alice", "summary-1", baseTime);
         await _store.AddPinAsync(first.InvestigationId, "alert:1", OperateEventKind.Alert, baseTime, null, "alice", baseTime);
@@ -167,40 +200,14 @@ public sealed partial class InvestigationEndpointsTests : IAsyncLifetime
         await _store.UpdateAsync(second.InvestigationId, null, null, InvestigationStatus.Closed, baseTime.AddMinutes(2));
         await _store.AddLinkAsync(second.InvestigationId, InvestigationResourceKind.Release, "2027.01", null, "bob", baseTime.AddMinutes(3));
         var third = await _store.CreateAsync("beta disk", "alice", "summary-3", baseTime.AddMinutes(4));
+        return (first.InvestigationId, second.InvestigationId, third.InvestigationId);
+    }
 
-        var page1 = await _client.GetAsync("/api/v1/admin/investigations?pageSize=2");
-        page1.StatusCode.Should().Be(HttpStatusCode.OK);
-        using var page1Doc = JsonDocument.Parse(await page1.Content.ReadAsStringAsync());
-        var page1Items = page1Doc.RootElement.GetProperty("items");
-        page1Items.GetArrayLength().Should().Be(2);
-        page1Items[0].GetProperty("investigationId").GetString().Should().Be(third.InvestigationId);
-        page1Items[0].GetProperty("title").GetString().Should().Be("beta disk");
-        page1Items[0].GetProperty("status").GetString().Should().Be("open");
-        page1Items[0].GetProperty("createdBy").GetString().Should().Be("alice");
-        page1Items[0].GetProperty("summary").GetString().Should().Be("summary-3");
-        page1Items[1].GetProperty("investigationId").GetString().Should().Be(second.InvestigationId);
-        page1Items[1].GetProperty("linkCount").GetInt32().Should().Be(1);
-        var nextCursor = page1Doc.RootElement.GetProperty("nextCursor").GetString();
-        nextCursor.Should().NotBeNullOrWhiteSpace();
-
-        var page2 = await _client.GetAsync($"/api/v1/admin/investigations?pageSize=2&cursor={Uri.EscapeDataString(nextCursor!)}");
-        page2.StatusCode.Should().Be(HttpStatusCode.OK);
-        using var page2Doc = JsonDocument.Parse(await page2.Content.ReadAsStringAsync());
-        var page2Items = page2Doc.RootElement.GetProperty("items");
-        page2Items.GetArrayLength().Should().Be(1);
-        page2Items[0].GetProperty("investigationId").GetString().Should().Be(first.InvestigationId);
-        page2Items[0].GetProperty("pinCount").GetInt32().Should().Be(1);
-        if (page2Doc.RootElement.TryGetProperty("nextCursor", out var trailingCursor))
-        {
-            trailingCursor.ValueKind.Should().Be(JsonValueKind.Null);
-        }
-
-        var filtered = await _client.GetAsync("/api/v1/admin/investigations?status=closed&createdBy=bob&titleContains=alpha");
-        filtered.StatusCode.Should().Be(HttpStatusCode.OK);
-        using var filteredDoc = JsonDocument.Parse(await filtered.Content.ReadAsStringAsync());
-        var filteredItems = filteredDoc.RootElement.GetProperty("items");
-        filteredItems.GetArrayLength().Should().Be(1);
-        filteredItems[0].GetProperty("investigationId").GetString().Should().Be(second.InvestigationId);
+    private async Task<JsonDocument> GetJsonDocumentAsync(string path)
+    {
+        var response = await _client.GetAsync(path);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        return JsonDocument.Parse(await response.Content.ReadAsStringAsync());
     }
 
     [IntegrationTest]
@@ -457,49 +464,37 @@ public sealed partial class InvestigationEndpointsTests : IAsyncLifetime
         public Task<InvestigationPage> ListAsync(InvestigationFilter filter, CancellationToken cancellationToken = default)
         {
             var pageSize = Math.Clamp(filter.PageSize <= 0 ? 50 : filter.PageSize, 1, 200);
-            var query = _records.Values.AsEnumerable();
-            if (filter.Status is { } status)
-            {
-                query = query.Where(record => record.Status == status);
-            }
-
-            if (!string.IsNullOrWhiteSpace(filter.CreatedBy))
-            {
-                query = query.Where(record => string.Equals(record.CreatedBy, filter.CreatedBy, StringComparison.Ordinal));
-            }
-
-            if (!string.IsNullOrWhiteSpace(filter.TitleContains))
-            {
-                query = query.Where(record => record.Title.Contains(filter.TitleContains, StringComparison.OrdinalIgnoreCase));
-            }
-
-            var ordered = query
+            var ordered = _records.Values
+                .Where(record => MatchesFilter(record, filter))
                 .OrderByDescending(record => record.UpdatedAt)
                 .ThenByDescending(record => record.InvestigationId, StringComparer.Ordinal)
                 .ToList();
-
-            var offset = 0;
-            if (!string.IsNullOrWhiteSpace(filter.Cursor) && int.TryParse(filter.Cursor, out var parsedOffset) && parsedOffset >= 0)
-            {
-                offset = parsedOffset;
-            }
-
-            var slice = ordered.Skip(offset).Take(pageSize).Select(record => new InvestigationSummary
-            {
-                InvestigationId = record.InvestigationId,
-                Title = record.Title,
-                Status = record.Status,
-                CreatedAt = record.CreatedAt,
-                CreatedBy = record.CreatedBy,
-                UpdatedAt = record.UpdatedAt,
-                Summary = record.Summary,
-                PinCount = record.Pins.Length,
-                LinkCount = record.Links.Length
-            }).ToArray();
-
+            var offset = ParseOffset(filter.Cursor);
+            var slice = ordered.Skip(offset).Take(pageSize).Select(ToSummary).ToArray();
             var nextCursor = offset + pageSize < ordered.Count ? (offset + pageSize).ToString() : null;
             return Task.FromResult(new InvestigationPage { Items = slice, NextCursor = nextCursor });
         }
+
+        private static bool MatchesFilter(InvestigationRecord record, InvestigationFilter filter)
+            => (filter.Status is not { } status || record.Status == status)
+                && (string.IsNullOrWhiteSpace(filter.CreatedBy) || string.Equals(record.CreatedBy, filter.CreatedBy, StringComparison.Ordinal))
+                && (string.IsNullOrWhiteSpace(filter.TitleContains) || record.Title.Contains(filter.TitleContains, StringComparison.OrdinalIgnoreCase));
+
+        private static int ParseOffset(string? cursor)
+            => !string.IsNullOrWhiteSpace(cursor) && int.TryParse(cursor, out var parsed) && parsed >= 0 ? parsed : 0;
+
+        private static InvestigationSummary ToSummary(InvestigationRecord record) => new()
+        {
+            InvestigationId = record.InvestigationId,
+            Title = record.Title,
+            Status = record.Status,
+            CreatedAt = record.CreatedAt,
+            CreatedBy = record.CreatedBy,
+            UpdatedAt = record.UpdatedAt,
+            Summary = record.Summary,
+            PinCount = record.Pins.Length,
+            LinkCount = record.Links.Length
+        };
 
         public Task<InvestigationRecord?> UpdateAsync(string investigationId, string? title, string? summary,
             InvestigationStatus? status, DateTimeOffset updatedAt, CancellationToken cancellationToken = default)

@@ -33,15 +33,15 @@ internal static class GeocodingAdminEndpoints
     }
 
     private static async Task<IResult> HandleGetProviders(
+        HttpContext context,
         [FromServices] IGeocodeProviderCoordinator coordinator,
-        [FromServices] IOptions<GeocodingConfiguration> geocodingConfig,
-        [FromServices] ILogger<GeocodingAdminEndpointsLog> logger,
-        CancellationToken cancellationToken)
+        [FromServices] ILogger<GeocodingAdminEndpointsLog> logger)
     {
         AdminLog.GeocodingProviderHealthQueried(logger);
 
+        var geocodingConfig = context.RequestServices.GetRequiredService<IOptions<GeocodingConfiguration>>();
         var providers = coordinator.GetAllProviders();
-        var healthResults = await coordinator.CheckAllProvidersHealthAsync(cancellationToken).ConfigureAwait(false);
+        var healthResults = await coordinator.CheckAllProvidersHealthAsync(context.RequestAborted).ConfigureAwait(false);
         var healthLookup = healthResults.ToDictionary(h => h.ProviderName, StringComparer.OrdinalIgnoreCase);
 
         var (defaultProviderName, failoverEnabled) = GeocodingOperationsEndpoints.ResolveProviderSummary(

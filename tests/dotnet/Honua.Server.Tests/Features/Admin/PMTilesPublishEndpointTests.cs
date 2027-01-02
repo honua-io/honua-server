@@ -496,41 +496,44 @@ public sealed class PMTilesPublishEndpointTests(PMTilesPublishEndpointTests.Tile
             (await RangeStatusAsync(artifactId)).Should().Be(HttpStatusCode.PartialContent);
 
             var archiveBytes = await _client.GetByteArrayAsync($"/api/v1/tiles/pmtiles/{artifactId}");
-            var header = PMTilesHeader.ReadFrom(archiveBytes);
-            var entries = ReadAllTileEntries(archiveBytes, header);
-            entries.Should().NotBeEmpty("the published archive must contain at least one tile");
-
-            var decodedFeatures = 0;
-            var sawVisibleAttribute = false;
-            foreach (var entry in entries)
-            {
-                var start = checked((int)(header.TileDataOffset + entry.Offset));
-                var slice = archiveBytes[start..(start + checked((int)entry.Length))];
-                var tileBytes = PMTilesDirectory.Decompress(slice, header.TileCompression);
-                MvtTileDecoder.TryDecode(tileBytes, out var decoded).Should().BeTrue();
-                foreach (var feature in decoded!.Layers.SelectMany(layer => layer.Features))
-                {
-                    decodedFeatures++;
-                    feature.Attributes.Keys.Should().NotContain(
-                        key => string.Equals(key, "name", StringComparison.OrdinalIgnoreCase),
-                        "hidden field 'name' must not be emitted into PMTiles vector tiles");
-                    feature.Attributes.Values.Should().NotContain(
-                        value => value is string text && text.Contains("Feature", StringComparison.Ordinal),
-                        "values from the hidden 'name' field must not leak into PMTiles vector tiles");
-                    if (feature.Attributes.Keys.Any(key => string.Equals(key, "category", StringComparison.OrdinalIgnoreCase)))
-                    {
-                        sawVisibleAttribute = true;
-                    }
-                }
-            }
-
-            decodedFeatures.Should().BeGreaterThan(0, "the archive must contain decoded features to verify field omission");
-            sawVisibleAttribute.Should().BeTrue("visible attributes must still be emitted when another field is hidden");
+            AssertArchiveOmitsHiddenNameField(archiveBytes);
         }
         finally
         {
             RestoreGraph(initial);
         }
+    }
+
+    private static void AssertArchiveOmitsHiddenNameField(byte[] archiveBytes)
+    {
+        var header = PMTilesHeader.ReadFrom(archiveBytes);
+        var entries = ReadAllTileEntries(archiveBytes, header);
+        entries.Should().NotBeEmpty("the published archive must contain at least one tile");
+
+        var decodedFeatures = 0;
+        var sawVisibleAttribute = false;
+        foreach (var entry in entries)
+        {
+            var start = checked((int)(header.TileDataOffset + entry.Offset));
+            var slice = archiveBytes[start..(start + checked((int)entry.Length))];
+            var tileBytes = PMTilesDirectory.Decompress(slice, header.TileCompression);
+            MvtTileDecoder.TryDecode(tileBytes, out var decoded).Should().BeTrue();
+            foreach (var feature in decoded!.Layers.SelectMany(layer => layer.Features))
+            {
+                decodedFeatures++;
+                feature.Attributes.Keys.Should().NotContain(
+                    key => string.Equals(key, "name", StringComparison.OrdinalIgnoreCase),
+                    "hidden field 'name' must not be emitted into PMTiles vector tiles");
+                feature.Attributes.Values.Should().NotContain(
+                    value => value is string text && text.Contains("Feature", StringComparison.Ordinal),
+                    "values from the hidden 'name' field must not leak into PMTiles vector tiles");
+                sawVisibleAttribute |= feature.Attributes.Keys.Any(
+                    key => string.Equals(key, "category", StringComparison.OrdinalIgnoreCase));
+            }
+        }
+
+        decodedFeatures.Should().BeGreaterThan(0, "the archive must contain decoded features to verify field omission");
+        sawVisibleAttribute.Should().BeTrue("visible attributes must still be emitted when another field is hidden");
     }
 
     private static PMTilesEntry[] ReadAllTileEntries(byte[] archiveBytes, PMTilesHeader header)

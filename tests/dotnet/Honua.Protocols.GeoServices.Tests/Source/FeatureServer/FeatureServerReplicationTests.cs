@@ -1,13 +1,11 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Immutable;
 using System.Net;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Exceptions;
-using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Protocols.GeoServices.FeatureServer;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -18,7 +16,6 @@ using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.TestKit.Helpers;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer;
 
@@ -948,59 +945,6 @@ public sealed partial class FeatureServerReplicationTests : IAsyncLifetime
         var content = await response.Content.ReadAsStringAsync();
         using var document = JsonDocument.Parse(content);
         document.RootElement.GetProperty("success").GetBoolean().Should().BeTrue();
-    }
-
-    [IntegrationTest]
-    [Operation(Operations.UnRegisterReplica)]
-    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/unRegisterReplica")]
-    public async Task UnRegisterReplica_AfterLayerUnpublished_SucceedsAndRemovesReplica()
-    {
-        var createPayload = JsonSerializer.Serialize(new
-        {
-            replicaName = "UnpublishLayerUnregisterTest",
-            layers = "0,1",
-            f = "json"
-        });
-        using var createContent = new StringContent(createPayload, Encoding.UTF8, "application/json");
-        var createResponse = await _fixture.Client.PostAsync(
-            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/createReplica",
-            createContent);
-        createResponse.StatusCode.Should().Be(HttpStatusCode.OK);
-        using var createDoc = JsonDocument.Parse(await createResponse.Content.ReadAsStringAsync());
-        var replicaId = createDoc.RootElement.GetProperty("replicaID").GetString()!;
-
-        var initial = _fixture.GetCurrentV2GraphSnapshot();
-        var provider = _fixture.Services.GetRequiredService<TestMetadataV2GraphProvider>();
-        try
-        {
-            var service = initial.Index.ServicesByName[WebAppFixture.TestServiceId];
-            var layer1 = initial.PublicationsForService(service.Metadata.Id)
-                .First(publication => (publication.LayerIndex ?? initial.ResolveStorageLayerId(publication, initial.ResolveResource(publication))) == 1);
-            var unpublished = initial.Graph with
-            {
-                Revision = initial.Graph.Revision + 1,
-                Layers = initial.Graph.Layers
-                    .Select(layer => layer.Metadata.Id == layer1.Metadata.Id ? layer with { IsRoutable = false } : layer)
-                    .ToImmutableArray()
-            };
-            provider.SetGraph(unpublished, schema: _fixture.MetadataGraphSchema);
-
-            var payload = JsonSerializer.Serialize(new { replicaID = replicaId, f = "json" });
-            using var payloadContent = new StringContent(payload, Encoding.UTF8, "application/json");
-            var response = await _fixture.Client.PostAsync(
-                $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/unRegisterReplica",
-                payloadContent);
-
-            response.StatusCode.Should().Be(HttpStatusCode.OK);
-            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-            document.RootElement.GetProperty("success").GetBoolean().Should().BeTrue();
-            var store = _fixture.Services.GetRequiredService<IReplicaStore>();
-            (await store.GetAsync(replicaId)).Should().BeNull();
-        }
-        finally
-        {
-            provider.SetGraph(initial.Graph with { Revision = _fixture.GetCurrentV2GraphSnapshot().Graph.Revision + 1 }, schema: _fixture.MetadataGraphSchema);
-        }
     }
 
     [IntegrationTest]

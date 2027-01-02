@@ -313,10 +313,8 @@ public sealed partial class OperationsProgressEndpointsTests
         _operationIds.Add(operationId);
 
         var response = await _client.PostAsync($"/api/v1/admin/operations/{operationId}/cancel", null);
-
         response.StatusCode.Should().Be(HttpStatusCode.OK);
-        (await jobQueue.GetQueueDepthAsync()).Should().Be(
-            0, "reconciling an already-cancelled durable job must dequeue its stale queue entry");
+        (await jobQueue.GetQueueDepthAsync()).Should().Be(0, "stale queue entry must be dequeued");
     }
 
     [IntegrationTest]

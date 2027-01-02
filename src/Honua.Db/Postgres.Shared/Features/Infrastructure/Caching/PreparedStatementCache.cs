@@ -495,11 +495,7 @@ internal sealed partial class PreparedStatementCache : IPreparedStatementCacheSt
             // Yield to Npgsql's native per-physical-connection auto-prepare LRU when enabled.
             if (builder.Multiplexing || builder.MaxAutoPrepare != 0)
             {
-                if (builder.MaxAutoPrepare != 0)
-                {
-                    Volatile.Write(ref _driverAutoPrepareObserved, 1);
-                }
-
+                RecordAutoPrepareObservation(builder);
                 policy = ConnectionPreparePolicy.Unsupported;
             }
             else
@@ -520,6 +516,14 @@ internal sealed partial class PreparedStatementCache : IPreparedStatementCacheSt
 
         _connectionPolicies.AddOrUpdate(connectionString, new StrongBox<ConnectionPreparePolicy>(policy));
         return policy;
+    }
+
+    private void RecordAutoPrepareObservation(NpgsqlConnectionStringBuilder builder)
+    {
+        if (builder.MaxAutoPrepare != 0)
+        {
+            Volatile.Write(ref _driverAutoPrepareObserved, 1);
+        }
     }
 
     private static async Task<(NpgsqlCommand ExecutionCommand, NpgsqlCommand TemplateCommand)> CreatePreparedExecutionAndTemplateAsync(

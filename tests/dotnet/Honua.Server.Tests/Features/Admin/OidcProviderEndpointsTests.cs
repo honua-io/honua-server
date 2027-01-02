@@ -420,36 +420,20 @@ public class OidcProviderEndpointsTests : IAsyncLifetime
     [Endpoint("POST /api/v1/admin/oidc/providers/{id}/undo")]
     public async Task TestProvider_DoesNotAddRevisionOrBlockUndoOfPreviousEdit()
     {
-        var createResponse = await _client.PostAsJsonAsync("/api/v1/admin/oidc/providers", new CreateOidcProviderRequest
-        {
-            Name = "Revision Test",
-            ProviderType = "Generic",
-            Authority = "https://valid.example.com",
-            ClientId = "client-rev",
-            Enabled = true,
-        }, _jsonOptions);
-        Assert.Equal(HttpStatusCode.Created, createResponse.StatusCode);
-        var provider = JsonSerializer.Deserialize<ApiResponse<OidcProviderResponse>>(
-            await createResponse.Content.ReadAsStringAsync(), _jsonOptions)!.Data!;
-
+        var provider = await CreateProviderWithAuthorityAsync("Revision Test", "https://valid.example.com");
         var updateResponse = await _client.PutAsJsonAsync(
             $"/api/v1/admin/oidc/providers/{provider.ProviderId}",
             new UpdateOidcProviderRequest { Authority = "https://broken.example.invalid" },
             _jsonOptions);
         Assert.Equal(HttpStatusCode.OK, updateResponse.StatusCode);
 
-        using var beforeDoc = JsonDocument.Parse(
-            await _client.GetStringAsync($"/api/v1/admin/oidc/providers/{provider.ProviderId}/revisions"));
-        var beforeCount = beforeDoc.RootElement.GetProperty("data").GetArrayLength();
-        var latestRevisionId = beforeDoc.RootElement.GetProperty("data")[0].GetProperty("revisionId").GetInt64();
-
+        var (beforeCount, latestRevisionId) = await GetRevisionSnapshotAsync(provider.ProviderId);
         var testResponse = await _client.PostAsync(
             $"/api/v1/admin/oidc/providers/{provider.ProviderId}/test", null);
         Assert.Equal(HttpStatusCode.OK, testResponse.StatusCode);
 
-        using var afterDoc = JsonDocument.Parse(
-            await _client.GetStringAsync($"/api/v1/admin/oidc/providers/{provider.ProviderId}/revisions"));
-        Assert.Equal(beforeCount, afterDoc.RootElement.GetProperty("data").GetArrayLength());
+        var (afterCount, _) = await GetRevisionSnapshotAsync(provider.ProviderId);
+        Assert.Equal(beforeCount, afterCount);
 
         var undoResponse = await _client.PostAsJsonAsync(
             $"/api/v1/admin/oidc/providers/{provider.ProviderId}/undo",
@@ -460,5 +444,28 @@ public class OidcProviderEndpointsTests : IAsyncLifetime
         var restored = await _client.GetFromJsonAsync<ApiResponse<OidcProviderResponse>>(
             $"/api/v1/admin/oidc/providers/{provider.ProviderId}", _jsonOptions);
         Assert.Equal("https://valid.example.com", restored!.Data!.Authority);
+    }
+
+    private async Task<OidcProviderResponse> CreateProviderWithAuthorityAsync(string name, string authority)
+    {
+        var createResponse = await _client.PostAsJsonAsync("/api/v1/admin/oidc/providers", new CreateOidcProviderRequest
+        {
+            Name = name,
+            ProviderType = "Generic",
+            Authority = authority,
+            ClientId = "client-rev",
+            Enabled = true,
+        }, _jsonOptions);
+        Assert.Equal(HttpStatusCode.Created, createResponse.StatusCode);
+        return JsonSerializer.Deserialize<ApiResponse<OidcProviderResponse>>(
+            await createResponse.Content.ReadAsStringAsync(), _jsonOptions)!.Data!;
+    }
+
+    private async Task<(int Count, long LatestId)> GetRevisionSnapshotAsync(Guid providerId)
+    {
+        using var doc = JsonDocument.Parse(
+            await _client.GetStringAsync($"/api/v1/admin/oidc/providers/{providerId}/revisions"));
+        var data = doc.RootElement.GetProperty("data");
+        return (data.GetArrayLength(), data[0].GetProperty("revisionId").GetInt64());
     }
 }
