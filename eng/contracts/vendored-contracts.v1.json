@@ -28,7 +28,7 @@
         {
           "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/README.md",
           "owner": "honua-server",
-          "sha256": "e830faccaaee76443f5c8d863eb183406ddb7ac5c89ecc1230b3d62efa92a757"
+          "sha256": "a23ead7e13ba88b98d09fb4a02dab589cb2274aa5df3feb305db15c2879a7418"
         },
         {
           "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/resources/artifact/artifact-reference-wire-kind.json",
