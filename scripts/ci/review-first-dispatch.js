@@ -179,7 +179,16 @@ function evaluateReviewFirstDispatch({
   };
 }
 
-const TRANSIENT_HTTP_STATUSES = new Set([500, 502, 503, 504]);
+const HTTP_INTERNAL_SERVER_ERROR = 500;
+const HTTP_BAD_GATEWAY = 502;
+const HTTP_SERVICE_UNAVAILABLE = 503;
+const HTTP_GATEWAY_TIMEOUT = 504;
+const TRANSIENT_HTTP_STATUSES = new Set([
+  HTTP_INTERNAL_SERVER_ERROR,
+  HTTP_BAD_GATEWAY,
+  HTTP_SERVICE_UNAVAILABLE,
+  HTTP_GATEWAY_TIMEOUT,
+]);
 const TRANSIENT_ERROR_CODES = new Set([
   'ECONNRESET',
   'ETIMEDOUT',
@@ -199,17 +208,19 @@ function isTransientApiError(error) {
   );
 }
 
+async function delayBeforeRetry(delayMs, attempt) {
+  if (delayMs > 0) {
+    await new Promise(resolve => setTimeout(resolve, delayMs * attempt));
+  }
+}
+
 async function callWithTransientRetry(evaluate, { maxAttempts = 3, retryDelayMs = 250 } = {}) {
   for (let attempt = 1; ; attempt += 1) {
     try {
       return await evaluate();
     } catch (error) {
-      if (!isTransientApiError(error) || attempt >= maxAttempts) {
-        throw error;
-      }
-      if (retryDelayMs > 0) {
-        await new Promise(resolve => setTimeout(resolve, retryDelayMs * attempt));
-      }
+      if (!isTransientApiError(error) || attempt >= maxAttempts) throw error;
+      await delayBeforeRetry(retryDelayMs, attempt);
     }
   }
 }

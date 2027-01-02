@@ -549,7 +549,7 @@ test('cancellation reasons are read once per swept cancelled run and for no othe
   assert.deepEqual(github.calls.filter(([kind]) => kind === 'graphql'), [['graphql', 'suite-1']]);
 });
 
-test('workflow sweep step fails after writing summary when report.errors is non-empty', async () => {
+function loadWorkflowSweepScript() {
   const fs = require('node:fs');
   const path = require('node:path');
   const workflow = fs.readFileSync(
@@ -559,35 +559,39 @@ test('workflow sweep step fails after writing summary when report.errors is non-
   const step = workflow.split('      - name: Open, update and close scheduled-failure issues\n')[1];
   const script = step.split('          script: |\n')[1]
     .split('\n').map(line => line.replace(/^ {12}/, '')).join('\n');
-  const execute = new (Object.getPrototypeOf(async function () {}).constructor)(
+  return new (Object.getPrototypeOf(async function () {}).constructor)(
     'require', 'process', 'github', 'core', 'context', script,
   );
+}
 
-  const runWithReport = async report => {
-    const events = [];
-    const summaryBuilder = {
-      addHeading() { return summaryBuilder; },
-      addRaw() { return summaryBuilder; },
-      async write() { events.push(['summary']); },
-    };
-    const coreMock = {
-      summary: summaryBuilder,
-      setFailed(message) { events.push(['failed', message]); },
-    };
-    const requireMock = name => {
-      if (name.endsWith('scheduled-failure-issues.js')) return { sweep: async () => report };
-      return {};
-    };
-    await execute(requireMock, { env: { GITHUB_WORKSPACE: '/w' } }, {}, coreMock, { repo: { owner: 'honua-io' } });
-    return events;
+async function runWorkflowSweep(execute, report) {
+  const events = [];
+  const summaryBuilder = {
+    addHeading() { return summaryBuilder; },
+    addRaw() { return summaryBuilder; },
+    async write() { events.push(['summary']); },
   };
+  const coreMock = {
+    summary: summaryBuilder,
+    setFailed(message) { events.push(['failed', message]); },
+  };
+  const requireMock = name => (name.endsWith('scheduled-failure-issues.js') ? { sweep: async () => report } : {});
+  await execute(requireMock, { env: { GITHUB_WORKSPACE: '/w' } }, {}, coreMock, { repo: { owner: 'honua-io' } });
+  return events;
+}
 
-  const withErrors = await runWithReport({ opened: [], reopened: [], updated: [], closed: [], errors: ['honua-server: 403'] });
+test('workflow sweep step fails after writing summary when report.errors is non-empty', async () => {
+  const execute = loadWorkflowSweepScript();
+  const withErrors = await runWorkflowSweep(execute, {
+    opened: [], reopened: [], updated: [], closed: [], errors: ['honua-server: 403'],
+  });
   assert.equal(withErrors.length, 2);
   assert.equal(withErrors[0][0], 'summary');
   assert.equal(withErrors[1][0], 'failed');
   assert.match(withErrors[1][1], /honua-server: 403/);
 
-  const clean = await runWithReport({ opened: [], reopened: [], updated: [], closed: [], errors: [] });
+  const clean = await runWorkflowSweep(execute, {
+    opened: [], reopened: [], updated: [], closed: [], errors: [],
+  });
   assert.deepEqual(clean, [['summary']]);
 });

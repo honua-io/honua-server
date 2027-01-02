@@ -72,6 +72,19 @@ def require_queued_helpers(source: str, label: str, jobs: int) -> None:
         raise AssertionError(f"{label} helpers must queue every superseded event, never cancel it red")
 
 
+def validate_transient_retry(review_gate: str) -> None:
+    require(
+        review_gate,
+        "retries: 3",
+        "review attestation github-script step must retry transient API errors",
+    )
+    require(
+        review_gate,
+        "if (isTransientApiError(error))",
+        "final revalidation must not overwrite a passing Review Gate status on transient API errors",
+    )
+
+
 def main() -> None:
     pr_gate = read_text(PR_GATE)
     review_gate = read_text(REVIEW_GATE)
@@ -323,16 +336,7 @@ def main() -> None:
         "const { review: finalReview, admission: finalAdmission } = finalState;",
         "only the stabilized joint snapshot may cross the irreversible boundary",
     )
-    require(
-        review_gate,
-        "retries: 3",
-        "review attestation github-script step must retry transient API errors",
-    )
-    require(
-        review_gate,
-        "if (isTransientApiError(error))",
-        "final revalidation must not overwrite a passing Review Gate status on transient API errors",
-    )
+    validate_transient_retry(review_gate)
     final_state_read = review_gate.index(
         "finalState = await stabilizeReviewFirstEvaluation(async () => {"
     )
