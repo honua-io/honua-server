@@ -174,29 +174,16 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
     public async Task<Attachment> UpdateAsync(int layerId, long featureId, Attachment attachment, CancellationToken cancellationToken = default)
     {
         AgentFeatureWriteGuard.EnsureAllowed();
-        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var tables = await ResolveTablesAsync(connection, null, false, cancellationToken).ConfigureAwait(false);
-        var sql = CreateAttachmentUpdateSql(tables.Attachments);
-
-        await using var command = new NpgsqlCommand(sql, connection);
-        command.Parameters.AddWithValue(layerId);
-        command.Parameters.AddWithValue(featureId);
-        command.Parameters.AddWithValue(attachment.Id);
-        command.Parameters.AddWithValue(attachment.Filename);
-        command.Parameters.AddWithValue(attachment.ContentType);
-        command.Parameters.AddWithValue(attachment.Size);
-        command.Parameters.AddWithValue(attachment.StoragePath);
-        command.Parameters.AddWithValue(NpgsqlTypes.NpgsqlDbType.Text, attachment.Keywords ?? (object)DBNull.Value);
-        command.Parameters.AddWithValue(tables.Attachments);
-        command.Parameters.AddWithValue(true);
-
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        if (!await reader.ReadAsync(cancellationToken))
-        {
-            throw new ResourceNotFoundException($"Attachment {attachment.Id} not found for update");
-        }
-
-        return ReadAttachment(reader);
+        var (updated, _) = await UpdateAttachmentWithoutQuotaAsync(
+            new AttachmentUpdateSpec
+            {
+                LayerId = layerId,
+                FeatureId = featureId,
+                Attachment = attachment,
+                Keywords = AttachmentKeywordChange.Set(attachment.Keywords),
+            },
+            cancellationToken).ConfigureAwait(false);
+        return updated;
     }
 
     public async Task<Attachment> UpdateKeywordsAsync(
