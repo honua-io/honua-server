@@ -360,7 +360,7 @@ public sealed class WfsLegacyEndpointsTests
         var service = new MetadataV2Service
         {
             Metadata = new MetadataV2ObjectMetadata { Id = "svc-1", Name = "default", Title = "Default" },
-            Protocols = [ServiceProtocols.Wfs20],
+            Protocols = [MetadataV2ServiceProtocols.Wfs20],
             Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active },
             AccessPolicy = new AccessPolicy { AllowAnonymous = true },
             SpatialReference = new MetadataV2SpatialReference { Srid = 4326, Crs = "EPSG:4326", IsGeographic = true }

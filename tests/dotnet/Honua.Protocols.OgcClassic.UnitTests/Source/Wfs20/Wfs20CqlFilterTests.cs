@@ -306,7 +306,16 @@ public sealed partial class Wfs20CqlFilterTests
                 Services = [service],
                 Resources = [resource],
                 StorageBindings = [binding],
-                Publications = [publication]
+                Publications =
+                [
+                    publication,
+                    publication with
+                    {
+                        Metadata = publication.Metadata with { Id = "towns", Name = "towns" },
+                        LayerIndex = 2,
+                        ServiceLocalId = "towns"
+                    }
+                ]
             },
             "\"test\"",
             DateTimeOffset.UtcNow);

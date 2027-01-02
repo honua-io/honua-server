@@ -105,7 +105,7 @@ public sealed partial class Wfs20CqlFilterTests
         var context = CreateWfsHttpContext(services, "population > 100;name = 'Honolulu'");
 
         var result = await handler.HandleGetPropertyValueAsync(
-            context, "cities,cities", "name", valueReferenceSpecified: true, null, null, null, null, null, null, null, null, null, CancellationToken.None);
+            context, "cities,towns", "name", valueReferenceSpecified: true, null, null, null, null, null, null, null, null, null, CancellationToken.None);
         var (status, body) = await ExecuteResultAsync(context, result);
 
         status.Should().Be(StatusCodes.Status200OK, body);
