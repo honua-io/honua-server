@@ -16,6 +16,7 @@ using Honua.Core.Queries.Filters;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Db.Postgres.Features.FileImport;
 using Honua.Db.Postgres.Features.Geometry;
+using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -153,7 +154,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         await using var localTransaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var layerId = await ReserveLayerIdInTransactionAsync(connection, localTransaction, cancellationToken).ConfigureAwait(false);
-        await localTransaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        await localTransaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         return layerId;
     }
 

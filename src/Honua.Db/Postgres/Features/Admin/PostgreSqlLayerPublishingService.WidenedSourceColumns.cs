@@ -144,7 +144,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
     // A whole-number field whose source column now stores wider numbers.
     private static async Task<List<RetypedField>> ReadWidenedFieldsAsync(
         NpgsqlConnection source,
-        IReadOnlyList<PublishedWholeNumberField> fields,
+        List<PublishedWholeNumberField> fields,
         CancellationToken cancellationToken)
     {
         var widened = new List<RetypedField>();

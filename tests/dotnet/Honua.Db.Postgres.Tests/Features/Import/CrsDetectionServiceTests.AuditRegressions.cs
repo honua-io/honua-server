@@ -44,7 +44,7 @@ public partial class CrsDetectionServiceTests
     }
 
     [Fact]
-    public async Task DetectFromWktAsync_UpperCaseEsriWebMercatorName_ResolvesTo3857()
+    public async Task DetectFromWktAsync_UpperCaseWebMercatorName_ResolvesTo3857()
     {
         var wkt = """
             PROJCS["WGS_1984_WEB_MERCATOR",

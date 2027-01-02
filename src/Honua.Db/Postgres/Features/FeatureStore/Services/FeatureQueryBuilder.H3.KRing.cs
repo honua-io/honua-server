@@ -4,7 +4,7 @@
 using System.Globalization;
 using System.Text;
 using Honua.Core.Features.FeatureStore.Domain;
-using Honua.Core.Features.Infrastructure.Crs;
+using Honua.Core.Features.Shared.Models;
 
 namespace Honua.Db.Postgres.Features.FeatureStore.Services;
 
