@@ -262,7 +262,8 @@ internal static class MigrateOnlyCommand
             if (settings.IsManaged)
             {
                 await Startup.ManagedSecretStartup.ValidateMigrationsAsync(settings,
-                    new Startup.ManagedSecretStartup.PostgreSqlTarget(connectionString, configuration["Database:Schema"]),
+                    new Startup.ManagedSecretStartup.PostgreSqlTarget(connectionString, configuration["Database:Schema"],
+                        run.Services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(Startup.ManagedSecretStartup))),
                     cancellationToken).ConfigureAwait(false);
             }
             return true;
