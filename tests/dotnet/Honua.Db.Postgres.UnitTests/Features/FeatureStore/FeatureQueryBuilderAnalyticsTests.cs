@@ -11,7 +11,7 @@ using FeatureStoreStringBuilderPooledObjectPolicy = Honua.Db.Postgres.Features.F
 namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
 [global::Xunit.Trait("Tier", "Fast")]
-public sealed class FeatureQueryBuilderAnalyticsTests
+public sealed partial class FeatureQueryBuilderAnalyticsTests
 {
     [Fact]
     public void BuildBufferAggregateQuery_DissolveTrue_AppliesInputLimitInsideSrcCte()
@@ -243,11 +243,8 @@ public sealed class FeatureQueryBuilderAnalyticsTests
                 Geometry = [0x01],
                 Srid = 4326,
                 SpatialRelationship = SpatialRelationship.EnvelopeIntersects,
-                IsSimpleEnvelope = true,
-                EnvelopeMinX = -179,
-                EnvelopeMinY = -1,
-                EnvelopeMaxX = 179,
-                EnvelopeMaxY = 1
+                IsSimpleEnvelope = false,
+                AntimeridianSplit = true
             }
         };
 
@@ -261,10 +258,12 @@ public sealed class FeatureQueryBuilderAnalyticsTests
             MaxInputFeatures = 10
         });
 
-        result.Sql.Should().Contain("+lon_0=180");
-        result.Sql.Should().Contain("+lat_0=0");
-        result.Sql.Should().NotContain("lead(lon)");
-        AzimuthalGroundPlane.EnvelopeFitsOnePlane(-179, 179, -1, 1).Should().BeTrue();
+        result.Sql.Should().Contain("lead(lon) OVER (ORDER BY lon)");
+        result.Sql.Should().Contain("360.0 - f.gap");
+        result.Sql.Should().Contain("center_lon_single");
+        result.Sql.Should().Contain("PARTITION BY plane_id");
+        result.Sql.Should().NotContain("+lon_0=180");
+        AzimuthalGroundPlane.EnvelopeFitsOnePlane(-179, 179, -1, 1).Should().BeFalse();
     }
 
     [Fact]

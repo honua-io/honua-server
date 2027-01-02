@@ -177,6 +177,45 @@ public sealed class FeatureQueryBuilderGroundDistanceIntegrationTests(PostgresFi
         }
     }
 
+    [Fact]
+    public async Task Cluster_NearlyWorldWideEnvelope_ClustersCloseEquatorialPoints()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync("GroundWorldBbox");
+        try
+        {
+            await fixture.ExecuteAsync($"""
+                CREATE TABLE {schema}.features (
+                    objectid bigint PRIMARY KEY, layer_id integer, geometry geometry, attributes jsonb);
+                INSERT INTO {schema}.features (objectid, layer_id, geometry, attributes)
+                VALUES
+                    (1, 1, ST_SetSRID(ST_MakePoint(0, 5), 4326), '{EmptyJson}'),
+                    (2, 1, ST_Project(ST_SetSRID(ST_MakePoint(0, 5), 4326)::geography, 100, radians(90))::geometry, '{EmptyJson}');
+                """);
+            var wkb = await QueryBytesAsync("SELECT ST_AsBinary(ST_MakeEnvelope(-180, -10, 180, 10, 4326))");
+            var filter = new SpatialFilter
+            {
+                Geometry = wkb,
+                Srid = 4326,
+                SpatialRelationship = SpatialRelationship.EnvelopeIntersects,
+                IsSimpleEnvelope = true,
+                EnvelopeMinX = -180,
+                EnvelopeMinY = -10,
+                EnvelopeMaxX = 180,
+                EnvelopeMaxY = 10
+            };
+
+            var clusters = await ClusterIdsAsync(schema, eps: 1000d, filter);
+
+            clusters[1].Should().NotBeNull();
+            clusters[1].Should().Be(clusters[2],
+                "two points 100 m apart at (0, 5) inside [-180,-10,180,10] must cluster for eps=1000 m");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
     private async Task<IReadOnlyList<(long ObjectId, double Radius, double GapToOther)>> BufferRadiiAsync(
         string schema, double distanceMetres)
     {
@@ -223,11 +262,12 @@ public sealed class FeatureQueryBuilderGroundDistanceIntegrationTests(PostgresFi
         return rows;
     }
 
-    private async Task<Dictionary<long, long?>> ClusterIdsAsync(string schema, double eps)
+    private async Task<Dictionary<long, long?>> ClusterIdsAsync(
+        string schema, double eps, SpatialFilter? spatialFilter = null)
     {
         var built = CreateBuilder(schema).BuildClusterQuery(
             1,
-            new FeatureQuery { SpatialReferenceSrid = 4326 },
+            new FeatureQuery { SpatialReferenceSrid = 4326, SpatialFilter = spatialFilter },
             new ClusterQuery
             {
                 Algorithm = ClusterAlgorithm.DbScan,
@@ -310,6 +350,14 @@ public sealed class FeatureQueryBuilderGroundDistanceIntegrationTests(PostgresFi
 
         var value = await command.ExecuteScalarAsync();
         return Convert.ToDouble(value, CultureInfo.InvariantCulture);
+    }
+
+    private async Task<byte[]> QueryBytesAsync(string sql)
+    {
+        await using var connection = await fixture.DataSource.OpenConnectionAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return (byte[])(await command.ExecuteScalarAsync())!;
     }
 
     private async Task<List<double>> ReadDoublesAsync(string sql, IReadOnlyList<object>? parameters = null)
