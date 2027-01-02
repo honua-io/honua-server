@@ -33,15 +33,17 @@ public interface IAttachmentStore
         CancellationToken cancellationToken = default);
 
     Task<Attachment> ReplaceAsync(
-        int layerId,
-        long featureId,
-        long attachmentId,
-        string filename,
-        string contentType,
-        Stream content,
-        AttachmentKeywordChange keywords,
+        AttachmentReplacementRequest request,
         CancellationToken cancellationToken = default)
-        => ReplaceAsync(layerId, featureId, attachmentId, filename, contentType, content, keywords.Value, cancellationToken);
+        => ReplaceAsync(
+            request.LayerId,
+            request.FeatureId,
+            request.AttachmentId,
+            request.Filename,
+            request.ContentType,
+            request.Content,
+            request.Keywords.Value,
+            cancellationToken);
 
     Task<bool> DeleteAsync(int layerId, long featureId, long attachmentId, CancellationToken cancellationToken = default);
 

@@ -150,9 +150,7 @@ public partial class PostgresAttachmentStoreTests
         await CreateUploadSessionStoreAsync();
         var outage = true;
         var storage = new DeleteFailingFileStorage(_fileStorage, (fileId, ct) =>
-            outage
-                ? Task.FromException<bool>(new IOException("Simulated S3 503 during delete."))
-                : _fileStorage.DeleteAsync(fileId, ct));
+            outage ? Task.FromException<bool>(new IOException("Simulated S3 503 during delete.")) : _fileStorage.DeleteAsync(fileId, ct));
         var ledger = new RecordingOrphanLedger();
         var provider = new TestDatabaseConnectionProvider(_database.DataSource);
         var store = new PostgresAttachmentStore(
@@ -180,10 +178,7 @@ public partial class PostgresAttachmentStoreTests
         outage = false;
         await new PostgresAttachmentMaintenance(provider, _schemaName, store).RunOnceAsync();
 
-        foreach (var path in paths)
-        {
-            Assert.False(await _fileStorage.ExistsAsync(path));
-        }
+        foreach (var path in paths) Assert.False(await _fileStorage.ExistsAsync(path));
         Assert.Equal((0L, 0L), await CountCleanupQueueRowsAsync(paths));
     }
 

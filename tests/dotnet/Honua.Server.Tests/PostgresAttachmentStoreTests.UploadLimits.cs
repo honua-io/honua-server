@@ -76,22 +76,12 @@ public partial class PostgresAttachmentStoreTests
         var first = await store.UploadAsync(TestLayerId, featureId, "a.txt", "text/plain", seedA);
         var second = await store.UploadAsync(TestLayerId, featureId, "b.txt", "text/plain", seedB);
 
-        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var readyCount = 0;
-        var barrierStorage = new UploadBarrierFileStorage(_fileStorage, () =>
-        {
-            if (Interlocked.Increment(ref readyCount) == 2)
-            {
-                gate.TrySetResult();
-            }
-
-            return gate.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        });
+        var (barrierStorage, _) = CreateUploadBarrierStorage(2);
         var concurrentStore = CreateQuotaLimitedStore(barrierStorage, maxTotalSize: 100);
 
         var outcomes = await Task.WhenAll(
-            TryReplaceWithSizeAsync(concurrentStore, featureId, first.Id, "a-big.txt", 60),
-            TryReplaceWithSizeAsync(concurrentStore, featureId, second.Id, "b-big.txt", 60));
+            TryReplaceWithSixtyBytesAsync(concurrentStore, first),
+            TryReplaceWithSixtyBytesAsync(concurrentStore, second));
 
         Assert.Equal(1, outcomes.Count(succeeded => succeeded));
         var stored = await store.ListAsync(TestLayerId, featureId);
@@ -113,13 +103,12 @@ public partial class PostgresAttachmentStoreTests
             migrationContract: Honua.Server.Startup.ServerCoreSchemaMigrations.Manifest.Attachments!,
             schemaOptions: new AttachmentStoreSchemaOptions(null, _schemaName));
 
-    private static async Task<bool> TryReplaceWithSizeAsync(
-        PostgresAttachmentStore store, long featureId, long id, string name, int byteCount)
+    private static async Task<bool> TryReplaceWithSixtyBytesAsync(PostgresAttachmentStore store, Attachment target)
     {
         try
         {
-            await using var stream = new MemoryStream(new byte[byteCount]);
-            await store.ReplaceAsync(TestLayerId, featureId, id, name, "text/plain", stream);
+            await using var stream = new MemoryStream(new byte[60]);
+            await store.ReplaceAsync(target.LayerId, target.FeatureId, target.Id, "big.txt", "text/plain", stream);
             return true;
         }
         catch (ValidationException)
@@ -167,23 +156,7 @@ public partial class PostgresAttachmentStoreTests
     {
         const long featureId = 990715;
         var initial = await CreateTestAttachment("v1.txt", "text/plain", featureId);
-        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var uploadedCount = 0;
-        var uploadedKeys = new List<string>();
-        var barrierStorage = new UploadBarrierFileStorage(_fileStorage, fileId =>
-        {
-            lock (uploadedKeys)
-            {
-                uploadedKeys.Add(fileId);
-            }
-
-            if (Interlocked.Increment(ref uploadedCount) == 2)
-            {
-                gate.TrySetResult();
-            }
-
-            return gate.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        });
+        var (barrierStorage, uploadedKeys) = CreateUploadBarrierStorage(2);
         var concurrentStore = new PostgresAttachmentStore(
             new TestDatabaseConnectionProvider(_database.DataSource),
             barrierStorage,
@@ -193,16 +166,8 @@ public partial class PostgresAttachmentStoreTests
             schemaOptions: new AttachmentStoreSchemaOptions(null, _schemaName));
 
         await Task.WhenAll(
-            Task.Run(async () =>
-            {
-                await using var s = new MemoryStream("replacement-b"u8.ToArray());
-                await concurrentStore.ReplaceAsync(TestLayerId, featureId, initial.Id, "v2.txt", "text/plain", s);
-            }),
-            Task.Run(async () =>
-            {
-                await using var s = new MemoryStream("replacement-c"u8.ToArray());
-                await concurrentStore.ReplaceAsync(TestLayerId, featureId, initial.Id, "v3.txt", "text/plain", s);
-            }));
+            ReplaceContentAsync(concurrentStore, initial, "replacement-b"),
+            ReplaceContentAsync(concurrentStore, initial, "replacement-c"));
 
         var winner = (await _attachmentStore.GetAsync(TestLayerId, featureId, initial.Id))!.Value;
         Assert.True(await _fileStorage.ExistsAsync(winner.StoragePath));
@@ -211,64 +176,44 @@ public partial class PostgresAttachmentStoreTests
         Assert.False(await _fileStorage.ExistsAsync(supersededUpload));
     }
 
-    private sealed class UploadBarrierFileStorage : ICloudFileStorage
+    private static async Task ReplaceContentAsync(PostgresAttachmentStore store, Attachment target, string payload)
     {
-        private readonly ICloudFileStorage _inner;
-        private readonly Func<string, Task> _afterUpload;
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(payload));
+        await store.ReplaceAsync(target.LayerId, target.FeatureId, target.Id, "replaced.txt", "text/plain", stream);
+    }
 
-        public UploadBarrierFileStorage(ICloudFileStorage inner, Func<Task> afterUpload)
-            : this(inner, _ => afterUpload())
-        {
-        }
-
-        public UploadBarrierFileStorage(ICloudFileStorage inner, Func<string, Task> afterUpload)
-        {
-            _inner = inner;
-            _afterUpload = afterUpload;
-        }
-
-        public CloudStorageProvider Provider => _inner.Provider;
-
-        public async Task<UploadResult> UploadAsync(FileUploadRequest request, CancellationToken cancellationToken = default)
-        {
-            var result = await _inner.UploadAsync(request, cancellationToken);
-            if (result.Success && result.File is not null)
+    private (ICloudFileStorage Storage, List<string> UploadedKeys) CreateUploadBarrierStorage(int participants)
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var uploadedCount = 0;
+        var uploadedKeys = new List<string>();
+        var proxy = Substitute.For<ICloudFileStorage>();
+        proxy.Provider.Returns(_fileStorage.Provider);
+        proxy.UploadAsync(Arg.Any<FileUploadRequest>(), Arg.Any<CancellationToken>())
+            .Returns(async call =>
             {
-                await _afterUpload(result.File.FileId);
-            }
+                var result = await _fileStorage.UploadAsync(call.ArgAt<FileUploadRequest>(0), call.ArgAt<CancellationToken>(1));
+                if (result.Success && result.File is not null)
+                {
+                    lock (uploadedKeys)
+                    {
+                        uploadedKeys.Add(result.File.FileId);
+                    }
 
-            return result;
-        }
+                    if (Interlocked.Increment(ref uploadedCount) == participants)
+                    {
+                        gate.TrySetResult();
+                    }
 
-        public Task<UploadResult> UploadAsync(ByteArrayUploadRequest request, CancellationToken cancellationToken = default)
-            => _inner.UploadAsync(request, cancellationToken);
-        public Task<UploadProgress?> GetUploadProgressAsync(string uploadId, CancellationToken cancellationToken = default)
-            => _inner.GetUploadProgressAsync(uploadId, cancellationToken);
-        public Task<bool> CancelUploadAsync(string uploadId, CancellationToken cancellationToken = default)
-            => _inner.CancelUploadAsync(uploadId, cancellationToken);
-        public Task<IReadOnlyList<UploadProgress>> GetActiveUploadsAsync(CancellationToken cancellationToken = default)
-            => _inner.GetActiveUploadsAsync(cancellationToken);
-        public Task<Stream?> DownloadAsync(string fileId, CancellationToken cancellationToken = default)
-            => _inner.DownloadAsync(fileId, cancellationToken);
-        public Task<byte[]?> DownloadBytesAsync(string fileId, CancellationToken cancellationToken = default)
-            => _inner.DownloadBytesAsync(fileId, cancellationToken);
-        public Task<bool> DeleteAsync(string fileId, CancellationToken cancellationToken = default)
-            => _inner.DeleteAsync(fileId, cancellationToken);
-        public Task<BatchUploadResult> UploadBatchAsync(BatchUploadRequest request, CancellationToken cancellationToken = default)
-            => _inner.UploadBatchAsync(request, cancellationToken);
-        public Task<int> DeleteBatchAsync(string batchId, CancellationToken cancellationToken = default)
-            => _inner.DeleteBatchAsync(batchId, cancellationToken);
-        public Task<CloudFile?> GetMetadataAsync(string fileId, CancellationToken cancellationToken = default)
-            => _inner.GetMetadataAsync(fileId, cancellationToken);
-        public Task<bool> ExistsAsync(string fileId, CancellationToken cancellationToken = default)
-            => _inner.ExistsAsync(fileId, cancellationToken);
-        public Task<IReadOnlyList<CloudFile>> ListFilesAsync(string? folder = null, int maxResults = 1000, bool includeMetadata = true, CancellationToken cancellationToken = default)
-            => _inner.ListFilesAsync(folder, maxResults, includeMetadata, cancellationToken);
-        public Task<string?> GetPresignedUrlAsync(string fileId, TimeSpan? expiresIn = null, CancellationToken cancellationToken = default)
-            => _inner.GetPresignedUrlAsync(fileId, expiresIn, cancellationToken);
-        public Task<(string Url, string FileId)?> GetPresignedUploadUrlAsync(string fileName, string contentType, TimeSpan? expiresIn = null, string? folder = null, CancellationToken cancellationToken = default)
-            => _inner.GetPresignedUploadUrlAsync(fileName, contentType, expiresIn, folder, cancellationToken);
-        public Task<int> CleanupExpiredFilesAsync(CancellationToken cancellationToken = default)
-            => _inner.CleanupExpiredFilesAsync(cancellationToken);
+                    await gate.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                }
+
+                return result;
+            });
+        proxy.DeleteAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call => _fileStorage.DeleteAsync(call.ArgAt<string>(0), call.ArgAt<CancellationToken>(1)));
+        proxy.ExistsAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call => _fileStorage.ExistsAsync(call.ArgAt<string>(0), call.ArgAt<CancellationToken>(1)));
+        return (proxy, uploadedKeys);
     }
 }

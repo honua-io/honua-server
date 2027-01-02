@@ -310,7 +310,8 @@ internal static class FileUploadSecurity
 
         await using var stream = await openReadStream();
 
-        var signatureResult = await ScanBinarySignatureAsync(stream, fileName, scanLimit, cancellationToken);
+        var scanner = UploadContentSignature.CreateScanner(fileName, scanLimit);
+        var signatureResult = await ScanBinarySignatureAsync(stream, scanner, cancellationToken);
         if (!signatureResult.IsValid)
         {
             return signatureResult;
@@ -335,15 +336,13 @@ internal static class FileUploadSecurity
 
     private static async Task<FileValidationResult> ScanBinarySignatureAsync(
         Stream stream,
-        string fileName,
-        long scanLimit,
+        UploadContentSignatureScanner scanner,
         CancellationToken cancellationToken)
     {
         const int chunkBufferSize = 8192;
-        var bufferSize = (int)Math.Min(chunkBufferSize, scanLimit);
+        var remaining = scanner.ScanLimit;
+        var bufferSize = (int)Math.Min(chunkBufferSize, remaining);
         var buffer = ArrayPool<byte>.Shared.Rent(bufferSize);
-        var scanner = UploadContentSignature.CreateScanner(fileName, scanLimit);
-        var remaining = scanLimit;
         try
         {
             while (remaining > 0 && !scanner.IsComplete)

@@ -171,26 +171,38 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
             .ConfigureAwait(false);
     }
 
-    private readonly record struct AttachmentUpdateSpec(
-        int LayerId,
-        long FeatureId,
-        Attachment Attachment,
-        AttachmentKeywordChange Keywords);
+    private readonly record struct AttachmentUpdateSpec
+    {
+        public required int LayerId { get; init; }
+        public required long FeatureId { get; init; }
+        public required Attachment Attachment { get; init; }
+        public required AttachmentKeywordChange Keywords { get; init; }
+    }
 
     public async Task<Attachment> UpdateAsync(int layerId, long featureId, Attachment attachment, CancellationToken cancellationToken = default)
     {
         AgentFeatureWriteGuard.EnsureAllowed();
-        var spec = new AttachmentUpdateSpec(layerId, featureId, attachment, AttachmentKeywordChange.Set(attachment.Keywords));
+        var spec = new AttachmentUpdateSpec
+        {
+            LayerId = layerId,
+            FeatureId = featureId,
+            Attachment = attachment,
+            Keywords = AttachmentKeywordChange.Set(attachment.Keywords),
+        };
         var (updated, _) = await UpdateAttachmentWithoutQuotaAsync(spec, cancellationToken).ConfigureAwait(false);
         return updated;
     }
 
+    private readonly record struct AttachmentRowTarget(
+        NpgsqlConnection Connection,
+        NpgsqlTransaction? Transaction,
+        CancellationToken CancellationToken);
+
     private async Task<(Attachment Updated, string PreviousStoragePath)> UpdateAttachmentRowAsync(
-        NpgsqlConnection connection,
-        NpgsqlTransaction? transaction,
-        AttachmentUpdateSpec spec,
-        CancellationToken cancellationToken)
+        AttachmentRowTarget target,
+        AttachmentUpdateSpec spec)
     {
+        var (connection, transaction, cancellationToken) = target;
         var tables = await ResolveTablesAsync(connection, transaction, false, cancellationToken).ConfigureAwait(false);
         var sql = CreateAttachmentUpdateSql(tables.Attachments);
 
@@ -221,11 +233,9 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
     {
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        await EnforceUploadQuotaAsync(
-            new AttachmentPublicationTransaction(connection, transaction, cancellationToken),
-            spec.Attachment,
-            excludedId: spec.Attachment.Id).ConfigureAwait(false);
-        var result = await UpdateAttachmentRowAsync(connection, transaction, spec, cancellationToken).ConfigureAwait(false);
+        var database = new AttachmentPublicationTransaction(connection, transaction, cancellationToken);
+        await EnforceUploadQuotaAsync(database, spec.Attachment, excludedId: spec.Attachment.Id).ConfigureAwait(false);
+        var result = await UpdateAttachmentRowAsync(new AttachmentRowTarget(connection, transaction, cancellationToken), spec).ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         return result;
     }
@@ -235,7 +245,7 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
         CancellationToken cancellationToken)
     {
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        return await UpdateAttachmentRowAsync(connection, transaction: null, spec, cancellationToken).ConfigureAwait(false);
+        return await UpdateAttachmentRowAsync(new AttachmentRowTarget(connection, null, cancellationToken), spec).ConfigureAwait(false);
     }
 
     public async Task<Attachment> UpdateKeywordsAsync(
@@ -279,7 +289,7 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
         return ReadAttachment(reader);
     }
 
-    public Task<Attachment> ReplaceAsync(
+    public async Task<Attachment> ReplaceAsync(
         int layerId,
         long featureId,
         long attachmentId,
@@ -288,27 +298,27 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
         Stream content,
         string? keywords = null,
         CancellationToken cancellationToken = default)
-        => ReplaceAsync(
-            layerId,
-            featureId,
-            attachmentId,
-            filename,
-            contentType,
-            content,
-            AttachmentKeywordChange.Set(keywords),
-            cancellationToken);
+        => await ReplaceAsync(
+            new AttachmentReplacementRequest
+            {
+                LayerId = layerId,
+                FeatureId = featureId,
+                AttachmentId = attachmentId,
+                Filename = filename,
+                ContentType = contentType,
+                Content = content,
+                Keywords = AttachmentKeywordChange.Set(keywords),
+            },
+            cancellationToken).ConfigureAwait(false);
 
     public async Task<Attachment> ReplaceAsync(
-        int layerId,
-        long featureId,
-        long attachmentId,
-        string filename,
-        string contentType,
-        Stream content,
-        AttachmentKeywordChange keywords,
+        AttachmentReplacementRequest request,
         CancellationToken cancellationToken = default)
     {
         AgentFeatureWriteGuard.EnsureAllowed();
+        var layerId = request.LayerId;
+        var featureId = request.FeatureId;
+        var attachmentId = request.AttachmentId;
         var existingAttachment = await GetAsync(layerId, featureId, attachmentId, cancellationToken).ConfigureAwait(false);
         if (!existingAttachment.HasValue)
         {
@@ -316,15 +326,15 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
         }
 
         var existing = existingAttachment.Value;
-        var sanitizedFilename = SanitizeFileName(filename);
+        var sanitizedFilename = SanitizeFileName(request.Filename);
         var folder = BuildAttachmentFolder(layerId, featureId);
-        var sizeBytes = content.CanSeek ? content.Length : (long?)null;
+        var sizeBytes = request.Content.CanSeek ? request.Content.Length : (long?)null;
 
         var uploadResult = await RequireFileStorage().UploadAsync(new FileUploadRequest
         {
-            Content = content,
+            Content = request.Content,
             FileName = sanitizedFilename,
-            ContentType = contentType,
+            ContentType = request.ContentType,
             SizeBytes = sizeBytes,
             Folder = folder
         }, cancellationToken).ConfigureAwait(false);
@@ -345,11 +355,17 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
             uploadResult.File.SizeBytes,
             existing.CreatedAt,
             uploadResult.File.FileId,
-            keywords.ShouldUpdate ? keywords.Value : existing.Keywords);
+            request.Keywords.ShouldUpdate ? request.Keywords.Value : existing.Keywords);
 
         Attachment updated;
         string previousStoragePath;
-        var updateSpec = new AttachmentUpdateSpec(layerId, featureId, updatedAttachment, keywords);
+        var updateSpec = new AttachmentUpdateSpec
+        {
+            LayerId = layerId,
+            FeatureId = featureId,
+            Attachment = updatedAttachment,
+            Keywords = request.Keywords,
+        };
         try
         {
             (updated, previousStoragePath) = _attachmentLimits is null
@@ -383,22 +399,26 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
             }
             catch (OperationCanceledException ex)
             {
-                await RecordFailedBlobDeleteAsync(new FailedBlobDelete(
-                    previousStoragePath,
-                    layerId,
-                    featureId,
-                    $"superseded-object delete was canceled after the metadata update committed ({ex.GetType().Name})")).ConfigureAwait(false);
+                await RecordFailedBlobDeleteAsync(new FailedBlobDelete
+                {
+                    StoragePath = previousStoragePath,
+                    LayerId = layerId,
+                    FeatureId = featureId,
+                    Reason = $"superseded-object delete was canceled after the metadata update committed ({ex.GetType().Name})"
+                }).ConfigureAwait(false);
                 throw;
             }
             // codeql[cs/catch-of-all-exceptions]: any storage failure becomes a persisted retry and orphan record so the committed metadata update is not rolled back
             catch (Exception ex)
             {
                 AttachmentLog.AttachmentFileDeleteFailed(_logger, ex, previousStoragePath);
-                await RecordFailedBlobDeleteAsync(new FailedBlobDelete(
-                    previousStoragePath,
-                    layerId,
-                    featureId,
-                    ex.Message)).ConfigureAwait(false);
+                await RecordFailedBlobDeleteAsync(new FailedBlobDelete
+                {
+                    StoragePath = previousStoragePath,
+                    LayerId = layerId,
+                    FeatureId = featureId,
+                    Reason = ex.Message
+                }).ConfigureAwait(false);
             }
         }
 
@@ -439,22 +459,26 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
         }
         catch (OperationCanceledException ex)
         {
-            await RecordFailedBlobDeleteAsync(new FailedBlobDelete(
-                storagePath,
-                layerId,
-                featureId,
-                $"storage delete was canceled after the metadata row was committed away ({ex.GetType().Name})")).ConfigureAwait(false);
+            await RecordFailedBlobDeleteAsync(new FailedBlobDelete
+            {
+                StoragePath = storagePath,
+                LayerId = layerId,
+                FeatureId = featureId,
+                Reason = $"storage delete was canceled after the metadata row was committed away ({ex.GetType().Name})"
+            }).ConfigureAwait(false);
             throw;
         }
         // codeql[cs/catch-of-all-exceptions]: any storage failure becomes a persisted retry and orphan record so the committed metadata delete is not rolled back
         catch (Exception ex)
         {
             AttachmentLog.AttachmentFileDeleteFailed(_logger, ex, storagePath);
-            await RecordFailedBlobDeleteAsync(new FailedBlobDelete(
-                storagePath,
-                layerId,
-                featureId,
-                ex.Message)).ConfigureAwait(false);
+            await RecordFailedBlobDeleteAsync(new FailedBlobDelete
+            {
+                StoragePath = storagePath,
+                LayerId = layerId,
+                FeatureId = featureId,
+                Reason = ex.Message
+            }).ConfigureAwait(false);
         }
 
         return true;

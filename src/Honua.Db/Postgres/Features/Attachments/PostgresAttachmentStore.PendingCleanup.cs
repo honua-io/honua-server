@@ -266,7 +266,13 @@ internal sealed partial class PostgresAttachmentStore
         await ClearCleanupRetryAsync(context.Connection, context.Tables.Cleanup, storagePath).ConfigureAwait(false);
     }
 
-    private readonly record struct FailedBlobDelete(string StoragePath, int LayerId, long FeatureId, string Reason);
+    private readonly record struct FailedBlobDelete
+    {
+        public required string StoragePath { get; init; }
+        public required int LayerId { get; init; }
+        public required long FeatureId { get; init; }
+        public required string Reason { get; init; }
+    }
 
     private async Task RecordFailedBlobDeleteAsync(FailedBlobDelete failed)
     {

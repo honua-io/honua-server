@@ -62,22 +62,22 @@ internal static class UploadContentSignature
     }
 
     public static UploadContentSignatureScanner CreateScanner(string fileName, long scanLimit)
-        => new(fileName, _textDataExtensions.Contains(Path.GetExtension(fileName)), scanLimit);
+        => new(fileName, scanLimit);
+
+    internal static bool IsTextDataExtension(string fileName)
+        => _textDataExtensions.Contains(Path.GetExtension(fileName));
 
     internal static bool IsElf(ReadOnlySpan<byte> prefix) => prefix.StartsWith(_elfSignature);
 
-    internal static bool HasDosSignature(ReadOnlySpan<byte> prefix) => prefix.StartsWith(_dosSignature);
-
-    internal static bool TryReadPeHeaderOffset(ReadOnlySpan<byte> header, out int peHeaderOffset)
+    internal static int? ReadPeHeaderOffset(ReadOnlySpan<byte> header)
     {
         if (header.Length < DosHeaderLength || !header.StartsWith(_dosSignature))
         {
-            peHeaderOffset = -1;
-            return false;
+            return null;
         }
 
-        peHeaderOffset = BinaryPrimitives.ReadInt32LittleEndian(header[PeHeaderOffsetField..]);
-        return peHeaderOffset >= MinimumPeHeaderOffset;
+        var offset = BinaryPrimitives.ReadInt32LittleEndian(header[PeHeaderOffsetField..]);
+        return offset >= MinimumPeHeaderOffset ? offset : null;
     }
 
     internal static bool MatchesPeSignature(ReadOnlySpan<byte> bytes)
@@ -100,7 +100,7 @@ internal static class UploadContentSignature
 
     private static bool IsPortableExecutable(ReadOnlySpan<byte> prefix)
     {
-        return TryReadPeHeaderOffset(prefix, out var peHeaderOffset)
+        return ReadPeHeaderOffset(prefix) is int peHeaderOffset
                && peHeaderOffset <= prefix.Length - _peSignature.Length
                && prefix.Slice(peHeaderOffset, _peSignature.Length).SequenceEqual(_peSignature);
     }
@@ -165,12 +165,14 @@ internal sealed class UploadContentSignatureScanner
     private int _peBytesRead;
     private FileValidationResult? _earlyFailure;
 
-    public UploadContentSignatureScanner(string fileName, bool isTextFormat, long scanLimit)
+    public UploadContentSignatureScanner(string fileName, long scanLimit)
     {
         _fileName = fileName;
-        _isTextFormat = isTextFormat;
+        _isTextFormat = UploadContentSignature.IsTextDataExtension(fileName);
         _scanLimit = scanLimit;
     }
+
+    public long ScanLimit => _scanLimit;
 
     public bool IsComplete
         => _earlyFailure is not null
@@ -258,7 +260,7 @@ internal sealed class UploadContentSignatureScanner
             _hasUnicodeBom = UploadContentSignature.HasUnicodeByteOrderMark(header);
         }
 
-        if (UploadContentSignature.TryReadPeHeaderOffset(header, out var peOffset)
+        if (UploadContentSignature.ReadPeHeaderOffset(header) is int peOffset
             && peOffset <= _scanLimit - PeSignatureLength)
         {
             _peHeaderOffset = peOffset;
