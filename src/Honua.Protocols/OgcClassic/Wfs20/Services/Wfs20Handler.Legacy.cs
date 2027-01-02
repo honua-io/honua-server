@@ -670,7 +670,9 @@ internal sealed partial class Wfs20Handler
             .OrderBy(group => group.Key, StringComparer.Ordinal))
         {
             var typeNames = string.Join(",", group.Select(descriptor => descriptor.QualifiedName));
-            var schemaUrl = $"{wfsUrl}?service=WFS&version={Uri.EscapeDataString(version)}&request=DescribeFeatureType&typeName={Uri.EscapeDataString(typeNames)}";
+            var schemaUrl = BaseUrlResolver.PreserveToken(
+                context.Request,
+                $"{wfsUrl}?service=WFS&version={Uri.EscapeDataString(version)}&request=DescribeFeatureType&typeName={Uri.EscapeDataString(typeNames)}");
             values.Add(group.Key);
             values.Add(schemaUrl);
         }

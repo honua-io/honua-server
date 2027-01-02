@@ -1347,31 +1347,7 @@ internal static partial class Wfs20DispatcherEndpoint
                 SetValue(values, Wfs20Utilities.ParameterNames.PropertyName, string.Join(",", propertyNames));
             }
 
-            var srsName = queries
-                .SelectMany(query => query.Attributes()
-                    .Where(attribute => string.Equals(attribute.Name.LocalName, "srsName", StringComparison.OrdinalIgnoreCase))
-                    .Select(attribute => attribute.Value.Trim()))
-                .FirstOrDefault(value => value.Length > 0);
-            if (!string.IsNullOrWhiteSpace(srsName))
-            {
-                SetValue(values, Wfs20Utilities.ParameterNames.SrsName, srsName);
-            }
-
-            var filter = parsedQueries
-                .Select(query => query.Filter)
-                .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
-            if (!string.IsNullOrWhiteSpace(filter))
-            {
-                SetValue(values, Wfs20Utilities.ParameterNames.Filter, filter);
-            }
-
-            var sortBy = parsedQueries
-                .Select(query => query.SortBy)
-                .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
-            if (!string.IsNullOrWhiteSpace(sortBy))
-            {
-                SetValue(values, Wfs20Utilities.ParameterNames.SortBy, sortBy);
-            }
+            ApplySingleOrMultiQueryParameters(values, parsedQueries);
         }
 
         var storedQuery = root.Elements()
@@ -1594,6 +1570,45 @@ internal static partial class Wfs20DispatcherEndpoint
         }
 
         return $"{valueReference} A";
+    }
+
+    private static void ApplySingleOrMultiQueryParameters(
+        Dictionary<string, string> values,
+        Wfs20XmlQueryParameters[] parsedQueries)
+    {
+        if (parsedQueries.Length == 1)
+        {
+            var singleQuery = parsedQueries[0];
+            SetIfNonWhiteSpace(values, Wfs20Utilities.ParameterNames.SrsName, singleQuery.SrsName);
+            SetIfNonWhiteSpace(values, Wfs20Utilities.ParameterNames.Filter, singleQuery.Filter);
+            SetIfNonWhiteSpace(values, Wfs20Utilities.ParameterNames.SortBy, singleQuery.SortBy);
+            return;
+        }
+
+        SetIfNonWhiteSpace(
+            values,
+            Wfs20Utilities.ParameterNames.Filter,
+            parsedQueries.Select(query => query.Filter).FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)));
+
+        if (values.TryGetValue(Wfs20Utilities.ParameterNames.Version, out var version) && IsLegacyWfsVersion(version))
+        {
+            SetIfNonWhiteSpace(
+                values,
+                Wfs20Utilities.ParameterNames.SrsName,
+                parsedQueries.Select(query => query.SrsName).FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)));
+            SetIfNonWhiteSpace(
+                values,
+                Wfs20Utilities.ParameterNames.SortBy,
+                parsedQueries.Select(query => query.SortBy).FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)));
+        }
+    }
+
+    private static void SetIfNonWhiteSpace(Dictionary<string, string> values, string key, string? value)
+    {
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            SetValue(values, key, value);
+        }
     }
 
     private static bool TryGetParsedXmlQueries(HttpContext context, out Wfs20XmlQueryParameters[] queries)
