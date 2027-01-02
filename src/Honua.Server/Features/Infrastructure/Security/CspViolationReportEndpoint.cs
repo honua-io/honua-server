@@ -59,47 +59,7 @@ public static class CspViolationReportEndpoint
                 payload,
                 CspViolationJsonContext.Default.CspViolationReport);
 
-            if (violationReport?.CspReport != null)
-            {
-                var violation = violationReport.CspReport;
-
-                var blockedUri = SanitizeForLog(violation.BlockedUri, MaxLogFieldLength);
-
-                // Log the violation with structured data
-                CspViolationReportLog.CspViolationReported(
-                    logger,
-                    blockedUri,
-                    SanitizeForLog(violation.ViolatedDirective, MaxLogFieldLength),
-                    SanitizeForLog(violation.OriginalPolicy, MaxLogFieldLength),
-                    SanitizeForLog(violation.DocumentUri, MaxLogFieldLength),
-                    clientInfo.IpAddress,
-                    clientInfo.UserAgent);
-
-                // In production environments, you might want to:
-                // 1. Store violations in a database for analysis
-                // 2. Send alerts for critical violations
-                // 3. Aggregate violations for policy tuning
-
-                // Example: Check for potentially malicious patterns
-                if (IsSuspiciousViolation(violation) && logger.IsEnabled(LogLevel.Information))
-                {
-                    var sourceFile = SanitizeForLog(violation.SourceFile, MaxLogFieldLength);
-                    CspViolationReportLog.SuspiciousCspViolation(
-                        logger,
-                        blockedUri,
-                        sourceFile,
-                        clientInfo.IpAddress,
-                        clientInfo.UserAgent);
-                }
-            }
-            else if (violationReport == null)
-            {
-                CspViolationReportLog.EmptyViolationReport(logger, clientInfo);
-            }
-            else
-            {
-                CspViolationReportLog.InvalidViolationReport(logger, "<unavailable>", clientInfo);
-            }
+            LogViolationReport(logger, violationReport, clientInfo);
         }
         catch (JsonException ex)
         {
@@ -124,6 +84,46 @@ public static class CspViolationReportEndpoint
         // Always return 204 No Content to acknowledge receipt
         // Don't provide details about processing to avoid information leakage
         return Results.NoContent();
+    }
+
+    private static void LogViolationReport(
+        ILogger<CspViolationReport> logger,
+        CspViolationReport? violationReport,
+        (string IpAddress, string UserAgent) clientInfo)
+    {
+        if (violationReport?.CspReport != null)
+        {
+            var violation = violationReport.CspReport;
+            var blockedUri = SanitizeForLog(violation.BlockedUri, MaxLogFieldLength);
+
+            CspViolationReportLog.CspViolationReported(
+                logger,
+                blockedUri,
+                SanitizeForLog(violation.ViolatedDirective, MaxLogFieldLength),
+                SanitizeForLog(violation.OriginalPolicy, MaxLogFieldLength),
+                SanitizeForLog(violation.DocumentUri, MaxLogFieldLength),
+                clientInfo.IpAddress,
+                clientInfo.UserAgent);
+
+            if (IsSuspiciousViolation(violation) && logger.IsEnabled(LogLevel.Information))
+            {
+                var sourceFile = SanitizeForLog(violation.SourceFile, MaxLogFieldLength);
+                CspViolationReportLog.SuspiciousCspViolation(
+                    logger,
+                    blockedUri,
+                    sourceFile,
+                    clientInfo.IpAddress,
+                    clientInfo.UserAgent);
+            }
+        }
+        else if (violationReport == null)
+        {
+            CspViolationReportLog.EmptyViolationReport(logger, clientInfo);
+        }
+        else
+        {
+            CspViolationReportLog.InvalidViolationReport(logger, "<unavailable>", clientInfo);
+        }
     }
 
     private static bool IsSuspiciousViolation(CspViolationDetails violation)
