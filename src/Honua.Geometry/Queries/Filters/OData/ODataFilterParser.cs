@@ -914,15 +914,19 @@ public sealed class ODataFilterParser
                     ? BuildNullSafeNotEqual(inner.Left, inner.Right)
                     : BuildNullSafeNegatedRelational(inner);
             case BinaryOperator.Or:
-                // OData 4.01: not (a eq 1 or a eq 2) must keep null rows, matching not (a in (1, 2)).
-                return new BinaryExpression(
-                    RewriteNegatedComparison(binary.Left),
-                    BinaryOperator.And,
-                    RewriteNegatedComparison(binary.Right));
+            case BinaryOperator.And:
+                return RewriteNegatedLogical(binary);
             default:
                 return new UnaryExpression(UnaryOperator.Not, operand);
         }
     }
+
+    // OData 4.01: De Morgan's laws preserve NULL rows under SQL 3VL for both `not (a or b)` and `not (a and b)`.
+    private BinaryExpression RewriteNegatedLogical(BinaryExpression binary)
+        => new(
+            RewriteNegatedComparison(binary.Left),
+            binary.Operator == BinaryOperator.Or ? BinaryOperator.And : BinaryOperator.Or,
+            RewriteNegatedComparison(binary.Right));
 
     private static bool TryUnwrapNullSafeInclusiveComparison(BinaryExpression or, out BinaryExpression comparison)
     {
