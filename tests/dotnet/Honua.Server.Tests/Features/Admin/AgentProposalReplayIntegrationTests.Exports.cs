@@ -298,7 +298,7 @@ public sealed partial class AgentProposalReplayIntegrationTests
     private async Task<int> ServiceLayerIndexAsync(string service)
     {
         var snapshot = await _fixture.Services.GetRequiredService<IMetadataV2GraphProvider>().GetCurrentAsync(CancellationToken.None);
-        var serviceId = snapshot.FindService(service)!.Metadata.Id;
+        var serviceId = snapshot.Graph.Services.Single(candidate => candidate.Metadata.Name == service).Metadata.Id;
         return snapshot.Graph.Publications.Single(layer => layer.ServiceId == serviceId).LayerIndex!.Value;
     }
 
