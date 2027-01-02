@@ -110,7 +110,7 @@ public sealed record MigrationFidelityEvaluation
     public string? BlockingReason { get; init; }
 }
 
-public static class MigrationFidelityEvaluator
+public static partial class MigrationFidelityEvaluator
 {
     public static MigrationFidelityEvaluation Evaluate(MigrationFidelityEvaluationInput input)
     {
@@ -127,6 +127,7 @@ public static class MigrationFidelityEvaluator
         CollectRelationshipOmissions(input, differences);
         CollectDataReconciliation(input, subject, differences);
         CollectSourceGeometryRewrites(input, subject, differences);
+        CollectCappedGeometryScans(input, subject, differences);
         CollectTruncatedMetadata(input, differences);
         CollectUnsupportedMetadata(input, differences);
         CollectEditorTracking(input, subject, differences);

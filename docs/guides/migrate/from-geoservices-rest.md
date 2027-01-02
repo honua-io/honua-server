@@ -174,6 +174,9 @@ when it finishes, so the evidence is still there when you come back to it.
   A null or invalid source geometry that is still missing or invalid on the target stays on the
   geometry probe as an inherited source defect. A well-formed target geometry in its place is
   `fidelity.geometry.source-not-repaired` (unverified): not transfer loss and not a successful repair.
+  When a layer exceeds the 10,000-page geometry scan cap, the remaining features are not inspected
+  and the verdict reports `fidelity.geometry.scan-capped` (unverified) while the count probe still
+  compares the full row counts.
 - **Batch layers keep one job identity.** Each layer of a batch run gets a job ID derived from the
   run and its position, so advancing a batch again never queues a second import of a layer that is
   already queued or running.
