@@ -37,6 +37,7 @@ from .conftest import (
 # Mirror of the slice spec's declared colors. Keep in sync with
 # docs/gis/visual-style-certification-slice.md.
 
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 SYMBOL_COLOR = (30, 100, 200)   # CERT-RNDR-SYM-01 — point marker fill
 STROKE_COLOR = (26, 26, 46)     # CERT-RNDR-LIN-01 — line / outline color
 FILL_COLOR = (30, 100, 200)     # CERT-RNDR-FIL-01 — polygon / marker fill
@@ -71,16 +72,7 @@ class TestRenderPath:
         png_bytes = render_layer_headless(layer)
         elapsed = int((time.monotonic() - t0) * 1000)
 
-        # A valid PNG starts with the magic bytes \x89PNG.
-        assert len(png_bytes) > 100, (
-            f"Rendered image is suspiciously small ({len(png_bytes)} bytes)."
-        )
-        assert png_bytes[:4] == b"\x89PNG", "Rendered output is not valid PNG."
-
-        # Check the image is not entirely blank by verifying size exceeds
-        # the minimum for a non-trivial 256x256 PNG. A blank white 256x256
-        # PNG compresses to ~500 bytes; rendered features should produce
-        # a larger file.
+        _assert_non_blank_png(png_bytes, "Headless render")
         oapif_evidence.record(
             "CERT-RNDR-01", "pass", duration_ms=elapsed,
             notes=f"Headless render produced {len(png_bytes)} byte PNG.",
@@ -104,7 +96,7 @@ class TestRenderPath:
 
         # Initial render
         png1 = render_layer_headless(layer)
-        assert len(png1) > 100, "First render produced insufficient output."
+        _assert_non_blank_png(png1, "Pre-reload render")
 
         # Reload the data source (simulates a manual refresh in QGIS)
         layer.reload()
@@ -119,8 +111,7 @@ class TestRenderPath:
         png2 = render_layer_headless(layer)
         elapsed = int((time.monotonic() - t0) * 1000)
 
-        assert len(png2) > 100, "Post-reload render produced insufficient output."
-        assert png2[:4] == b"\x89PNG", "Post-reload output is not valid PNG."
+        _assert_non_blank_png(png2, "Post-reload render")
 
         oapif_evidence.record(
             "CERT-RNDR-02", "pass", duration_ms=elapsed,
@@ -213,26 +204,24 @@ class TestRenderPath:
 
         assert len(png_bytes) > 100, "Rendered PNG is suspiciously small."
         matching = _count_matching_pixels(png_bytes, STROKE_COLOR, COLOR_TOLERANCE)
-        if matching >= STROKE_PIXEL_THRESHOLD:
-            oapif_evidence.record(
-                "CERT-RNDR-LIN-01",
-                "pass",
-                duration_ms=elapsed,
-                measured_count=matching,
-                notes=(
-                    f"Marker outline produced {matching} pixels matching the "
-                    f"declared stroke color {STROKE_COLOR} (tolerance "
-                    f"{COLOR_TOLERANCE}). Substantiated via marker outline "
-                    "until the line-geometry fixture follow-on lands."
-                ),
-                evidence_ref="tests/python/pyqgis/test_render_path.py",
-            )
-        else:
-            pytest.skip(
-                f"Stroke color sampled {matching} pixels (< {STROKE_PIXEL_THRESHOLD} "
-                "threshold). Recorded as skip pending the line-geometry fixture "
-                "follow-on documented in visual-style-certification-slice.md."
-            )
+        assert matching >= STROKE_PIXEL_THRESHOLD, (
+            f"Expected at least {STROKE_PIXEL_THRESHOLD} pixels matching the "
+            f"declared stroke color {STROKE_COLOR}; observed {matching}. "
+            "Possible regression in marker outline rendering or fixture."
+        )
+        oapif_evidence.record(
+            "CERT-RNDR-LIN-01",
+            "pass",
+            duration_ms=elapsed,
+            measured_count=matching,
+            notes=(
+                f"Marker outline produced {matching} pixels matching the "
+                f"declared stroke color {STROKE_COLOR} (tolerance "
+                f"{COLOR_TOLERANCE}). Substantiated via marker outline "
+                "until the line-geometry fixture follow-on lands."
+            ),
+            evidence_ref="tests/python/pyqgis/test_render_path.py",
+        )
 
     @pytest.mark.cert("CERT-RNDR-FIL-01")
     def test_visual_slice_polygon_fill(
@@ -266,31 +255,72 @@ class TestRenderPath:
 
         assert len(png_bytes) > 100, "Rendered PNG is suspiciously small."
         matching = _count_matching_pixels(png_bytes, FILL_COLOR, COLOR_TOLERANCE)
-        if matching >= FILL_PIXEL_THRESHOLD:
-            oapif_evidence.record(
-                "CERT-RNDR-FIL-01",
-                "pass",
-                duration_ms=elapsed,
-                measured_count=matching,
-                notes=(
-                    f"Marker fill produced {matching} pixels matching the "
-                    f"declared fill color {FILL_COLOR} (tolerance "
-                    f"{COLOR_TOLERANCE}). Substantiated via marker fill "
-                    "until the polygon-geometry fixture follow-on lands."
-                ),
-                evidence_ref="tests/python/pyqgis/test_render_path.py",
-            )
-        else:
-            pytest.skip(
-                f"Fill color sampled {matching} pixels (< {FILL_PIXEL_THRESHOLD} "
-                "threshold). Recorded as skip pending the polygon-geometry fixture "
-                "follow-on documented in visual-style-certification-slice.md."
-            )
+        assert matching >= FILL_PIXEL_THRESHOLD, (
+            f"Expected at least {FILL_PIXEL_THRESHOLD} pixels matching the "
+            f"declared fill color {FILL_COLOR}; observed {matching}. "
+            "Possible regression in marker fill rendering or fixture."
+        )
+        oapif_evidence.record(
+            "CERT-RNDR-FIL-01",
+            "pass",
+            duration_ms=elapsed,
+            measured_count=matching,
+            notes=(
+                f"Marker fill produced {matching} pixels matching the "
+                f"declared fill color {FILL_COLOR} (tolerance "
+                f"{COLOR_TOLERANCE}). Substantiated via marker fill "
+                "until the polygon-geometry fixture follow-on lands."
+            ),
+            evidence_ref="tests/python/pyqgis/test_render_path.py",
+        )
 
 
 # ---------------------------------------------------------------------------
 # Pixel-color sampling helper
 # ---------------------------------------------------------------------------
+
+def _load_rgba_image(png_bytes: bytes):
+    from qgis.PyQt.QtCore import QByteArray
+    from qgis.PyQt.QtGui import QImage
+
+    image = QImage()
+    image.loadFromData(QByteArray(png_bytes), "PNG")
+    if image.isNull():
+        return None
+    return image.convertToFormat(QImage.Format_RGBA8888)
+
+
+def _assert_non_blank_png(png_bytes: bytes, label: str) -> None:
+    assert len(png_bytes) > 100, (
+        f"{label} produced suspiciously small output ({len(png_bytes)} bytes)."
+    )
+    assert png_bytes[:8] == PNG_SIGNATURE, f"{label} output is not valid PNG."
+
+    image = _load_rgba_image(png_bytes)
+    assert image is not None, f"{label} PNG could not be decoded."
+    width = image.width()
+    height = image.height()
+    assert width > 0 and height > 0, f"{label} PNG has empty dimensions ({width}x{height})."
+
+    first_pixel: bytes | None = None
+    has_visible = False
+    has_variation = False
+    for y in range(height):
+        scan_line = image.constScanLine(y)
+        scan_line.setsize(width * 4)
+        row = bytes(scan_line)
+        if first_pixel is None:
+            first_pixel = row[:4]
+        if not has_visible and any(alpha > 0 for alpha in row[3::4]):
+            has_visible = True
+        if not has_variation and row != first_pixel * width:
+            has_variation = True
+        if has_visible and has_variation:
+            return
+
+    assert has_visible, f"{label} produced a fully transparent PNG."
+    assert has_variation, f"{label} produced a blank uniform-color PNG."
+
 
 def _count_matching_pixels(
     png_bytes: bytes,
@@ -310,14 +340,9 @@ def _count_matching_pixels(
     so the in-memory byte order is the documented R, G, B, A regardless
     of the platform's native QImage format.
     """
-    from qgis.PyQt.QtCore import QByteArray
-    from qgis.PyQt.QtGui import QImage
-
-    image = QImage()
-    image.loadFromData(QByteArray(png_bytes), "PNG")
-    if image.isNull():
+    image = _load_rgba_image(png_bytes)
+    if image is None:
         return 0
-    image = image.convertToFormat(QImage.Format_RGBA8888)
     width = image.width()
     height = image.height()
     target_r, target_g, target_b = target_rgb
