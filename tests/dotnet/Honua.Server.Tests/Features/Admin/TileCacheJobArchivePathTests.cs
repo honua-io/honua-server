@@ -178,7 +178,7 @@ public sealed partial class TileCacheJobExecutorPublishTests
 
         var progress = await sut.GetAsync(jobId);
         progress!.Status.Should().Be(OperationStatus.Failed);
-        progress.ErrorMessage.Should().NotBe("Tile operation failed.");
+        progress.ErrorMessage.Should().NotBe(TileCacheJobExecutor.UnexpectedFailure(jobId));
         progress.ErrorMessage.Should().Contain("storage layer id").And.Contain("layerId 0");
     }
 

@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
@@ -10,8 +11,8 @@ using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Identity.Domain;
-using Honua.Db.Postgres.Features.Identity;
 using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Db.Postgres.Features.Identity;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Security;
 using Honua.Server.Features.Admin.Exports;
@@ -54,9 +55,9 @@ public sealed partial class AgentProposalReplayIntegrationTests
 
     [IntegrationTheory]
     [InlineData("the Layer does not exist", ExportProposalAuthorization.RequesterRefused)]
+    [InlineData("the Service does not exist", ExportProposalAuthorization.RequesterRefused)]
     [InlineData("the key may not change administration settings", "Caller is not authorized to invoke admin operations.")]
     [Protocol(TestProtocols.Admin, TestProtocols.Mcp)]
-    [InlineData("the Service does not exist", ExportProposalAuthorization.RequesterRefused)]
     [Operation(Operations.Create)]
     [Endpoint("POST /mcp tools/call honua_admin_exports_create")]
     public async Task Export_RequesterThatMayNotExportTheLayer_IsRefusedBeforeAPersonIsAsked(string reason, string refusal)
@@ -213,7 +214,6 @@ public sealed partial class AgentProposalReplayIntegrationTests
         (await StatusOfAsync(agent, file)).Should().Be(HttpStatusCode.OK, "nothing is kept from the requester now");
     }
 
-    // The export job runs without a caller, so a row rule on the Layer leaves it no rows to write.
     [IntegrationTest]
     [Protocol(TestProtocols.Admin, TestProtocols.Mcp)]
     [Operation(Operations.Create)]

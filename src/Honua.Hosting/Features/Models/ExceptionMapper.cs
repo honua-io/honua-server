@@ -66,6 +66,12 @@ internal static partial class ExceptionMapper
         => exception is SourceSchemaDriftException or DataConnectionInactiveException
             or Honua.Core.Features.FeatureStore.Services.PublishedLayerNotNamedException;
 
+    // For a job, which reports its failure in text instead of a status.
+    internal static string? LayerSourceRefusalMessage(Exception exception)
+        => exception is DataConnectionInactiveException ? DataConnectionInactiveException.ClientMessage
+            : IsLayerSourceRefusal(exception) ? exception.Message
+            : null;
+
     public static ServiceError ToServiceError(Exception exception, bool includeDebugDetails = false)
     {
         var result = Map(exception, includeDebugDetails);
