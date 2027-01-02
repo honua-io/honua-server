@@ -142,23 +142,13 @@ public sealed partial class ResiliencePoliciesTests
     {
         for (var i = 0; i < 3; i++)
         {
-            try
-            {
-                await policy.ExecuteAsync(
-                    async _ =>
-                    {
-                        await Task.Yield();
-                        throw failure;
-                    },
-                    ResiliencePolicies.CreateRetryContext());
-            }
-            catch (BrokenCircuitException)
-            {
-                break;
-            }
-            catch (Exception ex) when (ReferenceEquals(ex, failure))
-            {
-            }
+            await policy.ExecuteAndCaptureAsync(
+                async _ =>
+                {
+                    await Task.Yield();
+                    throw failure;
+                },
+                ResiliencePolicies.CreateRetryContext());
         }
     }
 

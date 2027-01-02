@@ -95,7 +95,7 @@ internal static class MySqlGeographicEnvelope
 
     private static BoundingBox? TryBuildAxisAlignedBox(ReadOnlySpan<double> xs, ReadOnlySpan<double> ys)
     {
-        if (!xs[0].Equals(xs[4]) || !ys[0].Equals(ys[4]))
+        if (!IsSameOrdinate(xs[0], xs[4]) || !IsSameOrdinate(ys[0], ys[4]))
         {
             return null;
         }
@@ -112,11 +112,11 @@ internal static class MySqlGeographicEnvelope
         var cornerMask = 0;
         for (var i = 0; i < 4; i++)
         {
-            var atMinX = xs[i].Equals(minX);
-            var atMaxX = xs[i].Equals(maxX);
-            var atMinY = ys[i].Equals(minY);
-            var atMaxY = ys[i].Equals(maxY);
-            var edgeAxisAligned = xs[i].Equals(xs[i + 1]) ^ ys[i].Equals(ys[i + 1]);
+            var atMinX = IsSameOrdinate(xs[i], minX);
+            var atMaxX = IsSameOrdinate(xs[i], maxX);
+            var atMinY = IsSameOrdinate(ys[i], minY);
+            var atMaxY = IsSameOrdinate(ys[i], maxY);
+            var edgeAxisAligned = IsSameOrdinate(xs[i], xs[i + 1]) ^ IsSameOrdinate(ys[i], ys[i + 1]);
             if ((!atMinX && !atMaxX) || (!atMinY && !atMaxY) || !edgeAxisAligned)
             {
                 return null;
@@ -128,6 +128,9 @@ internal static class MySqlGeographicEnvelope
 
         return cornerMask == 0b1111 ? BoundingBox.Create(minX, minY, maxX, maxY) : null;
     }
+
+    private static bool IsSameOrdinate(double first, double second)
+        => first.CompareTo(second) == 0;
 
     private static uint ReadUInt32(ReadOnlySpan<byte> bytes, byte byteOrder)
         => byteOrder == LittleEndian
