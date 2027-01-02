@@ -84,7 +84,11 @@ internal sealed class GeoServicesRestFeatureClient : IGeoServicesRestFeatureClie
         }
         catch (HttpRequestException ex) when (IsTransientHttpFailure(ex.StatusCode))
         {
-            throw new ServiceUnavailableException(FormatHttpFailureMessage(ex), ex);
+            throw CreateUnavailable(FormatHttpFailureMessage(ex), ex);
+        }
+        catch (IOException ex)
+        {
+            throw CreateUnavailable("GeoServices REST service connection failed while the response was being read.", ex);
         }
     }
 
@@ -127,6 +131,9 @@ internal sealed class GeoServicesRestFeatureClient : IGeoServicesRestFeatureClie
     private static bool IsTransientHttpFailure(HttpStatusCode? statusCode)
         => statusCode is null
             || GeoServicesRestFeatureStore.IsTransientUpstreamErrorCode((int)statusCode.Value);
+
+    private static ServiceUnavailableException CreateUnavailable(string message, Exception cause)
+        => new(message, ServiceUnavailableException.DefaultRetryAfterSeconds, cause);
 
     private static string FormatHttpFailureMessage(HttpRequestException exception)
         => exception.StatusCode is { } statusCode

@@ -689,7 +689,7 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
         };
 
     internal static bool IsTransientUpstreamErrorCode(int code)
-        => code >= 500 || code is 498 or 499;
+        => code >= 500 || code is 408 or 429 or 498 or 499;
 
     private static void EnsureNoUpstreamError(GeoServicesRestError? error)
     {
@@ -708,7 +708,7 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
 
         if (IsTransientUpstreamErrorCode(error.Code))
         {
-            throw new ServiceUnavailableException(message);
+            throw new ServiceUnavailableException(message, ServiceUnavailableException.DefaultRetryAfterSeconds);
         }
 
         throw new InvalidOperationException(message);

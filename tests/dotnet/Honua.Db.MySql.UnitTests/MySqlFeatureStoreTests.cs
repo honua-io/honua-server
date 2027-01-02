@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using System.Data.Common;
+using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Catalog.Domain;
@@ -323,6 +324,38 @@ public class MySqlFeatureStoreTests
 
         var unavailable = Assert.IsType<ServiceUnavailableException>(mapped);
         Assert.Same(inner, unavailable.InnerException);
+        Assert.Equal(ServiceUnavailableException.DefaultRetryAfterSeconds, unavailable.RetryAfterSeconds);
+    }
+
+    [Fact]
+    public void CreateSafeException_NonTransientDbExceptionWrappingNetworkFailure_ReturnsServiceUnavailable()
+    {
+        Exception[] networkFailures =
+        [
+            new SocketException((int)SocketError.ConnectionReset),
+            new IOException("Connection reset by peer"),
+            new NonTransientDbException("Failed to read the result set.", new EndOfStreamException()),
+        ];
+
+        Assert.All(networkFailures, networkFailure =>
+        {
+            var inner = new NonTransientDbException("Query interrupted", networkFailure);
+
+            var mapped = MySqlFeatureDataAccess.CreateSafeException(LayerId, "select", inner);
+
+            var unavailable = Assert.IsType<ServiceUnavailableException>(mapped);
+            Assert.Same(inner, unavailable.InnerException);
+        });
+    }
+
+    [Fact]
+    public void CreateSafeException_NonTransientDbExceptionWithoutNetworkCause_ReturnsInvalidOperation()
+    {
+        var inner = new NonTransientDbException("Unknown column", new FormatException("bad value"));
+
+        var mapped = MySqlFeatureDataAccess.CreateSafeException(LayerId, "select", inner);
+
+        Assert.IsType<InvalidOperationException>(mapped);
     }
 
     [Fact]
@@ -359,6 +392,8 @@ public class MySqlFeatureStoreTests
     {
         public override bool IsTransient => true;
     }
+
+    private sealed class NonTransientDbException(string message, Exception inner) : DbException(message, inner);
 
     private sealed class TimeoutCodeDbException(string message)
         : DbException(message, (int)MySqlErrorCode.CommandTimeoutExpired);

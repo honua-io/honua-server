@@ -6,6 +6,7 @@ using System.Data.Common;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Abstractions;
@@ -381,9 +382,20 @@ internal sealed class MySqlFeatureDataAccess : IFeatureDataAccess
                 or DbException { ErrorCode: (int)MySqlErrorCode.CommandTimeoutExpired } =>
                 new TimeoutException($"MySQL/MariaDB {operationType} query timed out for layer {layerId}.", ex),
             ServiceUnavailableException => ex,
-            DbException { IsTransient: true } or IOException =>
-                new ServiceUnavailableException($"MySQL/MariaDB {operationType} query is temporarily unavailable for layer {layerId}.", ex),
+            _ when IsConnectivityFailure(ex) =>
+                new ServiceUnavailableException(
+                    $"MySQL/MariaDB {operationType} query is temporarily unavailable for layer {layerId}.",
+                    ServiceUnavailableException.DefaultRetryAfterSeconds,
+                    ex),
             _ => new InvalidOperationException($"MySQL/MariaDB {operationType} query failed for layer {layerId}.", ex)
+        };
+
+    private static bool IsConnectivityFailure(Exception? exception)
+        => exception switch
+        {
+            IOException or SocketException or DbException { IsTransient: true } => true,
+            DbException => IsConnectivityFailure(exception.InnerException),
+            _ => false
         };
 
     private void RecordQueryMetrics(string operationType, int layerId, TimeSpan elapsed, int recordCount)

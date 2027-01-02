@@ -172,6 +172,8 @@ public sealed class GeoServicesRestWave4Tests
     }
 
     [Theory]
+    [InlineData(408)]
+    [InlineData(429)]
     [InlineData(500)]
     [InlineData(503)]
     [InlineData(498)]
@@ -186,9 +188,29 @@ public sealed class GeoServicesRestWave4Tests
 
         var inner = Assert.IsType<HttpRequestException>(ex.InnerException);
         Assert.Equal((HttpStatusCode)statusCode, inner.StatusCode);
+        Assert.Equal(ServiceUnavailableException.DefaultRetryAfterSeconds, ex.RetryAfterSeconds);
+    }
+
+    [Fact]
+    public async Task Client_ConnectionDroppedWhileReadingBody_ThrowsServiceUnavailableWithInnerException()
+    {
+        var droppedConnection = new HttpIOException(HttpRequestError.ResponseEnded, "The response ended prematurely.");
+        using var httpClient = new HttpClient(new FailingHandler(() => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StreamContent(new ScriptedReadStream(_ => throw droppedConnection))
+        }));
+        var client = new GeoServicesRestFeatureClient(httpClient);
+
+        var ex = await Assert.ThrowsAsync<ServiceUnavailableException>(
+            () => client.QueryAsync($"{ServiceUrl}/1/query?f=json", authorizationHeader: null, CancellationToken.None));
+
+        Assert.Same(droppedConnection, ex.InnerException);
+        Assert.Equal(ServiceUnavailableException.DefaultRetryAfterSeconds, ex.RetryAfterSeconds);
     }
 
     [Theory]
+    [InlineData(408)]
+    [InlineData(429)]
     [InlineData(500)]
     [InlineData(503)]
     [InlineData(498)]
@@ -201,6 +223,7 @@ public sealed class GeoServicesRestWave4Tests
             () => reader.QueryAsync(LayerId, new FeatureQuery()));
 
         Assert.Contains(errorCode.ToString(CultureInfo.InvariantCulture), ex.Message, StringComparison.Ordinal);
+        Assert.Equal(ServiceUnavailableException.DefaultRetryAfterSeconds, ex.RetryAfterSeconds);
     }
 
     private static IFeatureReader CreateReader(IGeoServicesRestFeatureClient client)
@@ -397,13 +420,17 @@ public sealed class GeoServicesRestWave4Tests
         {
             var response = new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new StreamContent(new StalledStream())
+                Content = new StreamContent(new ScriptedReadStream(async cancellation =>
+                {
+                    await Task.Delay(Timeout.InfiniteTimeSpan, cancellation).ConfigureAwait(false);
+                    return 0;
+                }))
             };
             return Task.FromResult(response);
         }
     }
 
-    private sealed class StalledStream : Stream
+    private sealed class ScriptedReadStream(Func<CancellationToken, ValueTask<int>> read) : Stream
     {
         public override bool CanRead => true;
         public override bool CanSeek => false;
@@ -416,11 +443,8 @@ public sealed class GeoServicesRestWave4Tests
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 
-        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
-        {
-            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false);
-            return 0;
-        }
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            => read(cancellationToken);
     }
 
     private sealed class FailingHandler(Func<HttpResponseMessage> responder) : HttpMessageHandler
