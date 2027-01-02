@@ -211,6 +211,7 @@ public sealed partial class ServerJobArtifactImporterTests
     [InlineData("preview")]
     [InlineData("propose")]
     [InlineData("replay")]
+    [InlineData("discard")]
     public async Task StageImport_CallerWithoutImportAuthority_IsRefused(string step)
     {
         var harness = await OperationHarnessAsync();
@@ -224,6 +225,14 @@ public sealed partial class ServerJobArtifactImporterTests
                 harness.Context(), CancellationToken.None),
             "propose" => () => harness.Import.PrepareAsync(harness.Request(StagedImportOperation.ImportOperationId,
                 (StagedImportOperation.PreviewFingerprintParameter, new string('a', 64))), harness.Context(), CancellationToken.None),
+            "discard" => () => harness.Discard.SubmitAsync(
+                new OperationRequest
+                {
+                    OperationId = StagedImportOperation.DiscardOperationId,
+                    Parameters = new Dictionary<string, string?>(StringComparer.Ordinal) { ["intentId"] = "intent-buffer" },
+                },
+                harness.Context(),
+                CancellationToken.None),
             _ => () => harness.Import.SubmitAsync(prepared!, harness.Context() with { ApprovedProposalId = "proposal-1" },
                 CancellationToken.None),
         };
