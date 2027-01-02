@@ -13,6 +13,7 @@ using Honua.Protocols.Ogc.Api.Coverages.Models;
 using Honua.Protocols.Ogc.Common;
 using Honua.ServiceDefaults;
 using Microsoft.Extensions.DependencyInjection;
+using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
 
 namespace Honua.Protocols.Ogc.Api.Coverages.Handlers;
@@ -26,6 +27,7 @@ internal sealed partial class OgcCoveragesHandler
         public required IReadOnlyDictionary<string, CrsDefinition> SupportedCrs { get; init; }
         public required int StorageSrid { get; init; }
         public required RasterQuery Query { get; init; }
+        public OgcCoverageSpatialSubset.Bounds? SpatialSubset { get; init; }
     }
 
     private async Task<IResult> ServeZarrCoverageAsync(
@@ -40,7 +42,18 @@ internal sealed partial class OgcCoveragesHandler
                 target.Format,
                 cancellationToken)
             .ConfigureAwait(false);
-        target.Telemetry.SetSuccess(1);
+        var statusCode = zarrResult is BackpressureHttpResult
+            ? StatusCodes.Status503ServiceUnavailable
+            : (zarrResult as IStatusCodeHttpResult)?.StatusCode ?? StatusCodes.Status200OK;
+        if (statusCode is >= 200 and < 300)
+        {
+            target.Telemetry.SetSuccess(1);
+        }
+        else
+        {
+            target.Telemetry.SetError();
+        }
+
         return zarrResult;
     }
 
@@ -49,13 +62,7 @@ internal sealed partial class OgcCoveragesHandler
         CoverageScalingInput input,
         CancellationToken cancellationToken)
     {
-        var scalingResult = await TryApplyScalingAsync(
-                context,
-                input.Raster,
-                input.SupportedCrs,
-                input.StorageSrid,
-                input.Query,
-                cancellationToken)
+        var scalingResult = await TryApplyScalingAsync(context, input, cancellationToken)
             .ConfigureAwait(false);
         if (!scalingResult.Success)
         {
@@ -163,37 +170,71 @@ internal sealed partial class OgcCoveragesHandler
         CancellationToken cancellationToken)
     {
         var (raster, storageSrid, clip) = input;
-        if (raster.Extent is not { } extent || extent.Srid.GetValueOrDefault(storageSrid) != storageSrid ||
-            raster.Width <= 0 || raster.Height <= 0 ||
-            // codeql[cs/equality-on-floats]: exact zero shear means an axis-aligned grid; a tolerance would serve a rotated grid as north-up
-            (raster.GeoTransform is { Length: >= 6 } transform && (transform[2] != 0 || transform[4] != 0)))
+        if (!HasAxisAlignedNativeGrid(raster, storageSrid))
         {
             return null;
         }
 
-        var nativeWidth = extent.XMax - extent.XMin;
-        var nativeHeight = extent.YMax - extent.YMin;
-        if (!IsFinitePositive(nativeWidth) || !IsFinitePositive(nativeHeight))
-        {
-            return null;
-        }
-
-        var envelope = new WKBReader().Read(clip.Geometry).EnvelopeInternal;
+        var geometry = new WKBReader().Read(clip.Geometry);
         var clipSrid = clip.Srid ?? storageSrid;
-        var bounds = clipSrid == storageSrid
+        var totalWidth = 0.0;
+        var maxHeight = 0.0;
+        for (var i = 0; i < geometry.NumGeometries; i++)
+        {
+            var part = await EstimateGeometryGridPartAsync(
+                (raster, storageSrid, clipSrid),
+                geometry.GetGeometryN(i).EnvelopeInternal,
+                cancellationToken).ConfigureAwait(false);
+            if (!part.HasValue)
+            {
+                return null;
+            }
+
+            totalWidth += part.Value.Width;
+            maxHeight = Math.Max(maxHeight, part.Value.Height);
+        }
+
+        return double.IsFinite(totalWidth) && double.IsFinite(maxHeight) ? (totalWidth, maxHeight) : null;
+    }
+
+    private static bool HasAxisAlignedNativeGrid(RasterInfo raster, int storageSrid)
+        => raster.Extent is { } extent &&
+           extent.Srid.GetValueOrDefault(storageSrid) == storageSrid &&
+           raster.Width > 0 &&
+           raster.Height > 0 &&
+           IsFinitePositive(extent.XMax - extent.XMin) &&
+           IsFinitePositive(extent.YMax - extent.YMin) &&
+           // codeql[cs/equality-on-floats]: exact zero shear means an axis-aligned grid; a tolerance would serve a rotated grid as north-up
+           (raster.GeoTransform is not { Length: >= 6 } transform || (transform[2] == 0 && transform[4] == 0));
+
+    private async ValueTask<(double Width, double Height)?> EstimateGeometryGridPartAsync(
+        (RasterInfo Raster, int StorageSrid, int ClipSrid) target,
+        Envelope envelope,
+        CancellationToken cancellationToken)
+    {
+        var extent = target.Raster.Extent!.Value;
+        var bounds = target.ClipSrid == target.StorageSrid
             ? (MinX: envelope.MinX, MinY: envelope.MinY, MaxX: envelope.MaxX, MaxY: envelope.MaxY)
             : await _coordinateTransformService.TransformExtentAsync(
                 envelope.MinX, envelope.MinY, envelope.MaxX, envelope.MaxY,
-                clipSrid, storageSrid, cancellationToken).ConfigureAwait(false);
+                target.ClipSrid, target.StorageSrid, cancellationToken).ConfigureAwait(false);
         if (!bounds.HasValue)
         {
             return null;
         }
 
-        var width = Math.Ceiling((Math.Clamp(bounds.Value.MaxX, extent.XMin, extent.XMax) - extent.XMin) / nativeWidth * raster.Width) -
-                    Math.Floor((Math.Clamp(bounds.Value.MinX, extent.XMin, extent.XMax) - extent.XMin) / nativeWidth * raster.Width);
-        var height = Math.Ceiling((Math.Clamp(bounds.Value.MaxY, extent.YMin, extent.YMax) - extent.YMin) / nativeHeight * raster.Height) -
-                     Math.Floor((Math.Clamp(bounds.Value.MinY, extent.YMin, extent.YMax) - extent.YMin) / nativeHeight * raster.Height);
+        if (bounds.Value.MaxX <= extent.XMin || bounds.Value.MinX >= extent.XMax ||
+            bounds.Value.MaxY <= extent.YMin || bounds.Value.MinY >= extent.YMax)
+        {
+            return (0.0, 0.0);
+        }
+
+        var nativeWidth = extent.XMax - extent.XMin;
+        var nativeHeight = extent.YMax - extent.YMin;
+        var width = Math.Ceiling((Math.Clamp(bounds.Value.MaxX, extent.XMin, extent.XMax) - extent.XMin) / nativeWidth * target.Raster.Width) -
+                    Math.Floor((Math.Clamp(bounds.Value.MinX, extent.XMin, extent.XMax) - extent.XMin) / nativeWidth * target.Raster.Width);
+        var height = Math.Ceiling((Math.Clamp(bounds.Value.MaxY, extent.YMin, extent.YMax) - extent.YMin) / nativeHeight * target.Raster.Height) -
+                     Math.Floor((Math.Clamp(bounds.Value.MinY, extent.YMin, extent.YMax) - extent.YMin) / nativeHeight * target.Raster.Height);
         return double.IsFinite(width) && double.IsFinite(height) ? (width, height) : null;
     }
 

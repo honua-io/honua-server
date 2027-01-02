@@ -14,6 +14,7 @@ using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using NetTopologySuite.IO;
+using Npgsql;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Coverages;
@@ -757,6 +758,110 @@ public sealed class OgcCoveragesEndpointsTests : IAsyncLifetime
         using var document = await GetJsonAsync($"/ogc/coverages/collections/{WebAppFixture.TestLayerId}");
         document.RootElement.GetProperty("rangetype").GetProperty("field").EnumerateArray()
             .Select(field => field.GetProperty("definition").GetString()).Should().Equal("INT8", "INT8", "INT8");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Export)]
+    [Endpoint("GET /ogc/coverages/collections/{collectionId}/coverage")]
+    public async Task Coverages_GetCoverage_AntimeridianSubsetWithResolution_ComputesWrappedWidth()
+    {
+        var globalRaster = CreateRasterInfo() with
+        {
+            Width = 9000,
+            Height = 4500,
+            GeoTransform = [-180.0, 0.04, 0, 90.0, 0, -0.04],
+            Extent = new RasterExtent
+            {
+                XMin = -180.0,
+                YMin = -90.0,
+                XMax = 180.0,
+                YMax = 90.0,
+                Srid = 4326
+            }
+        };
+        _rasterStore.GetPrimaryRasterInfoAsync(WebAppFixture.TestLayerId, Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<RasterInfo?>(globalRaster));
+
+        using var response = await _fixture.Client.GetAsync(
+            $"/ogc/coverages/collections/{WebAppFixture.TestLayerId}/coverage?subset=Lon(170:-170),Lat(0:10)&resolution=0.04");
+
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+        var query = _exportQueries.Should().ContainSingle().Subject;
+        query.PixelSize.Should().NotBeNull();
+        query.PixelSize!.Value.Width.Should().BeApproximately(0.04, 1e-9);
+        query.ClipRegion.Should().NotBeNull();
+        var geometry = new WKBReader().Read(query.ClipRegion!.Value.Geometry);
+        geometry.GeometryType.Should().Be("MultiPolygon");
+        geometry.NumGeometries.Should().Be(2);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Metadata)]
+    [Endpoint("GET /ogc/coverages/openapi.json")]
+    public async Task Coverages_OpenApiSpec_AdvertisesZarrCoverageJsonDatetimeAndCollectionMetadata()
+    {
+        using var response = await _fixture.Client.GetAsync("/ogc/coverages/openapi.json");
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+
+        using var document = JsonDocument.Parse(body);
+        var coverageGet = document.RootElement.GetProperty("paths").GetProperty("/collections/{collectionId}/coverage").GetProperty("get");
+        var parameters = coverageGet.GetProperty("parameters").EnumerateArray().ToArray();
+        parameters.Should().Contain(param => param.TryGetProperty("name", out var name) && name.GetString() == "datetime");
+
+        var formatValues = parameters
+            .Single(param => param.TryGetProperty("name", out var name) && name.GetString() == "f")
+            .GetProperty("schema").GetProperty("enum").EnumerateArray().Select(item => item.GetString()).ToArray();
+        formatValues.Should().Contain(["covjson", "coveragejson", "json", "application/prs.coverage+json"]);
+
+        var subsetDescription = parameters
+            .Single(param => param.TryGetProperty("name", out var name) && name.GetString() == "subset")
+            .GetProperty("description").GetString();
+        subsetDescription.Should().NotContain("dimension-index subset contract").And.Contain("coordinate");
+        coverageGet.GetProperty("responses").GetProperty("200").GetProperty("content")
+            .TryGetProperty("application/prs.coverage+json", out _).Should().BeTrue();
+
+        var collectionProperties = document.RootElement.GetProperty("components").GetProperty("schemas")
+            .GetProperty("CoverageCollection").GetProperty("properties");
+        collectionProperties.TryGetProperty("domainset", out _).Should().BeTrue();
+        collectionProperties.TryGetProperty("rangetype", out _).Should().BeTrue();
+        collectionProperties.TryGetProperty("geozarr", out _).Should().BeTrue();
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ErrorHandling)]
+    [Endpoint("GET /ogc/coverages/collections")]
+    [Endpoint("GET /ogc/coverages/collections/{collectionId}")]
+    [Endpoint("GET /ogc/coverages/collections/{collectionId}/schema")]
+    [Endpoint("GET /ogc/coverages/collections/{collectionId}/coverage")]
+    public async Task Coverages_TransientDatabaseOutage_ReturnsServiceUnavailableWithRetryAfter()
+    {
+        var outage = new PostgresException(
+            "terminating connection due to administrator command",
+            "FATAL",
+            "FATAL",
+            "57P01");
+        _rasterStore.GetPrimaryRasterInfoAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromException<RasterInfo?>(outage));
+
+        var paths = new[]
+        {
+            "/ogc/coverages/collections",
+            $"/ogc/coverages/collections/{WebAppFixture.TestLayerId}",
+            $"/ogc/coverages/collections/{WebAppFixture.TestLayerId}/schema",
+            $"/ogc/coverages/collections/{WebAppFixture.TestLayerId}/coverage"
+        };
+
+        foreach (var path in paths)
+        {
+            using var response = await _fixture.Client.GetAsync(path);
+            var body = await response.Content.ReadAsStringAsync();
+            response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable, "path {0} returned: {1}", path, body);
+            response.Headers.TryGetValues("Retry-After", out var retryAfter).Should().BeTrue("path {0} should set Retry-After", path);
+            retryAfter!.Single().Should().MatchRegex("^[1-9][0-9]*$");
+            body.Should().NotContain("terminating connection");
+        }
     }
 
     private static RasterInfo CreateUtmRasterInfo()

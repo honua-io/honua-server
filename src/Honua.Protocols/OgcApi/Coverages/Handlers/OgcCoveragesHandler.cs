@@ -29,7 +29,6 @@ using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
 using NetTopologySuite.Geometries;
-using NetTopologySuite.IO;
 using Honua.Infrastructure.Rendering;
 
 namespace Honua.Protocols.Ogc.Api.Coverages.Handlers;
@@ -298,13 +297,10 @@ internal sealed partial class OgcCoveragesHandler
         {
             throw;
         }
-        // Intentionally generic: this is the top-level request handler boundary; any
-        // unanticipated failure must map to a generic 500 rather than crash the request.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            OgcCoveragesLog.RequestFailed(_logger, ex, "collections", null);
             HonuaTelemetry.RecordException(activity, ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while retrieving coverage collections.");
+            throw;
         }
     }
 
@@ -318,57 +314,43 @@ internal sealed partial class OgcCoveragesHandler
         context.Items[RequestTelemetryClassifier.OperationItemKey] = "collection";
         OgcCoveragesLog.CollectionRequested(_logger, collectionId);
 
-        try
+        if (!OgcCoreMetadataUtilities.TryPrepareMetadataResponse(
+                context,
+                f,
+                MetadataQueryParameters,
+                out var outputFormat,
+                out var errorResult))
         {
-            if (!OgcCoreMetadataUtilities.TryPrepareMetadataResponse(
-                    context,
-                    f,
-                    MetadataQueryParameters,
-                    out var outputFormat,
-                    out var errorResult))
-            {
-                return errorResult!;
-            }
+            return errorResult!;
+        }
 
-            var resolution = await ResolveCoverageAsync(context, collectionId, cancellationToken).ConfigureAwait(false);
-            if (resolution.Error is not null)
-            {
-                return resolution.Error;
-            }
+        var resolution = await ResolveCoverageAsync(context, collectionId, cancellationToken).ConfigureAwait(false);
+        if (resolution.Error is not null)
+        {
+            return resolution.Error;
+        }
 
-            var baseUrl = BaseUrlResolver.GetBaseUrl(context);
-            var collection = resolution.ZarrRegistration is { } zarrCollection
-                ? Services.ZarrCoverageService.CreateCollection(
+        var baseUrl = BaseUrlResolver.GetBaseUrl(context);
+        var collection = resolution.ZarrRegistration is { } zarrCollection
+            ? Services.ZarrCoverageService.CreateCollection(
+                resolution.Resource!,
+                resolution.StorageLayerId!.Value,
+                zarrCollection,
+                baseUrl)
+            : await CreateCollectionAsync(
                     resolution.Resource!,
+                    resolution.ServicePath,
                     resolution.StorageLayerId!.Value,
-                    zarrCollection,
-                    baseUrl)
-                : await CreateCollectionAsync(
-                        resolution.Resource!,
-                        resolution.ServicePath,
-                        resolution.StorageLayerId!.Value,
-                        resolution.Raster!.Value,
-                        baseUrl,
-                        cancellationToken)
-                    .ConfigureAwait(false);
+                    resolution.Raster!.Value,
+                    baseUrl,
+                    cancellationToken)
+                .ConfigureAwait(false);
 
-            return OgcCommonUtilities.FormatMetadataResponse(
-                collection,
-                OgcCoveragesJsonContext.Default.OgcCoverageCollection,
-                outputFormat,
-                "Coverage collection");
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        // Intentionally generic: this is the top-level request handler boundary; any
-        // unanticipated failure must map to a generic 500 rather than crash the request.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            OgcCoveragesLog.RequestFailed(_logger, ex, "collection", collectionId);
-            return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while retrieving the coverage collection.");
-        }
+        return OgcCommonUtilities.FormatMetadataResponse(
+            collection,
+            OgcCoveragesJsonContext.Default.OgcCoverageCollection,
+            outputFormat,
+            "Coverage collection");
     }
 
     public async Task<IResult> GetSchemaAsync(
@@ -381,54 +363,40 @@ internal sealed partial class OgcCoveragesHandler
         context.Items[RequestTelemetryClassifier.OperationItemKey] = "schema";
         OgcCoveragesLog.SchemaRequested(_logger, collectionId);
 
-        try
+        if (!OgcCoreMetadataUtilities.TryPrepareMetadataResponse(
+                context,
+                f,
+                MetadataQueryParameters,
+                out var outputFormat,
+                out var errorResult))
         {
-            if (!OgcCoreMetadataUtilities.TryPrepareMetadataResponse(
-                    context,
-                    f,
-                    MetadataQueryParameters,
-                    out var outputFormat,
-                    out var errorResult))
-            {
-                return errorResult!;
-            }
+            return errorResult!;
+        }
 
-            var resolution = await ResolveCoverageAsync(context, collectionId, cancellationToken).ConfigureAwait(false);
-            if (resolution.Error is not null)
-            {
-                return resolution.Error;
-            }
+        var resolution = await ResolveCoverageAsync(context, collectionId, cancellationToken).ConfigureAwait(false);
+        if (resolution.Error is not null)
+        {
+            return resolution.Error;
+        }
 
-            var schema = resolution.ZarrRegistration is { } zarrSchema
-                ? Services.ZarrCoverageService.CreateSchema(
+        var schema = resolution.ZarrRegistration is { } zarrSchema
+            ? Services.ZarrCoverageService.CreateSchema(
+                resolution.Resource!,
+                resolution.StorageLayerId!.Value,
+                zarrSchema)
+            : await CreateSchemaAsync(
                     resolution.Resource!,
                     resolution.StorageLayerId!.Value,
-                    zarrSchema)
-                : await CreateSchemaAsync(
-                        resolution.Resource!,
-                        resolution.StorageLayerId!.Value,
-                        resolution.Raster!.Value,
-                        cancellationToken)
-                    .ConfigureAwait(false);
+                    resolution.Raster!.Value,
+                    cancellationToken)
+                .ConfigureAwait(false);
 
-            return OgcCommonUtilities.FormatMetadataResponse(
-                schema,
-                OgcCoveragesJsonContext.Default.CoverageSchema,
-                outputFormat,
-                "Coverage schema",
-                jsonContentType: MediaTypes.SchemaJson);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        // Intentionally generic: this is the top-level request handler boundary; any
-        // unanticipated failure must map to a generic 500 rather than crash the request.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            OgcCoveragesLog.RequestFailed(_logger, ex, "schema", collectionId);
-            return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while retrieving the coverage schema.");
-        }
+        return OgcCommonUtilities.FormatMetadataResponse(
+            schema,
+            OgcCoveragesJsonContext.Default.CoverageSchema,
+            outputFormat,
+            "Coverage schema",
+            jsonContentType: MediaTypes.SchemaJson);
     }
 
     public async Task<IResult> GetCoverageAsync(
@@ -473,32 +441,28 @@ internal sealed partial class OgcCoveragesHandler
             var storageSrid = ResolveStorageSrid(resolution.Resource!, resolution.Raster!.Value);
             var supportedCrs = await GetSupportedCoverageCrsDefinitionsAsync(storageSrid, cancellationToken)
                 .ConfigureAwait(false);
-            if (!TryCreateCoverageQuery(
+            var querySelection = await BuildCoverageQueryAsync(
                     context,
-                    f,
-                    resolution.Raster!.Value,
-                    supportedCrs,
-                    out var rasterQuery,
-                    out var negotiatedFormat,
-                    out var outputCrs,
-                    out var selectedBandCount,
-                    out var queryError,
-                    out var notAcceptable))
+                    new CoverageQueryInput
+                    {
+                        Format = f,
+                        Raster = resolution.Raster!.Value,
+                        StorageSrid = storageSrid,
+                        SupportedCrs = supportedCrs
+                    },
+                    cancellationToken)
+                .ConfigureAwait(false);
+            if (!querySelection.Success)
             {
-                OgcCoveragesLog.ValidationFailed(_logger, collectionId, queryError);
-                return notAcceptable
-                    ? StandardErrorHelpers.CreateNotAcceptable(context, queryError)
-                    : StandardErrorHelpers.CreateBadRequest(context, queryError);
+                OgcCoveragesLog.ValidationFailed(_logger, collectionId, querySelection.Error);
+                return querySelection.NotAcceptable
+                    ? StandardErrorHelpers.CreateNotAcceptable(context, querySelection.Error)
+                    : StandardErrorHelpers.CreateBadRequest(context, querySelection.Error);
             }
 
-            var subsetResult = await ApplySpatialSubsetAsync(context, (rasterQuery, resolution.Raster!.Value, storageSrid), cancellationToken).ConfigureAwait(false);
-            if (subsetResult.Error is not null)
-            {
-                OgcCoveragesLog.ValidationFailed(_logger, collectionId, subsetResult.Error);
-                return StandardErrorHelpers.CreateBadRequest(context, subsetResult.Error);
-            }
-            rasterQuery = subsetResult.Query;
-
+            var negotiatedFormat = querySelection.Format;
+            var outputCrs = querySelection.OutputCrs;
+            var selectedBandCount = querySelection.SelectedBandCount;
             var (scaledQuery, renderSize, scalingError) = await ApplyCoverageScalingStepAsync(
                 context,
                 new CoverageScalingInput
@@ -507,7 +471,8 @@ internal sealed partial class OgcCoveragesHandler
                     Raster = resolution.Raster!.Value,
                     SupportedCrs = supportedCrs,
                     StorageSrid = storageSrid,
-                    Query = rasterQuery
+                    Query = querySelection.Query,
+                    SpatialSubset = querySelection.SpatialSubset
                 },
                 cancellationToken).ConfigureAwait(false);
             if (scalingError is not null)
@@ -515,7 +480,7 @@ internal sealed partial class OgcCoveragesHandler
                 return scalingError;
             }
 
-            rasterQuery = scaledQuery;
+            var rasterQuery = scaledQuery;
 
             telemetry
                 .WithTag(HonuaTelemetry.Tags.LayerId, resolution.StorageLayerId!.Value)
@@ -570,14 +535,10 @@ internal sealed partial class OgcCoveragesHandler
             telemetry.RecordException(ex);
             return StandardErrorHelpers.CreateBadRequest(context, "Invalid coverage request.");
         }
-        // Intentionally generic: this is the top-level request handler boundary; any
-        // unanticipated failure not already handled by the ArgumentException case above
-        // must map to a generic 500 rather than crash the request.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            OgcCoveragesLog.RequestFailed(_logger, ex, "coverage", collectionId);
             telemetry.RecordException(ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while retrieving the coverage.");
+            throw;
         }
     }
 
@@ -1006,70 +967,75 @@ internal sealed partial class OgcCoveragesHandler
         return null;
     }
 
-    private static bool TryCreateCoverageQuery(
-        HttpContext context,
-        string? f,
-        RasterInfo raster,
-        IReadOnlyDictionary<string, CrsDefinition> supportedCrs,
-        out RasterQuery rasterQuery,
-        out CoverageFormat negotiatedFormat,
-        out CrsDefinition? outputCrs,
-        out int? selectedBandCount,
-        out string error,
-        out bool notAcceptable)
+    private sealed class CoverageQueryInput
     {
-        rasterQuery = default;
-        negotiatedFormat = default;
-        outputCrs = null;
-        selectedBandCount = null;
-        error = string.Empty;
-        notAcceptable = false;
+        public string? Format { get; init; }
+        public required RasterInfo Raster { get; init; }
+        public required int StorageSrid { get; init; }
+        public required IReadOnlyDictionary<string, CrsDefinition> SupportedCrs { get; init; }
+    }
 
-        if (!TryResolveCoverageFormat(f, context, out negotiatedFormat, out error, out notAcceptable))
+    private sealed class CoverageQueryResult
+    {
+        public bool Success { get; init; }
+        public RasterQuery Query { get; init; }
+        public CoverageFormat Format { get; init; }
+        public CrsDefinition? OutputCrs { get; init; }
+        public int? SelectedBandCount { get; init; }
+        public OgcCoverageSpatialSubset.Bounds? SpatialSubset { get; init; }
+        public string Error { get; init; } = string.Empty;
+        public bool NotAcceptable { get; init; }
+
+        public static CoverageQueryResult BadRequest(string error) => new() { Error = error };
+
+        public static CoverageQueryResult Unacceptable(string error) => new() { Error = error, NotAcceptable = true };
+    }
+
+    private async Task<CoverageQueryResult> BuildCoverageQueryAsync(
+        HttpContext context,
+        CoverageQueryInput input,
+        CancellationToken cancellationToken)
+    {
+        if (!TryResolveCoverageFormat(input.Format, context, out var negotiatedFormat, out var error, out var notAcceptable))
         {
-            return false;
+            return notAcceptable ? CoverageQueryResult.Unacceptable(error) : CoverageQueryResult.BadRequest(error);
         }
 
         var query = new RasterQuery { OutputFormat = negotiatedFormat.Format };
-
-        if (!TryApplyBbox(context, supportedCrs, ref query, out error))
+        if (!TryApplyBbox(context, input.SupportedCrs, ref query, out error))
         {
-            return false;
+            return CoverageQueryResult.BadRequest(error);
         }
 
-        if (!TryApplyOutputCrs(context, supportedCrs, ref query, out outputCrs, out error))
+        OgcCoverageSpatialSubset.Bounds? spatialSubset = null;
+        if (context.Request.Query.TryGetValue("subset", out var subsets))
         {
-            return false;
+            var request = new OgcCoverageSpatialSubset.ResolveRequest(input.Raster, input.StorageSrid, _coordinateTransformService);
+            var parsed = await OgcCoverageSpatialSubset.ResolveAsync(subsets, request, cancellationToken).ConfigureAwait(false);
+            if (parsed.Bounds is not { } subset)
+            {
+                return CoverageQueryResult.BadRequest(parsed.Error ?? "Invalid subset.");
+            }
+
+            spatialSubset = subset;
+            query = query with { ClipRegion = CreateClipRegion(subset.MinX, subset.MinY, subset.MaxX, subset.MaxY, ResolveStorageCrsDefinition(subset.Srid)) };
         }
 
-        if (!TryApplyProperties(context, raster, ref query, out selectedBandCount, out error))
+        if (!TryApplyOutputCrs(context, input.SupportedCrs, ref query, out var outputCrs, out error) ||
+            !TryApplyProperties(context, input.Raster, ref query, out var selectedBandCount, out error))
         {
-            return false;
+            return CoverageQueryResult.BadRequest(error);
         }
 
-        rasterQuery = query;
-        return true;
-    }
-
-    private async Task<(RasterQuery Query, string? Error)> ApplySpatialSubsetAsync(
-        HttpContext context,
-        (RasterQuery Query, RasterInfo Raster, int StorageSrid) target,
-        CancellationToken cancellationToken)
-    {
-        if (!context.Request.Query.TryGetValue("subset", out var subsets))
+        return new CoverageQueryResult
         {
-            return (target.Query, null);
-        }
-
-        var request = new OgcCoverageSpatialSubset.ResolveRequest(target.Raster, target.StorageSrid, _coordinateTransformService);
-        var parsed = await OgcCoverageSpatialSubset.ResolveAsync(subsets, request, cancellationToken).ConfigureAwait(false);
-        if (parsed.Bounds is not { } bounds)
-        {
-            return (target.Query, parsed.Error ?? "Invalid subset.");
-        }
-
-        var clip = CreateClipRegion(bounds.MinX, bounds.MinY, bounds.MaxX, bounds.MaxY, ResolveStorageCrsDefinition(bounds.Srid));
-        return (target.Query with { ClipRegion = clip }, null);
+            Success = true,
+            Query = query,
+            Format = negotiatedFormat,
+            OutputCrs = outputCrs,
+            SelectedBandCount = selectedBandCount,
+            SpatialSubset = spatialSubset
+        };
     }
 
     private static bool TryResolveCoverageFormat(
@@ -1327,10 +1293,7 @@ internal sealed partial class OgcCoveragesHandler
 
     private async ValueTask<ScalingResult> TryApplyScalingAsync(
         HttpContext context,
-        RasterInfo raster,
-        IReadOnlyDictionary<string, CrsDefinition> supportedCrs,
-        int storageSrid,
-        RasterQuery query,
+        CoverageScalingInput input,
         CancellationToken cancellationToken)
     {
         var scalingParameters = 0;
@@ -1365,11 +1328,7 @@ internal sealed partial class OgcCoveragesHandler
             var requestedPixelSize = new PixelSize { Width = pixelWidth, Height = pixelHeight };
             var (renderSize, validationError) = await ValidateDerivedScaleSizeAsync(
                     context,
-                    raster,
-                    supportedCrs,
-                    storageSrid,
-                    requestedPixelSize,
-                    query,
+                    (input, requestedPixelSize),
                     cancellationToken)
                 .ConfigureAwait(false);
             if (validationError is not null)
@@ -1377,7 +1336,7 @@ internal sealed partial class OgcCoveragesHandler
                 return ScalingResult.Failure(validationError);
             }
 
-            return ScalingResult.Successful(query with { PixelSize = requestedPixelSize }, renderSize);
+            return ScalingResult.Successful(input.Query with { PixelSize = requestedPixelSize }, renderSize);
         }
 
         var scaleFactor = OgcCommonUtilities.GetQueryValue(context.Request, "scale-factor");
@@ -1390,7 +1349,7 @@ internal sealed partial class OgcCoveragesHandler
                 return ScalingResult.Failure("scale-factor must be a positive number.");
             }
 
-            var nativePixelSize = ResolveNativePixelSize(raster);
+            var nativePixelSize = ResolveNativePixelSize(input.Raster);
             if (!nativePixelSize.HasValue)
             {
                 return ScalingResult.Failure("scale-factor requires coverage pixel size metadata.");
@@ -1403,11 +1362,7 @@ internal sealed partial class OgcCoveragesHandler
             };
             var (renderSize, validationError) = await ValidateDerivedScaleSizeAsync(
                     context,
-                    raster,
-                    supportedCrs,
-                    storageSrid,
-                    requestedPixelSize,
-                    query,
+                    (input, requestedPixelSize),
                     cancellationToken)
                 .ConfigureAwait(false);
             if (validationError is not null)
@@ -1415,7 +1370,7 @@ internal sealed partial class OgcCoveragesHandler
                 return ScalingResult.Failure(validationError);
             }
 
-            return ScalingResult.Successful(query with { PixelSize = requestedPixelSize }, renderSize);
+            return ScalingResult.Successful(input.Query with { PixelSize = requestedPixelSize }, renderSize);
         }
 
         var scaleSize = OgcCommonUtilities.GetQueryValue(context.Request, "scale-size")
@@ -1427,16 +1382,16 @@ internal sealed partial class OgcCoveragesHandler
                 return ScalingResult.Failure($"scale-size must be width,height or axis size pairs such as x(512),y(512), with values from 1 to {MaxScaleSize.ToString(CultureInfo.InvariantCulture)}.");
             }
 
-            return ScalingResult.Successful(query with { OutputWidth = width, OutputHeight = height }, (Math.Max(1, width), Math.Max(1, height)));
+            return ScalingResult.Successful(input.Query with { OutputWidth = width, OutputHeight = height }, (Math.Max(1, width), Math.Max(1, height)));
         }
 
         var (unscaledRenderSize, unscaledError) = await ValidateUnscaledCoverageSizeAsync(
-                (raster, storageSrid, query.ClipRegion),
+                (input.Raster, input.StorageSrid, input.Query.ClipRegion),
                 cancellationToken)
             .ConfigureAwait(false);
         return unscaledError is not null
             ? ScalingResult.Failure(unscaledError)
-            : ScalingResult.Successful(query, unscaledRenderSize);
+            : ScalingResult.Successful(input.Query, unscaledRenderSize);
     }
 
     private static bool TryParseResolution(string value, out double pixelWidth, out double pixelHeight)
@@ -1514,27 +1469,24 @@ internal sealed partial class OgcCoveragesHandler
 
     private async ValueTask<((int Width, int Height) RenderSize, string? Error)> ValidateDerivedScaleSizeAsync(
         HttpContext context,
-        RasterInfo raster,
-        IReadOnlyDictionary<string, CrsDefinition> supportedCrs,
-        int storageSrid,
-        PixelSize pixelSize,
-        RasterQuery query,
+        (CoverageScalingInput Input, PixelSize PixelSize) request,
         CancellationToken cancellationToken)
     {
+        var (input, pixelSize) = request;
         if (!IsFinitePositive(pixelSize.Width) || !IsFinitePositive(pixelSize.Height))
         {
             return (default, "resolution and scale-factor must resolve to positive finite pixel sizes.");
         }
 
         var scaleExtentSize = await ResolveRequestedScaleExtentSizeAsync(
-                context, raster, supportedCrs, storageSrid, query, cancellationToken).ConfigureAwait(false);
+                context, input, cancellationToken).ConfigureAwait(false);
         if (!scaleExtentSize.HasValue)
         {
             return (default, "resolution and scale-factor require coverage extent or pixel size metadata.");
         }
 
         var (outputWidth, outputHeight) = await ResolveDerivedOutputDimensionsAsync(
-                (raster, storageSrid, query),
+                (input.Raster, input.StorageSrid, input.Query),
                 (scaleExtentSize.Value.Width, scaleExtentSize.Value.Height, pixelSize),
                 cancellationToken).ConfigureAwait(false);
         if (!IsFinitePositive(outputWidth) || !IsFinitePositive(outputHeight) ||
@@ -1548,26 +1500,22 @@ internal sealed partial class OgcCoveragesHandler
 
     private async ValueTask<(double Width, double Height)?> ResolveRequestedScaleExtentSizeAsync(
         HttpContext context,
-        RasterInfo raster,
-        IReadOnlyDictionary<string, CrsDefinition> supportedCrs,
-        int storageSrid,
-        RasterQuery query,
+        CoverageScalingInput input,
         CancellationToken cancellationToken)
     {
-        var storageCrs = ResolveStorageCrsDefinition(storageSrid);
-        if (context.Request.Query.ContainsKey("subset") && query.ClipRegion is { } clip)
+        var storageCrs = ResolveStorageCrsDefinition(input.StorageSrid);
+        if (input.SpatialSubset is { } subset)
         {
-            var envelope = new WKBReader().Read(clip.Geometry).EnvelopeInternal;
             return await TransformExtentForScaleValidationAsync(
-                envelope.MinX, envelope.MinY, envelope.MaxX, envelope.MaxY,
-                ResolveStorageCrsDefinition(clip.Srid ?? storageSrid), storageCrs, cancellationToken)
+                subset.MinX, subset.MinY, subset.MaxX, subset.MaxY,
+                ResolveStorageCrsDefinition(subset.Srid), storageCrs, cancellationToken)
                 .ConfigureAwait(false);
         }
         var bbox = OgcCommonUtilities.GetQueryValue(context.Request, "bbox");
         if (!string.IsNullOrWhiteSpace(bbox))
         {
             var bboxCrsValue = OgcCommonUtilities.GetQueryValue(context.Request, "bbox-crs") ?? SpatialReferenceHelpers.Crs84Uri;
-            if (!TryResolveSupportedCrs(bboxCrsValue, "bbox-crs", supportedCrs, out var bboxCrs, out _) ||
+            if (!TryResolveSupportedCrs(bboxCrsValue, "bbox-crs", input.SupportedCrs, out var bboxCrs, out _) ||
                 !RasterParsingHelpers.TryParseBoundingBox(
                     bbox,
                     bboxCrs.AxisOrder,
@@ -1594,10 +1542,10 @@ internal sealed partial class OgcCoveragesHandler
                 : null;
         }
 
-        if (raster.Extent is { } extent)
+        if (input.Raster.Extent is { } extent)
         {
-            var extentSrid = extent.Srid.GetValueOrDefault(storageSrid);
-            var transformedExtent = extentSrid == storageSrid
+            var extentSrid = extent.Srid.GetValueOrDefault(input.StorageSrid);
+            var transformedExtent = extentSrid == input.StorageSrid
                 ? (MinX: extent.XMin, MinY: extent.YMin, MaxX: extent.XMax, MaxY: extent.YMax)
                 : await _coordinateTransformService.TransformExtentAsync(
                         extent.XMin,
@@ -1605,7 +1553,7 @@ internal sealed partial class OgcCoveragesHandler
                         extent.XMax,
                         extent.YMax,
                         extentSrid,
-                        storageSrid,
+                        input.StorageSrid,
                         cancellationToken)
                     .ConfigureAwait(false);
             if (transformedExtent.HasValue)
@@ -1619,11 +1567,11 @@ internal sealed partial class OgcCoveragesHandler
             }
         }
 
-        var nativePixelSize = ResolveNativePixelSize(raster);
-        if (nativePixelSize.HasValue && raster.Width > 0 && raster.Height > 0)
+        var nativePixelSize = ResolveNativePixelSize(input.Raster);
+        if (nativePixelSize.HasValue && input.Raster.Width > 0 && input.Raster.Height > 0)
         {
-            var extentWidth = nativePixelSize.Value.Width * raster.Width;
-            var extentHeight = nativePixelSize.Value.Height * raster.Height;
+            var extentWidth = nativePixelSize.Value.Width * input.Raster.Width;
+            var extentHeight = nativePixelSize.Value.Height * input.Raster.Height;
             return IsFinitePositive(extentWidth) && IsFinitePositive(extentHeight)
                 ? (extentWidth, extentHeight)
                 : null;
