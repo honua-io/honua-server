@@ -19,7 +19,7 @@ Query environmental data resources through OGC API - Environmental Data Retrieva
 | Status | preview |
 | Surface maturity | 7 preview |
 | Registry entries | 7 |
-| Proving tests | 56 |
+| Proving tests | 58 |
 
 The facts above come from the server's capability registry and capability matrix, which are generated from the server's own route catalog and test evidence rather than from prose.
 

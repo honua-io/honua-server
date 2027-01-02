@@ -19,7 +19,7 @@
     "docs/gis/data/compatibility-matrix.v1.json"
   ],
   "evidenceFreshness": {
-    "anchor": "2026-12-29T17:02:21Z",
+    "anchor": "2026-12-30T19:17:59Z",
     "maxAgeDays": 14,
     "basis": "asOf of docs/gis/data/compatibility-matrix.v1.json: the newest client-lane run it was built from, so the drift gate stays byte-stable."
   },
@@ -32,8 +32,8 @@
       "status": null,
       "releaseMaturity": "ga",
       "entryCount": 441,
-      "provingTestCount": 2603,
-      "securityTestCount": 138,
+      "provingTestCount": 2617,
+      "securityTestCount": 139,
       "maturity": {
         "implemented": 439,
         "experimental": 2
@@ -92,13 +92,13 @@
           "provingTests": {
             "required": true,
             "status": "verified",
-            "count": 2603,
+            "count": 2617,
             "minimum": 5
           },
           "securityTests": {
             "required": true,
             "status": "verified",
-            "count": 138,
+            "count": 139,
             "minimum": 1
           },
           "cite": {
@@ -1057,7 +1057,7 @@
       "status": null,
       "releaseMaturity": "ga",
       "entryCount": 4,
-      "provingTestCount": 42,
+      "provingTestCount": 44,
       "securityTestCount": 2,
       "maturity": {
         "implemented": 4
@@ -1077,7 +1077,7 @@
           "provingTests": {
             "required": true,
             "status": "verified",
-            "count": 42,
+            "count": 44,
             "minimum": 5
           },
           "securityTests": {
@@ -1118,7 +1118,7 @@
       "status": null,
       "releaseMaturity": "ga",
       "entryCount": 1,
-      "provingTestCount": 8,
+      "provingTestCount": 10,
       "securityTestCount": 1,
       "maturity": {
         "implemented": 1
@@ -1138,7 +1138,7 @@
           "provingTests": {
             "required": true,
             "status": "verified",
-            "count": 8,
+            "count": 10,
             "minimum": 5
           },
           "securityTests": {
@@ -1301,7 +1301,7 @@
       "status": null,
       "releaseMaturity": "ga",
       "entryCount": 1,
-      "provingTestCount": 13,
+      "provingTestCount": 15,
       "securityTestCount": 1,
       "maturity": {
         "implemented": 1
@@ -1321,7 +1321,7 @@
           "provingTests": {
             "required": true,
             "status": "verified",
-            "count": 13,
+            "count": 15,
             "minimum": 5
           },
           "securityTests": {
@@ -2620,7 +2620,7 @@
       "status": null,
       "releaseMaturity": "ga",
       "entryCount": 7,
-      "provingTestCount": 41,
+      "provingTestCount": 43,
       "securityTestCount": 4,
       "maturity": {
         "implemented": 7
@@ -2640,7 +2640,7 @@
           "provingTests": {
             "required": true,
             "status": "verified",
-            "count": 41,
+            "count": 43,
             "minimum": 5
           },
           "securityTests": {
@@ -2681,7 +2681,7 @@
       "status": null,
       "releaseMaturity": "ga",
       "entryCount": 39,
-      "provingTestCount": 203,
+      "provingTestCount": 210,
       "securityTestCount": 6,
       "maturity": {
         "implemented": 39
@@ -2703,7 +2703,7 @@
           "provingTests": {
             "required": true,
             "status": "verified",
-            "count": 203,
+            "count": 210,
             "minimum": 5
           },
           "securityTests": {
@@ -2744,7 +2744,7 @@
       "status": "preview",
       "releaseMaturity": "preview",
       "entryCount": 20,
-      "provingTestCount": 317,
+      "provingTestCount": 318,
       "securityTestCount": 6,
       "maturity": {
         "preview": 20
@@ -2774,7 +2774,7 @@
           "provingTests": {
             "required": false,
             "status": "not-required",
-            "count": 317,
+            "count": 318,
             "minimum": 5
           },
           "securityTests": {
@@ -3550,7 +3550,18 @@
       "geoservicesAssess": [
         "web-map"
       ],
-      "interop": [],
+      "interop": [
+        {
+          "clientLane": "geoservices-rest-stub",
+          "protocol": "portal",
+          "required": true,
+          "freshness": {
+            "state": "fresh",
+            "ageDays": 0,
+            "runDate": "2026-12-30T15:53:05.723928+00:00"
+          }
+        }
+      ],
       "geobench": [],
       "certification": {
         "required": true,
@@ -3585,10 +3596,10 @@
             "missingServices": []
           },
           "interop": {
-            "required": false,
-            "status": "not-required",
-            "requiredCount": 0,
-            "freshRequiredCount": 0,
+            "required": true,
+            "status": "verified",
+            "requiredCount": 1,
+            "freshRequiredCount": 1,
             "staleRequiredCount": 0,
             "unknownRequiredCount": 0
           }
@@ -3613,7 +3624,18 @@
       "cite": [],
       "parity": [],
       "geoservicesAssess": [],
-      "interop": [],
+      "interop": [
+        {
+          "clientLane": "geoservices-rest-stub",
+          "protocol": "portal",
+          "required": true,
+          "freshness": {
+            "state": "fresh",
+            "ageDays": 0,
+            "runDate": "2026-12-30T15:53:05.723928+00:00"
+          }
+        }
+      ],
       "geobench": [],
       "certification": {
         "required": true,
@@ -3646,10 +3668,10 @@
             "missingServices": []
           },
           "interop": {
-            "required": false,
-            "status": "not-required",
-            "requiredCount": 0,
-            "freshRequiredCount": 0,
+            "required": true,
+            "status": "verified",
+            "requiredCount": 1,
+            "freshRequiredCount": 1,
             "staleRequiredCount": 0,
             "unknownRequiredCount": 0
           }
@@ -3786,7 +3808,7 @@
       "status": null,
       "releaseMaturity": "ga",
       "entryCount": 93,
-      "provingTestCount": 503,
+      "provingTestCount": 510,
       "securityTestCount": 4,
       "maturity": {
         "implemented": 93
@@ -3825,7 +3847,7 @@
           "provingTests": {
             "required": true,
             "status": "verified",
-            "count": 503,
+            "count": 510,
             "minimum": 5
           },
           "securityTests": {
@@ -4512,7 +4534,7 @@
       "status": "preview",
       "releaseMaturity": "preview",
       "entryCount": 11,
-      "provingTestCount": 227,
+      "provingTestCount": 236,
       "securityTestCount": 0,
       "maturity": {
         "preview": 11
@@ -4542,7 +4564,7 @@
           "provingTests": {
             "required": false,
             "status": "not-required",
-            "count": 227,
+            "count": 236,
             "minimum": 5
           },
           "securityTests": {
@@ -5076,9 +5098,9 @@
           "protocol": "terrain-rgb",
           "required": false,
           "freshness": {
-            "state": "fresh",
+            "state": "stale",
             "ageDays": 0,
-            "runDate": "2026-12-29T15:46:41.876Z"
+            "runDate": "2026-12-30T15:50:16.990Z"
           }
         }
       ],
@@ -5132,7 +5154,7 @@
       "status": null,
       "releaseMaturity": "ga",
       "entryCount": 35,
-      "provingTestCount": 157,
+      "provingTestCount": 159,
       "securityTestCount": 5,
       "maturity": {
         "implemented": 35
@@ -5158,7 +5180,7 @@
           "provingTests": {
             "required": true,
             "status": "verified",
-            "count": 157,
+            "count": 159,
             "minimum": 5
           },
           "securityTests": {
@@ -5556,7 +5578,7 @@
       "status": null,
       "releaseMaturity": "ga",
       "entryCount": 2,
-      "provingTestCount": 35,
+      "provingTestCount": 39,
       "securityTestCount": 1,
       "maturity": {
         "implemented": 2
@@ -5572,9 +5594,9 @@
           "protocol": "elevation",
           "required": false,
           "freshness": {
-            "state": "fresh",
+            "state": "stale",
             "ageDays": 0,
-            "runDate": "2026-12-29T15:47:23.187Z"
+            "runDate": "2026-12-30T15:43:23.140Z"
           }
         }
       ],
@@ -5587,7 +5609,7 @@
           "provingTests": {
             "required": true,
             "status": "verified",
-            "count": 35,
+            "count": 39,
             "minimum": 5
           },
           "securityTests": {
@@ -5628,7 +5650,7 @@
       "status": null,
       "releaseMaturity": "ga",
       "entryCount": 50,
-      "provingTestCount": 912,
+      "provingTestCount": 915,
       "securityTestCount": 32,
       "maturity": {
         "implemented": 50
@@ -5664,7 +5686,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-29T15:45:46.228126+00:00"
+            "runDate": "2026-12-30T15:53:05.601681+00:00"
           }
         },
         {
@@ -5674,7 +5696,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-29T15:47:31.539129+00:00"
+            "runDate": "2026-12-30T15:50:03.639452+00:00"
           }
         },
         {
@@ -5700,7 +5722,7 @@
           "provingTests": {
             "required": true,
             "status": "verified",
-            "count": 912,
+            "count": 915,
             "minimum": 5
           },
           "securityTests": {
@@ -5767,7 +5789,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-29T15:45:46.566091+00:00"
+            "runDate": "2026-12-30T15:53:05.732892+00:00"
           }
         }
       ],
@@ -5847,7 +5869,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-29T15:45:46.599906+00:00"
+            "runDate": "2026-12-30T15:53:05.736944+00:00"
           }
         }
       ],
@@ -5940,7 +5962,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-29T15:45:46.729678+00:00"
+            "runDate": "2026-12-30T15:53:05.816765+00:00"
           }
         }
       ],
@@ -5996,7 +6018,7 @@
       "status": null,
       "releaseMaturity": "ga",
       "entryCount": 47,
-      "provingTestCount": 660,
+      "provingTestCount": 661,
       "securityTestCount": 9,
       "maturity": {
         "implemented": 45,
@@ -6023,7 +6045,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-29T15:46:28.821Z"
+            "runDate": "2026-12-30T15:49:35.768Z"
           }
         },
         {
@@ -6033,7 +6055,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-29T15:45:46.332986+00:00"
+            "runDate": "2026-12-30T15:53:05.639698+00:00"
           }
         },
         {
@@ -6043,7 +6065,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-29T15:47:31.539129+00:00"
+            "runDate": "2026-12-30T15:50:03.639452+00:00"
           }
         },
         {
@@ -6069,7 +6091,7 @@
           "provingTests": {
             "required": true,
             "status": "verified",
-            "count": 660,
+            "count": 661,
             "minimum": 5
           },
           "securityTests": {
@@ -6136,7 +6158,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-29T15:45:46.732145+00:00"
+            "runDate": "2026-12-30T15:53:05.819076+00:00"
           }
         }
       ],
@@ -6218,7 +6240,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-29T15:45:46.899411+00:00"
+            "runDate": "2026-12-30T15:53:05.954904+00:00"
           }
         }
       ],
@@ -6397,7 +6419,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-29T15:45:46.970263+00:00"
+            "runDate": "2026-12-30T15:53:05.967489+00:00"
           }
         }
       ],
@@ -6451,7 +6473,7 @@
       "status": null,
       "releaseMaturity": "ga",
       "entryCount": 30,
-      "provingTestCount": 377,
+      "provingTestCount": 382,
       "securityTestCount": 6,
       "maturity": {
         "implemented": 30
@@ -6469,7 +6491,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-29T17:02:21Z"
+            "runDate": "2026-12-30T19:17:59Z"
           }
         },
         {
@@ -6512,7 +6534,7 @@
           "provingTests": {
             "required": true,
             "status": "verified",
-            "count": 377,
+            "count": 382,
             "minimum": 5
           },
           "securityTests": {
@@ -6553,7 +6575,7 @@
       "status": "preview",
       "releaseMaturity": "preview",
       "entryCount": 8,
-      "provingTestCount": 69,
+      "provingTestCount": 73,
       "securityTestCount": 0,
       "maturity": {
         "preview": 8
@@ -6583,7 +6605,7 @@
           "provingTests": {
             "required": false,
             "status": "not-required",
-            "count": 69,
+            "count": 73,
             "minimum": 5
           },
           "securityTests": {
@@ -6624,7 +6646,7 @@
       "status": "preview",
       "releaseMaturity": "preview",
       "entryCount": 7,
-      "provingTestCount": 56,
+      "provingTestCount": 58,
       "securityTestCount": 0,
       "maturity": {
         "preview": 7
@@ -6654,7 +6676,7 @@
           "provingTests": {
             "required": false,
             "status": "not-required",
-            "count": 56,
+            "count": 58,
             "minimum": 5
           },
           "securityTests": {
@@ -6695,7 +6717,7 @@
       "status": null,
       "releaseMaturity": "ga",
       "entryCount": 22,
-      "provingTestCount": 648,
+      "provingTestCount": 651,
       "securityTestCount": 23,
       "maturity": {
         "implemented": 22
@@ -6721,7 +6743,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-29T15:46:25.050Z"
+            "runDate": "2026-12-30T15:49:32.049Z"
           }
         },
         {
@@ -6731,7 +6753,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-29T15:47:40.994750+00:00"
+            "runDate": "2026-12-30T16:24:27.814203+00:00"
           }
         },
         {
@@ -6741,7 +6763,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-29T15:47:31.539129+00:00"
+            "runDate": "2026-12-30T15:50:03.639452+00:00"
           }
         },
         {
@@ -6752,6 +6774,46 @@
             "state": "unknown",
             "ageDays": null,
             "runDate": null
+          }
+        },
+        {
+          "clientLane": "duckdb",
+          "protocol": "ogc-features",
+          "required": true,
+          "freshness": {
+            "state": "fresh",
+            "ageDays": 0,
+            "runDate": "2026-12-30T15:56:38.154493+00:00"
+          }
+        },
+        {
+          "clientLane": "py-geopandas",
+          "protocol": "ogc-features",
+          "required": true,
+          "freshness": {
+            "state": "fresh",
+            "ageDays": 0,
+            "runDate": "2026-12-30T15:50:24.892953+00:00"
+          }
+        },
+        {
+          "clientLane": "py-owslib",
+          "protocol": "ogc-features",
+          "required": true,
+          "freshness": {
+            "state": "fresh",
+            "ageDays": 0,
+            "runDate": "2026-12-30T15:43:16.232475+00:00"
+          }
+        },
+        {
+          "clientLane": "r-sf",
+          "protocol": "ogc-features",
+          "required": true,
+          "freshness": {
+            "state": "fresh",
+            "ageDays": 0,
+            "runDate": "2026-12-30T15:47:32.678629+00:00"
           }
         }
       ],
@@ -6768,7 +6830,7 @@
           "provingTests": {
             "required": true,
             "status": "verified",
-            "count": 648,
+            "count": 651,
             "minimum": 5
           },
           "securityTests": {
@@ -6795,8 +6857,8 @@
           "interop": {
             "required": true,
             "status": "verified",
-            "requiredCount": 3,
-            "freshRequiredCount": 3,
+            "requiredCount": 7,
+            "freshRequiredCount": 7,
             "staleRequiredCount": 0,
             "unknownRequiredCount": 0
           }
@@ -6829,7 +6891,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-29T15:46:24.833Z"
+            "runDate": "2026-12-30T15:49:31.868Z"
           }
         },
         {
@@ -6839,7 +6901,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-29T15:47:23.187Z"
+            "runDate": "2026-12-30T15:43:23.140Z"
           }
         }
       ],
@@ -6911,7 +6973,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-29T15:45:14.857328+00:00"
+            "runDate": "2026-12-30T15:43:16.233020+00:00"
           }
         }
       ],
@@ -6991,7 +7053,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-29T15:47:23.187Z"
+            "runDate": "2026-12-30T15:43:23.140Z"
           }
         }
       ],
@@ -7146,7 +7208,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-29T15:45:03.165192+00:00"
+            "runDate": "2026-12-30T15:51:30.973037+00:00"
           }
         }
       ],
@@ -7200,7 +7262,7 @@
       "status": null,
       "releaseMaturity": "ga",
       "entryCount": 2,
-      "provingTestCount": 26,
+      "provingTestCount": 28,
       "securityTestCount": 1,
       "maturity": {
         "implemented": 2
@@ -7216,9 +7278,9 @@
           "protocol": "quantized-mesh",
           "required": false,
           "freshness": {
-            "state": "fresh",
+            "state": "stale",
             "ageDays": 0,
-            "runDate": "2026-12-29T15:47:23.187Z"
+            "runDate": "2026-12-30T15:43:23.140Z"
           }
         }
       ],
@@ -7231,7 +7293,7 @@
           "provingTests": {
             "required": true,
             "status": "verified",
-            "count": 26,
+            "count": 28,
             "minimum": 5
           },
           "securityTests": {
@@ -7272,7 +7334,7 @@
       "status": null,
       "releaseMaturity": "ga",
       "entryCount": 12,
-      "provingTestCount": 185,
+      "provingTestCount": 191,
       "securityTestCount": 4,
       "maturity": {
         "implemented": 12
@@ -7290,7 +7352,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-29T15:46:41.876Z"
+            "runDate": "2026-12-30T15:50:16.990Z"
           }
         }
       ],
@@ -7303,7 +7365,7 @@
           "provingTests": {
             "required": true,
             "status": "verified",
-            "count": 185,
+            "count": 191,
             "minimum": 5
           },
           "securityTests": {
@@ -7370,7 +7432,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-29T15:47:31.539129+00:00"
+            "runDate": "2026-12-30T15:50:03.639452+00:00"
           }
         }
       ],
@@ -7428,7 +7490,7 @@
       "status": null,
       "releaseMaturity": "ga",
       "entryCount": 2,
-      "provingTestCount": 311,
+      "provingTestCount": 316,
       "securityTestCount": 3,
       "maturity": {
         "implemented": 2
@@ -7468,7 +7530,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-29T15:46:25.667Z"
+            "runDate": "2026-12-30T15:49:32.669Z"
           }
         },
         {
@@ -7478,7 +7540,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-29T15:47:40.995059+00:00"
+            "runDate": "2026-12-30T16:24:27.814533+00:00"
           }
         },
         {
@@ -7488,7 +7550,37 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-29T15:47:31.539129+00:00"
+            "runDate": "2026-12-30T15:50:03.639452+00:00"
+          }
+        },
+        {
+          "clientLane": "py-geopandas",
+          "protocol": "wfs",
+          "required": true,
+          "freshness": {
+            "state": "fresh",
+            "ageDays": 0,
+            "runDate": "2026-12-30T15:50:24.893452+00:00"
+          }
+        },
+        {
+          "clientLane": "py-owslib",
+          "protocol": "wfs",
+          "required": true,
+          "freshness": {
+            "state": "fresh",
+            "ageDays": 0,
+            "runDate": "2026-12-30T15:43:16.233267+00:00"
+          }
+        },
+        {
+          "clientLane": "r-sf",
+          "protocol": "wfs",
+          "required": true,
+          "freshness": {
+            "state": "fresh",
+            "ageDays": 0,
+            "runDate": "2026-12-30T15:47:33.828949+00:00"
           }
         }
       ],
@@ -7504,7 +7596,7 @@
           "provingTests": {
             "required": true,
             "status": "verified",
-            "count": 311,
+            "count": 316,
             "minimum": 5
           },
           "securityTests": {
@@ -7533,8 +7625,8 @@
           "interop": {
             "required": true,
             "status": "verified",
-            "requiredCount": 3,
-            "freshRequiredCount": 3,
+            "requiredCount": 6,
+            "freshRequiredCount": 6,
             "staleRequiredCount": 0,
             "unknownRequiredCount": 0
           }
@@ -7549,7 +7641,7 @@
       "status": null,
       "releaseMaturity": "ga",
       "entryCount": 2,
-      "provingTestCount": 57,
+      "provingTestCount": 59,
       "securityTestCount": 4,
       "maturity": {
         "implemented": 2
@@ -7575,7 +7667,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-29T15:46:24.200Z"
+            "runDate": "2026-12-30T15:49:31.386Z"
           }
         },
         {
@@ -7585,7 +7677,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-29T15:47:23.187Z"
+            "runDate": "2026-12-30T15:43:23.140Z"
           }
         },
         {
@@ -7595,7 +7687,17 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-29T15:47:40.995977+00:00"
+            "runDate": "2026-12-30T16:24:27.815220+00:00"
+          }
+        },
+        {
+          "clientLane": "py-owslib",
+          "protocol": "wms",
+          "required": true,
+          "freshness": {
+            "state": "fresh",
+            "ageDays": 0,
+            "runDate": "2026-12-30T15:43:16.233619+00:00"
           }
         }
       ],
@@ -7613,7 +7715,7 @@
           "provingTests": {
             "required": true,
             "status": "verified",
-            "count": 57,
+            "count": 59,
             "minimum": 5
           },
           "securityTests": {
@@ -7640,8 +7742,8 @@
           "interop": {
             "required": true,
             "status": "verified",
-            "requiredCount": 2,
-            "freshRequiredCount": 2,
+            "requiredCount": 3,
+            "freshRequiredCount": 3,
             "staleRequiredCount": 0,
             "unknownRequiredCount": 0
           }
@@ -7692,7 +7794,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-29T15:46:22.937Z"
+            "runDate": "2026-12-30T15:49:30.305Z"
           }
         },
         {
@@ -7702,7 +7804,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-29T15:47:23.187Z"
+            "runDate": "2026-12-30T15:43:23.140Z"
           }
         },
         {
@@ -7712,7 +7814,17 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-29T15:47:40.996098+00:00"
+            "runDate": "2026-12-30T16:24:27.815297+00:00"
+          }
+        },
+        {
+          "clientLane": "py-owslib",
+          "protocol": "wmts",
+          "required": true,
+          "freshness": {
+            "state": "fresh",
+            "ageDays": 0,
+            "runDate": "2026-12-30T15:43:16.233971+00:00"
           }
         }
       ],
@@ -7754,8 +7866,8 @@
           "interop": {
             "required": false,
             "status": "not-required",
-            "requiredCount": 2,
-            "freshRequiredCount": 2,
+            "requiredCount": 3,
+            "freshRequiredCount": 3,
             "staleRequiredCount": 0,
             "unknownRequiredCount": 0
           }
@@ -8440,7 +8552,7 @@
       "status": null,
       "releaseMaturity": "ga",
       "entryCount": 6,
-      "provingTestCount": 45,
+      "provingTestCount": 47,
       "securityTestCount": 1,
       "maturity": {
         "implemented": 6
@@ -8470,7 +8582,7 @@
           "provingTests": {
             "required": true,
             "status": "verified",
-            "count": 45,
+            "count": 47,
             "minimum": 5
           },
           "securityTests": {
@@ -8826,8 +8938,8 @@
       "certification": {
         "required": true,
         "status": "verified",
-        "provingTestCount": 2603,
-        "securityTestCount": 138,
+        "provingTestCount": 2617,
+        "securityTestCount": 139,
         "missingCells": []
       }
     },
@@ -8880,8 +8992,8 @@
       "certification": {
         "required": true,
         "status": "verified",
-        "provingTestCount": 2603,
-        "securityTestCount": 138,
+        "provingTestCount": 2617,
+        "securityTestCount": 139,
         "missingCells": []
       }
     },
@@ -8988,7 +9100,7 @@
       "certification": {
         "required": true,
         "status": "verified",
-        "provingTestCount": 503,
+        "provingTestCount": 510,
         "securityTestCount": 4,
         "missingCells": []
       }
@@ -9006,7 +9118,7 @@
       "certification": {
         "required": false,
         "status": "not-required",
-        "provingTestCount": 227,
+        "provingTestCount": 236,
         "securityTestCount": 0,
         "missingCells": []
       }
@@ -9078,8 +9190,8 @@
       "certification": {
         "required": true,
         "status": "verified",
-        "provingTestCount": 2603,
-        "securityTestCount": 138,
+        "provingTestCount": 2617,
+        "securityTestCount": 139,
         "missingCells": []
       }
     },
@@ -9276,7 +9388,7 @@
       "certification": {
         "required": false,
         "status": "not-required",
-        "provingTestCount": 69,
+        "provingTestCount": 73,
         "securityTestCount": 0,
         "missingCells": []
       }
@@ -9294,7 +9406,7 @@
       "certification": {
         "required": false,
         "status": "not-required",
-        "provingTestCount": 56,
+        "provingTestCount": 58,
         "securityTestCount": 0,
         "missingCells": []
       }
@@ -9348,7 +9460,7 @@
       "certification": {
         "required": false,
         "status": "not-required",
-        "provingTestCount": 317,
+        "provingTestCount": 318,
         "securityTestCount": 6,
         "missingCells": []
       }
@@ -9402,7 +9514,7 @@
       "certification": {
         "required": true,
         "status": "verified",
-        "provingTestCount": 45,
+        "provingTestCount": 47,
         "securityTestCount": 1,
         "missingCells": []
       }
@@ -9546,7 +9658,7 @@
       "certification": {
         "required": true,
         "status": "verified",
-        "provingTestCount": 503,
+        "provingTestCount": 510,
         "securityTestCount": 4,
         "missingCells": []
       }
