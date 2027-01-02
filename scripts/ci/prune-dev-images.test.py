@@ -170,6 +170,12 @@ class WorkflowTests(unittest.TestCase):
 
     def test_builds_the_aot_image_for_both_architectures_without_release_signing(self):
         build = self.jobs["build"]
+        # The release check finds the built commit in the job name; the run itself is for another commit.
+        self.assertEqual(build["name"],
+                         "Build & Push dev AOT (${{ matrix.arch }}) source ${{ needs.resolve.outputs.sha }}")
+        self.assertIn("resolve", build["needs"])
+        checkout = next(step for step in build["steps"] if str(step.get("uses", "")).startswith("actions/checkout@"))
+        self.assertEqual(checkout["with"]["ref"], "${{ needs.resolve.outputs.sha }}")
         self.assertEqual({entry["arch"] for entry in build["strategy"]["matrix"]["include"]}, {"amd64", "arm64"})
         image = next(step for step in build["steps"] if str(step.get("uses", "")).startswith("docker/build-push-action@"))
         self.assertEqual(image["with"]["file"], "docker/Dockerfile.aot")
