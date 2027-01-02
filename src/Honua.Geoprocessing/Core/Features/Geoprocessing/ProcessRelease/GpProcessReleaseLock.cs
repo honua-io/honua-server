@@ -247,11 +247,11 @@ public sealed record GpProcessReleaseLock
                 writer.WriteStartObject();
                 writer.WritePropertyName("admissionLimits");
                 writer.WriteStartObject();
-                writer.WriteNumber("estimatedSecondsPerTile", mp.AdmissionLimits.EstimatedSecondsPerTile);
-                writer.WriteNumber("fixedStartupOverheadSeconds", mp.AdmissionLimits.FixedStartupOverheadSeconds);
-                writer.WriteNumber("maxAoiAreaKm2", mp.AdmissionLimits.MaxAoiAreaKm2);
+                WriteCanonicalFloat(writer, "estimatedSecondsPerTile", mp.AdmissionLimits.EstimatedSecondsPerTile);
+                WriteCanonicalFloat(writer, "fixedStartupOverheadSeconds", mp.AdmissionLimits.FixedStartupOverheadSeconds);
+                WriteCanonicalFloat(writer, "maxAoiAreaKm2", mp.AdmissionLimits.MaxAoiAreaKm2);
                 writer.WriteNumber("maxEstimatedTiles", mp.AdmissionLimits.MaxEstimatedTiles);
-                writer.WriteNumber("pixelResolutionM", mp.AdmissionLimits.PixelResolutionM);
+                WriteCanonicalFloat(writer, "pixelResolutionM", mp.AdmissionLimits.PixelResolutionM);
                 writer.WriteNumber("requiredStacItemCount", mp.AdmissionLimits.RequiredStacItemCount);
                 writer.WriteNumber("tileSizePx", mp.AdmissionLimits.TileSizePx);
                 writer.WriteEndObject();
@@ -377,6 +377,27 @@ public sealed record GpProcessReleaseLock
         }
 
         return stream.ToArray();
+    }
+
+    private static void WriteCanonicalFloat(Utf8JsonWriter writer, string name, double value)
+    {
+        if (!double.IsFinite(value))
+        {
+            throw new GpProcessReleaseLockException([$"managedPack.admissionLimits.{name} must be a finite number"]);
+        }
+
+        // Match Python's json.dumps(float(x)): normalize -0.0, lowercase exponent, keep ".0" on whole values.
+        var normalized = value == 0.0 ? 0.0 : value;
+        var formatted = normalized.ToString("R", CultureInfo.InvariantCulture)
+            .Replace("E", "e", StringComparison.Ordinal);
+        if (!formatted.Contains('.', StringComparison.Ordinal)
+            && !formatted.Contains('e', StringComparison.Ordinal))
+        {
+            formatted += ".0";
+        }
+
+        writer.WritePropertyName(name);
+        writer.WriteRawValue(formatted, skipInputValidation: true);
     }
 
     private sealed class LockReader(List<string> errors)
@@ -543,6 +564,10 @@ public sealed record GpProcessReleaseLock
                     managedPack = ReadManagedPack(mpElem);
                 }
             }
+            else if (string.Equals(schema, SchemaIdV2, StringComparison.Ordinal))
+            {
+                errors.Add($"managedPack is required in {SchemaIdV2} locks");
+            }
 
             if (errors.Count > 0)
             {
@@ -626,10 +651,11 @@ public sealed record GpProcessReleaseLock
             }
 
             RejectUnknown(element, "managedPack", ["executionMode", "runtimeProfile", "gpuResources", "admissionLimits", "weights", "protocolMetadata"]);
-            var executionMode = String(element, "managedPack", "executionMode") ?? GpReleaseManagedPack.BakedPackMode;
-            var runtimeProfile = String(element, "managedPack", "runtimeProfile") ?? "gpu-nvidia";
+            var executionMode = String(element, "managedPack", "executionMode") ?? string.Empty;
+            var runtimeProfile = String(element, "managedPack", "runtimeProfile") ?? string.Empty;
             var gpuResElem = Object(element, "managedPack", "gpuResources");
             var limitsElem = Object(element, "managedPack", "admissionLimits");
+            var protocolElem = Object(element, "managedPack", "protocolMetadata");
 
             GpReleaseGpuResources gpuResources;
             if (gpuResElem is { } g)
@@ -637,12 +663,12 @@ public sealed record GpProcessReleaseLock
                 RejectUnknown(g, "managedPack.gpuResources", ["gpuCount", "vcpus", "memoryMib", "shmMib", "maxTimeoutSeconds", "maxRetryAttempts"]);
                 gpuResources = new GpReleaseGpuResources
                 {
-                    GpuCount = OptionalInt32(g, "managedPack.gpuResources", "gpuCount", 1),
-                    Vcpus = OptionalInt32(g, "managedPack.gpuResources", "vcpus", 4),
-                    MemoryMib = OptionalInt32(g, "managedPack.gpuResources", "memoryMib", 14336),
-                    ShmMib = OptionalInt32(g, "managedPack.gpuResources", "shmMib", 8192),
-                    MaxTimeoutSeconds = OptionalInt32(g, "managedPack.gpuResources", "maxTimeoutSeconds", 1800),
-                    MaxRetryAttempts = OptionalInt32(g, "managedPack.gpuResources", "maxRetryAttempts", 2),
+                    GpuCount = RequiredInt32(g, "managedPack.gpuResources", "gpuCount"),
+                    Vcpus = RequiredInt32(g, "managedPack.gpuResources", "vcpus"),
+                    MemoryMib = RequiredInt32(g, "managedPack.gpuResources", "memoryMib"),
+                    ShmMib = RequiredInt32(g, "managedPack.gpuResources", "shmMib"),
+                    MaxTimeoutSeconds = RequiredInt32(g, "managedPack.gpuResources", "maxTimeoutSeconds"),
+                    MaxRetryAttempts = RequiredInt32(g, "managedPack.gpuResources", "maxRetryAttempts"),
                 };
             }
             else
@@ -660,13 +686,13 @@ public sealed record GpProcessReleaseLock
                 ]);
                 admissionLimits = new GpReleaseAdmissionLimits
                 {
-                    MaxAoiAreaKm2 = OptionalDouble(l, "managedPack.admissionLimits", "maxAoiAreaKm2", 500.0),
-                    MaxEstimatedTiles = OptionalInt32(l, "managedPack.admissionLimits", "maxEstimatedTiles", 256),
-                    TileSizePx = OptionalInt32(l, "managedPack.admissionLimits", "tileSizePx", 512),
-                    PixelResolutionM = OptionalDouble(l, "managedPack.admissionLimits", "pixelResolutionM", 10.0),
-                    EstimatedSecondsPerTile = OptionalDouble(l, "managedPack.admissionLimits", "estimatedSecondsPerTile", 0.35),
-                    FixedStartupOverheadSeconds = OptionalDouble(l, "managedPack.admissionLimits", "fixedStartupOverheadSeconds", 180.0),
-                    RequiredStacItemCount = OptionalInt32(l, "managedPack.admissionLimits", "requiredStacItemCount", 2),
+                    MaxAoiAreaKm2 = RequiredDouble(l, "managedPack.admissionLimits", "maxAoiAreaKm2"),
+                    MaxEstimatedTiles = RequiredInt32(l, "managedPack.admissionLimits", "maxEstimatedTiles"),
+                    TileSizePx = RequiredInt32(l, "managedPack.admissionLimits", "tileSizePx"),
+                    PixelResolutionM = RequiredDouble(l, "managedPack.admissionLimits", "pixelResolutionM"),
+                    EstimatedSecondsPerTile = RequiredDouble(l, "managedPack.admissionLimits", "estimatedSecondsPerTile"),
+                    FixedStartupOverheadSeconds = RequiredDouble(l, "managedPack.admissionLimits", "fixedStartupOverheadSeconds"),
+                    RequiredStacItemCount = RequiredInt32(l, "managedPack.admissionLimits", "requiredStacItemCount"),
                 };
             }
             else
@@ -686,7 +712,7 @@ public sealed record GpProcessReleaseLock
                     RejectUnknown(wElem, "managedPack.weights", ["strategy", "modelId", "artifactId", "sha256", "objectKey"]);
                     weights = new GpReleaseWeights
                     {
-                        Strategy = String(wElem, "managedPack.weights", "strategy") ?? "broker-fetch",
+                        Strategy = String(wElem, "managedPack.weights", "strategy") ?? string.Empty,
                         ModelId = String(wElem, "managedPack.weights", "modelId") ?? string.Empty,
                         ArtifactId = String(wElem, "managedPack.weights", "artifactId") ?? string.Empty,
                         Sha256 = String(wElem, "managedPack.weights", "sha256") ?? string.Empty,
@@ -696,31 +722,24 @@ public sealed record GpProcessReleaseLock
             }
 
             var protocolMetadata = new GpReleaseProtocolMetadata();
-            if (element.TryGetProperty("protocolMetadata", out var pElem) && pElem.ValueKind != JsonValueKind.Null)
+            if (protocolElem is { } pElem)
             {
-                if (pElem.ValueKind != JsonValueKind.Object)
+                RejectUnknown(pElem, "managedPack.protocolMetadata",
+                [
+                    "ogcProcessId", "gpServerTaskName", "skillName", "title", "description",
+                    "category", "parameters", "outputArtifactKinds",
+                ]);
+                protocolMetadata = new GpReleaseProtocolMetadata
                 {
-                    errors.Add("managedPack.protocolMetadata must be an object");
-                }
-                else
-                {
-                    RejectUnknown(pElem, "managedPack.protocolMetadata",
-                    [
-                        "ogcProcessId", "gpServerTaskName", "skillName", "title", "description",
-                        "category", "parameters", "outputArtifactKinds",
-                    ]);
-                    protocolMetadata = new GpReleaseProtocolMetadata
-                    {
-                        OgcProcessId = OptionalString(pElem, "managedPack.protocolMetadata", "ogcProcessId"),
-                        GpServerTaskName = OptionalString(pElem, "managedPack.protocolMetadata", "gpServerTaskName"),
-                        SkillName = OptionalString(pElem, "managedPack.protocolMetadata", "skillName"),
-                        Title = OptionalString(pElem, "managedPack.protocolMetadata", "title"),
-                        Description = OptionalString(pElem, "managedPack.protocolMetadata", "description"),
-                        Category = OptionalString(pElem, "managedPack.protocolMetadata", "category"),
-                        Parameters = ReadOptionalParameterSpecs(pElem),
-                        OutputArtifactKinds = ReadOptionalStringArray(pElem, "managedPack.protocolMetadata", "outputArtifactKinds"),
-                    };
-                }
+                    OgcProcessId = OptionalString(pElem, "managedPack.protocolMetadata", "ogcProcessId"),
+                    GpServerTaskName = OptionalString(pElem, "managedPack.protocolMetadata", "gpServerTaskName"),
+                    SkillName = OptionalString(pElem, "managedPack.protocolMetadata", "skillName"),
+                    Title = OptionalString(pElem, "managedPack.protocolMetadata", "title"),
+                    Description = OptionalString(pElem, "managedPack.protocolMetadata", "description"),
+                    Category = OptionalString(pElem, "managedPack.protocolMetadata", "category"),
+                    Parameters = ReadOptionalParameterSpecs(pElem),
+                    OutputArtifactKinds = ReadOptionalStringArray(pElem, "managedPack.protocolMetadata", "outputArtifactKinds"),
+                };
             }
 
             return new GpReleaseManagedPack
@@ -734,33 +753,35 @@ public sealed record GpProcessReleaseLock
             };
         }
 
-        private int OptionalInt32(JsonElement element, string path, string name, int defaultValue)
+        private int RequiredInt32(JsonElement element, string path, string name)
         {
             if (!element.TryGetProperty(name, out var value))
             {
-                return defaultValue;
+                errors.Add($"{Join(path, name)} is required");
+                return 0;
             }
 
             if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out var parsed))
             {
                 errors.Add($"{Join(path, name)} must be an integer");
-                return defaultValue;
+                return 0;
             }
 
             return parsed;
         }
 
-        private double OptionalDouble(JsonElement element, string path, string name, double defaultValue)
+        private double RequiredDouble(JsonElement element, string path, string name)
         {
             if (!element.TryGetProperty(name, out var value))
             {
-                return defaultValue;
+                errors.Add($"{Join(path, name)} is required");
+                return 0.0;
             }
 
             if (value.ValueKind != JsonValueKind.Number || !value.TryGetDouble(out var parsed) || !double.IsFinite(parsed))
             {
                 errors.Add($"{Join(path, name)} must be a finite number");
-                return defaultValue;
+                return 0.0;
             }
 
             return parsed;

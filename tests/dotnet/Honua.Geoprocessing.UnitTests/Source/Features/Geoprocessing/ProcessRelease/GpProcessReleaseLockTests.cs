@@ -210,4 +210,163 @@ public sealed class GpProcessReleaseLockTests
 
         parse.Should().Throw<GpProcessReleaseLockException>().Which.Errors.Should().Contain(expectedError);
     }
+
+    // Canonical digest computed by Python json.dumps(lock, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).
+    private const string CommittedV2Lock = """
+        {
+          "artifacts": [
+            {
+              "name": "hillshade.tif",
+              "sha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+              "sizeBytes": 1024
+            }
+          ],
+          "compatibility": {
+            "serverContractVersion": {
+              "maximum": 1,
+              "minimum": 1
+            }
+          },
+          "configurationReferences": [],
+          "dependencyLock": {
+            "path": "requirements.lock",
+            "sha256": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+          },
+          "generatedAt": "2026-12-11T00:00:00Z",
+          "managedPack": {
+            "admissionLimits": {
+              "estimatedSecondsPerTile": 0.35,
+              "fixedStartupOverheadSeconds": 180.0,
+              "maxAoiAreaKm2": 500.0,
+              "maxEstimatedTiles": 256,
+              "pixelResolutionM": 10.0,
+              "requiredStacItemCount": 2,
+              "tileSizePx": 512
+            },
+            "executionMode": "baked-pack",
+            "gpuResources": {
+              "gpuCount": 1,
+              "maxRetryAttempts": 2,
+              "maxTimeoutSeconds": 1800,
+              "memoryMib": 14336,
+              "shmMib": 8192,
+              "vcpus": 4
+            },
+            "protocolMetadata": {
+              "ogcProcessId": "honua.gpu.raster_ops",
+              "title": "GPU Raster Ops"
+            },
+            "runtimeProfile": "gpu-nvidia"
+          },
+          "process": {
+            "contract": {
+              "inputSchemaSha256": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+              "outputSchemaSha256": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+            },
+            "entrypoint": "packs.gpu_raster_ops.tool:execute",
+            "name": "gpu-raster-ops",
+            "runtime": "python",
+            "version": "0.2.0"
+          },
+          "runtimeImage": {
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "reference": "123456789012.dkr.ecr.us-west-2.amazonaws.com/honua-worker-nvidia-geoai@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "schema": "honua.gp-process-release-lock/v2",
+          "source": {
+            "descriptorPath": "packs/gpu_raster_ops/pack.yaml",
+            "repository": "honua-io/honua-nvidia-packs",
+            "sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+          },
+          "targets": [
+            {
+              "jobDefinitionName": "honua-gpu",
+              "kind": "aws-batch",
+              "workerImageDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "validation": {
+            "receipts": [
+              {
+                "name": "gpu-smoke",
+                "sha256": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+                "status": "pass"
+              }
+            ]
+          },
+          "workflowVersion": "1.0.0"
+        }
+        """;
+
+    private const string CommittedV2Digest = "sha256:48dfe6f0015070c73ee041622cac1462521e526e6864c4351b423a4b30c44562";
+
+    [Fact]
+    public void DigestV2_MatchesPythonCanonicalFloatDigest()
+    {
+        var lockDocument = GpProcessReleaseLock.Parse(CommittedV2Lock);
+        var canonical = lockDocument.ToCanonicalJson();
+
+        canonical.Should().Contain("\"fixedStartupOverheadSeconds\":180.0");
+        canonical.Should().Contain("\"maxAoiAreaKm2\":500.0");
+        canonical.Should().Contain("\"pixelResolutionM\":10.0");
+        canonical.Should().Contain("\"estimatedSecondsPerTile\":0.35");
+        lockDocument.Digest.Should().Be(CommittedV2Digest);
+        GpProcessReleaseLock.Parse(canonical).Digest.Should().Be(CommittedV2Digest);
+        GpProcessReleaseLock.Parse(lockDocument.ToIndentedJson()).Digest.Should().Be(CommittedV2Digest);
+    }
+
+    [Theory]
+    [InlineData("managedPack", "managedPack is required in honua.gp-process-release-lock/v2 locks")]
+    [InlineData("executionMode", "managedPack.executionMode is required")]
+    [InlineData("runtimeProfile", "managedPack.runtimeProfile is required")]
+    [InlineData("gpuResources", "managedPack.gpuResources is required")]
+    [InlineData("gpuResources.shmMib", "managedPack.gpuResources.shmMib is required")]
+    [InlineData("admissionLimits", "managedPack.admissionLimits is required")]
+    [InlineData("admissionLimits.fixedStartupOverheadSeconds", "managedPack.admissionLimits.fixedStartupOverheadSeconds is required")]
+    [InlineData("protocolMetadata", "managedPack.protocolMetadata is required")]
+    public void ParseV2_RejectsMissingManagedPackAndImplicitDefaults(string missingPath, string expectedError)
+    {
+        var root = JsonNode.Parse(CommittedV2Lock)!.AsObject();
+        var managedPack = root["managedPack"]!.AsObject();
+        switch (missingPath)
+        {
+            case "managedPack":
+                root.Remove("managedPack");
+                break;
+            case "gpuResources.shmMib":
+                managedPack["gpuResources"]!.AsObject().Remove("shmMib");
+                break;
+            case "admissionLimits.fixedStartupOverheadSeconds":
+                managedPack["admissionLimits"]!.AsObject().Remove("fixedStartupOverheadSeconds");
+                break;
+            default:
+                managedPack.Remove(missingPath);
+                break;
+        }
+
+        var parse = () => GpProcessReleaseLock.Parse(root.ToJsonString());
+
+        parse.Should().Throw<GpProcessReleaseLockException>().Which.Errors.Should().Contain(expectedError);
+    }
+
+    [Fact]
+    public void CanonicalJsonV2_NormalizesNegativeZeroAndUsesLowercaseExponent()
+    {
+        var baseLock = GpProcessReleaseLock.Parse(CommittedV2Lock);
+        var updated = baseLock with
+        {
+            ManagedPack = baseLock.ManagedPack! with
+            {
+                AdmissionLimits = baseLock.ManagedPack.AdmissionLimits with
+                {
+                    FixedStartupOverheadSeconds = -0.0,
+                    EstimatedSecondsPerTile = 1e-5,
+                },
+            },
+        };
+
+        var canonical = updated.ToCanonicalJson();
+        canonical.Should().Contain("\"fixedStartupOverheadSeconds\":0.0");
+        canonical.Should().Contain("\"estimatedSecondsPerTile\":1e-05");
+    }
 }

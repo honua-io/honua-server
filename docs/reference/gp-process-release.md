@@ -148,6 +148,20 @@ ensure_ascii=False)` used by honua-release's `tools/gp_process_release.py lock-d
 committed lock `release/gp-process-locks/<process>/<first 12 hex>.json` is named by it. The
 server implementation is tested against that repository's committed lock.
 
+For `honua.gp-process-release-lock/v2` locks:
+
+- `managedPack` is required (and forbidden in `v1`).
+- `managedPack.executionMode`, `managedPack.runtimeProfile`, `managedPack.protocolMetadata`
+  (an object, which may be `{}`), all six integer fields in `managedPack.gpuResources`, and all
+  seven fields in `managedPack.admissionLimits` must be explicitly present; no implicit defaults
+  are filled during parsing.
+- In canonical JSON, the four floating-point fields in `managedPack.admissionLimits`
+  (`estimatedSecondsPerTile`, `fixedStartupOverheadSeconds`, `maxAoiAreaKm2`, `pixelResolutionM`)
+  use Python's `json.dumps(float(x))` format: whole-valued numbers keep `.0` (for example `180.0`,
+  `500.0`, `10.0`), scientific notation uses lowercase `e` (for example `1e-05`), and `-0.0` is
+  normalized to `0.0`. Both .NET and Python implementations must serialize those four fields as
+  JSON floats so their digests match byte-for-byte.
+
 ## Command
 
 ```bash
