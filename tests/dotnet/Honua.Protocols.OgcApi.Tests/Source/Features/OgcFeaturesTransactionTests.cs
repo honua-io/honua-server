@@ -716,6 +716,47 @@ public sealed class OgcFeaturesTransactionTests : IClassFixture<OgcFeaturesTrans
         body.Should().Contain("must be");
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /ogc/features/collections/{collectionId}/items")]
+    public async Task CreateFeature_WithNullProperties_ReturnsCreated()
+    {
+        const string payload = """{"type":"Feature","geometry":{"type":"Point","coordinates":[-122.4194,37.7749]},"properties":null}""";
+        using var content = new StringContent(payload, Encoding.UTF8, MediaTypes.GeoJson);
+
+        var response = await _fixture.Client.PostAsync(
+            $"/ogc/features/collections/{TestLayerId}/items",
+            content);
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.Created, body);
+
+        var created = JsonSerializer.Deserialize(body, OgcJsonContext.Default.GeoJsonFeature);
+        created.Should().NotBeNull();
+        created!.Id.Should().NotBeNull();
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Update)]
+    [Endpoint("PUT /ogc/features/collections/{collectionId}/items/{featureId}")]
+    public async Task UpdateFeature_WithNullProperties_ReturnsOk()
+    {
+        var existingId = await _fixture.InsertFeatureAsync(TestLayerId, "Original Before Null Properties");
+        const string payload = """{"type":"Feature","geometry":{"type":"Point","coordinates":[-122.4194,37.7749]},"properties":null}""";
+        using var content = new StringContent(payload, Encoding.UTF8, MediaTypes.GeoJson);
+
+        var response = await _fixture.Client.PutAsync(
+            $"/ogc/features/collections/{TestLayerId}/items/{existingId}",
+            content);
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+
+        var updated = JsonSerializer.Deserialize(body, OgcJsonContext.Default.GeoJsonFeature);
+        updated.Should().NotBeNull();
+        updated!.Id.Should().Be(existingId);
+    }
+
     private sealed class ThrowingFeatureChangeEventPublisher : IFeatureChangeEventPublisher
     {
         public Task PublishAsync(FeatureChangeEventRequest request, CancellationToken cancellationToken = default)

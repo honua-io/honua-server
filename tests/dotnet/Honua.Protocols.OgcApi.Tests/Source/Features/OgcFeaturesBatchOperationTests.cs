@@ -377,6 +377,36 @@ public sealed class OgcFeaturesBatchOperationTests : IClassFixture<OgcFeaturesBa
         batchResponse.SuccessCount.Should().Be(2);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.BulkCreate, Operations.BulkUpdate)]
+    [Endpoint("POST /ogc/features/collections/{collectionId}/items/batch")]
+    public async Task Batch_WithNullPropertiesOnCreateAndUpdate_ReturnsOk()
+    {
+        var existingId = await _fixture.InsertFeatureAsync(TestLayerId, "Batch Null Properties Original");
+        var existingIdText = existingId.ToString(CultureInfo.InvariantCulture);
+        var payload = $$$"""
+            {"operations":[
+              {"id":"create-null-props","type":"CREATE","feature":{"type":"Feature","geometry":{"type":"Point","coordinates":[-122.4194,37.7749]},"properties":null}},
+              {"id":"update-null-props","type":"UPDATE","featureId":"{{{existingIdText}}}","feature":{"type":"Feature","geometry":{"type":"Point","coordinates":[-122.5,37.8]},"properties":null}}
+            ]}
+            """;
+
+        using var requestContent = new StringContent(payload, Encoding.UTF8, MediaTypes.Json);
+        var response = await _fixture.Client.PostAsync(
+            $"/ogc/features/collections/{TestLayerId}/items/batch",
+            requestContent);
+
+        var responseContent = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, responseContent);
+
+        var batchResponse = JsonSerializer.Deserialize(responseContent, OgcJsonContext.Default.BatchOperationResponse);
+        batchResponse.Should().NotBeNull();
+        batchResponse!.HasErrors.Should().BeFalse();
+        batchResponse.SuccessCount.Should().Be(2);
+        batchResponse.Results.Should().Contain(r => r.OperationId == "create-null-props" && r.StatusCode == 201);
+        batchResponse.Results.Should().Contain(r => r.OperationId == "update-null-props" && r.StatusCode == 200);
+    }
+
     private static GeoJsonFeature CreatePointFeature(string name, string coordinatesJson)
     {
         return new GeoJsonFeature
