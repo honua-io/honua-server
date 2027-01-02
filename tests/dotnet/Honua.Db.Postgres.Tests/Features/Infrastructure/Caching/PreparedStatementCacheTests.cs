@@ -569,6 +569,23 @@ public sealed class PreparedStatementCacheMemoryTests
         statements.Count.Should().Be(0);
     }
 
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Fact]
+    public async Task GetStatistics_WhenDriverAutoPrepareEnabled_ReportsAutoPrepareActive()
+    {
+        using var cache = new PreparedStatementCache(
+            Options.Create(new QueryCacheOptions { EnableAutomaticCaching = true }),
+            NullLogger<PreparedStatementCache>.Instance);
+        using var connection = new NpgsqlConnection("Host=localhost;Database=honua;Username=u;Password=p;Max Auto Prepare=16");
+
+        var command = await cache.GetOrCreatePreparedCommandAsync(connection, "SELECT 1");
+        command.Should().BeNull();
+
+        var stats = cache.GetStatistics();
+        stats.DriverAutoPrepareActive.Should().BeTrue();
+        stats.TotalStatements.Should().Be(0);
+    }
+
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     private static WeakReference<string> CachePolicyForDynamicConnectionString(PreparedStatementCache cache)
     {

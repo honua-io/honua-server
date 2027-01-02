@@ -27,6 +27,7 @@ internal sealed partial class PreparedStatementCache : IPreparedStatementCacheSt
     private readonly ConditionalWeakTable<string, StrongBox<ConnectionPreparePolicy>> _connectionPolicies = new();
     private readonly Timer _cleanupTimer;
     private long _planInvalidationHeals;
+    private int _driverAutoPrepareObserved;
     private volatile bool _disposed;
 
     private enum ConnectionPreparePolicy
@@ -466,7 +467,8 @@ internal sealed partial class PreparedStatementCache : IPreparedStatementCacheSt
             CacheHits = totalHits,
             CacheMisses = Math.Max(0, totalCachedEligibleExecutions - totalHits),
             PreparedStatements = _cache.Count,
-            PlanInvalidationHeals = Volatile.Read(ref _planInvalidationHeals)
+            PlanInvalidationHeals = Volatile.Read(ref _planInvalidationHeals),
+            DriverAutoPrepareActive = Volatile.Read(ref _driverAutoPrepareObserved) != 0
         };
     }
 
@@ -493,6 +495,11 @@ internal sealed partial class PreparedStatementCache : IPreparedStatementCacheSt
             // Yield to Npgsql's native per-physical-connection auto-prepare LRU when enabled.
             if (builder.Multiplexing || builder.MaxAutoPrepare != 0)
             {
+                if (builder.MaxAutoPrepare != 0)
+                {
+                    Volatile.Write(ref _driverAutoPrepareObserved, 1);
+                }
+
                 policy = ConnectionPreparePolicy.Unsupported;
             }
             else

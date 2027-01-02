@@ -20,6 +20,8 @@ public sealed record PreparedStatementCacheStatistics
 
     public long PlanInvalidationHeals { get; init; }
 
+    public bool DriverAutoPrepareActive { get; init; }
+
     public double HitRatio => CacheHits + CacheMisses > 0
         ? (double)CacheHits / (CacheHits + CacheMisses)
         : 0;

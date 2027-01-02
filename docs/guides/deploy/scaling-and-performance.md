@@ -61,7 +61,7 @@ kubectl -n honua scale deployment/honua-server --replicas=4
 |---|---|---|
 | Edge / CDN | Tiles, public read endpoints | Recommended in production; honor `TileOptions__CacheMaxAge` |
 | In-memory | Service/layer metadata, output cache, per replica | Automatic; entries retain their configured TTL; bounded by `Cache__MaxEntries` |
-| Npgsql prepared statements | Query plans | Internal; inspect via `GET /api/v1/admin/performance/database/query-cache/statistics` |
+| Npgsql prepared statements | Query plans | Driver auto-prepare is active by default; `GET /api/v1/admin/performance/database/query-cache/statistics` reports `driverAutoPrepareActive` (custom cache counters apply only when auto-prepare is disabled in role-defaults mode) |
 
 Each replica's in-memory cache drops entries at their TTL and evicts entries once it holds `Cache__MaxEntries`. Catalog revision checks refresh metadata across replicas, and output-cache keys include the catalog revision. Other cached values retain their configured TTL.
 
