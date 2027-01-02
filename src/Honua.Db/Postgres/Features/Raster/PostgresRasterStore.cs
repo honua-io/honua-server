@@ -1027,8 +1027,17 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         }
 
         var quotedOptions = creationOptions.Select(static option => $"'{option}'");
-        return $", ARRAY[{string.Join(", ", quotedOptions)}]";
+        var arrayExpr = $"ARRAY[{string.Join(", ", quotedOptions)}]";
+        return creationOptions.Contains("COMPRESS=JPEG", StringComparer.Ordinal)
+            ? $", {GuardJpegTiffOptions(arrayExpr)}"
+            : $", {arrayExpr}";
     }
+
+    internal static string GuardJpegTiffOptions(string optionsArraySql)
+        => $"CASE WHEN NOT EXISTS (" +
+           $"SELECT 1 FROM generate_series(1, ST_NumBands(rast)) AS n " +
+           $"WHERE ST_BandPixelType(rast, n) <> '8BUI'" +
+           $") THEN {optionsArraySql} ELSE NULL::text[] END";
 
     // ----- Display stretch execution (renderingRule Stretch) -------------------
     // A stretch linearly rescales each band's pixel values onto the 8-bit display

@@ -131,7 +131,7 @@ internal static class DatumTransformSql
         return BuildTransformExpression(densified, transform.ToSrid, transform.Selection, transform.FromSrid);
     }
 
-    private static string BuildProjectedEnvelopeToGeographicSql(
+    internal static string BuildProjectedEnvelopeToGeographicSql(
         string operand,
         FilterTransform transform,
         int geoSrid)
@@ -223,35 +223,8 @@ internal static class DatumTransformSql
         }
 
         return $"(SELECT CASE WHEN a.box IS NULL THEN {fallback} ELSE {clipped} END "
-            + $"FROM (SELECT {operand} AS g) f LEFT JOIN LATERAL ({AreaOfUseBoxSql(toSrid)}) a ON true)";
+            + $"FROM (SELECT {operand} AS g) f LEFT JOIN LATERAL ({AreaOfUseSql.BoxWithinWorld(toSrid, AreaOfUseMarginDegrees)}) a ON true)";
     }
-
-    // PostGIS 3.4 and later read the area of use from the PROJ database through postgis_srs. Older
-    // PostGIS lacks the function, and a direct call would fail the whole statement while it is parsed, so
-    // the lookup runs as a dynamic query only when the function exists; otherwise the box is null and the
-    // plain transform applies. The box widens by the margin, stays inside the poles unless the area of
-    // use itself reaches one, and spans every longitude when the area of use crosses the antimeridian.
-    private static string AreaOfUseBoxSql(int srid)
-    {
-        var margin = AreaOfUseMarginDegrees.ToString(CultureInfo.InvariantCulture);
-        var polar = PolarLatitudeLimit.ToString(CultureInfo.InvariantCulture);
-        var lookup = "SELECT ST_X(p.point_sw) AS w, ST_Y(p.point_sw) AS s, ST_X(p.point_ne) AS e, ST_Y(p.point_ne) AS n "
-            + "FROM spatial_ref_sys r CROSS JOIN LATERAL postgis_srs(r.auth_name::text, r.auth_srid::text) p "
-            + $"WHERE r.srid = {srid.ToString(CultureInfo.InvariantCulture)} AND r.auth_name IS NOT NULL "
-            + "AND p.point_sw IS NOT NULL AND p.point_ne IS NOT NULL LIMIT 1";
-        return "SELECT ST_MakeEnvelope("
-            + $"CASE WHEN u.w > u.e OR u.e - u.w + 2 * {margin} >= 360 THEN -180 ELSE GREATEST(u.w - {margin}, -180) END, "
-            + $"GREATEST(u.s - {margin}, LEAST(u.s, -{polar})), "
-            + $"CASE WHEN u.w > u.e OR u.e - u.w + 2 * {margin} >= 360 THEN 180 ELSE LEAST(u.e + {margin}, 180) END, "
-            + $"LEAST(u.n + {margin}, GREATEST(u.n, {polar}))) AS box "
-            + $"FROM (SELECT {AreaOfUseOrdinate("w")}, {AreaOfUseOrdinate("s")}, {AreaOfUseOrdinate("e")}, {AreaOfUseOrdinate("n")}"
-            + $" FROM (SELECT query_to_xml('{lookup}', false, false, '') AS doc "
-            + "WHERE to_regproc('postgis_srs') IS NOT NULL) x) u "
-            + "WHERE u.w IS NOT NULL";
-    }
-
-    private static string AreaOfUseOrdinate(string name)
-        => $"(xpath('/table/row/{name}/text()', x.doc))[1]::text::float8 AS {name}";
 
     // Tile and feature statements rebuild the same transform for every request. Without a catalog
     // selection the text depends only on the operand and both SRIDs, so each is built once. Target

@@ -19,6 +19,15 @@ internal readonly record struct MapRenderSql(
 
 internal static class PostgresRasterMapSqlBuilder
 {
+    private readonly record struct RasterSelection(string BboxCte, string RasterExpr)
+    {
+        public string BboxColumn => BboxCte.Length == 0 ? string.Empty : ", bbox";
+
+        public string BboxJoin => BboxCte.Length == 0
+            ? string.Empty
+            : "INNER JOIN bbox_per_srid ON raster_srid = srid AND ST_Intersects(convex_hull, bbox)";
+    }
+
     private static readonly FrozenSet<string> _allowedOutputFormats =
         new[] { "GTiff", "PNG", "JPEG" }.ToFrozenSet(StringComparer.Ordinal);
 
@@ -47,9 +56,9 @@ internal static class PostgresRasterMapSqlBuilder
             ("@height", request.Height)
         };
 
-        var filter = BuildClipAndProjectionExpressions(
+        var selection = BuildRasterSelection(
             new MapClipPlan(tables.Blocks, bboxSrid, effectiveOutputSrid), request, parameters);
-        var timeAndWindowCtes = BuildTimeAndWindowCtes(request, filter, parameters);
+        var timeAndWindowCtes = BuildTimeAndWindowCtes(request, selection, parameters);
         var outputCtes = hasBbox
             ? BuildFramedOutputCtes(bboxSrid, effectiveOutputSrid)
             : layerIds.Length > 1
@@ -73,6 +82,7 @@ internal static class PostgresRasterMapSqlBuilder
             ),
             source AS (
                 SELECT r.id,
+                       r.layer_id,
                        r.srid,
                        r.scale_x,
                        r.scale_y,
@@ -127,20 +137,20 @@ internal static class PostgresRasterMapSqlBuilder
             + "END FROM map_display)";
 
     // The window CTEs read the rows of `filtered`: each raster's header and the blocks it needs.
-    private static (string SelectionPredicate, string RasterExpr) BuildClipAndProjectionExpressions(
+    private static RasterSelection BuildRasterSelection(
         MapClipPlan spatial,
         MapRenderRequest request,
         List<(string Name, object Value)> parameters)
     {
-        var rasterExpr = spatial.Blocks.All("filtered");
-        var selectionPredicate = string.Empty;
+        var selection = new RasterSelection(string.Empty, spatial.Blocks.All("filtered"));
         var hasBbox = request.BoundingBox is { Length: 4 };
 
         if (hasBbox)
         {
-            var expandedBboxExpr = ExpandedByOneCell(BboxGeometry(spatial.BboxSrid, "filtered.srid"), "filtered");
-            rasterExpr = $"ST_Clip({spatial.Blocks.NativeWindow("filtered", expandedBboxExpr)}, {expandedBboxExpr})";
-            selectionPredicate = $" AND ST_Intersects(convex_hull, {BboxGeometry(spatial.BboxSrid, "srid")})";
+            var expandedBboxExpr = ExpandedByOneCell("filtered.bbox", "filtered");
+            selection = new RasterSelection(
+                BuildBboxPerSridCte(spatial.BboxSrid),
+                $"ST_Clip({spatial.Blocks.NativeWindow("filtered", expandedBboxExpr)}, {expandedBboxExpr})");
             AppendBboxParameters(request.BoundingBox, spatial.BboxSrid, parameters);
         }
 
@@ -148,19 +158,25 @@ internal static class PostgresRasterMapSqlBuilder
         {
             if (!hasBbox)
             {
-                rasterExpr = RasterProjectionSql.TransformIfNeeded(rasterExpr, "@outputSrid");
+                selection = selection with { RasterExpr = RasterProjectionSql.TransformIfNeeded(selection.RasterExpr, "@outputSrid") };
             }
 
             parameters.Add(("@outputSrid", spatial.EffectiveOutputSrid.Value));
         }
 
-        return (selectionPredicate, rasterExpr);
+        return selection;
     }
 
+    private static string BuildBboxPerSridCte(int? bboxSrid)
+        => $"""
+            bbox_per_srid AS MATERIALIZED (
+                SELECT raster_srid, {BboxGeometry(bboxSrid, "raster_srid")} AS bbox
+                FROM (SELECT DISTINCT srid AS raster_srid FROM source) srids
+            ),
+            """;
+
     private static string BboxGeometry(int? bboxSrid, string sridExpr)
-        => bboxSrid is > 0
-            ? $"ST_Transform(ST_MakeEnvelope(@bboxMinX, @bboxMinY, @bboxMaxX, @bboxMaxY, @bboxSrid), {sridExpr})"
-            : $"ST_MakeEnvelope(@bboxMinX, @bboxMinY, @bboxMaxX, @bboxMaxY, {sridExpr})";
+        => bboxSrid is > 0 ? RasterMapBboxSql.TransformedTo(sridExpr, bboxSrid.Value) : RasterMapBboxSql.In(sridExpr);
 
     // Edge cells only partly inside the bbox still reach the frame.
     private static string ExpandedByOneCell(string geometry, string alias)
@@ -184,34 +200,36 @@ internal static class PostgresRasterMapSqlBuilder
 
     private static string BuildTimeAndWindowCtes(
         MapRenderRequest request,
-        (string SelectionPredicate, string RasterExpr) filter,
+        RasterSelection selection,
         List<(string Name, object Value)> parameters)
         => !request.DateTime.HasValue && !request.DateTimeFrom.HasValue
-            ? BuildUnfilteredWindowCtes(filter)
-            : BuildTemporalWindowCtes(request, filter, parameters);
+            ? BuildUnfilteredWindowCtes(selection)
+            : BuildTemporalWindowCtes(request, selection, parameters);
 
-    private static string BuildUnfilteredWindowCtes((string SelectionPredicate, string RasterExpr) filter)
-        => BuildFilteredAndWindowedCtes("TRUE", filter);
+    private static string BuildUnfilteredWindowCtes(RasterSelection selection)
+        => BuildFilteredAndWindowedCtes("TRUE", selection);
 
     private static string BuildFilteredAndWindowedCtes(
         string sourcePredicate,
-        (string SelectionPredicate, string RasterExpr) filter)
+        RasterSelection selection)
         => $$"""
+            {{selection.BboxCte}}
             filtered AS MATERIALIZED (
                 SELECT id, srid, scale_x, scale_y, skew_x, skew_y, effective_acquisition, created_at, layer_order,
-                       fourth_band_is_alpha
+                       fourth_band_is_alpha{{selection.BboxColumn}}
                 FROM source
-                WHERE {{sourcePredicate}}{{filter.SelectionPredicate}}
+                {{selection.BboxJoin}}
+                WHERE {{sourcePredicate}}
             ),
             windowed AS (
-                SELECT {{filter.RasterExpr}} AS rast, effective_acquisition, created_at, id, layer_order
+                SELECT {{selection.RasterExpr}} AS rast, effective_acquisition, created_at, id, layer_order
                 FROM filtered
             )
             """;
 
     private static string BuildTemporalWindowCtes(
         MapRenderRequest request,
-        (string SelectionPredicate, string RasterExpr) filter,
+        RasterSelection selection,
         List<(string Name, object Value)> parameters)
     {
         var hasUpper = request.DateTime.HasValue;
@@ -234,11 +252,14 @@ internal static class PostgresRasterMapSqlBuilder
 
         return $"""
             selected_time AS (
-                SELECT MAX(effective_acquisition) AS target_acquisition
+                SELECT layer_id, MAX(effective_acquisition) AS target_acquisition
                 FROM source
                 WHERE {rangePredicate}
+                GROUP BY layer_id
             ),
-            {BuildFilteredAndWindowedCtes("effective_acquisition = (SELECT target_acquisition FROM selected_time)", filter)}
+            {BuildFilteredAndWindowedCtes(
+                "EXISTS (SELECT 1 FROM selected_time st WHERE st.layer_id = source.layer_id AND source.effective_acquisition = st.target_acquisition)",
+                selection)}
             """;
     }
 
@@ -307,39 +328,11 @@ internal static class PostgresRasterMapSqlBuilder
         int? bboxSrid,
         int? effectiveOutputSrid)
     {
-        var hasBboxSrid = bboxSrid is > 0;
-        var hasOutputSrid = effectiveOutputSrid is > 0;
-        var targetSridExpr = hasOutputSrid ? "@outputSrid" : "ST_SRID(frame_sample.rast)";
-
-        if (hasBboxSrid && hasOutputSrid && bboxSrid == effectiveOutputSrid)
-        {
-            return ("ST_MakeEnvelope(@bboxMinX, @bboxMinY, @bboxMaxX, @bboxMaxY, @bboxSrid)", targetSridExpr);
-        }
-
-        if (hasBboxSrid && hasOutputSrid)
-        {
-            return ("ST_Envelope(ST_Transform(ST_MakeEnvelope(@bboxMinX, @bboxMinY, @bboxMaxX, @bboxMaxY, @bboxSrid), @outputSrid))", targetSridExpr);
-        }
-
-        if (hasBboxSrid)
-        {
-            return (
-                "CASE WHEN ST_SRID(frame_sample.rast) = @bboxSrid " +
-                "THEN ST_MakeEnvelope(@bboxMinX, @bboxMinY, @bboxMaxX, @bboxMaxY, @bboxSrid) " +
-                "ELSE ST_Envelope(ST_Transform(ST_MakeEnvelope(@bboxMinX, @bboxMinY, @bboxMaxX, @bboxMaxY, @bboxSrid), ST_SRID(frame_sample.rast))) END",
-                targetSridExpr);
-        }
-
-        if (hasOutputSrid)
-        {
-            return (
-                "CASE WHEN ST_SRID(frame_sample.rast) = @outputSrid " +
-                "THEN ST_MakeEnvelope(@bboxMinX, @bboxMinY, @bboxMaxX, @bboxMaxY, @outputSrid) " +
-                "ELSE ST_Envelope(ST_Transform(ST_MakeEnvelope(@bboxMinX, @bboxMinY, @bboxMaxX, @bboxMaxY, ST_SRID(frame_sample.rast)), @outputSrid)) END",
-                targetSridExpr);
-        }
-
-        return ("ST_MakeEnvelope(@bboxMinX, @bboxMinY, @bboxMaxX, @bboxMaxY, ST_SRID(frame_sample.rast))", targetSridExpr);
+        const string RasterSrid = "ST_SRID(frame_sample.rast)";
+        var targetSridExpr = effectiveOutputSrid is > 0 ? "@outputSrid" : RasterSrid;
+        return bboxSrid is > 0
+            ? (RasterMapBboxSql.TransformedTo(targetSridExpr, bboxSrid.Value), targetSridExpr)
+            : ($"ST_Envelope(ST_Transform({RasterMapBboxSql.In(RasterSrid)}, {targetSridExpr}))", targetSridExpr);
     }
 
     private static string BuildSingleLayerUnframedOutputCtes()
@@ -397,6 +390,9 @@ internal static class PostgresRasterMapSqlBuilder
             parameters.Add(($"@gdalOpt{g}", gdalOptions[g]));
         }
 
-        return $"ARRAY[{string.Join(", ", gdalOptions.Select((_, i) => $"@gdalOpt{i}"))}]";
+        var arrayExpr = $"ARRAY[{string.Join(", ", gdalOptions.Select((_, i) => $"@gdalOpt{i}"))}]";
+        return gdalOptions.Contains("COMPRESS=JPEG", StringComparer.Ordinal)
+            ? PostgresRasterStore.GuardJpegTiffOptions(arrayExpr)
+            : arrayExpr;
     }
 }
