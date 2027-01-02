@@ -47,8 +47,9 @@ internal sealed class RateLimitThrottleOptions
 
     internal static string SettingFor(EndpointThrottle throttle) => $"{SectionName}:{throttle}PerMinute";
 
-    // Credential submissions are counted per source address even when the caller already holds a session,
-    // so extra identities cannot buy extra attempts; issuance and AI chat are counted per signed-in user.
+    // Credential submissions and anonymous CSP violation reports are counted per source address even
+    // when the caller already holds a session, so extra identities cannot buy extra attempts;
+    // issuance and AI chat are counted per signed-in user.
     internal static bool IsKeyedBySourceAddress(EndpointThrottle throttle)
         => throttle is EndpointThrottle.PasswordSignIn or EndpointThrottle.SingleSignOn
             or EndpointThrottle.InvalidCredential or EndpointThrottle.PortalToken

@@ -9,6 +9,7 @@ using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
@@ -180,7 +181,7 @@ public sealed class CspViolationReportEndpointTests : IClassFixture<TestWebAppli
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         var logged = Assert.Single(entries, entry => entry.EventId.Id == 4300);
-        Assert.Contains("Client IP: unknown", logged.Message, StringComparison.Ordinal);
+        Assert.Contains("Client IP: \"unknown\"", logged.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("192.168.1.100", logged.Message, StringComparison.Ordinal);
     }
 
@@ -263,6 +264,26 @@ public sealed class CspViolationReportEndpointTests : IClassFixture<TestWebAppli
     }
 
     [UnitTest]
+    public async Task CspViolationReport_WithOversizedBodyWithoutContentLength_LogsTooLargeAndReturns204()
+    {
+        var logger = CreateEnabledLogger();
+        var context = new DefaultHttpContext();
+        context.Request.ContentType = "application/json";
+        context.Request.ContentLength = null;
+        var oversizedPayload = Encoding.UTF8.GetBytes(
+            JsonSerializer.Serialize(CreateReport("https://example.com/" + new string('x', 70000)), _kebabCaseJsonOptions));
+        context.Request.Body = new MemoryStream(oversizedPayload);
+
+        var result = await CspViolationReportEndpoint.HandleCspViolationReport(context.Request, logger, context);
+
+        Assert.IsType<NoContent>(result);
+        var entries = ReadEntries(logger);
+        var logged = Assert.Single(entries, entry => entry.EventId.Id == 4306);
+        Assert.Equal(LogLevel.Warning, logged.Level);
+        Assert.DoesNotContain(entries, entry => entry.EventId.Id == 4300);
+    }
+
+    [UnitTest]
     public async Task CspViolationReport_WhenRequestAborted_Returns204WithoutErrorLog()
     {
         using var cts = new CancellationTokenSource();
@@ -270,7 +291,7 @@ public sealed class CspViolationReportEndpointTests : IClassFixture<TestWebAppli
         var logger = CreateEnabledLogger();
         var context = new DefaultHttpContext { RequestAborted = cts.Token };
         context.Request.ContentType = "application/json";
-        context.Request.Body = new AbortingReadStream();
+        context.Request.Body = new ThrowingReadStream(new OperationCanceledException(cts.Token));
 
         var result = await CspViolationReportEndpoint.HandleCspViolationReport(context.Request, logger, context);
 
@@ -278,15 +299,25 @@ public sealed class CspViolationReportEndpointTests : IClassFixture<TestWebAppli
         Assert.DoesNotContain(ReadEntries(logger), entry => entry.Level >= LogLevel.Error || entry.EventId.Id == 4305);
     }
 
+    [UnitTest]
+    public Task CspViolationReport_WhenClientDisconnectsWithUnexpectedEof_Returns204WithoutErrorLog()
+        => AssertDisconnectDoesNotLogErrorAsync(new BadHttpRequestException("Unexpected end of request content."));
+
+    [UnitTest]
+    public Task CspViolationReport_WhenConnectionReset_Returns204WithoutErrorLog()
+        => AssertDisconnectDoesNotLogErrorAsync(new ConnectionResetException("Connection reset by peer."));
+
     [IntegrationTest]
     [Endpoint("POST /csp-violation-report")]
     public async Task CspViolationReport_WhenLimitExceeded_ThrottlesByClientAddress()
     {
-        using var throttledFactory = new TestWebApplicationFactory().WithWebHostBuilder(builder =>
+        using var baseFactory = new TestWebApplicationFactory();
+        using var throttledFactory = baseFactory.WithWebHostBuilder(builder =>
         {
             builder.ConfigureAppConfiguration((_, config) =>
                 config.AddInMemoryCollection(new Dictionary<string, string?>
                 {
+                    ["RateLimiting:Throttles:Enabled"] = "true",
                     ["RateLimiting:Throttles:CspViolationReportPerMinute"] = "2"
                 }));
             builder.ConfigureServices(services =>
@@ -367,7 +398,20 @@ public sealed class CspViolationReportEndpointTests : IClassFixture<TestWebAppli
         };
     }
 
-    private sealed class AbortingReadStream : Stream
+    private static async Task AssertDisconnectDoesNotLogErrorAsync(Exception exception)
+    {
+        var logger = CreateEnabledLogger();
+        var context = new DefaultHttpContext();
+        context.Request.ContentType = "application/json";
+        context.Request.Body = new ThrowingReadStream(exception);
+
+        var result = await CspViolationReportEndpoint.HandleCspViolationReport(context.Request, logger, context);
+
+        Assert.IsType<NoContent>(result);
+        Assert.DoesNotContain(ReadEntries(logger), entry => entry.Level >= LogLevel.Error || entry.EventId.Id == 4305);
+    }
+
+    private sealed class ThrowingReadStream(Exception exception) : Stream
     {
         public override bool CanRead => true;
         public override bool CanSeek => false;
@@ -375,9 +419,9 @@ public sealed class CspViolationReportEndpointTests : IClassFixture<TestWebAppli
         public override long Length => throw new NotSupportedException();
         public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
         public override void Flush() => throw new NotSupportedException();
-        public override int Read(byte[] buffer, int offset, int count) => throw new OperationCanceledException();
+        public override int Read(byte[] buffer, int offset, int count) => throw exception;
         public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
-            => ValueTask.FromException<int>(new OperationCanceledException(cancellationToken));
+            => ValueTask.FromException<int>(exception);
         public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
