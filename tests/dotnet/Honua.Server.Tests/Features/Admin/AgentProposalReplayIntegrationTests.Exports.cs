@@ -11,6 +11,7 @@ using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Identity.Domain;
 using Honua.Db.Postgres.Features.Identity;
+using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Security;
 using Honua.Server.Features.Admin.Exports;
@@ -217,7 +218,7 @@ public sealed partial class AgentProposalReplayIntegrationTests
     [Protocol(TestProtocols.Admin, TestProtocols.Mcp)]
     [Operation(Operations.Create)]
     [Endpoint("POST /api/v1/admin/exports")]
-    public async Task Export_LayerWithARowRule_FailsWithoutWritingFiles()
+    public async Task Export_RequesterThatMayReadNoRow_FailsAndSaysSo()
     {
         var exportId = NewExportId();
         using var agent = ApiKeyClient(await CreateKeyAsync(ReaderAgent));
@@ -227,7 +228,7 @@ public sealed partial class AgentProposalReplayIntegrationTests
         {
             await ApproveAndAssertAcceptedAsync(await SubmitMcpAsync(agent, "honua_admin_exports_create", ExportArguments(exportId)));
 
-            (await WaitForExportAsync(exportId)).Should().Contain("at least one feature");
+            (await WaitForExportAsync(exportId)).Should().Contain("may read no feature");
             var export = (await FindExportAsync(exportId))!.Value;
             (export.TryGetProperty("currentVersion", out var version) ? version.GetString() : null).Should().BeNull();
         }
@@ -235,6 +236,50 @@ public sealed partial class AgentProposalReplayIntegrationTests
         {
             await RemoveRestrictionAsync(scope.ServiceProvider, ("rows", policyId));
         }
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.Admin, TestProtocols.Mcp)]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /api/v1/admin/exports")]
+    [Endpoint("GET /api/v1/admin/exports/{exportId}")]
+    [Endpoint("POST /mcp tools/call honua_diagnose_job")]
+    public async Task Export_PublishedColumnIsGone_NamesTheColumnInTheExportAndInTheDiagnosis()
+    {
+        var suffix = Guid.NewGuid().ToString("N")[..12];
+        var table = $"agent_replay_{suffix}";
+        var exportId = NewExportId();
+        var connectionId = await CreateConnectionAsync($"agent-replay-{suffix}");
+        await CreatePointTableAsync(table);
+        try
+        {
+            using var publisher = await CreateCallerAsync("operator-bearer-mcp");
+            await ApproveAndAssertSucceededAsync(await SubmitLayerPublishAsync(publisher, connectionId, table));
+            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"ALTER TABLE public.{table} RENAME COLUMN name TO former_name;");
+
+            using var admin = ApiKeyClient(WebAppFixture.SharedAdminPassword);
+            using var started = await admin.PostAsJsonAsync("/api/v1/admin/exports", new
+            {
+                source = new { kind = "layer", serviceId = table, layerId = await ServiceLayerIndexAsync(table) },
+                exportId,
+            });
+            started.StatusCode.Should().Be(HttpStatusCode.Accepted, await started.Content.ReadAsStringAsync());
+
+            (await WaitForExportAsync(exportId)).Should().Contain("published column").And.Contain("name");
+            var jobId = (await FindExportAsync(exportId))!.Value.GetProperty("jobId").GetString();
+            (await CallMcpAsync(admin, "honua_diagnose_job", new { jobId })).Should().Contain("published column");
+        }
+        finally
+        {
+            await RemovePublishedLayerAsync(connectionId, table, table);
+        }
+    }
+
+    private async Task<int> ServiceLayerIndexAsync(string service)
+    {
+        var snapshot = await _fixture.Services.GetRequiredService<IMetadataV2GraphProvider>().GetCurrentAsync(CancellationToken.None);
+        var serviceId = snapshot.FindService(service)!.Metadata.Id;
+        return snapshot.Graph.Publications.Single(layer => layer.ServiceId == serviceId).LayerIndex!.Value;
     }
 
     private static string[] ReaderAgent => ["agent", "admin:read", "admin:write", "read:*"];

@@ -374,6 +374,7 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
             Version = version.Version,
             CreatedAt = version.PublishedAt,
             FeatureCount = version.Capture.FeatureCount,
+            IsPartOfLayer = version.IsPartOfLayer ? true : null,
             Artifacts =
             [
                 new ExportArtifactResponse("collection", FileUrl(baseUrl, version.ExportId, VersionFilePath(version.Version, ExportCollectionDocument.FileName)), null),

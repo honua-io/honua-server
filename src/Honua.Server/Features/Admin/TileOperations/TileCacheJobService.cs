@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -156,6 +157,11 @@ internal sealed partial class TileCacheJobService : ITileCacheJobService
             return null;
         }
 
+        if (job.Audit.UnverifiedSubmitterSecurityContext is not null)
+        {
+            throw new ExportRetryConflictException(Honua.Server.Features.Admin.Exports.ExportRequester.NotConfirmed);
+        }
+
         await using (var scope = _scopeFactory.CreateAsyncScope())
         {
             var blocked = await Honua.Server.Features.Admin.Exports.ExportUnpublishGuard
@@ -169,7 +175,8 @@ internal sealed partial class TileCacheJobService : ITileCacheJobService
 
         var retry = new TileOperationSubmission(request, requestedBy, schemaName)
         {
-            TenantId = OperationTenantAuthorization.OwnerTenantOf(job)
+            TenantId = OperationTenantAuthorization.OwnerTenantOf(job),
+            Requester = job.Audit.SubmitterSecurityContext
         };
         return await SubmitAsync(retry, cancellationToken)
             .ConfigureAwait(false);
@@ -202,7 +209,12 @@ internal sealed partial class TileCacheJobService : ITileCacheJobService
             CreatedAt = now,
             UpdatedAt = now,
             CurrentPhase = "Queued",
-            Audit = new OperationAuditInfo { RequestedBy = submission.RequestedBy, TenantId = submission.TenantId },
+            Audit = new OperationAuditInfo
+            {
+                RequestedBy = submission.RequestedBy,
+                TenantId = submission.TenantId,
+                SubmitterSecurityContext = submission.Requester
+            },
             // Concurrent generations of one (service, gridset, style) window run one at a time, so two
             // workers never seed, expire or delete the same key window at once.
             Concurrency = new OperationConcurrencyPolicy
@@ -399,6 +411,9 @@ internal sealed record TileOperationSubmission(
     string? SchemaName = null)
 {
     public string? TenantId { get; init; }
+
+    // Whose rights decide what an Export may hold. Other operations fill a store that every reader shares and leave it unset.
+    public JobSecurityContext? Requester { get; init; }
 
     public static TileOperationSubmission FromRequest(HttpContext context, TileOperationStartRequest request)
         => new(

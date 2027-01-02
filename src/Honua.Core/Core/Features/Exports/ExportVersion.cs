@@ -35,6 +35,9 @@ public sealed record ExportVersion
     public required ExportArtifacts Artifacts { get; init; }
 
     public required ExportValidation Validation { get; init; }
+
+    // True when the Export's requester may not read every row and field of the Layer.
+    public bool IsPartOfLayer { get; init; }
 }
 
 public sealed record ExportSourceLayer(string Service, string Layer)

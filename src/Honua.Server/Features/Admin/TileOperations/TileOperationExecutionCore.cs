@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using Honua.Core.Configuration;
+using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -60,6 +61,8 @@ internal sealed partial class TileOperationExecutionCore
     internal Func<TileOperationProgress, CancellationToken, Task>? ProgressWriter { private get; init; }
 
     internal DateTimeOffset? JobCreatedAt { private get; init; }
+
+    internal OperationAuditInfo Audit { private get; init; } = new();
 
     private Task WriteProgressAsync(TileOperationProgress progress, CancellationToken cancellationToken)
         => ProgressWriter != null

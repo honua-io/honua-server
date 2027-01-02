@@ -201,7 +201,8 @@ internal sealed partial class TileCacheJobExecutor : IJobExecutor
             ProgressWriter = run.Progress.WriteAsync,
             JobCreatedAt = run.Job.CreatedAt,
             TenantId = run.Job.Audit.TenantId,
-            SchemaName = run.SchemaName
+            SchemaName = run.SchemaName,
+            Audit = run.Job.Audit
         };
 
     private async Task<TileOperationProgress> RunCoreAsync(
@@ -214,6 +215,7 @@ internal sealed partial class TileCacheJobExecutor : IJobExecutor
         using var scope = _serviceScopeFactory.CreateScope();
         var schemaContext = scope.ServiceProvider.GetService<SchemaContext>();
         var previousSchema = schemaContext?.CurrentSchema;
+        // An Export reads with the rights of its requester instead.
         try
         {
             if (!string.IsNullOrWhiteSpace(run.SchemaName) && schemaContext != null)

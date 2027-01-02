@@ -51,6 +51,7 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
     public Task InitializeAsync()
     {
         host.RestoreSeededGraph();
+        host.AfterUpload = null;
         _client = _fixture.CreateAdminClient();
         return Task.CompletedTask;
     }
@@ -70,6 +71,8 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
 
         internal WebAppFixture Fixture { get; } = new WebAppFixture().WithProductionJobSubstrate();
 
+        internal Func<Task>? AfterUpload { get; set; }
+
         public async Task InitializeAsync()
         {
             // The shared host otherwise authenticates every caller as an admin.
@@ -88,14 +91,15 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
         public Task DisposeAsync() => Fixture.DisposeAsync();
 
         // Storage closes each uploaded stream, as S3 does, so a read after upload fails here too.
-        private static void CloseUploadedStreams(IServiceCollection services)
+        private void CloseUploadedStreams(IServiceCollection services)
         {
             var registered = services.Last(descriptor => descriptor.ServiceType == typeof(ICloudFileStorage));
             services.RemoveAll<ICloudFileStorage>();
             services.AddSingleton(provider => ClosingUploadStorage.Wrap((ICloudFileStorage)(
                 registered.ImplementationInstance
                 ?? registered.ImplementationFactory?.Invoke(provider)
-                ?? ActivatorUtilities.CreateInstance(provider, registered.ImplementationType!))));
+                ?? ActivatorUtilities.CreateInstance(provider, registered.ImplementationType!)),
+                () => AfterUpload?.Invoke() ?? Task.CompletedTask));
         }
 
         // The graph revision only moves forward, as the host's revision-keyed readers expect.
@@ -582,17 +586,20 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
         using (json)
         {
             status.Should().Be(OperationStatus.Completed, Property(json!.RootElement, "errorMessage").ToString());
-            return Property(json.RootElement, "publishedExportVersion").Deserialize<PublishedExportVersion>(
-                new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+            return ReadPublished(json.RootElement);
         }
     }
+
+    private static PublishedExportVersion ReadPublished(JsonElement progress)
+        => Property(progress, "publishedExportVersion").Deserialize<PublishedExportVersion>(
+            new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
 
     private Task<(OperationStatus? Status, JsonDocument? Json)> RunAsync(string identityField)
         => RunAsync(PublishBody(identityField));
 
-    private async Task<(OperationStatus? Status, JsonDocument? Json)> RunAsync(object body)
+    private async Task<(OperationStatus? Status, JsonDocument? Json)> RunAsync(object body, HttpClient? requester = null)
     {
-        using var response = await _client.PostAsJsonAsync(ExportsRoute, body);
+        using var response = await (requester ?? _client).PostAsJsonAsync(ExportsRoute, body);
         response.StatusCode.Should().Be(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
         using var started = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var jobId = Property(Property(started.RootElement, "data"), "jobId").GetString()!;

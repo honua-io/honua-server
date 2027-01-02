@@ -79,6 +79,8 @@ public sealed record ExportVersionResponse
 
     public long? FeatureCount { get; init; }
 
+    public bool? IsPartOfLayer { get; init; }
+
     public required IReadOnlyList<ExportArtifactResponse> Artifacts { get; init; }
 }
 

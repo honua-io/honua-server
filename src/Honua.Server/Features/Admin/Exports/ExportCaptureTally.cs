@@ -23,6 +23,8 @@ internal sealed class ExportCaptureTally(ExportFields fields, long expectedCount
     private readonly long _thumbnailStride = Math.Max(1, (expectedCount + ExportThumbnail.MaxFeatures - 1) / ExportThumbnail.MaxFeatures);
     private readonly bool _identityIsObjectId = fields.IdentityIsObjectId;
 
+    public bool IsPartOfLayer { get; init; }
+
     public int FeatureCount { get; private set; }
 
     public IReadOnlyList<Feature> ThumbnailFeatures => _thumbnailFeatures;
@@ -41,7 +43,9 @@ internal sealed class ExportCaptureTally(ExportFields fields, long expectedCount
     {
         if (_envelope.IsNull)
         {
-            throw new ExportException("Export needs at least one feature with a non-empty geometry.");
+            throw new ExportException(IsPartOfLayer
+                ? "The requester of this Export may read no feature of this Layer that has a geometry."
+                : "Export needs at least one feature with a non-empty geometry.");
         }
 
         return ([_envelope.MinX, _envelope.MinY, _envelope.MaxX, _envelope.MaxY], _geometryTypes.ToList());

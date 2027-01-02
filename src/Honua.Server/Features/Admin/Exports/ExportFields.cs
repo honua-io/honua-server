@@ -43,19 +43,22 @@ internal sealed record ExportFields
         return (field, stable);
     }
 
-    public static ExportFields Resolve(MetadataV2Object resource, string identityField)
+    public static ExportFields Resolve(MetadataV2Object resource, string identityField, ImmutableArray<string> withheld = default)
     {
+        bool IsHidden(MetadataV2Field field)
+            => field.Hidden || (!withheld.IsDefaultOrEmpty && withheld.Contains(field.Name, StringComparer.OrdinalIgnoreCase));
+
         var geometry = resource.FindPrimaryGeometryField();
         var source = resource.SchemaFields
             .Where(field => field.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography)
                 && !string.Equals(field.Name, geometry?.Name, StringComparison.OrdinalIgnoreCase))
             .ToList();
-        var hidden = source.Where(field => field.Hidden).Select(field => field.Name).ToImmutableArray();
-        var visible = source.Where(field => !field.Hidden).ToList();
+        var hidden = source.Where(IsHidden).Select(field => field.Name).ToImmutableArray();
+        var visible = source.Where(field => !IsHidden(field)).ToList();
         var objectIdField = resource.FindPrimaryIdField()?.Name ?? FieldNames.ObjectId;
         ValidatePublishable(visible, hidden, (identityField, objectIdField));
 
-        var declared = BuildDeclaredFields(source, visible, (identityField, objectIdField));
+        var declared = BuildDeclaredFields(source.Where(IsHidden), visible, (identityField, objectIdField));
         var parquetFields = GeoParquetFeatureWriter
             .ResolveSelectedFields(resource, objectIdField, visible.Select(field => field.Name).ToArray())
             .Where(field => field.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography))
@@ -75,13 +78,13 @@ internal sealed record ExportFields
     }
 
     private static List<ExportVersionField> BuildDeclaredFields(
-        IReadOnlyList<MetadataV2Field> source,
+        IEnumerable<MetadataV2Field> hidden,
         IReadOnlyList<MetadataV2Field> visible,
         (string IdentityField, string ObjectIdField) keys)
     {
         var declared = visible.Select(field =>
                 AsText(field, keys.IdentityField, keys.ObjectIdField) ? DescribeAsText(field) : Describe(field))
-            .Concat(source.Where(field => field.Hidden && DescriptorType(field.Type) is not null
+            .Concat(hidden.Where(field => DescriptorType(field.Type) is not null
                     && ExportRequestRules.IsPortableFieldName(field.Name))
                 .Select(field => new ExportVersionField(field.Name, DescriptorType(field.Type)!, Public: false)))
             .ToList();
