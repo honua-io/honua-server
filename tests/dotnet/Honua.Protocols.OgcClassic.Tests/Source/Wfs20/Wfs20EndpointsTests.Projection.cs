@@ -10,6 +10,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.TestKit.Helpers;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20;
 
@@ -148,6 +149,63 @@ public sealed partial class Wfs20EndpointsTests
         using var requestContent = new StringContent(request.ToString(), Encoding.UTF8, "application/xml");
         using var response = await _fixture.Client.PostAsync("/wfs", requestContent);
         await AssertProjectedGeometryAsync(response, geometryCount);
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /wfs")]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    [Operation(Operations.Query)]
+    public async Task Wfs_GetFeature_CsvWithFieldAliasAndComputedField_UsesExposedHeadersAndEvaluatedValues()
+    {
+        var application = await StartIsolatedApplicationAsync();
+        try
+        {
+            ConfigureCsvAliasAndComputedField(application);
+            await AssertCsvUsesExposedFieldsAsync(application.Client);
+        }
+        finally
+        {
+            await application.DisposeAsync();
+        }
+    }
+
+    internal static async Task AssertCsvUsesExposedFieldsAsync(HttpClient client)
+    {
+        using var response = await client.GetAsync(
+            "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=Test_Layer&COUNT=2" +
+            "&PROPERTYNAME=name,kind,category_upper&SORTBY=objectid%20A&OUTPUTFORMAT=csv");
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+
+        var lines = content.Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries);
+        lines.Should().HaveCount(3);
+        lines[0].Should().Be("typeName,id,name,kind,category_upper,geometry");
+        lines[1].Should().Contain(",Test Feature,test,TEST,");
+        lines[2].Should().Contain(",Another Feature,sample,SAMPLE,");
+    }
+
+    internal static void ConfigureCsvAliasAndComputedField(WebAppFixture application)
+    {
+        var snapshot = application.GetCurrentV2GraphSnapshot();
+        var publication = snapshot.Graph.Publications.First(static p => p.LayerIndex == WebAppFixture.TestLayerId);
+        var resource = snapshot.Graph.Resources.Single(r => r.Metadata.Id == publication.ResourceId);
+        MetadataV2Field[] fields =
+        [
+            .. resource.SchemaFields,
+            new MetadataV2Field
+            {
+                Name = "category_upper",
+                Type = MetadataV2FieldType.String,
+                Nullable = true,
+                Expression = "Upper($feature.category)",
+            },
+        ];
+        var aliases = new Dictionary<string, string> { ["category"] = "kind" };
+        application.MutateV2Graph(graph => graph with
+        {
+            Resources = [.. graph.Resources.Select(r => r.Metadata.Id == resource.Metadata.Id ? r with { SchemaFields = fields } : r)],
+            Publications = [.. graph.Publications.Select(p => p.ResourceId == resource.Metadata.Id ? p with { FieldAliases = aliases } : p)],
+        });
     }
 
     private static async Task AssertProjectedGeometryAsync(HttpResponseMessage response, int geometryCount)

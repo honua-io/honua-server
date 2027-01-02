@@ -126,29 +126,10 @@ internal sealed partial class Wfs20Handler
     private static WfsCsvColumns BuildCsvColumns(IReadOnlyList<WfsCsvProjection> projections)
     {
         var headers = projections
-            .SelectMany(GetCsvFieldNames)
+            .SelectMany(static projection => CreateTabularShape(projection.Descriptor, projection.OutFields).ExposedNames)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
         var includeGeometry = projections.Any(static projection => HasGeometry(projection.Descriptor.Resource));
         return new WfsCsvColumns(headers) { IncludeGeometry = includeGeometry };
-    }
-
-    private static IEnumerable<string> GetCsvFieldNames(WfsCsvProjection projection)
-        => GetProjectedAttributeFields(projection.Descriptor.Resource, projection.OutFields)
-            .Select(static field => field.Name);
-
-    private static WfsCsvShape CreateAlignedCsvShape(
-        WfsFeatureTypeDescriptor descriptor,
-        MetadataV2Field[] fields,
-        WfsCsvColumns columns)
-    {
-        var byName = new Dictionary<string, MetadataV2Field>(fields.Length, StringComparer.OrdinalIgnoreCase);
-        foreach (var field in fields)
-        {
-            byName[field.Name] = field;
-        }
-
-        var alignedFields = columns.AttributeHeaders.Select(header => byName.GetValueOrDefault(header)).ToArray();
-        return new WfsCsvShape(descriptor, alignedFields) { IncludeGeometry = columns.IncludeGeometry };
     }
 }

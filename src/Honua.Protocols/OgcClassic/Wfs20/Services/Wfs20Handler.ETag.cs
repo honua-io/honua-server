@@ -77,9 +77,8 @@ internal sealed partial class Wfs20Handler
 
         var result = await pagedFeatureReader.QueryPageAsync(input.Descriptor.StorageLayerId, input.Query, cancellationToken);
         var outFields = input.RequestedOutFields ?? input.Query.OutFields;
-        var attributeFields = GetProjectedAttributeFields(input.Descriptor.Resource, outFields).ToArray();
         var columns = BuildCsvColumns([new WfsCsvProjection(input.Descriptor, outFields)]);
-        var shape = CreateAlignedCsvShape(input.Descriptor, attributeFields, columns);
+        var shape = AlignToHeaders(CreateTabularShape(input.Descriptor, outFields), columns);
         var csv = WriteCsvHeader(columns);
         AppendCsvRows(csv, shape, result.Items);
 
