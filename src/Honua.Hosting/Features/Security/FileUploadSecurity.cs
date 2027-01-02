@@ -309,27 +309,10 @@ internal static class FileUploadSecurity
 
         await using var stream = await openReadStream();
 
-        // Read first few KB for magic number detection
-        var signatureLength = (int)Math.Min(8192, scanLimit);
-        var buffer = ArrayPool<byte>.Shared.Rent(signatureLength);
-        try
+        var signatureResult = await ScanBinarySignatureAsync(stream, fileName, scanLimit, cancellationToken);
+        if (!signatureResult.IsValid)
         {
-            var bytesRead = await stream.ReadAsync(buffer.AsMemory(0, signatureLength), cancellationToken);
-
-            if (bytesRead == 0)
-            {
-                return FileValidationResult.Invalid("File appears to be empty or cannot be read.");
-            }
-
-            var signatureResult = UploadContentSignature.Validate(buffer.AsSpan(0, bytesRead), fileName);
-            if (!signatureResult.IsValid)
-            {
-                return signatureResult;
-            }
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+            return signatureResult;
         }
 
         // Additional content validation for text files. The deep dangerous-pattern scan reads
@@ -347,6 +330,40 @@ internal static class FileUploadSecurity
         }
 
         return FileValidationResult.Valid();
+    }
+
+    private static async Task<FileValidationResult> ScanBinarySignatureAsync(
+        Stream stream,
+        string fileName,
+        long scanLimit,
+        CancellationToken cancellationToken)
+    {
+        const int chunkBufferSize = 8192;
+        var bufferSize = (int)Math.Min(chunkBufferSize, scanLimit);
+        var buffer = ArrayPool<byte>.Shared.Rent(bufferSize);
+        var scanner = UploadContentSignature.CreateScanner(fileName, scanLimit);
+        var remaining = scanLimit;
+        try
+        {
+            while (remaining > 0 && !scanner.IsComplete)
+            {
+                var toRead = (int)Math.Min(bufferSize, remaining);
+                var bytesRead = await stream.ReadAsync(buffer.AsMemory(0, toRead), cancellationToken);
+                if (bytesRead == 0)
+                {
+                    break;
+                }
+
+                scanner.Advance(buffer.AsSpan(0, bytesRead));
+                remaining -= bytesRead;
+            }
+
+            return scanner.Complete();
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+        }
     }
 
     private static async Task<FileValidationResult> ValidateTextFileContentAsync(Stream stream, CancellationToken cancellationToken)

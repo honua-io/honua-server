@@ -315,6 +315,61 @@ public class FileUploadSecurityTests
         Assert.False(result.IsValid);
     }
 
+    [UnitTest]
+    [SecurityTest]
+    public async Task ValidateFileContent_BinaryPayloadPast8KiBWithinConfiguredScanLimit_RejectsFile()
+    {
+        var payload = new byte[12_288];
+        Array.Fill(payload, (byte)'A');
+        payload[10_000] = 0;
+        payload[10_001] = 0;
+
+        var withinLimit = await FileUploadSecurity.ValidateFileContentAsync(
+            "data.csv", "text/csv", payload.Length, () => new MemoryStream(payload, false), maxScanSizeBytes: 16_384);
+        var cappedAt8KiB = await FileUploadSecurity.ValidateFileContentAsync(
+            "data.csv", "text/csv", payload.Length, () => new MemoryStream(payload, false), maxScanSizeBytes: 8_192);
+
+        Assert.False(withinLimit.IsValid);
+        Assert.Equal(UploadContentSignature.NotTextMessage, withinLimit.ErrorMessage);
+        Assert.True(cappedAt8KiB.IsValid);
+    }
+
+    [UnitTheory]
+    [SecurityTest]
+    [InlineData("parcels.tsv", "text/tab-separated-values", "id\tname\n1\talpha\n")]
+    [InlineData("parcels.gml", "application/gml+xml", "<FeatureCollection></FeatureCollection>")]
+    public async Task ValidateFileAsync_TsvAndGmlWithRegisteredMimeTypes_AcceptsFile(
+        string fileName, string contentType, string body)
+    {
+        var mockFile = CreateMockFormFile(fileName, contentType, Encoding.UTF8.GetBytes(body));
+
+        var result = await FileUploadSecurity.ValidateFileAsync(mockFile);
+
+        Assert.True(result.IsValid, result.ErrorMessage);
+    }
+
+    [UnitTheory]
+    [SecurityTest]
+    [InlineData(".shp", "application/octet-stream"), InlineData(".dbf", "application/octet-stream"), InlineData(".shx", "application/octet-stream")]
+    [InlineData(".prj", "text/plain"), InlineData(".cpg", "text/plain"), InlineData(".sbn", "application/octet-stream")]
+    [InlineData(".sbx", "application/octet-stream"), InlineData(".fbn", "application/octet-stream"), InlineData(".fbx", "application/octet-stream")]
+    [InlineData(".zip", "application/zip"), InlineData(".csv", "text/csv"), InlineData(".tsv", "text/tab-separated-values")]
+    [InlineData(".txt", "text/plain"), InlineData(".xls", "application/vnd.ms-excel"), InlineData(".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")]
+    [InlineData(".geojson", "application/geo+json"), InlineData(".json", "application/json"), InlineData(".esrijson", "application/json")]
+    [InlineData(".gpkg", "application/geopackage+sqlite3"), InlineData(".wkt", "application/wkt"), InlineData(".wkb", "application/octet-stream")]
+    [InlineData(".gpx", "application/gpx+xml"), InlineData(".kml", "application/vnd.google-earth.kml+xml"), InlineData(".kmz", "application/vnd.google-earth.kmz")]
+    [InlineData(".gml", "application/gml+xml"), InlineData(".xml", "application/xml"), InlineData(".tab", "text/plain")]
+    [InlineData(".mif", "text/plain"), InlineData(".mid", "text/plain"), InlineData(".gdb", "application/octet-stream")]
+    [InlineData(".parquet", "application/vnd.apache.parquet"), InlineData(".geoparquet", "application/vnd.apache.parquet"), InlineData(".fgb", "application/vnd.flatgeobuf")]
+    [InlineData(".tif", "image/tiff"), InlineData(".tiff", "image/geotiff"), InlineData(".png", "image/png")]
+    [InlineData(".jpg", "image/jpeg"), InlineData(".jpeg", "image/jpeg"), InlineData(".pgw", "text/plain")]
+    [InlineData(".jgw", "text/plain"), InlineData(".tfw", "text/plain"), InlineData(".wld", "text/plain")]
+    public void ValidateMimeType_EveryAllowedExtension_AcceptsRegisteredMimeType(string extension, string mimeType)
+    {
+        Assert.True(FileUploadSecurity.ValidateFileExtension("sample" + extension).IsValid);
+        Assert.True(FileUploadSecurity.ValidateMimeType(mimeType).IsValid);
+    }
+
     private static Func<Stream> FailAfterTheSignatureRead()
     {
         var opened = 0;
