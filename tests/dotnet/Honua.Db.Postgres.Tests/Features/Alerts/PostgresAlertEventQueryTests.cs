@@ -426,6 +426,14 @@ public sealed class PostgresAlertEventQueryTests(PostgresFixture fixture)
                 rule_name TEXT NOT NULL DEFAULT ''
             );
 
+            CREATE TABLE IF NOT EXISTS "{{schema}}".alert_dispatch (
+                dispatch_id BIGSERIAL PRIMARY KEY,
+                event_id BIGINT NOT NULL REFERENCES "{{schema}}".alert_events(event_id) ON DELETE CASCADE,
+                channel_type SMALLINT NOT NULL,
+                status SMALLINT NOT NULL DEFAULT 0,
+                delivered_at TIMESTAMPTZ
+            );
+
             CREATE TABLE IF NOT EXISTS "{{schema}}".alert_event_lifecycle (
                 event_id BIGINT PRIMARY KEY REFERENCES "{{schema}}".alert_events(event_id) ON DELETE CASCADE,
                 lifecycle_status SMALLINT NOT NULL DEFAULT 0,

@@ -626,5 +626,114 @@ class RunFixtureExpansionV2Tests(unittest.TestCase):
         self.assertIsNotNone(res.error)
 
 
+def _resign_receipt(receipt: dict) -> dict:
+    body = {k: v for k, v in receipt.items() if k != "receiptDigest"}
+    return {**body, "receiptDigest": runner.VERIFIER.canonical_json_digest(body)}
+
+
+class VerifyFixtureExpansionV2ReceiptTests(unittest.TestCase):
+    def _build_valid_receipt(self) -> dict:
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _make_handler(MockFixtureServer().handle))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.server_close)
+        base_url = f"http://127.0.0.1:{server.server_address[1]}"
+        target = runner.CandidateTarget(base_url, VALID_SHA, VALID_DIGEST, VALID_CUT)
+        receipt, ok = runner.run_harness(REPO_ROOT, target, {"oidc_signing_key": SIGNING_KEY})
+        self.assertTrue(ok)
+        return receipt
+
+    def test_verify_rejects_wrong_manifest_id(self) -> None:
+        receipt = self._build_valid_receipt()
+        receipt["manifestId"] = "honua.client-certification-fixture-expansion/v999"
+        tampered = _resign_receipt(receipt)
+        problems = runner.verify_receipt(tampered, REPO_ROOT, {"require_all_tranche2": True})
+        self.assertTrue(any("manifestId" in p for p in problems), problems)
+
+    def test_verify_rejects_duplicate_result_ids(self) -> None:
+        receipt = self._build_valid_receipt()
+        receipt["results"].append(dict(receipt["results"][0]))
+        receipt["summary"]["total"] = len(receipt["results"])
+        receipt["summary"]["passed"] = len(receipt["results"])
+        tampered = _resign_receipt(receipt)
+        problems = runner.verify_receipt(tampered, REPO_ROOT, {"require_all_tranche2": True})
+        self.assertTrue(any("duplicate" in p.lower() for p in problems), problems)
+
+    def test_verify_rejects_unknown_result_ids(self) -> None:
+        receipt = self._build_valid_receipt()
+        receipt["results"].append({
+            "id": "FIX2-FAKE-99",
+            "family": "crs-axis",
+            "status": "pass",
+            "statusCode": 200,
+            "method": "GET",
+            "path": "/fake",
+            "error": None,
+        })
+        receipt["summary"]["total"] = len(receipt["results"])
+        receipt["summary"]["passed"] = len(receipt["results"])
+        tampered = _resign_receipt(receipt)
+        problems = runner.verify_receipt(tampered, REPO_ROOT, {"require_all_tranche2": True})
+        self.assertTrue(any("unknown" in p.lower() for p in problems), problems)
+
+    def test_verify_rejects_mismatched_summary_families_and_row_family(self) -> None:
+        receipt = self._build_valid_receipt()
+        receipt["summary"]["families"] = ["crs-axis"]
+        tampered = _resign_receipt(receipt)
+        problems = runner.verify_receipt(tampered, REPO_ROOT, {"require_all_tranche2": True})
+        self.assertTrue(any("summary.families" in p for p in problems), problems)
+
+        wrong_row = self._build_valid_receipt()
+        wrong_row["results"][0]["family"] = "limits"
+        wrong_row["summary"]["families"] = sorted({row["family"] for row in wrong_row["results"]})
+        tampered_row = _resign_receipt(wrong_row)
+        row_problems = runner.verify_receipt(tampered_row, REPO_ROOT, {"require_all_tranche2": True})
+        self.assertTrue(any("family" in p for p in row_problems), row_problems)
+
+    def test_verify_enforces_generated_at_not_before_cut_at(self) -> None:
+        receipt = self._build_valid_receipt()
+        receipt["generatedAt"] = "2026-12-27T17:59:59Z"
+        before_cut = _resign_receipt(receipt)
+        problems = runner.verify_receipt(before_cut, REPO_ROOT, {"require_all_tranche2": True})
+        self.assertTrue(any("generatedAt" in p for p in problems), problems)
+
+        receipt["generatedAt"] = "2026-12-27T19:00:00+02:00"
+        offset_before_cut = _resign_receipt(receipt)
+        offset_problems = runner.verify_receipt(offset_before_cut, REPO_ROOT, {"require_all_tranche2": True})
+        self.assertTrue(any("generatedAt" in p for p in offset_problems), offset_problems)
+
+        receipt["generatedAt"] = VALID_CUT
+        at_cut = _resign_receipt(receipt)
+        self.assertEqual(runner.verify_receipt(at_cut, REPO_ROOT, {"require_all_tranche2": True}), [])
+
+        receipt["generatedAt"] = "2026-12-27T18:00:00"
+        naive_ts = _resign_receipt(receipt)
+        naive_problems = runner.verify_receipt(naive_ts, REPO_ROOT, {"require_all_tranche2": True})
+        self.assertTrue(any("generatedAt" in p for p in naive_problems), naive_problems)
+
+    def test_verify_cli_supports_expected_cut_at(self) -> None:
+        receipt = self._build_valid_receipt()
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt_path = Path(tmp) / "receipt.json"
+            receipt_path.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+            ok_rc = runner.main([
+                "verify",
+                "--receipt", str(receipt_path),
+                "--expected-source-sha", VALID_SHA,
+                "--expected-image-digest", VALID_DIGEST,
+                "--expected-cut-at", VALID_CUT,
+                "--require-all-tranche2",
+            ])
+            self.assertEqual(ok_rc, 0)
+            bad_rc = runner.main([
+                "verify",
+                "--receipt", str(receipt_path),
+                "--expected-cut-at", "2026-12-27T19:00:00Z",
+                "--require-all-tranche2",
+            ])
+            self.assertEqual(bad_rc, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

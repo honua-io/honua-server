@@ -83,6 +83,9 @@ before sending. If the scratch volume fills anyway, GeoParquet queries answer
 | User home and fallback data-protection keys | `/tmp/honua/.aspnet/DataProtection-Keys` | `HOME`; shared production keys are persisted in PostgreSQL |
 | Logs | Standard output/error | An operator-added file sink must use a separately configured writable path |
 
+The image sets every value above. Without `TemporaryFiles__StorageDirectory`, a server uses `honua-temp-<user>` under
+`TMPDIR`, or under `/tmp` if `TMPDIR` is not set, so two accounts on one machine do not share a directory.
+
 When moving the temporary root, set `HOME`, `TMPDIR`, `XDG_CACHE_HOME` and
 `TemporaryFiles__StorageDirectory` together. Explicit geoprocessing overrides must
 point at writable paths too. Local file storage holds uploads and attachments that
@@ -91,8 +94,8 @@ the database refers to, so it must survive restarts: mount a volume at
 `FileStorage__Provider=AwsS3` or `AzureBlob`. Outside Development the server
 refuses to start with Local storage under a temporary directory such as `/tmp`.
 With a read-only root, that volume is the one writable path outside `/tmp/honua`. The server still starts when it
-cannot use `TemporaryFiles__StorageDirectory`: it logs an error, and the `temporary-storage` health check reports
-`Degraded` until uploads and exports that need the directory can work again. Diagnostics are disabled by default; enabling .NET diagnostic sockets
+cannot write to `TMPDIR` or `TemporaryFiles__StorageDirectory`, or when the disk is full: it logs an error, the
+`temporary-storage-unusable` finding opens, and the `temporary-storage` health check reports `Degraded` until uploads and exports that need the directory can work again. Diagnostics are disabled by default; enabling .NET diagnostic sockets
 requires a writable `TMPDIR` or an explicit writable diagnostic socket path.
 
 The image health check executes `/app/honua-healthcheck --ready` directly and

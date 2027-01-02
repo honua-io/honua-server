@@ -19,6 +19,8 @@ public interface IImportReportStore
 
     Task<IReadOnlyList<ImportReport>> ListForDatasetAsync(ImportReportDatasetQuery query, CancellationToken cancellationToken);
 
+    Task<ImportListPage> ListImportsAsync(ImportListQuery query, CancellationToken cancellationToken);
+
     Task<ImportReportRowPage> ListRowsAsync(ImportReportRowQuery query, CancellationToken cancellationToken);
 
     Task<IReadOnlyList<string>> ListRejectedPropertyNamesAsync(string reportId, CancellationToken cancellationToken);

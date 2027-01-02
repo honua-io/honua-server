@@ -64,7 +64,7 @@ public sealed partial class OpsNotificationServiceTests
         notice.Title.Should().Be("The import into parcels failed");
         notice.Body.Should().Contain("parcels.csv").And.NotContain("job-exact");
         notice.Title.Should().NotContain("job-exact");
-        notice.JobId.Should().BeNull();
+        notice.JobId.Should().Be("job-exact", "an agent finds the failed job by it");
         notice.Attributes!["importReport"].Should().Be("/api/v1/admin/import/reports?table=parcels");
     }
 
