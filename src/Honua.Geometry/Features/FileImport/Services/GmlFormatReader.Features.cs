@@ -46,11 +46,9 @@ internal static partial class GmlFormatReader
                 continue;
             }
 
-            // The first child element is the application-schema feature type
-            // (e.g. <sf:SomeFeature>, <gml:boundedBy>, etc.) Skip gml:boundedBy
             if (reader.LocalName == "boundedBy")
             {
-                await reader.SkipAsync();
+                await SkipElementToEndAsync(reader, cancellationToken);
                 continue;
             }
 
@@ -98,6 +96,12 @@ internal static partial class GmlFormatReader
             var childNs = reader.NamespaceURI;
             var childLocal = reader.LocalName;
 
+            if (childLocal == "boundedBy")
+            {
+                await SkipElementToEndAsync(reader, cancellationToken);
+                continue;
+            }
+
             // GML geometry elements are in the GML namespace
             if (IsGmlNamespace(childNs))
             {
@@ -108,13 +112,6 @@ internal static partial class GmlFormatReader
                     geometry = parsed.Geometry ?? geometry;
                     continue;
                 }
-            }
-
-            // Property wrapper: the child of a non-GML property element may be a geometry
-            if (childLocal == "boundedBy")
-            {
-                await reader.SkipAsync();
-                continue;
             }
 
             // Try to read property value — may be a geometry or a text value
@@ -180,6 +177,27 @@ internal static partial class GmlFormatReader
         }
 
         return new Feature(geometry, WithRepeatedValuesAsArrays(attributes));
+    }
+
+    private static async Task SkipElementToEndAsync(XmlReader reader, CancellationToken cancellationToken)
+    {
+        if (reader.IsEmptyElement)
+        {
+            return;
+        }
+
+        var localName = reader.LocalName;
+        var depth = reader.Depth;
+        while (await reader.ReadAsync())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            EnsureXmlDepth(reader);
+
+            if (IsEndOfElement(reader, localName, depth))
+            {
+                return;
+            }
+        }
     }
 
     // A geometry element whose coordinates cannot be read is skipped to its end tag so the rest of the
