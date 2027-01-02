@@ -4,7 +4,6 @@
 using System.Diagnostics;
 using System.Text.Json;
 using Honua.Core.Configuration;
-using Honua.Core.Exceptions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
@@ -300,8 +299,7 @@ internal static class NAServerEndpoints
         var datasetId = string.IsNullOrWhiteSpace(configuration.NetworkDatasetId)
             ? NetworkDataset.DefaultId
             : configuration.NetworkDatasetId;
-        return await datasets.ResolveAsync(datasetId, ct).ConfigureAwait(false)
-            ?? throw new ServiceUnavailableException($"Network dataset '{datasetId}' is not registered or not active.");
+        return await datasets.ResolveActiveAsync(datasetId, ct).ConfigureAwait(false);
     }
 
     private static async Task<IResult> HandleRouteSolve(

@@ -163,6 +163,36 @@ public sealed class NAServerMetadataEndpointTests : IClassFixture<NAServerEndpoi
     [IntegrationTest]
     [Operation(Operations.ErrorHandling)]
     [Endpoint("GET /rest/services/{serviceId}/NAServer/{layerName}")]
+    public async Task DescribedNetwork_DatabaseHasNoRoadTables_IsUnavailable()
+    {
+        var fixture = new WebAppFixture().ConfigureServices(services =>
+        {
+            services.RemoveAll<IRoutingProvider>();
+            services.AddScoped<IRoutingProvider, TestRoutingProvider>();
+        });
+        await fixture.InitializeAsync();
+        try
+        {
+            (await ReadErrorCodeAsync(fixture, "/rest/services/Routing/NAServer/Route?f=json")).Should().Be(503);
+            (await ReadErrorCodeAsync(fixture, $"/rest/services/{WebAppFixture.TestServiceId}/GPServer/GetToolInfo/execute?f=json"))
+                .Should().Be(503);
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    private static async Task<int> ReadErrorCodeAsync(WebAppFixture fixture, string path)
+    {
+        using var response = await fixture.Client.GetAsync(path);
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return document.RootElement.GetProperty("error").GetProperty("code").GetInt32();
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ErrorHandling)]
+    [Endpoint("GET /rest/services/{serviceId}/NAServer/{layerName}")]
     public async Task UnsupportedLayer_ListOfNetworksCannotBeRead_IsNotFound()
     {
         var provider = Substitute.For<IRoutingProvider>();
@@ -185,10 +215,7 @@ public sealed class NAServerMetadataEndpointTests : IClassFixture<NAServerEndpoi
         await fixture.InitializeAsync();
         try
         {
-            using var response = await fixture.Client.GetAsync("/rest/services/Routing/NAServer/Route?f=json");
-
-            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-            document.RootElement.GetProperty("error").GetProperty("code").GetInt32().Should().Be(404);
+            (await ReadErrorCodeAsync(fixture, "/rest/services/Routing/NAServer/Route?f=json")).Should().Be(404);
         }
         finally
         {

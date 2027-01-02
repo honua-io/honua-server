@@ -174,6 +174,17 @@ public sealed class PgRoutingSameVertexTests
         => Assert.False(await ProviderReading(new InvalidOperationException("invalid profile"))
             .IsNetworkAvailableAsync(CancellationToken.None));
 
+    [Fact]
+    public async Task GetCapabilitiesAsync_RegisteredNetworkHasNoRoadTables_IsUnavailable()
+    {
+        var unusable = new InvalidOperationException("Network dataset requires a fully backed 'driving' travel profile.");
+
+        var refusal = await Assert.ThrowsAsync<ServiceUnavailableException>(
+            () => ProviderReading(unusable).GetCapabilitiesAsync(CancellationToken.None));
+
+        Assert.Same(unusable, refusal.InnerException);
+    }
+
     private static PgRoutingProvider ProviderReading(Exception failure)
         => new(
             new SingleSessionFactory(new NetworkAvailabilitySession(NetworkTableState.Populated)),
