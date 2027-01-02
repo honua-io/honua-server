@@ -13,12 +13,16 @@ public static class XmlDocumentLoader
     public static XDocument Load(XmlReader reader, LoadOptions loadOptions = LoadOptions.None)
     {
         using var scopedReader = new DocumentScopedNameReader(reader);
-        return XDocument.Load(scopedReader, loadOptions);
+        var document = XDocument.Load(scopedReader, loadOptions);
+        XmlDocumentNames.AttachWrittenPrefixes(document, scopedReader.ElementPrefixes, scopedReader.AttributePrefixes);
+        return document;
     }
 
     public static async Task<XDocument> LoadAsync(XmlReader reader, CancellationToken cancellationToken)
     {
         using var scopedReader = new DocumentScopedNameReader(reader);
-        return await XDocument.LoadAsync(scopedReader, LoadOptions.None, cancellationToken).ConfigureAwait(false);
+        var document = await XDocument.LoadAsync(scopedReader, LoadOptions.None, cancellationToken).ConfigureAwait(false);
+        XmlDocumentNames.AttachWrittenPrefixes(document, scopedReader.ElementPrefixes, scopedReader.AttributePrefixes);
+        return document;
     }
 }
