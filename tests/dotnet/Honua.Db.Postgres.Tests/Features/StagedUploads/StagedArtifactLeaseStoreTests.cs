@@ -104,21 +104,32 @@ public sealed class StagedArtifactLeaseStoreTests(PostgresFixture fixture) : IAs
     [IntegrationTest]
     public async Task RenewRacingTheSweep_NeverLosesAnArtifactItRenewed()
     {
+        var renewedCount = 0;
         for (var round = 0; round < 20; round++)
         {
             var hold = new StagedArtifactHold(await PublishAsync($"race-{round}"), "job");
             var leases = _schema.NewLeaseStore();
-            await leases.ClaimAsync(hold, TimeSpan.FromMilliseconds(15));
+            await leases.ClaimAsync(hold, _duration);
             await _schema.ExpireSessionAsync(hold.Session.SessionId);
+            await leases.RenewAsync(hold, TimeSpan.FromMilliseconds(round < 4 ? 250 : 15));
 
             var renewal = Record.ExceptionAsync(() => _schema.NewLeaseStore().RenewAsync(hold, _duration));
             await Task.WhenAll(renewal, _schema.NewCleanupStore().ExpireDueAsync(StagedUploadSchema.Tombstone));
 
-            if (await renewal is null)
+            var error = await renewal;
+            if (error is null)
             {
+                renewedCount++;
                 (await StoredStateAsync(hold)).Should().Be("completed", "the holder was told it still has the artifact");
             }
+            else
+            {
+                error.Should().BeOfType<StagedUploadException>()
+                    .Which.Failure.Should().Be(StagedUploadFailure.LeaseNotHeld);
+            }
         }
+
+        renewedCount.Should().BeGreaterThan(0, "at least one renewal must succeed so the post-renewal state assertion runs");
     }
 
     private Task<string> StoredStateAsync(StagedArtifactHold hold)
