@@ -351,11 +351,23 @@ public sealed partial class FeatureEditGateTests
         CalculatedTotal(DecimalCalculationResource("$feature.price"), attributes.SetItem("price", (short)7)).Should().Be("7");
     }
 
+    [UnitTest]
+    public void AttributeRules_DecimalUnroundedQuotientWithoutPrecisionOrScale_AvoidsBinaryNoise()
+        => CalculatedTotal(
+                DecimalCalculationResource("return 10 / 3;", precision: null, scale: null),
+                ImmutableDictionary<string, object?>.Empty)
+            .Should().Be("3.3333333333333333333333333333");
+
     [UnitTheory]
     [InlineData("return 1234567890123456;", 0, "1234567890123456")]
     [InlineData("return 12345678901234.56;", 2, "12345678901234.56")]
     [InlineData("Round(12345678901234.561, 2)", 2, "12345678901234.56")]
     [InlineData("Round(10 / 3, 2) * 100", 2, "333")]
+    [InlineData("Round(1000000000000000 / 3, 2)", 2, "333333333333333.33")]
+    [InlineData("Round(9999999999999999.98 / 7, 2)", 2, "1428571428571428.57")]
+    [InlineData("Round(9999999999999999.99 / 7, 2)", 2, "1428571428571428.57")]
+    [InlineData("Round(8670149358411.04 / 1.08, 2)", 2, "8027916072602.81")]
+    [InlineData("Round((10 / 3) * 0.1, 2)", 2, "0.33")]
     [InlineData("Abs(-12345678901234.56)", 2, "12345678901234.56")]
     [InlineData("Floor(1234567890123456.7)", 0, "1234567890123456")]
     [InlineData("Ceil(1234567890123455.1)", 0, "1234567890123456")]

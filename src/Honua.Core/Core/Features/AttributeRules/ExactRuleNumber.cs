@@ -5,8 +5,14 @@ using System.Globalization;
 
 namespace Honua.Core.Features.AttributeRules;
 
-// A number a rule expression holds exactly in base 10. It has no form for inputs that decimal
-// would overflow, flush to zero or shorten, so callers fall back to binary double for those.
+internal enum RuleNumberMode
+{
+    AsStored,
+    ExactDecimal
+}
+
+// A base-10 number held in CLR decimal. Inputs that decimal would overflow, flush to zero,
+// or round past its 28-digit scale fall back to binary double.
 internal readonly record struct ExactRuleNumber
 {
     private const int MaxDecimalScale = 28;
@@ -17,7 +23,7 @@ internal readonly record struct ExactRuleNumber
     // Dividing by one at full scale drops trailing fractional zeros.
     private const decimal OneAtFullScale = 1.0000000000000000000000000000m;
 
-    public ExactRuleNumber(decimal value) => Value = value / OneAtFullScale;
+    public ExactRuleNumber(decimal value) => Value = value == 0m ? 0m : value / OneAtFullScale;
 
     public decimal Value { get; }
 
@@ -46,16 +52,16 @@ internal readonly record struct ExactRuleNumber
             ? new(parsed)
             : null;
 
-    public static ExactRuleNumber? Calculate(ExactRuleNumber left, ExactRuleNumber right, char op)
+    public ExactRuleNumber? Calculate(char op, ExactRuleNumber right, RuleNumberMode mode)
     {
         try
         {
             return op switch
             {
-                '+' => new(left.Value + right.Value),
-                '-' => new(left.Value - right.Value),
-                '*' when left.Value.Scale + right.Value.Scale <= MaxDecimalScale => new(left.Value * right.Value),
-                '/' => TerminatingQuotient(left, right),
+                '+' => new(Value + right.Value),
+                '-' => new(Value - right.Value),
+                '*' => Product(right, mode),
+                '/' => Quotient(right, mode),
                 _ => null
             };
         }
@@ -69,10 +75,31 @@ internal readonly record struct ExactRuleNumber
 
     public override string ToString() => ToDouble().ToString(CultureInfo.InvariantCulture);
 
-    private static ExactRuleNumber? TerminatingQuotient(ExactRuleNumber left, ExactRuleNumber right)
+    private ExactRuleNumber? Product(ExactRuleNumber right, RuleNumberMode mode)
     {
-        var quotient = new ExactRuleNumber(left.Value / right.Value);
-        return quotient.Value.Scale <= MaxTerminatingQuotientScale && quotient.Value * right.Value == left.Value
+        if (Value.Scale + right.Value.Scale <= MaxDecimalScale)
+        {
+            return new(Value * right.Value);
+        }
+
+        if (mode != RuleNumberMode.ExactDecimal)
+        {
+            return null;
+        }
+
+        var product = Value * right.Value;
+        return Value != 0m && right.Value != 0m && product == 0m ? null : new(product);
+    }
+
+    private ExactRuleNumber? Quotient(ExactRuleNumber right, RuleNumberMode mode)
+    {
+        var quotient = new ExactRuleNumber(Value / right.Value);
+        if (mode == RuleNumberMode.ExactDecimal)
+        {
+            return Value != 0m && quotient.Value == 0m ? null : quotient;
+        }
+
+        return quotient.Value.Scale <= MaxTerminatingQuotientScale && quotient.Value * right.Value == Value
             ? quotient
             : null;
     }

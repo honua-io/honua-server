@@ -33,6 +33,7 @@ public sealed class AttributeRuleExactArithmeticTests
     [InlineData("return 5.0;", 5d)]
     [InlineData("1.50 * 2", 3d)]
     [InlineData("1 / 8", 0.125d)]
+    [InlineData("10 / 3", 10d / 3d)]
     [InlineData("0.0000000000000001 * 0.0000000000000003", 3e-32d)]
     [InlineData("Round(2.345, 2)", 2.35d)]
     [InlineData("Text(2.50)", "2.5")]

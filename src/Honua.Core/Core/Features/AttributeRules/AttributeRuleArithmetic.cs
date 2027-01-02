@@ -5,7 +5,7 @@ namespace Honua.Core.Features.AttributeRules;
 
 // Exact base-10 arithmetic where both operands allow it, binary double otherwise.
 // Every operation returns null when an operand is not a usable number.
-internal static class AttributeRuleArithmetic
+internal readonly record struct AttributeRuleArithmetic(RuleNumberMode Mode)
 {
     private const int MaxRoundingDigits = 15;
 
@@ -13,7 +13,7 @@ internal static class AttributeRuleArithmetic
     // is left of one after binary cancellation, which would otherwise produce Infinity or NaN.
     private const double DivisionByZeroEpsilon = 1e-12;
 
-    public static object? Calculate(object? left, object? right, char op)
+    public object? Calculate(object? left, object? right, char op)
     {
         if (!AttributeRuleExpression.TryToDouble(left, out var l) || !AttributeRuleExpression.TryToDouble(right, out var r)
             || (op == '/' && Math.Abs(r) <= DivisionByZeroEpsilon))
@@ -23,7 +23,7 @@ internal static class AttributeRuleArithmetic
 
         if (ExactRuleNumber.FromOperand(left) is { } exactLeft
             && ExactRuleNumber.FromOperand(right) is { } exactRight
-            && ExactRuleNumber.Calculate(exactLeft, exactRight, op) is { } exact)
+            && exactLeft.Calculate(op, exactRight, Mode) is { } exact)
         {
             return exact;
         }

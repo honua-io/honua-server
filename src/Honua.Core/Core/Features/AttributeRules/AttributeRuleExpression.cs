@@ -59,7 +59,7 @@ public static class AttributeRuleExpression
             return AttributeRuleExpressionResult.Unsupported;
         }
 
-        var parser = new Parser(normalized, AttributeRuleEngine.EnsureCaseInsensitive(attributes), StoredNumberForm.AsStored);
+        var parser = new Parser(normalized, AttributeRuleEngine.EnsureCaseInsensitive(attributes), RuleNumberMode.AsStored);
         var outcome = parser.TryEvaluate(out var value);
         if (outcome != ParseOutcome.Success)
         {
@@ -89,7 +89,7 @@ public static class AttributeRuleExpression
             return AttributeRuleExpressionResult.Unsupported;
         }
 
-        var parser = new Parser(normalized, AttributeRuleEngine.EnsureCaseInsensitive(attributes), StoredNumberForm.ExactDecimal);
+        var parser = new Parser(normalized, AttributeRuleEngine.EnsureCaseInsensitive(attributes), RuleNumberMode.ExactDecimal);
         return parser.TryEvaluate(out var value) switch
         {
             ParseOutcome.Success => AttributeRuleExpressionResult.Computed(value is ExactRuleNumber number ? number.Value : value),
@@ -166,12 +166,6 @@ public static class AttributeRuleExpression
         _ => null
     };
 
-    private enum StoredNumberForm
-    {
-        AsStored,
-        ExactDecimal
-    }
-
     private enum ParseOutcome
     {
         Success,
@@ -181,7 +175,7 @@ public static class AttributeRuleExpression
 
     // Recursive-descent parser/evaluator for the supported subset. Returns Unsupported for
     // constructs outside the grammar and EvaluationError for runtime operand failures.
-    private ref struct Parser(string text, IReadOnlyDictionary<string, object?> attributes, StoredNumberForm storedNumbers)
+    private ref struct Parser(string text, IReadOnlyDictionary<string, object?> attributes, RuleNumberMode numberMode)
     {
         // Each '(' recurses ~6 frames deep (ParseOr -> ... -> ParsePrimary); without a cap a
         // pathological expression of a few thousand nested parens overflows the stack, which is
@@ -191,7 +185,7 @@ public static class AttributeRuleExpression
 
         private readonly string _text = text;
         private readonly IReadOnlyDictionary<string, object?> _attributes = attributes;
-        private readonly StoredNumberForm _storedNumbers = storedNumbers;
+        private readonly RuleNumberMode _numberMode = numberMode;
         private int _pos;
         private int _depth;
         private int _skipEvaluation;
@@ -644,7 +638,7 @@ public static class AttributeRuleExpression
             }
 
             var fieldValue = _attributes.GetValueOrDefault(fieldName);
-            return _storedNumbers == StoredNumberForm.ExactDecimal && ExactRuleNumber.FromStoredNumber(fieldValue) is { } exact
+            return _numberMode == RuleNumberMode.ExactDecimal && ExactRuleNumber.FromStoredNumber(fieldValue) is { } exact
                 ? exact
                 : fieldValue;
         }
@@ -782,7 +776,7 @@ public static class AttributeRuleExpression
                 return AsString(left) + AsString(right);
             }
 
-            return AttributeRuleArithmetic.Calculate(left, right, op) ?? RuntimeFail();
+            return new AttributeRuleArithmetic(_numberMode).Calculate(left, right, op) ?? RuntimeFail();
         }
 
         private object? Compare(object? left, object? right, string op)
