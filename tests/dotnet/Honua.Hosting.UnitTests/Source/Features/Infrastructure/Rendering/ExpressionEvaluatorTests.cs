@@ -1033,4 +1033,52 @@ public class ExpressionEvaluatorTests
     [InlineData("#ff0000gg")]
     public void TryParseColor_InvalidHexColor_ReturnsFalse(string hex) =>
         ExpressionEvaluator.TryParseColor(hex, out _).Should().BeFalse();
+
+    public static TheoryData<string, SKColor> CssColor4ValidCases => new()
+    {
+        { "steelblue", new SKColor(70, 130, 180, 255) },
+        { "cyan", new SKColor(0, 255, 255, 255) },
+        { "rebeccapurple", new SKColor(102, 51, 153, 255) },
+        { "CRIMSON", new SKColor(220, 20, 60, 255) },
+        { "rgb(255 0 0 / 0.5)", new SKColor(255, 0, 0, 127) },
+        { "rgb(255 0 0 / 50%)", new SKColor(255, 0, 0, 127) },
+        { "hsl(120 100% 50%)", new SKColor(0, 255, 0, 255) },
+        { "hsl(120 100% 50% / 0.5)", new SKColor(0, 255, 0, 127) },
+        { "hsl(120deg 100% 50%)", new SKColor(0, 255, 0, 255) },
+        { "rgb(100%, 60%, 20%)", new SKColor(255, 153, 51, 255) },
+        { "rgb(100% 20% 40% / 1)", new SKColor(255, 51, 102, 255) },
+        { "hsl(800, 100%, 50%)", new SKColor(170, 255, 0, 255) },
+        { "hsl(-400, 100%, 50%)", new SKColor(255, 0, 170, 255) },
+        { "hsl(0, 150%, 50%)", new SKColor(255, 0, 0, 255) },
+        { "hsl(0, 100%, 150%)", new SKColor(255, 255, 255, 255) },
+        { "hsl(120, -20%, 50%)", new SKColor(128, 128, 128, 255) },
+        { "hsl(0, 100%, -20%)", new SKColor(0, 0, 0, 255) },
+        { "rgba(255, 0, 0, 2)", new SKColor(255, 0, 0, 255) },
+        { "rgba(255, 0, 0, -0.5)", new SKColor(255, 0, 0, 0) },
+        { "rgb(255 0 0 / 150%)", new SKColor(255, 0, 0, 255) },
+    };
+
+    [UnitTheory]
+    [MemberData(nameof(CssColor4ValidCases))]
+    public void TryParseColor_CssColor4LiteralsAndHslBounds_ParsesExpectedRgba(string input, SKColor expected)
+    {
+        ExpressionEvaluator.TryParseColor(input, out var parsed).Should().BeTrue();
+        parsed.Should().Be(expected);
+    }
+
+    [UnitTheory]
+    [InlineData("rgba(255, 0, 0, invalid)")]
+    [InlineData("hsla(120, 100%, 50%, invalid)")]
+    [InlineData("rgb(255 0 0 / invalid)")]
+    [InlineData("hsl(120 100% 50% / invalid)")]
+    public void TryParseColor_InvalidAlphaComponent_ReturnsFalse(string input)
+        => ExpressionEvaluator.TryParseColor(input, out _).Should().BeFalse();
+
+    [UnitTest]
+    public void EvaluateColor_InterpolateWithNamedCssColor_EvaluatesWithoutThrowing()
+    {
+        var expr = MapLibreExpressionParser.Parse("""["interpolate", ["linear"], ["get", "value"], 0, "steelblue", 100, "cyan"]""");
+        ExpressionEvaluator.EvaluateColor(expr, Props(("value", 0.0)), _noZoom).Should().Be(new SKColor(70, 130, 180, 255));
+        ExpressionEvaluator.EvaluateColor(expr, Props(("value", 100.0)), _noZoom).Should().Be(new SKColor(0, 255, 255, 255));
+    }
 }
