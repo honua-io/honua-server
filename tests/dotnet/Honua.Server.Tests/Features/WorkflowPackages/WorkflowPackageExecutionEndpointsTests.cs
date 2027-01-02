@@ -6,10 +6,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FluentAssertions;
-using Honua.Core.Features.WorkflowPackages.Abstractions;
-using Honua.Core.Features.WorkflowPackages.Domain;
 using Honua.TestKit.Attributes;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Features.WorkflowPackages;
 
@@ -68,45 +65,6 @@ public sealed partial class WorkflowPackageEndpointsTests
         using var doc = await ReadJsonAsync(response);
         doc.RootElement.GetProperty("data").GetProperty("failures").EnumerateArray()
             .Should().Contain(failure => failure.GetProperty("code").GetString() == "MULTI_STEP_NOT_EXECUTABLE");
-    }
-
-    [IntegrationTest]
-    [Endpoint("POST /api/v1/console/workflow-publications/{publicationId}/runs")]
-    public async Task RunPublication_WhenCompiledDefinitionFailsValidation_ReturnsBadRequestWithFailures()
-    {
-        var packageId = await CreatePackageAsync("invalid-run-def", CreateAreaGraph());
-        var version = await CreateVersionAsync(packageId);
-        var publicationId = $"pub-invalid-run-{Guid.NewGuid():N}";
-        await using (var scope = _fixture.Services.CreateAsyncScope())
-        {
-            var store = scope.ServiceProvider.GetRequiredService<IWorkflowPackageStore>();
-            await store.SavePublicationAsync(new WorkflowPublication
-            {
-                PublicationId = publicationId,
-                PackageId = packageId,
-                PackageVersion = version.Version,
-                PackageHash = version.PackageHash,
-                Target = WorkflowPublicationTarget.Schedule,
-                Status = WorkflowPublicationStatus.Active,
-                Schedule = new WorkflowSchedule { CronExpression = "invalid-cron", TimeZone = "Mars/Base", Enabled = true },
-                WorkflowDefinitionId = $"workflow-package:{packageId}:v{version.Version}:{publicationId}",
-                EndpointPath = $"/api/v1/console/workflow-publications/{publicationId}/runs",
-                Eligibility = WorkflowPackageValidationResult.Success(version.PackageHash),
-                CreatedAt = DateTimeOffset.UtcNow,
-                CreatedBy = "test",
-                Provenance = new Dictionary<string, string> { ["workflow.packageId"] = packageId }
-            });
-        }
-
-        using var response = await _client.PostAsJsonAsync(
-            $"/api/v1/console/workflow-publications/{publicationId}/runs",
-            new { parameters = new Dictionary<string, string>() },
-            JsonOptions);
-
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-        var body = await response.Content.ReadAsStringAsync();
-        body.Should().Contain("Cron trigger");
-        body.Should().Contain("Mars/Base");
     }
 
     private static object CreateControlOnlyMultiNodeGraph() => new

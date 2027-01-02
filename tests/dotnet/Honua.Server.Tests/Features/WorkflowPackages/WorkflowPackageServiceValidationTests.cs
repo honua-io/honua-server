@@ -126,7 +126,7 @@ public sealed class WorkflowPackageServiceValidationTests
     [InlineData("MULTI_STEP_NOT_EXECUTABLE")]
     [InlineData("GEOPROCESS_STEP_NOT_FIRST")]
     [InlineData("NO_EXECUTABLE_STEP")]
-    public void IsDirectSubmitOnlyValidation_DirectSubmitCodes_SuppressedOnlyForPackageValidationAndOrchestratedSchedule(
+    public void IsDirectSubmitOnlyValidation_DirectSubmitCodes_SuppressedForPackageValidationAndSchedule(
         string code)
     {
         var failure = new GeoprocessingValidationFailure { Code = code, Message = "Direct submit unsupported.", FieldPath = "steps" };
@@ -136,6 +136,6 @@ public sealed class WorkflowPackageServiceValidationTests
         WorkflowPackageService.IsDirectSubmitOnlyValidation(failure, WorkflowPublicationTarget.Schedule, orchestrationAvailable: true)
             .Should().BeTrue();
         WorkflowPackageService.IsDirectSubmitOnlyValidation(failure, WorkflowPublicationTarget.Schedule, orchestrationAvailable: false)
-            .Should().BeFalse();
+            .Should().BeTrue();
     }
 }

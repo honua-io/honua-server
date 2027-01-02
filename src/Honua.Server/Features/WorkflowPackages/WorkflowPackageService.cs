@@ -771,12 +771,14 @@ internal sealed partial class WorkflowPackageService(
         GeoprocessingValidationFailure violation,
         WorkflowPublicationTarget? target,
         bool orchestrationAvailable)
-        => (violation.Code is "MULTI_STEP_NOT_EXECUTABLE"
-            or "GEOPROCESS_STEP_NOT_FIRST"
-            or "NO_EXECUTABLE_STEP"
-            or "WORKFLOW_ONLY_PROCESS")
-            && (target is null
-                || target == WorkflowPublicationTarget.Schedule && orchestrationAvailable);
+        => violation.Code switch
+        {
+            "MULTI_STEP_NOT_EXECUTABLE" or "GEOPROCESS_STEP_NOT_FIRST" or "NO_EXECUTABLE_STEP"
+                => target is null or WorkflowPublicationTarget.Schedule,
+            "WORKFLOW_ONLY_PROCESS"
+                => target is null || target == WorkflowPublicationTarget.Schedule && orchestrationAvailable,
+            _ => false
+        };
 
     private static void ValidateTargetEligibility(
         WorkflowGraph graph,
