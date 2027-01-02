@@ -30,6 +30,10 @@ internal static class RasterWholeCellTrimSql
              FROM (SELECT {rasterExpression} AS source, {regionExpression} AS region OFFSET 0) t)
             """;
 
+    // A parallel curves in a projected CRS, so the corners alone can miss rows that the edge between them crosses.
+    internal static string ReprojectedRegion(string regionExpression, string targetSridExpression)
+        => $"ST_Transform({RasterBlockSql.Densified(regionExpression)}, {targetSridExpression})";
+
     private static string TouchedCells(string axis, string cellCount)
         => $"""
             (SELECT GREATEST(start.cell, 0) AS first_edge,
