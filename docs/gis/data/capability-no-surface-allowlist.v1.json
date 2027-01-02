@@ -31,6 +31,7 @@
       "category": "Ai",
       "edition": "Enterprise",
       "provingTests": [
+        "Honua.Server.Tests.Features.Protocols.Mcp.StartProcessToolGuardrailTests.InvokeAsync_WhenAllGuardrailEntitlementsActive_EvaluatesDescriptorAndSubmitsJob",
         "Honua.Server.Tests.Features.Protocols.Mcp.StartProcessToolGuardrailTests.ProposeAsync_WhenGuardrailRequiresApprovalAndApprovalWorkflowsInactive_ThrowsPreconditionFailed"
       ]
     },
@@ -253,7 +254,8 @@
       "category": "Printing",
       "edition": "Pro",
       "provingTests": [
-        "Honua.Server.Tests.Features.PrintingTools.PrintingToolsEndpointTests.GetLayoutTemplatesInfo_ReturnsTemplateMetadata",
+        "Honua.Server.Tests.Features.PrintingTools.PrintWebMapLayerTests.Execute_LayoutPrint_LegendMatchesScaleFilteredLayers",
+        "Honua.Server.Tests.Features.PrintingTools.PrintingToolsRequestHandlerTests.ValidateEdition_ProEdition_AllAllowed",
         "Honua.Server.Tests.Features.PrintingTools.PrintingToolsRequestHandlerTests.ValidateEdition_CommunityLayoutTemplate_Blocked"
       ]
     },
@@ -307,9 +309,9 @@
       "reasonCode": "non-http-transport",
       "reason": "The geospatial.v1 services are served over native h2c gRPC on port 8081 and gRPC-Web on 8080. feature-catalog.json catalogues HTTP routes, so a protocol whose surface is a set of protobuf service methods has no entry there. This was the reason gRPC — alone among the 25 served protocols — had no capability key at all until #3607.",
       "provingTests": [
-        "Honua.Server.Tests.Features.Protocols.Grpc.GrpcFeatureServiceTests.QueryFeatures_WithUsePackedCoordinates_EncodesPackedOrdinatesAndLeavesCoordsEmpty",
-        "Honua.Server.Tests.Features.Protocols.Grpc.GrpcFeatureServiceTests.QueryFeaturesStream_LargeFeatures_FlushesPagesUnderTheSendLimit",
-        "Honua.Server.Tests.Infrastructure.Authentication.ClientCertificateGrpcWebPipelineTests.RequiredForNative_WithGrpcWebContentType_DoesNotReturn401"
+        "Honua.Server.Tests.Features.Protocols.Grpc.GrpcIntegrationTests.QueryFeatures_CountOnlyWithWhereClause_CountsOnlyMatchingRows",
+        "Honua.Server.Tests.Features.Protocols.Grpc.GrpcIntegrationTests.QueryFeaturesStream_ReturnsPages",
+        "Honua.Server.Tests.Features.Protocols.Grpc.GrpcIntegrationTests.ApplyEdits_WithAdd_ReturnsResult"
       ]
     },
     {

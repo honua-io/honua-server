@@ -106,6 +106,22 @@ class AvailabilityTests(unittest.TestCase):
             "deferred",
         )
 
+    def test_supported_capability_without_a_route_is_not_published_as_preview(self):
+        entry = {"key": "staticmap.high-dpi", "displayName": "High-DPI static maps", "edition": "Pro"}
+        facts = {
+            "entryCount": 0,
+            "provingTestCount": 2,
+            "maturity": {},
+            "noSurface": {"reasonCode": "config-flag", "reason": "DPI is a request parameter."},
+        }
+
+        page = MODULE.render(entry, facts)
+
+        self.assertIn("This capability ships", page)
+        self.assertIn("DPI is a request parameter.", page)
+        self.assertNotIn("## Preview", page)
+        self.assertNotIn("Not implemented yet", page)
+
 
 if __name__ == "__main__":
     unittest.main()

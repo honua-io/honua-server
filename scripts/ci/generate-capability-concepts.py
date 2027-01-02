@@ -115,6 +115,7 @@ PREVIEW_STATUS = {"preview", "experimental"}
 MATURITY_STATUS_ORDER = ("experimental", "deferred", "preview")
 # Statuses whose routes can be off on a default install.
 OPT_IN_STATUS = PREVIEW_STATUS | {"deferred"}
+SUPPORTED_STATUS = {"ga", "live"}
 
 
 def _projected_capability(key: str) -> dict | None:
@@ -276,6 +277,7 @@ def render(entry: dict, facts: dict, documented: list[tuple[str, str]] | None = 
         "than from prose."
     )
     lines.append("")
+    no_surface = facts.get("noSurface") or {}
     # Somewhere to go. Without this the page ends at a table of counts and an
     # instruction to run a script, which is not an answer for a reader or an agent.
     if documented:
@@ -285,7 +287,7 @@ def render(entry: dict, facts: dict, documented: list[tuple[str, str]] | None = 
             lines.append(f"- [{label}](../../{rel})")
         if status in OPT_IN_STATUS:
             lines += ["", *availability_note(key, status)]
-    elif status == "live" and (no_surface := facts.get("noSurface") or {}).get("reasonCode") == "content-negotiation":
+    elif status == "live" and no_surface.get("reasonCode") == "content-negotiation":
         lines.extend(["## How to use it", "", no_surface["reason"], "", "- [All capabilities](README.md)"])
     elif not facts.get("entryCount") and not facts.get("provingTestCount"):
         # No route in the generated feature catalog and no proving test. This is
@@ -304,6 +306,16 @@ def render(entry: dict, facts: dict, documented: list[tuple[str, str]] | None = 
         lines.append("")
         lines.append("- [All capabilities](README.md) — the full index, with what each edition includes")
         lines.append("- [Editions and licensing](../../concepts/editions-and-licensing.md)")
+    elif status in SUPPORTED_STATUS and no_surface:
+        lines += [
+            "## Where to look",
+            "",
+            "This capability ships, and the proving tests counted above cover it. It has no route "
+            f"of its own. {no_surface['reason']}",
+            "",
+            "- [All capabilities](README.md) — the full index with editions and status",
+            "- [Editions and licensing](../../concepts/editions-and-licensing.md) — what each edition includes",
+        ]
     elif status in PREVIEW_STATUS or not (facts.get("maturity") or {}).get("implemented"):
         # It has routes and tests, but none of those routes is `implemented`
         # maturity - they are all preview or experimental - or the capability
