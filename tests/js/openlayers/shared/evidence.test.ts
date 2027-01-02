@@ -192,13 +192,13 @@ function withTempCertDir(prefix: string, run: (dir: string) => void): void {
   }
 }
 
-function writeMvtSeed(dir: string, runId: string, connStatus: 'pass' | 'fail', extNotes: string): void {
-  vi.stubEnv('CERT_RUN_ID', runId);
+function writeMvtSeed(dir: string, seed: { runId: string; connStatus: 'pass' | 'fail'; notes: string }): void {
+  vi.stubEnv('CERT_RUN_ID', seed.runId);
   const collector = new EvidenceCollector('mvt', { outDir: dir });
   collector.attempt('CERT-CONN-01');
-  collector.record('CERT-CONN-01', connStatus, { notes: extNotes });
+  collector.record('CERT-CONN-01', seed.connStatus, { notes: seed.notes });
   collector.attemptExtension('JS-EXT-01');
-  collector.recordExtension('JS-EXT-01', 'pass', { notes: extNotes });
+  collector.recordExtension('JS-EXT-01', 'pass', { notes: seed.notes });
   collector.write();
 }
 
@@ -207,7 +207,7 @@ describe('EvidenceCollector run-scoped merge', () => {
 
   it('merges prior results and extensions when run_id matches', () => {
     withTempCertDir('honua-cert-merge-same-', (dir) => {
-      writeMvtSeed(dir, 'run-123', 'pass', 'from vitest');
+      writeMvtSeed(dir, { runId: 'run-123', connStatus: 'pass', notes: 'from vitest' });
       const second = new EvidenceCollector('mvt', { outDir: dir });
       second.attempt('CERT-RNDR-01');
       second.record('CERT-RNDR-01', 'pass', { notes: 'from playwright' });
@@ -221,7 +221,7 @@ describe('EvidenceCollector run-scoped merge', () => {
 
   it('ignores prior results and extensions when run_id differs', () => {
     withTempCertDir('honua-cert-merge-diff-', (dir) => {
-      writeMvtSeed(dir, 'run-old', 'fail', 'stale failure');
+      writeMvtSeed(dir, { runId: 'run-old', connStatus: 'fail', notes: 'stale failure' });
       vi.stubEnv('CERT_RUN_ID', 'run-new');
       const newRun = new EvidenceCollector('mvt', { outDir: dir });
       newRun.attempt('CERT-RNDR-01');
