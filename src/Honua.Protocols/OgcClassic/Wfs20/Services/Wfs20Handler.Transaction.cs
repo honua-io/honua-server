@@ -117,8 +117,12 @@ internal sealed partial class Wfs20Handler
                     "request");
             }
 
+            var firstPublicationId = prepared.Operations[0].Descriptor.Publication.Metadata.Id;
             if (prepared.Operations.Any(static op => op.Descriptor.EditStore is not null) &&
-                prepared.Operations.Any(op => op.Descriptor != prepared.Operations[0].Descriptor))
+                prepared.Operations.Any(op => !string.Equals(
+                    op.Descriptor.Publication.Metadata.Id,
+                    firstPublicationId,
+                    StringComparison.Ordinal)))
             {
                 return Wfs20ErrorResults.CreateBadRequest(context, "OperationNotSupported",
                     "An external write transaction must address a single publication.", "Transaction");
@@ -137,46 +141,13 @@ internal sealed partial class Wfs20Handler
 
             prepared = applied.Prepared;
             var editResult = applied.Result;
-            var committedChangeCount = editResult.CreatedCount + editResult.UpdatedCount + editResult.DeletedCount;
-            if (committedChangeCount > 0 && !editResult.WasRolledBack)
-            {
-                var serviceIdsByLayer = await ResolveTransactionServiceIdsAsync(
-                    context,
-                    prepared,
-                    cancellationToken).ConfigureAwait(false);
+            await RunTransactionPostCommitSideEffectsAsync(context, prepared, editResult).ConfigureAwait(false);
 
-                using var postCommitCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                try
-                {
-                    foreach (var layerId in serviceIdsByLayer.Keys)
-                    {
-                        await Edits.MutationEventService.InvalidateStorageLayerAsync(layerId, postCommitCts.Token).ConfigureAwait(false);
-                    }
-
-                    await PublishTransactionEventsAsync(
-                        context,
-                        prepared,
-                        editResult,
-                        serviceIdsByLayer,
-                        postCommitCts.Token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (postCommitCts.IsCancellationRequested)
-                {
-                    Wfs20Log.PostCommitSideEffectsTimedOut(_logger, context.TraceIdentifier);
-                }
-            }
-
-            // BH3-010: When rollbackOnFailure=false, WFS 2.0 §15.2.3.1.3 requires the server
-            // to commit as much as possible and return a 200 TransactionResponse that identifies
-            // which individual operations succeeded or failed — not a 400 error. Reserve the
-            // 400 for cases where the entire transaction was rolled back (rollbackOnFailure=true
-            // triggered the rollback path) or there was a protocol-level error. Returning 400 on
-            // a partial success causes clients to retry the whole request, re-inserting the
-            // already-committed features and producing duplicates (BH3-010).
             if (editResult.HasErrors && editResult.WasRolledBack)
             {
                 var firstError = GetFirstTransactionError(editResult);
                 Wfs20Log.TransactionRolledBack(_logger, firstError);
+                HonuaTelemetry.SetError(activity);
                 return Wfs20ErrorResults.CreateBadRequest(
                     context,
                     "OperationProcessingFailed",
@@ -184,8 +155,7 @@ internal sealed partial class Wfs20Handler
                     "Transaction");
             }
 
-            Wfs20Log.TransactionReturned(_logger, editResult.CreatedCount, editResult.UpdatedCount, editResult.DeletedCount);
-            HonuaTelemetry.SetSuccess(activity, committedChangeCount);
+            RecordTransactionOutcomeTelemetry(activity, editResult);
 
             var responseXml = BuildTransactionResponseXml(prepared, editResult);
             if (legacyTransaction)
@@ -206,6 +176,11 @@ internal sealed partial class Wfs20Handler
                 "OperationParsingFailed",
                 GeneralizedValidationErrorMessage,
                 "request");
+        }
+        catch (WfsTransactionException ex) when (ex.StatusCode >= StatusCodes.Status500InternalServerError)
+        {
+            HonuaTelemetry.RecordException(activity, ex.InnerException ?? ex);
+            return StandardErrorHelpers.CreateInternalServerError(context, ex.Message);
         }
         catch (WfsTransactionException ex)
         {
@@ -283,14 +258,7 @@ internal sealed partial class Wfs20Handler
         }
 
         var published = await GetPublishedFeatureTypesAsync(context, cancellationToken).ConfigureAwait(false);
-        var descriptors = published.Select(static type => type with { }).ToImmutableArray();
-        var operations = ImmutableArray.CreateBuilder<PreparedTransactionOperation>();
-        var distinctLayerIds = new HashSet<int>();
-        // Keyed on publication and operation so every addressed service and action
-        // is authorized independently: a transaction that both inserts
-        // into and updates the same layer must clear both the Insert and Update gates,
-        // not just the first one seen.
-        var validatedPublications = new HashSet<(string PublicationId, AuthorizationOperation Operation)>();
+        var state = new TransactionPreparationState(published.Select(static type => type with { }).ToImmutableArray());
         // Tracks whether the body contained at least one supported WFS action element.
         // ISO 19142 §15.2.5.3: a Delete or Update whose filter matches zero features is a
         // valid no-op that contributes zero operations but is still a recognised action.
@@ -304,45 +272,17 @@ internal sealed partial class Wfs20Handler
         foreach (var actionElement in root.Elements())
         {
             if (actionElement.Name.LocalName is "Insert" or "Update" or "Delete" or "Replace"
-                && operations.Count >= Edits.EditLimits.MaxEditsPerTransaction)
+                && state.Operations.Count >= Edits.EditLimits.MaxEditsPerTransaction)
             {
                 return TransactionPreparationResult.Failure(CreateTransactionEditLimitError(context));
             }
 
             IResult? errorResult = actionElement.Name.LocalName switch
             {
-                "Insert" => await PrepareInsertOperationsAsync(
-                    context,
-                    actionElement,
-                    descriptors,
-                    operations,
-                    distinctLayerIds,
-                    validatedPublications,
-                    cancellationToken).ConfigureAwait(false),
-                "Update" => await PrepareUpdateOperationsAsync(
-                    context,
-                    actionElement,
-                    descriptors,
-                    operations,
-                    distinctLayerIds,
-                    validatedPublications,
-                    cancellationToken).ConfigureAwait(false),
-                "Delete" => await PrepareDeleteOperationsAsync(
-                    context,
-                    actionElement,
-                    descriptors,
-                    operations,
-                    distinctLayerIds,
-                    validatedPublications,
-                    cancellationToken).ConfigureAwait(false),
-                "Replace" => await PrepareReplaceOperationsAsync(
-                    context,
-                    actionElement,
-                    descriptors,
-                    operations,
-                    distinctLayerIds,
-                    validatedPublications,
-                    cancellationToken).ConfigureAwait(false),
+                "Insert" => await PrepareInsertOperationsAsync(context, actionElement, state, cancellationToken).ConfigureAwait(false),
+                "Update" => await PrepareUpdateOperationsAsync(context, actionElement, state, cancellationToken).ConfigureAwait(false),
+                "Delete" => await PrepareDeleteOperationsAsync(context, actionElement, state, cancellationToken).ConfigureAwait(false),
+                "Replace" => await PrepareReplaceOperationsAsync(context, actionElement, state, cancellationToken).ConfigureAwait(false),
                 "Native" => Wfs20ErrorResults.CreateNotImplemented(
                     context,
                     "OperationNotSupported",
@@ -380,29 +320,19 @@ internal sealed partial class Wfs20Handler
             }
         }
 
-        if (operations.Count > Edits.EditLimits.MaxEditsPerTransaction)
+        if (state.Operations.Count > Edits.EditLimits.MaxEditsPerTransaction)
         {
             return TransactionPreparationResult.Failure(CreateTransactionEditLimitError(context));
         }
 
-        // A single wfs:Transaction may carry actions for several feature types; the WFS 2.0 ETS
-        // batch-replaces and batch-updates features across every advertised type in one request
-        // (org.opengis.cite.iso19142.transaction.ReplaceTests / Update). ApplyPreparedTransactionAsync
-        // groups operations by storage layer and applies each group in its own data-layer
-        // transaction, so each feature type is committed atomically. The underlying feature writer
-        // scopes its transaction to a single layer, so honua does not provide a single cross-layer
-        // atomic rollback when actions span multiple types; per-layer failures are still surfaced as
-        // a transaction error. This matches the typical WFS-T server backed by per-table edits and is
-        // sufficient for the certified basic profile, so multi-feature-type transactions are accepted
-        // rather than rejected with OperationNotSupported.
-        var layerId = operations.Count == 0
+        var layerId = state.Operations.Count == 0
             ? 0
-            : operations[0].Descriptor.StorageLayerId;
+            : state.Operations[0].Descriptor.StorageLayerId;
 
         return TransactionPreparationResult.Success(
-            operations.ToImmutable(),
+            state.Operations.ToImmutable(),
             layerId,
-            distinctLayerIds.Count,
+            state.DistinctPublicationIds.Count,
             hasAnyRecognisedActions,
             parsedDeleteActions,
             parsedUpdateActions);
@@ -464,10 +394,7 @@ internal sealed partial class Wfs20Handler
     private async Task<IResult?> PrepareInsertOperationsAsync(
         HttpContext context,
         XElement insertElement,
-        IReadOnlyList<WfsFeatureTypeDescriptor> descriptors,
-        ImmutableArray<PreparedTransactionOperation>.Builder operations,
-        HashSet<int> distinctLayerIds,
-        HashSet<(string PublicationId, AuthorizationOperation Operation)> validatedPublications,
+        TransactionPreparationState state,
         CancellationToken cancellationToken)
     {
         var attributeError = ValidateTransactionActionAttributes(context, insertElement, out var actionSrsName);
@@ -501,28 +428,29 @@ internal sealed partial class Wfs20Handler
 
         foreach (var featureElement in featureElements)
         {
-            var descriptor = ResolveTransactionFeatureTypeDescriptor(descriptors, featureElement);
+            var descriptor = ResolveTransactionFeatureTypeDescriptor(state.Descriptors, featureElement);
             var validationError = await ValidateTransactionLayerWriteAccessAsync(
                 context,
-                (descriptor, descriptors),
+                (descriptor, state.Descriptors),
                 AuthorizationOperation.Insert,
-                validatedPublications,
+                state.ValidatedPublications,
                 cancellationToken).ConfigureAwait(false);
             if (validationError != null)
             {
                 return validationError;
             }
 
-            descriptor = (await WithCallerMasksAsync(context, [descriptor], cancellationToken).ConfigureAwait(false))[0];
-            distinctLayerIds.Add(descriptor.StorageLayerId);
+            descriptor = await state.ResolveMaskedDescriptorAsync(
+                context, descriptor, cancellationToken).ConfigureAwait(false);
+            state.DistinctPublicationIds.Add(descriptor.Publication.Metadata.Id);
             var feature = await BuildTransactionInsertFeatureAsync(
                 descriptor,
                 featureElement,
                 cancellationToken,
                 actionSrsName).ConfigureAwait(false);
             // Insert always carries the request's geometry intent in the built feature.
-            operations.Add(new PreparedTransactionOperation(
-                operations.Count,
+            state.Operations.Add(new PreparedTransactionOperation(
+                state.Operations.Count,
                 descriptor,
                 TransactionActionKind.Insert,
                 FeatureEditOperation.Create(feature),
@@ -541,10 +469,7 @@ internal sealed partial class Wfs20Handler
     private async Task<IResult?> PrepareUpdateOperationsAsync(
         HttpContext context,
         XElement updateElement,
-        IReadOnlyList<WfsFeatureTypeDescriptor> descriptors,
-        ImmutableArray<PreparedTransactionOperation>.Builder operations,
-        HashSet<int> distinctLayerIds,
-        HashSet<(string PublicationId, AuthorizationOperation Operation)> validatedPublications,
+        TransactionPreparationState state,
         CancellationToken cancellationToken)
     {
         var attributeError = ValidateTransactionActionAttributes(context, updateElement, out var actionSrsName);
@@ -570,30 +495,31 @@ internal sealed partial class Wfs20Handler
                 "typeName");
         }
 
-        var descriptor = ResolveTransactionFeatureTypeDescriptor(descriptors, typeName, updateElement);
+        var descriptor = ResolveTransactionFeatureTypeDescriptor(state.Descriptors, typeName, updateElement);
         var validationError = await ValidateTransactionLayerWriteAccessAsync(
             context,
-            (descriptor, descriptors),
+            (descriptor, state.Descriptors),
             AuthorizationOperation.Update,
-            validatedPublications,
+            state.ValidatedPublications,
             cancellationToken).ConfigureAwait(false);
         if (validationError != null)
         {
             return validationError;
         }
 
-        descriptor = (await WithCallerMasksAsync(context, [descriptor], cancellationToken).ConfigureAwait(false))[0];
-        distinctLayerIds.Add(descriptor.StorageLayerId);
+        descriptor = await state.ResolveMaskedDescriptorAsync(
+            context, descriptor, cancellationToken).ConfigureAwait(false);
+        state.DistinctPublicationIds.Add(descriptor.Publication.Metadata.Id);
 
         var changes = await ParseTransactionUpdateChangesAsync(
             descriptor, updateElement, cancellationToken, actionSrsName).ConfigureAwait(false);
         var targetIds = await ResolveTransactionTargetObjectIdsAsync(
             descriptor,
             updateElement,
-            TransactionIdProbeLimit(Edits.EditLimits, operations.Count, singleTarget: false),
+            TransactionIdProbeLimit(Edits.EditLimits, state.Operations.Count, singleTarget: false),
             cancellationToken).ConfigureAwait(false);
 
-        var matchedLimitError = CheckMatchedFeatureLimits(context, "Update", (operations.Count, targetIds.Length));
+        var matchedLimitError = CheckMatchedFeatureLimits(context, "Update", (state.Operations.Count, targetIds.Length));
         if (matchedLimitError != null)
         {
             return matchedLimitError;
@@ -622,8 +548,8 @@ internal sealed partial class Wfs20Handler
             // Capture the request-intent flag BEFORE the merge result hides it: the
             // built feature preserves the existing WKB when the request omits geometry,
             // so reading updatedFeature.Geometry would over-report attribute-only Updates.
-            operations.Add(new PreparedTransactionOperation(
-                operations.Count,
+            state.Operations.Add(new PreparedTransactionOperation(
+                state.Operations.Count,
                 descriptor,
                 TransactionActionKind.Update,
                 FeatureEditOperation.Update(updatedFeature),
@@ -642,10 +568,7 @@ internal sealed partial class Wfs20Handler
     private async Task<IResult?> PrepareDeleteOperationsAsync(
         HttpContext context,
         XElement deleteElement,
-        IReadOnlyList<WfsFeatureTypeDescriptor> descriptors,
-        ImmutableArray<PreparedTransactionOperation>.Builder operations,
-        HashSet<int> distinctLayerIds,
-        HashSet<(string PublicationId, AuthorizationOperation Operation)> validatedPublications,
+        TransactionPreparationState state,
         CancellationToken cancellationToken)
     {
         var handle = deleteElement.Attributes()
@@ -665,28 +588,29 @@ internal sealed partial class Wfs20Handler
                 "typeName");
         }
 
-        var descriptor = ResolveTransactionFeatureTypeDescriptor(descriptors, typeName, deleteElement);
+        var descriptor = ResolveTransactionFeatureTypeDescriptor(state.Descriptors, typeName, deleteElement);
         var validationError = await ValidateTransactionLayerWriteAccessAsync(
             context,
-            (descriptor, descriptors),
+            (descriptor, state.Descriptors),
             AuthorizationOperation.Delete,
-            validatedPublications,
+            state.ValidatedPublications,
             cancellationToken).ConfigureAwait(false);
         if (validationError != null)
         {
             return validationError;
         }
 
-        descriptor = (await WithCallerMasksAsync(context, [descriptor], cancellationToken).ConfigureAwait(false))[0];
-        distinctLayerIds.Add(descriptor.StorageLayerId);
+        descriptor = await state.ResolveMaskedDescriptorAsync(
+            context, descriptor, cancellationToken).ConfigureAwait(false);
+        state.DistinctPublicationIds.Add(descriptor.Publication.Metadata.Id);
 
         var targetIds = await ResolveTransactionTargetObjectIdsAsync(
             descriptor,
             deleteElement,
-            TransactionIdProbeLimit(Edits.EditLimits, operations.Count, singleTarget: false),
+            TransactionIdProbeLimit(Edits.EditLimits, state.Operations.Count, singleTarget: false),
             cancellationToken).ConfigureAwait(false);
 
-        var matchedLimitError = CheckMatchedFeatureLimits(context, "Delete", (operations.Count, targetIds.Length));
+        var matchedLimitError = CheckMatchedFeatureLimits(context, "Delete", (state.Operations.Count, targetIds.Length));
         if (matchedLimitError != null)
         {
             return matchedLimitError;
@@ -707,8 +631,8 @@ internal sealed partial class Wfs20Handler
                     "Filter");
             }
 
-            operations.Add(new PreparedTransactionOperation(
-                operations.Count,
+            state.Operations.Add(new PreparedTransactionOperation(
+                state.Operations.Count,
                 descriptor,
                 TransactionActionKind.Delete,
                 FeatureEditOperation.Delete(objectId),
@@ -727,10 +651,7 @@ internal sealed partial class Wfs20Handler
     private async Task<IResult?> PrepareReplaceOperationsAsync(
         HttpContext context,
         XElement replaceElement,
-        IReadOnlyList<WfsFeatureTypeDescriptor> descriptors,
-        ImmutableArray<PreparedTransactionOperation>.Builder operations,
-        HashSet<int> distinctLayerIds,
-        HashSet<(string PublicationId, AuthorizationOperation Operation)> validatedPublications,
+        TransactionPreparationState state,
         CancellationToken cancellationToken)
     {
         var attributeError = ValidateTransactionActionAttributes(context, replaceElement, out var actionSrsName);
@@ -754,26 +675,26 @@ internal sealed partial class Wfs20Handler
                 "Replace");
         }
 
-        var descriptor = ResolveTransactionFeatureTypeDescriptor(descriptors, featureElement);
-        // Replace modifies an existing feature, so it authorizes as an Update (BH3-001/BH3-014).
+        var descriptor = ResolveTransactionFeatureTypeDescriptor(state.Descriptors, featureElement);
         var validationError = await ValidateTransactionLayerWriteAccessAsync(
             context,
-            (descriptor, descriptors),
+            (descriptor, state.Descriptors),
             AuthorizationOperation.Update,
-            validatedPublications,
+            state.ValidatedPublications,
             cancellationToken).ConfigureAwait(false);
         if (validationError != null)
         {
             return validationError;
         }
 
-        descriptor = (await WithCallerMasksAsync(context, [descriptor], cancellationToken).ConfigureAwait(false))[0];
-        distinctLayerIds.Add(descriptor.StorageLayerId);
+        descriptor = await state.ResolveMaskedDescriptorAsync(
+            context, descriptor, cancellationToken).ConfigureAwait(false);
+        state.DistinctPublicationIds.Add(descriptor.Publication.Metadata.Id);
 
         var targetIds = await ResolveTransactionTargetObjectIdsAsync(
             descriptor,
             replaceElement,
-            TransactionIdProbeLimit(Edits.EditLimits, operations.Count, singleTarget: true),
+            TransactionIdProbeLimit(Edits.EditLimits, state.Operations.Count, singleTarget: true),
             cancellationToken).ConfigureAwait(false);
         if (targetIds.Length != 1)
         {
@@ -805,15 +726,8 @@ internal sealed partial class Wfs20Handler
             actionSrsName).ConfigureAwait(false);
         // Compare the stored target snapshot, rather than the new replacement payload.
         replacement = replacement with { ReadStateToken = FeatureStateToken.FromReadSnapshot(existing) };
-        // Replace constructs a fresh feature from the request payload (or null when
-        // the body omits geometry), and the operation overwrites the existing row.
-        // Mark the change when either side has geometry so a body-less Replace that
-        // clears an existing non-null geometry surfaces the cleared state to
-        // consumers; the only no-change case is null-to-null, which we keep as
-        // false. This avoids the under-report from inferring solely from the
-        // replacement's WKB.
-        operations.Add(new PreparedTransactionOperation(
-            operations.Count,
+        state.Operations.Add(new PreparedTransactionOperation(
+            state.Operations.Count,
             descriptor,
             TransactionActionKind.Replace,
             FeatureEditOperation.Update(replacement),
@@ -1668,8 +1582,6 @@ internal sealed partial class Wfs20Handler
             ? normalizedName[(normalizedName.LastIndexOf(':') + 1)..]
             : normalizedName;
 
-        // GML 2/3 feature schemas use gml:*Property elements (e.g. gml:pointProperty)
-        // for geometry columns; let those resolve through the normal geometry field path.
         var geometryField = resource.FindPrimaryGeometryField();
         if (geometryField != null &&
             geometryField.Name.Equals(localName, StringComparison.OrdinalIgnoreCase))
@@ -1677,16 +1589,22 @@ internal sealed partial class Wfs20Handler
             return false;
         }
 
+        var gmlResolution = ResolveGmlGeometryOrMetadata(resource, localName, rawName);
+        if (gmlResolution.Handled)
+        {
+            field = gmlResolution.Field;
+            return true;
+        }
+
         var mappedFieldName = localName.ToLowerInvariant() switch
         {
             "name" => "name",
             "description" => "description",
-            "identifier" => null,
             _ => null
         };
         if (mappedFieldName == null)
         {
-            return true;
+            throw new ArgumentException($"Unknown property '{rawName}' for feature type '{GetResourceFeatureTypeName(resource)}'.");
         }
 
         field = resource.SchemaFields.FirstOrDefault(candidate =>
@@ -2377,14 +2295,23 @@ internal sealed partial class Wfs20Handler
             .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(ParseTransactionOrdinate)
             .ToArray();
-        // A lone position without a declared srsDimension states its dimension by its ordinate count.
-        var dimension = ResolveDeclaredTransactionSrsDimension(positionElement) ?? (ordinates.Length == 3 ? 3 : 2);
-        if (ordinates.Length < dimension)
+        var declaredDimension = ResolveDeclaredTransactionSrsDimension(positionElement);
+        if (declaredDimension is { } dimension)
         {
-            throw new ArgumentException("GML position must contain at least srsDimension ordinates.");
+            if (ordinates.Length != dimension)
+            {
+                throw new ArgumentException(
+                    $"GML position ordinate count ({ordinates.Length.ToString(CultureInfo.InvariantCulture)}) " +
+                    $"does not match srsDimension ({dimension.ToString(CultureInfo.InvariantCulture)}).");
+            }
+        }
+        else if (ordinates.Length is not (2 or 3))
+        {
+            throw new ArgumentException(
+                $"GML position must contain 2 or 3 ordinates, but contained {ordinates.Length.ToString(CultureInfo.InvariantCulture)}.");
         }
 
-        var z = dimension == 3 ? ordinates[2] : (double?)null;
+        var z = ordinates.Length == 3 ? ordinates[2] : (double?)null;
         return CreateTransactionCoordinate(ordinates[0], ordinates[1], axisOrder, z);
     }
 
@@ -2443,10 +2370,9 @@ internal sealed partial class Wfs20Handler
 
     private static bool HasNilAttribute(XElement element)
     {
-        return element.Attributes().Any(attribute =>
+        return element.Attributes().Any(static attribute =>
             string.Equals(attribute.Name.LocalName, "nil", StringComparison.OrdinalIgnoreCase) &&
-            bool.TryParse(attribute.Value, out var isNil) &&
-            isNil);
+            IsXsdBooleanTrue(attribute.Value));
     }
 
 
@@ -2575,15 +2501,13 @@ internal sealed partial class Wfs20Handler
         var updatedCount = 0;
         var deletedCount = 0;
 
-        foreach (var layerGroup in prepared.Operations
-                     .GroupBy(static operation => operation.Descriptor.StorageLayerId)
+        foreach (var publicationGroup in prepared.Operations
+                     .GroupBy(static operation => operation.Descriptor.Publication.Metadata.Id, StringComparer.Ordinal)
                      .OrderBy(static group => group.Min(operation => operation.Sequence)))
         {
-            var operations = layerGroup.OrderBy(static operation => operation.Sequence).ToImmutableArray();
+            var operations = publicationGroup.OrderBy(static operation => operation.Sequence).ToImmutableArray();
             var descriptor = operations[0].Descriptor;
             var resource = descriptor.Resource;
-            // Per-operation request-intent geometry flags, ordered to match the
-            // EditOperation sequence the data layer iterates.
             FeatureEditResult layerResult;
             try
             {
@@ -2592,7 +2516,7 @@ internal sealed partial class Wfs20Handler
                     new WfsPreparedEditRequest
                     {
                         EditStore = descriptor.EditStore,
-                        LayerId = layerGroup.Key,
+                        LayerId = descriptor.StorageLayerId,
                         Resource = resource,
                         Operations = operations
                             .Select(static operation => operation.AdapterOperation)
@@ -2618,27 +2542,27 @@ internal sealed partial class Wfs20Handler
             {
                 if (writerTransaction is not null)
                 {
+                    Wfs20Log.MultiLayerTransactionRollbackFailed(_logger, ex, descriptor.StorageLayerId);
                     await writerTransaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                    var statusCode = IsTransactionValidationFailure(ex)
+                        ? StatusCodes.Status400BadRequest
+                        : StatusCodes.Status500InternalServerError;
                     throw new WfsTransactionException(
                         "OperationProcessingFailed",
                         "The WFS transaction failed and all layer edits were rolled back.",
-                        "Transaction");
+                        ex)
+                    {
+                        Locator = "Transaction",
+                        StatusCode = statusCode
+                    };
                 }
 
-                // BH3-011: If ExecutePreparedEditAsync throws for this layer, layers processed
-                // before it have already committed to the database. Rather than letting the
-                // exception escape (which would bypass the post-commit cache-invalidation block
-                // in HandleTransactionAsync and leave stale caches for those earlier layers),
-                // convert the exception into per-operation Failure results and continue building
-                // the aggregated result. HandleTransactionAsync will then see committed changes
-                // from earlier layers, invalidate their caches, and return a 200 TransactionResponse
-                // with the per-operation errors for this layer embedded.
                 var safeError = ex switch
                 {
                     InvalidOperationException or ArgumentException => "Invalid feature data.",
                     _ => "Transaction failed."
                 };
-                Wfs20Log.MultiLayerTransactionLayerFailed(_logger, ex, layerGroup.Key, safeError);
+                Wfs20Log.MultiLayerTransactionLayerFailed(_logger, ex, descriptor.StorageLayerId, safeError);
 
                 var failedCreates = operations.Count(static op => op.EditOperation.Kind == FeatureEditOperationKind.Create);
                 var failedUpdates = operations.Count(static op => op.EditOperation.Kind == FeatureEditOperationKind.Update);
@@ -3121,14 +3045,26 @@ internal sealed partial class Wfs20Handler
     }
 
 
-    private sealed class WfsTransactionException(
-        string exceptionCode,
-        string message,
-        string? locator = null) : Exception(message)
+    private sealed class WfsTransactionException : Exception
     {
-        public string ExceptionCode { get; } = exceptionCode;
+        public WfsTransactionException(string exceptionCode, string message, string? locator = null)
+            : base(message)
+        {
+            ExceptionCode = exceptionCode;
+            Locator = locator;
+        }
 
-        public string? Locator { get; } = locator;
+        public WfsTransactionException(string exceptionCode, string message, Exception innerException)
+            : base(message, innerException)
+        {
+            ExceptionCode = exceptionCode;
+        }
+
+        public string ExceptionCode { get; }
+
+        public string? Locator { get; init; }
+
+        public int StatusCode { get; init; } = StatusCodes.Status400BadRequest;
     }
 
 
