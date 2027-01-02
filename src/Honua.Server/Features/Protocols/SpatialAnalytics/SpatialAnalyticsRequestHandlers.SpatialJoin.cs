@@ -201,30 +201,10 @@ internal static partial class SpatialAnalyticsRequestHandlers
         var visibleJoinResource = await CallerVisibleSchema.HideMaskedFieldsAsync(
             context, joinLayerValidation.Resource!, cancellationToken);
 
-        // carryFields (optional comma-separated list).
-        ImmutableArray<string>? carryFields = null;
-        var carryStr = GetValueString(values, SpatialAnalyticsParameters.CarryFields);
-        if (!string.IsNullOrWhiteSpace(carryStr))
+        var (carryFields, carryFieldsError) = ParseCarryFields(context, values, visibleJoinResource);
+        if (carryFieldsError != null)
         {
-            var parsed = carryStr
-                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            if (parsed.Length > 0)
-            {
-                var fieldError = ValidateSchemaFields(context, new SchemaFieldListValidation
-                {
-                    ParameterName = "carryFields",
-                    Fields = parsed,
-                    Resource = visibleJoinResource,
-                    ReservedOutputNames = ReservedSpatialJoinOutputNames,
-                    OperationName = SpatialJoinOperation,
-                });
-                if (fieldError != null)
-                {
-                    return fieldError;
-                }
-
-                carryFields = BindToSchemaFields(visibleJoinResource, parsed);
-            }
+            return carryFieldsError;
         }
 
         // outStatistics (optional).
@@ -335,6 +315,31 @@ internal static partial class SpatialAnalyticsRequestHandlers
         };
 
         return WriteAnalyticsResponse(response);
+    }
+
+    private static (ImmutableArray<string>? CarryFields, IResult? Error) ParseCarryFields(
+        HttpContext context,
+        IReadOnlyDictionary<string, StringValues> values,
+        MetadataV2Object visibleJoinResource)
+    {
+        var requested = GetValueString(values, SpatialAnalyticsParameters.CarryFields)?
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [];
+        if (requested.Length == 0)
+        {
+            return (null, null);
+        }
+
+        var fieldError = ValidateSchemaFields(context, new SchemaFieldListValidation
+        {
+            ParameterName = "carryFields",
+            Fields = requested,
+            Resource = visibleJoinResource,
+            ReservedOutputNames = ReservedSpatialJoinOutputNames,
+            OperationName = SpatialJoinOperation,
+        });
+        return fieldError is null
+            ? (BindToSchemaFields(visibleJoinResource, requested), null)
+            : (null, fieldError);
     }
 
     private static (SpatialJoinPredicate Predicate, double? DistanceMeters, IResult? Error) ParseSpatialJoinPredicateAndDistance(

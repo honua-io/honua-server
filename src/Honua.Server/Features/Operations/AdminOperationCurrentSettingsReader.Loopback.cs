@@ -119,13 +119,17 @@ internal static partial class AdminOperationCurrentSettingsReader
         }
 
         message.Headers.TryAddWithoutValidation("X-API-Key", issued.Key);
+        ReplaceTenantHeader(message, tenantId);
+        return (apiKeyStore, issued.Record.Id);
+    }
+
+    private static void ReplaceTenantHeader(HttpRequestMessage message, string? tenantId)
+    {
         message.Headers.Remove("X-Honua-Tenant");
         if (!string.IsNullOrWhiteSpace(tenantId))
         {
             message.Headers.TryAddWithoutValidation("X-Honua-Tenant", tenantId);
         }
-
-        return (apiKeyStore, issued.Record.Id);
     }
 
     // The key opens one GET path and expires within a minute, so the values already read are still shown.
