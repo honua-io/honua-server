@@ -102,8 +102,23 @@ public sealed class ReplicationDurabilityTests : IAsyncLifetime
     public async Task SynchronizeReplica_AdvancesSyncGeneration()
     {
         var replicaId = await CreateReplicaAsync("SyncGenTest");
+        var repo = _fixture.GetService<IReplicaRepository>();
+        var beforeRecord = await repo.GetAsync(replicaId);
+        beforeRecord.Should().NotBeNull();
+        var beforeGen = beforeRecord!.Value.LastSyncGeneration;
 
-        // Synchronize
+        using var editContent = new FormUrlEncodedContent(
+        [
+            new KeyValuePair<string, string>("features", """[{"attributes":{"objectid":1,"name":"advance-gen-edit"}}]"""),
+            new KeyValuePair<string, string>("f", "json")
+        ]);
+        var editResponse = await _fixture.Client.PostAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/updateFeatures",
+            editContent);
+        editResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        var editJson = await editResponse.ReadGeoServicesSuccessAsync();
+        editJson.GetProperty("updateResults")[0].GetProperty("success").GetBoolean().Should().BeTrue();
+
         var syncPayload = JsonSerializer.Serialize(new
         {
             replicaID = replicaId,
@@ -123,14 +138,12 @@ public sealed class ReplicationDurabilityTests : IAsyncLifetime
         var root = document.RootElement;
 
         root.GetProperty("success").GetBoolean().Should().BeTrue();
-        root.TryGetProperty("serverGen", out var serverGen).Should().BeTrue();
-        serverGen.GetInt64().Should().BeGreaterThanOrEqualTo(0);
+        var serverGen = root.GetProperty("serverGen").GetInt64();
+        serverGen.Should().BeGreaterThan(beforeGen);
 
-        // Verify generation was persisted
-        var repo = _fixture.GetService<IReplicaRepository>();
         var record = await repo.GetAsync(replicaId);
         record.Should().NotBeNull();
-        record!.Value.LastSyncGeneration.Should().BeGreaterThanOrEqualTo(0);
+        record!.Value.LastSyncGeneration.Should().Be(serverGen);
     }
 
     [IntegrationTest]
@@ -139,8 +152,9 @@ public sealed class ReplicationDurabilityTests : IAsyncLifetime
     public async Task SynchronizeReplica_Upload_AppliesEditsAndAdvancesGen()
     {
         var replicaId = await CreateReplicaAsync("UploadGenTest");
+        var repo = _fixture.GetService<IReplicaRepository>();
+        var changeTracker = _fixture.GetService<IChangeTracker>();
 
-        // First sync to establish a baseline generation
         var syncPayload1 = JsonSerializer.Serialize(new
         {
             replicaID = replicaId,
@@ -157,11 +171,19 @@ public sealed class ReplicationDurabilityTests : IAsyncLifetime
         var content1 = await response1.Content.ReadAsStringAsync();
         using var doc1 = JsonDocument.Parse(content1);
         var gen1 = doc1.RootElement.GetProperty("serverGen").GetInt64();
+        var beforeUpload = (await repo.GetAsync(replicaId))!.Value;
 
-        // Upload sync with edits
+        const string updatedName = "updated-via-sync";
         var editsJson = JsonSerializer.Serialize(new[]
         {
-            new { attributes = new { objectid = 1, name = "updated-via-sync" } }
+            new
+            {
+                id = 0,
+                updates = new[]
+                {
+                    new { attributes = new { objectid = 1, name = updatedName } }
+                }
+            }
         });
         var syncPayload2 = JsonSerializer.Serialize(new
         {
@@ -179,9 +201,21 @@ public sealed class ReplicationDurabilityTests : IAsyncLifetime
 
         var content2 = await response2.Content.ReadAsStringAsync();
         using var doc2 = JsonDocument.Parse(content2);
-        var gen2 = doc2.RootElement.GetProperty("serverGen").GetInt64();
+        var root2 = doc2.RootElement;
+        root2.GetProperty("success").GetBoolean().Should().BeTrue();
+        root2.GetProperty("appliedUpdates").GetInt32().Should().Be(1);
 
-        gen2.Should().BeGreaterThanOrEqualTo(gen1);
+        var currentGenAfter = await changeTracker.GetCurrentGenerationAsync();
+        currentGenAfter.Should().BeGreaterThan(gen1);
+
+        var afterUpload = (await repo.GetAsync(replicaId))!.Value;
+        afterUpload.UploadBaseGeneration.Should().BeGreaterThan(beforeUpload.UploadBaseGeneration);
+
+        var queryResponse = await _fixture.Client.GetAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/query?where=objectid%3D1&outFields=name&f=json");
+        var queryRoot = await queryResponse.ReadGeoServicesSuccessAsync();
+        queryRoot.GetProperty("features").EnumerateArray().Should().ContainSingle().Subject
+            .GetProperty("attributes").GetProperty("name").GetString().Should().Be(updatedName);
     }
 
     [IntegrationTest]
