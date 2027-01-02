@@ -12,6 +12,8 @@ public sealed class TenantLifecycleService
 {
     public const int MaxTenantIdLength = 128;
 
+    private static readonly TimeSpan PostCommitAuditTimeout = TimeSpan.FromSeconds(10);
+
     private readonly ITenantCatalog _catalog;
     private readonly IAuditLog _auditLog;
     private readonly TimeProvider _timeProvider;
@@ -61,8 +63,7 @@ public sealed class TenantLifecycleService
             return new TenantLifecycleResult(TenantLifecycleOutcome.Conflict, null, "Tenant already exists.");
         }
 
-        await RecordAsync(actor, record, "tenant.create", AuditEventType.ConfigChange, cancellationToken)
-            .ConfigureAwait(false);
+        await RecordAsync(actor, record, "tenant.create").ConfigureAwait(false);
         return new TenantLifecycleResult(TenantLifecycleOutcome.Created, record, null);
     }
 
@@ -173,22 +174,19 @@ public sealed class TenantLifecycleService
             return new TenantLifecycleResult(TenantLifecycleOutcome.NotFound, null, "Tenant not found.");
         }
 
-        await RecordAsync(actor, updated, action, AuditEventType.ConfigChange, cancellationToken)
-            .ConfigureAwait(false);
+        await RecordAsync(actor, updated, action).ConfigureAwait(false);
         return new TenantLifecycleResult(TenantLifecycleOutcome.Updated, updated, null);
     }
 
-    private Task<string?> RecordAsync(
+    private async Task RecordAsync(
         TenantLifecycleActor actor,
         TenantRecord tenant,
-        string action,
-        AuditEventType eventType,
-        CancellationToken cancellationToken)
+        string action)
     {
         var auditEvent = new AuditEvent
         {
             Timestamp = _timeProvider.GetUtcNow(),
-            EventType = eventType,
+            EventType = AuditEventType.ConfigChange,
             Actor = string.IsNullOrEmpty(actor.Actor) ? AuditEvent.AnonymousActor : actor.Actor,
             ActorType = actor.ActorType,
             ResourceType = "tenant",
@@ -201,7 +199,8 @@ public sealed class TenantLifecycleService
             Details = $"{{\"status\":\"{tenant.Status}\"}}",
         };
 
-        return _auditLog.RecordAsync(auditEvent, cancellationToken);
+        using var auditTimeout = new CancellationTokenSource(PostCommitAuditTimeout, _timeProvider);
+        await _auditLog.RecordAsync(auditEvent, auditTimeout.Token).ConfigureAwait(false);
     }
 
     public static bool IsValidTenantId(string? tenantId)
