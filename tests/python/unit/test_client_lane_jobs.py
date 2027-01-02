@@ -211,18 +211,21 @@ class WorkflowTests(unittest.TestCase):
             (".github/workflows/client-lanes.yml", "Build the server image", False),
             (".github/workflows/cite-evidence-report.yml", "Build Honua Server image", True),
         )
-        for rel_path, step_name, expects_cache_to in cases:
+        for rel_path, step_name, expects_arch_cache in cases:
             with self.subTest(workflow=rel_path):
                 block = self._extract_step_block((ROOT / rel_path).read_text(encoding="utf-8"), step_name)
                 self.assertRegex(block, r"(?m)^\s+file:\s+docker/Dockerfile\.aot\s*$")
                 self.assertNotRegex(block, r"(?m)^\s+file:\s+\./Dockerfile\s*$")
                 self.assertRegex(block, r"(?m)^\s+timeout-minutes:\s+\d+\s*$")
-                self.assertRegex(block, r"(?m)^\s+cache-from:.*buildcache:honua-aot-amd64\b")
-                self.assertNotIn("honua-jit-amd64", block)
+                self.assertNotIn("honua-jit-", block)
                 self.assertRegex(block, r"(?m)^\s+provenance:\s+false\s*$")
                 self.assertRegex(block, r"(?m)^\s+sbom:\s+false\s*$")
-                if expects_cache_to:
-                    self.assertRegex(block, r"(?m)^\s+cache-to:.*buildcache:honua-aot-amd64\b")
+                if expects_arch_cache:
+                    self.assertIn("buildcache:honua-aot-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}", block)
+                    self.assertIn("buildcache:honua-aot-{0},mode=max", block)
+                    self.assertIn("platforms: linux/${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}", block)
+                else:
+                    self.assertRegex(block, r"(?m)^\s+cache-from:.*buildcache:honua-aot-amd64\b")
         compose = (ROOT / "docker/client-compat/compose.yml").read_text(encoding="utf-8")
         self.assertRegex(compose, r"(?m)^\s+dockerfile:\s+docker/Dockerfile\.aot\s*$")
         self.assertNotIn("non-AOT .NET 10 app", compose)
