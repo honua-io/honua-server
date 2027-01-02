@@ -74,7 +74,7 @@ public static partial class GeoParquetFeatureWriter
         public required bool IncludeGeometry { get; init; }
         public required int Srid { get; init; }
         public ScratchBudget? Scratch { get; init; }
-        public Func<int, BoundedParquetStream> SpoolFactory { get; init; } = static maxBytes => new BoundedParquetStream(maxBytes);
+        public required Func<int, BoundedParquetStream> SpoolFactory { get; init; }
     }
 
     private readonly record struct GeneratedColumns(string? Geometry, string? Bbox);

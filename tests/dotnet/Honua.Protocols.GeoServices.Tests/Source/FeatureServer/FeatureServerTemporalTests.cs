@@ -416,7 +416,7 @@ public sealed class FeatureServerTemporalTests : IClassFixture<WebAppFixture>
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         var content = await response.Content.ReadAsStringAsync();
         using var document = JsonDocument.Parse(content);
-        document.RootElement.TryGetProperty("features", out _).Should().BeTrue();
+        ExtractObjectIds(document).Should().BeEquivalentTo([1L, 2L, 3L, 4L]);
     }
 
     [IntegrationTest]
@@ -458,7 +458,8 @@ public sealed class FeatureServerTemporalTests : IClassFixture<WebAppFixture>
         var testDate = new DateTime(2024, 6, 15, 12, 0, 0, DateTimeKind.Utc);
         var unixTimestamp = ((DateTimeOffset)testDate).ToUnixTimeMilliseconds();
 
-        // Center on seeded feature 2 so only that active feature is within 1 km.
+        // 50 km around feature 2 includes time-excluded rows 1 (28 km) and 5 (37 km)
+        // while excluding feature 4 (83 km); time keeps 2 and 4, so both together yield [2].
         var point = "{'x':-122.7,'y':37.7,'spatialReference':{'wkid':4326}}";
         var encodedGeometry = Uri.EscapeDataString(point);
 
@@ -472,7 +473,7 @@ public sealed class FeatureServerTemporalTests : IClassFixture<WebAppFixture>
             $"geometry={encodedGeometry}&" +
             $"geometryType=esriGeometryPoint&" +
             $"spatialRel=esriSpatialRelIntersects&" +
-            $"distance=1000&" +
+            $"distance=50000&" +
             $"units=esriSRUnit_Meter&" +
             $"f=json");
 

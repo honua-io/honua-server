@@ -256,7 +256,7 @@ public class ImageServerParameterValidationTests : IClassFixture<ImageServerPara
             content);
 
         await AssertExportAsync(response, 256, 256);
-        await AssertExtentSridAsync(response, 3857);
+        await AssertExtentSridAsync(response, 4326);
     }
 
     [IntegrationTest]

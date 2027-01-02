@@ -3170,14 +3170,14 @@ public partial class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
     public async Task Project_WithDatumTransformationWkid_AppliesSelectedPipeline()
     {
         var fixture = _defaultHost.Application;
-        // WKID 108001 (NAD_1983_To_WGS_1984_1) is the catalog default for NAD83 (4269)
-        // -> WGS84 (4326); supplying it must be honored and yield
-        // coordinates within datum tolerance of the input.
-        const string geometries = """{"geometryType":"esriGeometryPoint","geometries":[{"x":-100.0,"y":40.0,"spatialReference":{"wkid":4269}}]}""";
+        // WKID 108190 is a non-default Helmert pipeline for 4326 -> 4269 (resolved
+        // inverted for 4269 -> 4326), shifting (-96, 41) away from the default noop
+        // transformation (108001) by ~8e-6 degrees.
+        const string geometries = """{"geometryType":"esriGeometryPoint","geometries":[{"x":-96.0,"y":41.0,"spatialReference":{"wkid":4269}}]}""";
         var encoded = Uri.EscapeDataString(geometries);
 
         var getResponse = await fixture.Client.GetAsync(
-            $"/rest/services/{TestLayerId}/ImageServer/project?f=json&inSR=4269&outSR=4326&datumTransformation=108001&geometries={encoded}");
+            $"/rest/services/{TestLayerId}/ImageServer/project?f=json&inSR=4269&outSR=4326&datumTransformation=108190&geometries={encoded}");
 
         var getRoot = await getResponse.ReadGeoServicesSuccessAsync();
         AssertNad83ToWgs84Point(getRoot);
@@ -3187,7 +3187,7 @@ public partial class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
             new KeyValuePair<string, string>("f", "json"),
             new KeyValuePair<string, string>("inSR", "4269"),
             new KeyValuePair<string, string>("outSR", "4326"),
-            new KeyValuePair<string, string>("datumTransformation", "108001"),
+            new KeyValuePair<string, string>("datumTransformation", "108190"),
             new KeyValuePair<string, string>("geometries", geometries),
         ]);
         var postResponse = await fixture.Client.PostAsync(
@@ -3200,8 +3200,8 @@ public partial class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
         static void AssertNad83ToWgs84Point(JsonElement root)
         {
             var geometry = root.GetProperty("geometries")[0];
-            geometry.GetProperty("x").GetDouble().Should().BeApproximately(-100.0, 0.01);
-            geometry.GetProperty("y").GetDouble().Should().BeApproximately(40.0, 0.01);
+            geometry.GetProperty("x").GetDouble().Should().BeApproximately(-96.00000801053693, 8e-8);
+            geometry.GetProperty("y").GetDouble().Should().BeApproximately(41.00000720698309, 8e-8);
         }
     }
 

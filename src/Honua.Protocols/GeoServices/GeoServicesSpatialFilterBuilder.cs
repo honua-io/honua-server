@@ -23,6 +23,16 @@ internal static class GeoServicesSpatialFilterBuilder
             inputSrid,
             maxCurveVertices);
 
+        if (queryParams.Distance.HasValue && !double.IsFinite(queryParams.Distance.Value))
+        {
+            throw new ArgumentException("Distance must be a finite number.");
+        }
+
+        if (queryParams.Distance is < 0)
+        {
+            throw new ArgumentException("Distance must be non-negative.");
+        }
+
         if (queryParams.NearestCount.HasValue && queryParams.NearestCount.Value > 0)
         {
             return SpatialFilter.CreateKnnFilter(
@@ -53,16 +63,6 @@ internal static class GeoServicesSpatialFilterBuilder
                 // matched feature when this flag is set, not only for KNN queries.
                 ReturnDistance = queryParams.ReturnDistance
             };
-        }
-
-        if (queryParams.Distance.HasValue && !double.IsFinite(queryParams.Distance.Value))
-        {
-            throw new ArgumentException("Distance must be a finite number.");
-        }
-
-        if (queryParams.Distance is < 0)
-        {
-            throw new ArgumentException("Distance must be non-negative.");
         }
 
         var relationPattern = ResolveRelationPattern(relationship, queryParams.RelationParam);
