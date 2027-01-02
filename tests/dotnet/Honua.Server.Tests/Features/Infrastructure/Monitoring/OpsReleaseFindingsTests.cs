@@ -175,8 +175,14 @@ public sealed class OpsReleaseFindingsTests
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
-    public void MapRecent_UndoWhoseEndIsNeverReported_BecomesCritical()
-        => Findings(Start.AddHours(4), UndoneRelease("cannot start")[..^1]).Should().ContainSingle().Which.Severity.Should().Be(OpsFindingSeverity.Critical);
+    public void MapRecent_UndoWhoseEndIsNeverReported_BecomesCriticalAndSaysWhereToLook()
+    {
+        var finding = Findings(Start.AddHours(4), UndoneRelease("cannot start")[..^1]).Should().ContainSingle().Subject;
+
+        finding.Severity.Should().Be(OpsFindingSeverity.Critical);
+        finding.Title.Should().Be("A release failed and its undo has not ended");
+        finding.Explanation.Should().Contain("Check the stack in CloudFormation").And.NotContain("without your help");
+    }
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]

@@ -17,9 +17,11 @@ internal static class UnreachableDatabase
     // SQLSTATE class 53 covers a full disk and too many connections.
     private const string InsufficientResourcesClass = "53";
 
+    internal static void Mark(HttpContext context) => context.Items[ItemKey] = true;
+
     internal static void MarkInterruptedWrite(HttpContext context)
     {
-        context.Items[ItemKey] = true;
+        Mark(context);
         context.Items[InterruptedWriteItemKey] = true;
     }
 
@@ -33,7 +35,7 @@ internal static class UnreachableDatabase
             && !StartupDatabaseResilience.IsDatabaseAnswerTimeout(cause)
             && !LacksResources(cause))
         {
-            context.Items[ItemKey] = true;
+            Mark(context);
         }
     }
 

@@ -78,8 +78,8 @@ internal sealed class OpsTroubledRelease(string identity, OpsPlatformReport firs
         {
             OpsReleaseStage.Failing => "A release is failing",
             OpsReleaseStage.Failed => "A release failed",
-            OpsReleaseStage.Undoing when UndoTakesTooLong(now) => "The previous release should be back by now, and nothing reports that it is. Check the stack in CloudFormation.",
-        OpsReleaseStage.Undoing => "A release failed and is being undone",
+            OpsReleaseStage.Undoing when UndoTakesTooLong(now) => "A release failed and its undo has not ended",
+            OpsReleaseStage.Undoing => "A release failed and is being undone",
             OpsReleaseStage.Undone => "A release failed and was undone",
             _ => "Undoing a failed release did not work",
         },
@@ -126,6 +126,7 @@ internal sealed class OpsTroubledRelease(string identity, OpsPlatformReport firs
         OpsReleaseStage.Failing => "AWS gives up on the release by itself if this continues.",
         OpsReleaseStage.Failed when UndoIsMissing(now) => "AWS gave up on the release, and nothing reports that it is being undone. Check the stack and the service, then go back to the previous release or release a fix.",
         OpsReleaseStage.Failed => "AWS gave up on the release. Its stack update is undone without your help.",
+        OpsReleaseStage.Undoing when UndoTakesTooLong(now) => "The previous release should be back by now, and nothing reports that it is. Check the stack in CloudFormation.",
         OpsReleaseStage.Undoing => "The previous release is being restored without your help.",
         OpsReleaseStage.Undone => "The previous release is back. Fix the cause before you release again.",
         _ => $"The previous release could not be restored.{UndoFailureReason()} A person must finish the undo in CloudFormation.",
