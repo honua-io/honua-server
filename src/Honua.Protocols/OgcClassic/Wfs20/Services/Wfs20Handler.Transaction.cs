@@ -3152,7 +3152,7 @@ internal sealed partial class Wfs20Handler
             return new TransactionPreparationResult(
                 operations,
                 layerId,
-                layerIdCount,
+                publicationCount,
                 null,
                 insertCount,
                 updateCount,
