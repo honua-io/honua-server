@@ -504,6 +504,10 @@ internal sealed class LegendResponse
 {
     [JsonPropertyName("layers")]
     public LegendLayerInfo[]? Layers { get; init; }
+
+    [JsonPropertyName("truncated")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Truncated { get; init; }
 }
 
 internal sealed class LegendLayerInfo
@@ -525,6 +529,10 @@ internal sealed class LegendLayerInfo
 
     [JsonPropertyName("legend")]
     public LegendEntry[]? Legend { get; init; }
+
+    [JsonPropertyName("truncated")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Truncated { get; init; }
 }
 
 internal sealed class LegendEntry

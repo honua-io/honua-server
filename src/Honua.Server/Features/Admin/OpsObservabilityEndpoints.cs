@@ -473,16 +473,19 @@ internal static class OpsObservabilityEndpoints
         {
             return ConflictProblem(exception.Message);
         }
-        catch (NpgsqlException) when (writer is null)
+        catch (NpgsqlException exception) when (writer is null)
         {
-            return AutonomyStoreUnavailable();
+            return ProblemDetailsHelpers.CreateAdminUnavailable(
+                context,
+                exception,
+                "The durable control plane is unavailable; ops autonomy is inert and policy changes are read-only.");
         }
         catch (Exception exception) when (writer is not null
             && exception is IOException or TimeoutException or NpgsqlException)
         {
-            return ProblemDetailsHelpers.CreateAdminProblem(
-                StatusCodes.Status503ServiceUnavailable,
-                ProblemDetailsHelpers.GetTitle(StatusCodes.Status503ServiceUnavailable),
+            return ProblemDetailsHelpers.CreateAdminUnavailable(
+                context,
+                exception,
                 "The autonomy control update could not be completed. The stop may be partially applied; retry the requested setting.");
         }
     }
