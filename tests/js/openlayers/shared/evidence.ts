@@ -10,7 +10,7 @@
  * accumulate into one file rather than overwriting each other.
  */
 
-import { writeFileSync, readFileSync, mkdirSync, existsSync, unlinkSync } from 'node:fs';
+import { writeFileSync, readFileSync, mkdirSync, existsSync, unlinkSync, readdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execSync } from 'node:child_process';
@@ -232,6 +232,26 @@ if (!process.env.CERT_RUN_ID && !process.env.GITHUB_RUN_ID) {
 /** Resolve the cert output directory (tests/js/). */
 function certOutputDir(): string {
   return resolve(__dirname, '..', '..');
+}
+
+/** Clear prior merge files and run-ID sentinel before a new test run starts. */
+export function clearMergeCertFiles(outDir: string = certOutputDir()): void {
+  let entries: string[];
+  try {
+    entries = readdirSync(outDir);
+  } catch {
+    return;
+  }
+
+  for (const entry of entries) {
+    if (entry === '.cert-run-id' || /^js-.+\.cert\.json$/.test(entry)) {
+      try {
+        unlinkSync(resolve(outDir, entry));
+      } catch {
+        // Ignore files already removed concurrently.
+      }
+    }
+  }
 }
 
 /** Deterministic merge filename (stable across forks for merge-on-write). */
