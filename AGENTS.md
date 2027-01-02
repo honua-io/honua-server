@@ -79,7 +79,8 @@ WARNING:
   `repo-hygiene / Repository hygiene`, resolved threads; full CI trails on trunk.
 - **Red trunk: stop the line.** Within an hour a red `CI full` run opens or updates one owner issue
   (`CI / Trunk full run (stop the line)`) and a rolling issue per failing job (`scheduled-failure`).
-  Until a full run is green, merge into the failing jobs' area only fixes or reverts labelled `trunk-fix`;
+  A red job of a `CI affected` run, which carries the shards PR Gate deferred, opens `Trunk CI is red`.
+  Until that issue closes and a full run is green, merge into the failing jobs' area only fixes or reverts labelled `trunk-fix`;
   auto-merge holds other PRs (`trunk-red-hold`). Org skill `honua-trunk-red` has the procedure.
 - **Scope**: plan in issues; build nothing unscoped. Delete scratch plans/notes or fold them into docs/ADRs.
 
