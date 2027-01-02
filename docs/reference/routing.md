@@ -76,9 +76,9 @@ While a network dataset, `default` included, is not active, topology edits
 
 When the server cannot read the list of network datasets, it logs the failure and does not solve over another
 network. Drive-time areas and routes then return a retryable `503` while the failure can pass, for example during a short
-database outage, and the NAServer routes, layer descriptions and network analysis tools answer with an error. This includes the dataset `default`:
+database outage, and the NAServer routes, layer descriptions and the `GetTravelModes` tool answer with an error. This includes the dataset `default`:
 the built-in tables are used only when the list can be read and has no `default` dataset, or when the installation
-has no such list. The NAServer routes, layer descriptions and tools answer with error code `503` when a registered
+has no such list. The same routes, descriptions and tool answer with error code `503` when a registered
 network dataset has no road network tables, for example on a database without pgRouting.
 
 ## Indexes on road network tables

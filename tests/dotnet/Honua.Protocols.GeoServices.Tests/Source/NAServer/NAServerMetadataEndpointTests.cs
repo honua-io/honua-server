@@ -174,8 +174,11 @@ public sealed class NAServerMetadataEndpointTests : IClassFixture<NAServerEndpoi
         try
         {
             (await ReadErrorCodeAsync(fixture, "/rest/services/Routing/NAServer/Route?f=json")).Should().Be(503);
-            (await ReadErrorCodeAsync(fixture, $"/rest/services/{WebAppFixture.TestServiceId}/GPServer/GetToolInfo/execute?f=json"))
-                .Should().Be(503);
+            const string toolsPath = $"/rest/services/{WebAppFixture.TestServiceId}/GPServer";
+            (await ReadErrorCodeAsync(fixture, $"{toolsPath}/GetTravelModes/execute?f=json")).Should().Be(503);
+
+            using var toolInfo = await fixture.Client.GetAsync($"{toolsPath}/GetToolInfo/execute?f=json");
+            (await toolInfo.Content.ReadAsStringAsync()).Should().Contain("\"toolInfo\"", "a desktop client cannot read an error here");
         }
         finally
         {
