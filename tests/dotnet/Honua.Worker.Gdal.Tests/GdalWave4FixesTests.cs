@@ -149,6 +149,22 @@ public sealed class GdalWave4FixesTests
     }
 
     [UnitTest]
+    public void ReclassifyDataType_Float32SourceWithoutDefaultValue_WidensToFloat64InsteadOfInteger()
+    {
+        const string float32ProbeJson = """{"driverShortName":"GTiff","size":[4,4],"bands":[{"band":1,"type":"Float32","block":[4,4]}]}""";
+
+        var withoutDefault = GdalReclassifyDataType.Resolve(
+            float32ProbeJson,
+            ("1:16777217", new Dictionary<string, string>()));
+        var withDefault = GdalReclassifyDataType.Resolve(
+            float32ProbeJson,
+            ("1:16777217", new Dictionary<string, string> { ["defaultValue"] = "0" }));
+
+        withoutDefault.Should().Be("Float64");
+        withDefault.Should().Be("UInt32");
+    }
+
+    [UnitTest]
     public async Task RasterInputProbe_TransientRemoteError_ReturnsRetryableFailure()
     {
         const string remotePath = "/vsis3/test-bucket/layer.tif";

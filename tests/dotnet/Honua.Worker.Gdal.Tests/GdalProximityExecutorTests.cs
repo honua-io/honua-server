@@ -147,6 +147,31 @@ public sealed class GdalProximityExecutorTests
     }
 
     [UnitTest]
+    public async Task Allocation_NegativeLeadingValues_PassesSingleValuesToken()
+    {
+        var runner = SucceedingWritingOutputTif(Encoding.UTF8.GetBytes("alloc-tif"));
+        var executor = NewExecutor(runner, out var scratch);
+        try
+        {
+            var job = GdalJobFactory.Job(
+                GdalProximityJobExecutor.AllocationProcessId,
+                ("source", GdalCli.RasterBase64("fake-raster")),
+                ("values", "-1,5"));
+
+            var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
+
+            result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
+            var invocation = runner.Invocations.Single(i => i.Tool == "python3");
+            invocation.Arguments.Should().Contain("--values=-1,5");
+            invocation.Arguments.Should().NotContain("--values");
+        }
+        finally
+        {
+            CleanupScratch(scratch);
+        }
+    }
+
+    [UnitTest]
     public async Task Allocation_InvalidUnits_FailsBeforeReachingTheCli()
     {
         var runner = FakeGdalCommandRunner.Failing(1, "n/a");

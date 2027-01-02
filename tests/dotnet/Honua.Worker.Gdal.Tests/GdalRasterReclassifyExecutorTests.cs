@@ -144,6 +144,59 @@ public sealed class GdalRasterReclassifyExecutorTests
     }
 
     [UnitTest]
+    public async Task Reclassify_ExplicitDataTypeCannotHoldNoData_ReturnsInvalidInputWithoutLaunchingCalc()
+    {
+        var runner = FakeGdalCommandRunner.Succeeding(Encoding.UTF8.GetBytes("reclassified"));
+        var executor = NewExecutor(runner, out var scratch);
+        try
+        {
+            var job = GdalJobFactory.Job(
+                GdalRasterReclassifyJobExecutor.HandledProcessId,
+                ("source", GdalCli.RasterBase64("byte-raster")),
+                ("remap", "1:2"),
+                ("dataType", "Byte"),
+                ("noData", "-9999"));
+
+            var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
+
+            result.Status.Should().Be(ExecutionJobStatus.Failed);
+            result.IsRetryable.Should().BeFalse();
+            result.ErrorMessage.Should().Contain("noData");
+            runner.Invocations.Should().NotContain(i => i.Tool == "gdal_calc.py");
+        }
+        finally
+        {
+            CleanupScratch(scratch);
+        }
+    }
+
+    [UnitTest]
+    public async Task Reclassify_ByteSourceWithoutExplicitDataTypeAndUnrepresentableNoData_ReturnsInvalidInputWithoutLaunchingCalc()
+    {
+        var runner = FakeGdalCommandRunner.Succeeding(Encoding.UTF8.GetBytes("reclassified"));
+        var executor = NewExecutor(runner, out var scratch);
+        try
+        {
+            var job = GdalJobFactory.Job(
+                GdalRasterReclassifyJobExecutor.HandledProcessId,
+                ("source", GdalCli.RasterBase64("byte-raster")),
+                ("remap", "1:2"),
+                ("noData", "-9999"));
+
+            var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
+
+            result.Status.Should().Be(ExecutionJobStatus.Failed);
+            result.IsRetryable.Should().BeFalse();
+            result.ErrorMessage.Should().Contain("noData");
+            runner.Invocations.Should().NotContain(i => i.Tool == "gdal_calc.py");
+        }
+        finally
+        {
+            CleanupScratch(scratch);
+        }
+    }
+
+    [UnitTest]
     public async Task Reclassify_MissingRemap_Fails()
     {
         var runner = FakeGdalCommandRunner.Failing(1, "n/a");

@@ -39,6 +39,42 @@ public sealed class ProcessPlanValidatorWave3Tests
             && violation.Message.Contains("16384", StringComparison.Ordinal));
     }
 
+    [UnitTheory]
+    [InlineData("raster.reclassify", "source", "remap", "1:2")]
+    [InlineData("raster.map-algebra", "sources", "expression", "A+1")]
+    public void Validate_RasterCalcExplicitNoDataOutOfDataTypeRange_IsRejected(
+        string processId,
+        string sourceKey,
+        string secondKey,
+        string secondValue)
+    {
+        var plan = new AnalysisPlan
+        {
+            PlanId = "plan-calc-nodata",
+            IntentId = "intent-calc-nodata",
+            Steps =
+            [
+                new AnalysisPlanStep
+                {
+                    StepId = "s1",
+                    Kind = AnalysisPlanStepKind.Geoprocess,
+                    ProcessId = processId,
+                    Inputs = new Dictionary<string, string>
+                    {
+                        [sourceKey] = StubRasterBase64,
+                        [secondKey] = secondValue,
+                        ["dataType"] = "Byte",
+                        ["noData"] = "-9999",
+                    },
+                },
+            ],
+        };
+
+        var (violations, _) = ProcessPlanValidator.Validate(plan, new BuiltInProcessCatalog());
+
+        violations.Should().Contain(v => v.FieldPath == "steps[s1].inputs.noData");
+    }
+
     [UnitTest]
     public void Gdal5_Validate_RasterReclassifyWithinRemapBounds_IsAccepted()
     {

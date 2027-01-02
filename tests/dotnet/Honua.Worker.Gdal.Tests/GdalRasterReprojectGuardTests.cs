@@ -85,6 +85,48 @@ public sealed class GdalRasterReprojectGuardTests
     }
 
     [UnitTest]
+    public async Task RasterReproject_Polar3031ExceedingMaxRasterPixelsInWebMercator_ProbesVrtAndRejects()
+    {
+        var runner = new FakeGdalCommandRunner((tool, args, _) =>
+        {
+            if (tool == "gdalinfo")
+            {
+                return new GdalCommandResult { ExitCode = 0, StandardOutput = FakeGdalCommandRunner.DefaultGdalInfoJson };
+            }
+
+            if (args[^1].EndsWith(".vrt", StringComparison.Ordinal))
+            {
+                File.WriteAllText(args[^1], """<VRTDataset rasterXSize="95000" rasterYSize="8140"><VRTRasterBand dataType="Byte" band="1"/><VRTRasterBand dataType="Byte" band="2"/></VRTDataset>""");
+                return new GdalCommandResult { ExitCode = 0 };
+            }
+
+            throw new InvalidOperationException("gdalwarp must not materialize GTiff when VRT probe exceeds MaxRasterPixels");
+        });
+        var scratch = GdalCli.NewScratch(ScratchSuite);
+        try
+        {
+            var executor = new GdalRasterReprojectJobExecutor(
+                runner, GdalJobFactory.Options(scratch), NullLogger<GdalRasterReprojectJobExecutor>.Instance);
+            var job = GdalJobFactory.Job(
+                GdalRasterReprojectJobExecutor.HandledProcessId,
+                ("source", Convert.ToBase64String(Polar3031OffsetTiff())),
+                ("targetSrs", "EPSG:3857"));
+
+            var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
+
+            result.Status.Should().Be(ExecutionJobStatus.Failed);
+            result.IsRetryable.Should().BeFalse();
+            result.ErrorMessage.Should().Contain("MaxRasterPixels");
+            runner.Invocations.Where(i => i.Tool == "gdalwarp").Should().ContainSingle()
+                .Which.Arguments.Should().Contain("VRT");
+        }
+        finally
+        {
+            GdalCli.CleanupScratch(scratch);
+        }
+    }
+
+    [UnitTest]
     public async Task RasterReproject_MidLatitudeGeographicToWebMercator_RunsGdalwarp()
     {
         var runner = FakeGdalCommandRunner.Succeeding(Encoding.UTF8.GetBytes("warped-tif"));
@@ -123,6 +165,19 @@ public sealed class GdalRasterReprojectGuardTests
             ScaleX = 0.1,
             ScaleY = 0.1,
             EpsgCode = 4326,
+        });
+
+    private static byte[] Polar3031OffsetTiff()
+        => TiffHeaderBuilder.ClassicGeoTiff(new TiffHeaderBuilder.GeoTiffHeaderSpec
+        {
+            Width = 15_000,
+            Height = 15_000,
+            OriginX = -500_000,
+            OriginY = -100_000,
+            ScaleX = 1_000_000d / 15_000d,
+            ScaleY = 1_000_000d / 15_000d,
+            EpsgCode = 3031,
+            CrsKind = TiffHeaderBuilder.GeoTiffCrsKind.Projected,
         });
 
     private static byte[] MidLatitudeGeographicTiff()
