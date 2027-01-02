@@ -130,6 +130,7 @@ jobs:
           fi
 
       - name: Validate GeoPackage round-trip fidelity
+        id: validate-gpkg
         run: |
           set -euo pipefail
           # Use the same GDAL image to count features in the produced GPKG so
@@ -179,7 +180,22 @@ jobs:
 
       - name: Write evidence summary
         if: always()
+        env:
+          OGRINFO_OUTCOME: ${{ steps.ogrinfo.outcome }}
+          OGR2OGR_OUTCOME: ${{ steps.ogr2ogr.outcome }}
+          VALIDATE_GPKG_OUTCOME: ${{ steps.validate-gpkg.outcome }}
         run: |
+          format_outcome() {
+            case "$1" in
+              success) printf 'PASS' ;;
+              failure) printf 'FAIL' ;;
+              skipped) printf 'SKIPPED' ;;
+              *) printf '%s' "${1:-unknown}" ;;
+            esac
+          }
+          ogrinfo_status="$(format_outcome "${OGRINFO_OUTCOME:-}")"
+          ogr2ogr_status="$(format_outcome "${OGR2OGR_OUTCOME:-}")"
+          validate_status="$(format_outcome "${VALIDATE_GPKG_OUTCOME:-}")"
           mkdir -p artifacts/test-results/gdal
           {
             echo "## GDAL Driver E2E"
@@ -192,8 +208,8 @@ jobs:
             echo ""
             echo "Acceptance evidence:"
             echo ""
-            echo "- \`ogrinfo\` listed the seeded collection (see \`ogrinfo.txt\`)."
-            echo "- \`ogr2ogr\` round-tripped the collection to GeoPackage with matching feature count and OGC:CRS84 (WGS 84 lon/lat) CRS."
+            echo "- \`ogrinfo\` collection listing: **${ogrinfo_status}** (see \`ogrinfo.txt\`)."
+            echo "- \`ogr2ogr\` GeoPackage round-trip: **${ogr2ogr_status}**; fidelity validation (feature count & OGC:CRS84 CRS): **${validate_status}**."
           } > artifacts/test-results/gdal/summary.md
 
       - name: Upload GDAL E2E evidence
