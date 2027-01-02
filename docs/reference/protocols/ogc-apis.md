@@ -266,7 +266,7 @@ release 2027.1.
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/ogc/styles`, `/ogc/styles/conformance` | Style list, conformance. |
-| GET | `/ogc/styles/{styleId}`, `.../{styleId}/metadata` | Style document and metadata. On the style document, `f` (`mapbox`, `maplibre`, `glstyle`, `sld10`, `sld11`, `drawinginfo`) selects the encoding and takes precedence over `Accept`; an unknown value returns 400. |
+| GET | `/ogc/styles/{styleId}`, `.../{styleId}/metadata` | Style document and metadata. On the style document, `f` selects the encoding (the Styles OpenAPI document lists the values) and takes precedence over `Accept`; an unknown value returns 400. |
 | POST, PUT, DELETE | `/ogc/styles`, `/ogc/styles/{styleId}` | Style management. |
 
 ## Conformance
