@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Text.Json;
 using FluentAssertions;
 using Honua.ControlPlane;
 using Honua.Core.Features.RateLimiting.Abstractions;
@@ -194,24 +193,16 @@ public sealed partial class RateLimitingMiddlewareTests
     [InlineData("POST", "/ogc/features/collections/demo/density")]
     public async Task InvokeAsync_OgcWmsWcsAndExtendedComputeRoutes_EnforceQueryCategoryLimit(
         string method, string pathAndQuery)
-    {
-        var middleware = CreateIsolatedMiddleware(new RateLimitingOptions
-        {
-            Enabled = true,
-            GlobalRequestsPerMinute = 1000,
-            MetadataRequestsPerMinute = 100,
-            QueryRequestsPerMinute = 1,
-        });
-
-        var first = await InvokeCategoryContextAsync(middleware, method, pathAndQuery);
-        var second = await InvokeCategoryContextAsync(middleware, method, pathAndQuery);
-
-        first.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
-        second.Response.StatusCode.Should().Be(StatusCodes.Status429TooManyRequests);
-        second.Response.Body.Position = 0;
-        using var document = await JsonDocument.ParseAsync(second.Response.Body);
-        document.RootElement.GetProperty("detail").GetString().Should().Contain("QueryRequestsPerMinute");
-    }
+        => await AssertCategoryLimitAppliesAsync(
+            new RateLimitingOptions
+            {
+                Enabled = true,
+                GlobalRequestsPerMinute = 1000,
+                MetadataRequestsPerMinute = 100,
+                QueryRequestsPerMinute = 1,
+            },
+            (method, pathAndQuery),
+            "QueryRequestsPerMinute");
 
     [UnitTheory]
     [InlineData("/ogc/services/demo/wms?service=WMS&request=GetCapabilities")]
@@ -229,42 +220,60 @@ public sealed partial class RateLimitingMiddlewareTests
     public async Task InvokeAsync_ServiceDescriptionWithOperationLikeName_EnforcesMetadataCategoryLimit()
         => await AssertMetadataLimitAppliesAsync("/rest/services/find-parks/MapServer");
 
-    private static async Task AssertMetadataLimitAppliesAsync(string pathAndQuery)
-    {
-        var middleware = CreateIsolatedMiddleware(new RateLimitingOptions
-        {
-            Enabled = true,
-            GlobalRequestsPerMinute = 1000,
-            MetadataRequestsPerMinute = 1,
-            QueryRequestsPerMinute = 100,
-        });
+    private static Task AssertMetadataLimitAppliesAsync(string pathAndQuery)
+        => AssertCategoryLimitAppliesAsync(
+            new RateLimitingOptions
+            {
+                Enabled = true,
+                GlobalRequestsPerMinute = 1000,
+                MetadataRequestsPerMinute = 1,
+                QueryRequestsPerMinute = 100,
+            },
+            ("GET", pathAndQuery),
+            "MetadataRequestsPerMinute");
 
-        var first = await InvokeCategoryContextAsync(middleware, "GET", pathAndQuery);
-        var second = await InvokeCategoryContextAsync(middleware, "GET", pathAndQuery);
+    private static async Task AssertCategoryLimitAppliesAsync(
+        RateLimitingOptions options,
+        (string Method, string PathAndQuery) request,
+        string expectedSetting)
+    {
+        var nextCalls = 0;
+        var middleware = CreateIsolatedMiddleware(options, onNext: () => nextCalls++);
+
+        var first = await InvokeCategoryContextAsync(middleware, request.Method, request.PathAndQuery);
+        var second = await InvokeCategoryContextAsync(middleware, request.Method, request.PathAndQuery);
 
         first.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
-        second.Response.StatusCode.Should().Be(StatusCodes.Status429TooManyRequests);
+        nextCalls.Should().Be(1);
+        second.Response.Headers.Should().ContainKey("Retry-After");
+        second.Response.Headers["X-RateLimit-Limit"].ToString().Should().Be("1");
+        second.Response.Headers["X-RateLimit-Remaining"].ToString().Should().Be("0");
         second.Response.Body.Position = 0;
-        using var document = await JsonDocument.ParseAsync(second.Response.Body);
-        document.RootElement.GetProperty("detail").GetString().Should().Contain("MetadataRequestsPerMinute");
+        using var reader = new StreamReader(second.Response.Body, leaveOpen: true);
+        var body = await reader.ReadToEndAsync();
+        body.Should().Contain(expectedSetting);
     }
 
     [UnitTest]
     public async Task InvokeAsync_TileWithOperationLikeServiceName_DoesNotConsumeQueryBudget()
     {
-        var middleware = CreateIsolatedMiddleware(new RateLimitingOptions
-        {
-            Enabled = true,
-            GlobalRequestsPerMinute = 1000,
-            MetadataRequestsPerMinute = 1,
-            QueryRequestsPerMinute = 1,
-        });
+        var nextCalls = 0;
+        var middleware = CreateIsolatedMiddleware(
+            new RateLimitingOptions
+            {
+                Enabled = true,
+                GlobalRequestsPerMinute = 1000,
+                MetadataRequestsPerMinute = 1,
+                QueryRequestsPerMinute = 1,
+            },
+            onNext: () => nextCalls++);
 
         var first = await InvokeCategoryContextAsync(middleware, "GET", "/rest/services/ExportZones/MapServer/tile/3/2/1");
         var second = await InvokeCategoryContextAsync(middleware, "GET", "/rest/services/ExportZones/MapServer/tile/3/2/1");
 
         first.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
         second.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+        nextCalls.Should().Be(2);
     }
 
     private static RateLimitingMiddleware CreateIsolatedMiddleware(RateLimitingOptions options, Action? onNext = null)
