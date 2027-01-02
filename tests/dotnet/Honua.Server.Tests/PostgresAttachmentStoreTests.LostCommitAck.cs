@@ -65,7 +65,43 @@ public partial class PostgresAttachmentStoreTests
         Assert.NotEqual(original.StoragePath, committed.Value.StoragePath);
         Assert.Empty(storage.AttemptedDeletes);
 
+        Assert.Equal(1L, await CountQueuedCleanupAsync(original.StoragePath));
         await AssertRetainedAfterDueCleanupAsync(original.Id, committed.Value.StoragePath, "committed replace payload");
+        Assert.False(await _fileStorage.ExistsAsync(original.StoragePath));
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.DeleteAttachments)]
+    public async Task DeleteAsync_WhenCommitAcknowledgementIsLost_MaintenanceRemovesTheObject()
+    {
+        var attachment = await CreateTestAttachment("deleted-before-lost-ack.txt");
+        await using var proxy = CreateProxy("DELETE FROM ", ConnectionDropPoint.AfterCommit);
+        await using var proxiedDataSource = BuildProxiedDataSource(proxy.Port);
+        var store = CreateAttachmentStore(proxiedDataSource, CreateDeleteRecordingStorage());
+
+        await Assert.ThrowsAnyAsync<Exception>(() => store.DeleteAsync(TestLayerId, TestFeatureId, attachment.Id));
+
+        Assert.Equal(1, proxy.DropCount);
+        Assert.Null(await _attachmentStore.GetAsync(TestLayerId, TestFeatureId, attachment.Id));
+        Assert.Equal(1L, await CountQueuedCleanupAsync(attachment.StoragePath));
+        await RunMaintenanceAsync();
+        Assert.False(await _fileStorage.ExistsAsync(attachment.StoragePath));
+        Assert.Equal(0L, await CountQueuedCleanupAsync(attachment.StoragePath));
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.DeleteAttachments)]
+    public async Task ReplaceAndDelete_WhenStorageDeletesSucceed_LeaveNothingQueued()
+    {
+        var original = await CreateTestAttachment("replaced-then-deleted.txt");
+        await using var stream = new MemoryStream("replacement"u8.ToArray());
+        var replaced = await _attachmentStore.ReplaceAsync(
+            TestLayerId, TestFeatureId, original.Id, "replacement.txt", "text/plain", stream, null);
+
+        Assert.True(await _attachmentStore.DeleteAsync(TestLayerId, TestFeatureId, original.Id));
+
+        Assert.Equal(0L, await CountQueuedCleanupAsync(original.StoragePath));
+        Assert.Equal(0L, await CountQueuedCleanupAsync(replaced.StoragePath));
     }
 
     [IntegrationTest]

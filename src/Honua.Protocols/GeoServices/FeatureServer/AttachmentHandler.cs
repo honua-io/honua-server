@@ -262,7 +262,7 @@ internal static partial class AttachmentHandler
         {
             var safeFileName = FileUploadSecurity.SanitizeFileName(file.FileName);
             LogAddAttachmentError(logger, layerId, featureId, safeFileName, ex);
-            return CreateStorageFailure(context, ex, "Failed to add attachment");
+            return CreateAddFailure(context, ex);
         }
     }
 
@@ -441,6 +441,15 @@ internal static partial class AttachmentHandler
             LogDownloadAttachmentError(logger, layerId, featureId, attachmentId, ex);
             return CreateStorageFailure(context, ex, "Failed to download attachment");
         }
+    }
+
+    // A database failure may follow a committed row, so a client told to retry could add the attachment twice.
+    private static IResult CreateAddFailure(HttpContext context, Exception exception)
+    {
+        const string detail = "Failed to add attachment";
+        return exception is not ServiceUnavailableException && ExceptionMapper.IsTransientDatabaseFailure(exception)
+            ? StandardErrorHelpers.CreateInternalServerError(context, detail)
+            : CreateStorageFailure(context, exception, detail);
     }
 
     private static IResult CreateStorageFailure(HttpContext context, Exception exception, string fallbackDetail)

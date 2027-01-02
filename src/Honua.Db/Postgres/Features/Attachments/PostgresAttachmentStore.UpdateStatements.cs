@@ -24,7 +24,7 @@ internal sealed partial class PostgresAttachmentStore
         NpgsqlTransaction? Transaction,
         CancellationToken CancellationToken);
 
-    private string CreateAttachmentUpdateSql(string attachmentsTable) => $@"
+    private string CreateAttachmentUpdateSql(string attachmentsTable, string cleanupTable) => $@"
             WITH previous AS (
                 SELECT id, keywords, storage_path FROM {attachmentsTable}
                 WHERE layer_id = $1 AND feature_id = $2 AND id = $3 FOR UPDATE
@@ -36,6 +36,11 @@ internal sealed partial class PostgresAttachmentStore
                 RETURNING a.id, a.feature_id, a.layer_id, a.filename, a.content_type, a.size,
                     a.created_at, a.storage_path, a.keywords, p.keywords AS previous_keywords,
                     p.storage_path AS previous_storage_path
+            ), retired AS (
+                INSERT INTO {cleanupTable} (storage_path, layer_id, feature_id)
+                SELECT previous_storage_path, layer_id, feature_id FROM updated
+                WHERE previous_storage_path <> storage_path
+                ON CONFLICT (storage_path) DO NOTHING
             ), synced AS (
                 UPDATE {NativeMetadataTable} m
                 SET keywords = COALESCE(string_to_array(u.keywords, ','), ARRAY[]::text[])
@@ -51,8 +56,8 @@ internal sealed partial class PostgresAttachmentStore
         AttachmentUpdateSpec spec)
     {
         var (connection, transaction, cancellationToken) = target;
-        var tables = await ResolveTablesAsync(connection, transaction, false, cancellationToken).ConfigureAwait(false);
-        var sql = CreateAttachmentUpdateSql(tables.Attachments);
+        var tables = await ResolveTablesAsync(connection, transaction, true, cancellationToken).ConfigureAwait(false);
+        var sql = CreateAttachmentUpdateSql(tables.Attachments, tables.Cleanup);
 
         await using var command = new NpgsqlCommand(sql, connection, transaction);
         command.Parameters.AddWithValue(spec.LayerId);
@@ -118,7 +123,13 @@ internal sealed partial class PostgresAttachmentStore
         var (updated, previousStoragePath) = await CommitReplacementMetadataAsync(request, updatedAttachment, cancellationToken).ConfigureAwait(false);
         if (!string.Equals(previousStoragePath, updated.StoragePath, StringComparison.Ordinal))
         {
-            await DeleteSupersededBlobAsync(request, previousStoragePath, cancellationToken).ConfigureAwait(false);
+            await DeleteRetiredBlobAsync(new RetiredBlob
+            {
+                StoragePath = previousStoragePath,
+                LayerId = request.LayerId,
+                FeatureId = request.FeatureId,
+                CommittedChange = "metadata update"
+            }, cancellationToken).ConfigureAwait(false);
         }
         return updated;
     }
@@ -176,44 +187,6 @@ internal sealed partial class PostgresAttachmentStore
                 Failure = updateException
             }).ConfigureAwait(false);
             throw;
-        }
-    }
-
-    private async Task DeleteSupersededBlobAsync(
-        AttachmentReplacementRequest request,
-        string previousStoragePath,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            var deleted = await RequireFileStorage().DeleteAsync(previousStoragePath, cancellationToken).ConfigureAwait(false);
-            if (!deleted)
-            {
-                AttachmentLog.AttachmentFileMissing(_logger, previousStoragePath, request.LayerId, request.FeatureId);
-            }
-        }
-        catch (OperationCanceledException ex)
-        {
-            await RecordFailedBlobDeleteAsync(new FailedBlobDelete
-            {
-                StoragePath = previousStoragePath,
-                LayerId = request.LayerId,
-                FeatureId = request.FeatureId,
-                Reason = $"superseded-object delete was canceled after the metadata update committed ({ex.GetType().Name})"
-            }).ConfigureAwait(false);
-            throw;
-        }
-        // codeql[cs/catch-of-all-exceptions]: any storage failure becomes a persisted retry and orphan record so the committed metadata update is not rolled back
-        catch (Exception ex)
-        {
-            AttachmentLog.AttachmentFileDeleteFailed(_logger, ex, previousStoragePath);
-            await RecordFailedBlobDeleteAsync(new FailedBlobDelete
-            {
-                StoragePath = previousStoragePath,
-                LayerId = request.LayerId,
-                FeatureId = request.FeatureId,
-                Reason = ex.Message
-            }).ConfigureAwait(false);
         }
     }
 }

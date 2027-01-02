@@ -268,11 +268,18 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
     {
         AgentFeatureWriteGuard.EnsureAllowed();
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var tables = await ResolveTablesAsync(connection, null, false, cancellationToken).ConfigureAwait(false);
+        var tables = await ResolveTablesAsync(connection, null, true, cancellationToken).ConfigureAwait(false);
         var sql = $@"
-            DELETE FROM {tables.Attachments}
-            WHERE layer_id = $1 AND feature_id = $2 AND id = $3
-            RETURNING storage_path";
+            WITH removed AS (
+                DELETE FROM {tables.Attachments}
+                WHERE layer_id = $1 AND feature_id = $2 AND id = $3
+                RETURNING storage_path, layer_id, feature_id
+            ), retired AS (
+                INSERT INTO {tables.Cleanup} (storage_path, layer_id, feature_id)
+                SELECT storage_path, layer_id, feature_id FROM removed
+                ON CONFLICT (storage_path) DO NOTHING
+            )
+            SELECT storage_path FROM removed";
 
         await using var command = new NpgsqlCommand(sql, connection);
         command.Parameters.AddWithValue(layerId);
@@ -285,41 +292,13 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
             return false;
         }
 
-        try
+        await DeleteRetiredBlobAsync(new RetiredBlob
         {
-            var deleted = await RequireFileStorage().DeleteAsync(storagePath, cancellationToken);
-            if (!deleted)
-            {
-                // ICloudFileStorage.DeleteAsync defines false as "file was not found". The row
-                // is gone and so is the object, so the two stores agree and there is nothing to
-                // reconcile — recording an orphan here would be a false positive.
-                AttachmentLog.AttachmentFileMissing(_logger, storagePath, layerId, featureId);
-            }
-        }
-        catch (OperationCanceledException ex)
-        {
-            await RecordFailedBlobDeleteAsync(new FailedBlobDelete
-            {
-                StoragePath = storagePath,
-                LayerId = layerId,
-                FeatureId = featureId,
-                Reason = $"storage delete was canceled after the metadata row was committed away ({ex.GetType().Name})"
-            }).ConfigureAwait(false);
-            throw;
-        }
-        // codeql[cs/catch-of-all-exceptions]: any storage failure becomes a persisted retry and orphan record so the committed metadata delete is not rolled back
-        catch (Exception ex)
-        {
-            AttachmentLog.AttachmentFileDeleteFailed(_logger, ex, storagePath);
-            await RecordFailedBlobDeleteAsync(new FailedBlobDelete
-            {
-                StoragePath = storagePath,
-                LayerId = layerId,
-                FeatureId = featureId,
-                Reason = ex.Message
-            }).ConfigureAwait(false);
-        }
-
+            StoragePath = storagePath,
+            LayerId = layerId,
+            FeatureId = featureId,
+            CommittedChange = "metadata delete"
+        }, cancellationToken).ConfigureAwait(false);
         return true;
     }
 

@@ -270,8 +270,16 @@ internal sealed class AwsS3FileStorage : CloudFileStorageBase
         }
         catch (Exception ex) when (AwsS3TransientErrors.IsTransientOrTimeout(ex, uploadToken))
         {
-            stopwatch.Stop();
             await DrainProgressAsync(progressWriter).ConfigureAwait(false);
+            _ = await ReportFailedUploadAsync(
+                uploadId,
+                request,
+                stopwatch,
+                totalBytes,
+                initialProgress.StartedAt,
+                ex,
+                "File upload failed",
+                "File upload failed.");
             throw AwsS3TransientErrors.WrapUnavailable(ex);
         }
         catch (ArgumentException ex)

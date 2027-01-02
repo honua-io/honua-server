@@ -39,6 +39,7 @@ using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Npgsql;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols;
@@ -181,6 +182,56 @@ public sealed class S3TransientAvailabilityTests
             ctx => AttachmentHandler.DownloadAttachmentAsync(ctx, 1, 10, 4, store, logger, CancellationToken.None));
     }
 
+    [UnitTest]
+    public async Task AddAttachment_WhenTheDatabaseConnectionDropsDuringTheWrite_IsNotReportedAsRetryable()
+    {
+        var store = Substitute.For<IAttachmentStore>();
+        store.ListAsync(1, 10, Arg.Any<CancellationToken>()).Returns([]);
+        store.UploadAsync(1, 10, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Stream>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<Attachment>(new NpgsqlException("connection lost", new IOException("reset by peer"))));
+        var context = CreateHttpContext("/rest/services/default/FeatureServer/1/10/addAttachment");
+
+        var result = await AttachmentHandler.AddAttachmentAsync(
+            context, 1, 10, CreateTextFile(), null, store, new AttachmentLimits(), new FileUploadSecurityOptions(),
+            NullLogger<AttachmentOperations>.Instance, CancellationToken.None);
+        await result.ExecuteAsync(context);
+
+        context.Response.Headers.ContainsKey("Honua-Retryable").Should().BeFalse();
+        context.Response.Headers.ContainsKey("Retry-After").Should().BeFalse();
+        context.Response.Body.Position = 0;
+        using var doc = await JsonDocument.ParseAsync(context.Response.Body);
+        doc.RootElement.GetProperty("error").GetProperty("code").GetInt32().Should().Be(StatusCodes.Status500InternalServerError);
+    }
+
+    [UnitTheory]
+    [MemberData(nameof(TransientS3Failures))]
+    public async Task UploadAsync_WhenS3IsTransientlyUnavailable_RecordsTheUploadAsFailed(Exception failure)
+    {
+        using var client = new FaultingS3Client(failure);
+        var progress = new InMemoryUploadProgressStore();
+        var storage = new AwsS3FileStorage(
+            Options.Create(new CloudStorageOptions
+            {
+                Provider = CloudStorageProvider.AwsS3,
+                AwsS3 = new AwsS3Options { BucketName = "bucket", Region = "us-east-1" },
+            }),
+            NullLogger<AwsS3FileStorage>.Instance,
+            progress,
+            client);
+        await using var content = new MemoryStream("payload"u8.ToArray());
+
+        var act = () => storage.UploadAsync(new FileUploadRequest
+        {
+            Content = content,
+            FileName = "data.geojson",
+            ContentType = "application/geo+json",
+            UploadId = "transient-upload",
+        });
+
+        await act.Should().ThrowAsync<ServiceUnavailableException>();
+        (await progress.GetProgressAsync("transient-upload"))!.Status.Should().Be(OperationStatus.Failed);
+    }
+
     private static async Task AssertAttachment503Async(string path, Func<HttpContext, Task<IResult>> invoke)
     {
         var context = CreateHttpContext(path);
@@ -249,5 +300,10 @@ public sealed class S3TransientAvailabilityTests
             GetObjectRequest request,
             CancellationToken cancellationToken = default)
             => Task.FromException<GetObjectResponse>(failure);
+
+        public override Task<PutObjectResponse> PutObjectAsync(
+            PutObjectRequest request,
+            CancellationToken cancellationToken = default)
+            => Task.FromException<PutObjectResponse>(failure);
     }
 }
