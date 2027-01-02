@@ -201,7 +201,7 @@ const TRANSIENT_ERROR_CODES = new Set([
 function isTransientApiError(error) {
   if (!error || typeof error !== 'object') return false;
   const status = Number(error.status ?? error.response?.status ?? 0);
-  if (TRANSIENT_HTTP_STATUSES.has(status)) return true;
+  if (Number.isFinite(status) && status > 0) return TRANSIENT_HTTP_STATUSES.has(status);
   if (typeof error.code === 'string' && TRANSIENT_ERROR_CODES.has(error.code)) return true;
   return /\b(?:500|502|503|504)\b|bad gateway|service unavailable|gateway timeout/i.test(
     String(error.message ?? ''),

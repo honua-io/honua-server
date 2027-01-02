@@ -311,49 +311,89 @@ class PublicArtifactDisclosure(unittest.TestCase):
     ROOT = Path(__file__).resolve().parents[2]
     FORBIDDEN_ARTIFACT_PATTERNS = (
         "release-image-trivy.json",
-        "*.sarif",
+        "existing-image-trivy.json",
+        "existing-image-verdict.json",
         ".sarif",
         "-verdict.json",
         "sbom-scan-results",
         "advisories-${{ matrix.key }}.json",
         "advisories-${{ matrix.key }}.md",
     )
+    # Unpublished trunk/branch scan artifacts explicitly permitted on public runs; see SECURITY.md.
+    TRUNK_PUBLIC_SARIF_ALLOWLIST = {
+        ("security-nightly.yml", "trivy-filesystem-scan"): frozenset({"trivy-filesystem-results.sarif"}),
+        ("security-nightly.yml", "container-security-scan"): frozenset({
+            "hadolint-results-${{ matrix.variant }}.sarif",
+            "trivy-container-results-${{ matrix.variant }}.sarif",
+        }),
+    }
 
     @classmethod
-    def _upload_paths(cls, workflow_name: str, job_name: str) -> list[str]:
-        wf = yaml.safe_load((cls.ROOT / ".github/workflows" / workflow_name).read_text(encoding="utf-8"))
-        paths: list[str] = []
-        for step in wf["jobs"][job_name]["steps"]:
-            if str(step.get("uses", "")).startswith("actions/upload-artifact@"):
-                raw = str(step.get("with", {}).get("path", ""))
-                paths.extend(line.strip() for line in raw.splitlines() if line.strip())
-        return paths
+    def _load_workflow(cls, workflow_name: str) -> dict:
+        return yaml.safe_load((cls.ROOT / ".github/workflows" / workflow_name).read_text(encoding="utf-8"))
+
+    @classmethod
+    def _iter_job_upload_paths(cls, workflow_name: str) -> list[tuple[str, str]]:
+        wf = cls._load_workflow(workflow_name)
+        entries: list[tuple[str, str]] = []
+        for job_name, job in wf["jobs"].items():
+            for step in job.get("steps", []):
+                if str(step.get("uses", "")).startswith("actions/upload-artifact@"):
+                    raw = str(step.get("with", {}).get("path", ""))
+                    entries.extend((job_name, line.strip()) for line in raw.splitlines() if line.strip())
+        return entries
+
+    def _assert_no_forbidden_uploads(self, workflow_name: str) -> None:
+        uploads = self._iter_job_upload_paths(workflow_name)
+        self.assertTrue(uploads, f"expected upload-artifact steps in {workflow_name}")
+        for job_name, entry in uploads:
+            if entry in self.TRUNK_PUBLIC_SARIF_ALLOWLIST.get((workflow_name, job_name), frozenset()):
+                continue
+            for forbidden in self.FORBIDDEN_ARTIFACT_PATTERNS:
+                self.assertNotIn(forbidden, entry, f"{workflow_name}:{job_name} uploads {entry!r}")
 
     def test_security_nightly_does_not_upload_raw_release_scan_details(self):
-        paths = self._upload_paths("security-nightly.yml", "supported-release-image-scan")
-        self.assertTrue(paths)
-        for entry in paths:
-            for forbidden in ("release-image-trivy.json", ".sarif", "-verdict.json"):
-                self.assertNotIn(forbidden, entry)
+        self._assert_no_forbidden_uploads("security-nightly.yml")
 
     def test_sbom_cve_monitor_does_not_upload_raw_scan_or_advisory_details(self):
-        paths = self._upload_paths("sbom-cve-monitor.yml", "scan-shipped-sbom")
-        self.assertTrue(paths)
-        for entry in paths:
-            for forbidden in (".sarif", "sbom-scan-results", "advisories-${{ matrix.key }}.json", "advisories-${{ matrix.key }}.md"):
-                self.assertNotIn(forbidden, entry)
+        self._assert_no_forbidden_uploads("sbom-cve-monitor.yml")
 
     def test_sbom_cve_monitor_does_not_write_advisory_markdown_to_step_summary(self):
-        raw = (self.ROOT / ".github/workflows/sbom-cve-monitor.yml").read_text(encoding="utf-8")
-        wf = yaml.safe_load(raw)
-        steps = wf["jobs"]["scan-shipped-sbom"]["steps"]
-        for step in steps:
-            run = str(step.get("run", ""))
-            for line in run.splitlines():
-                if "GITHUB_STEP_SUMMARY" in line:
-                    self.assertNotIn("advisories-", line)
-                    self.assertNotIn(".md", line)
-                    self.assertNotIn("cat ", line)
+        wf = self._load_workflow("sbom-cve-monitor.yml")
+        for job_name, job in wf["jobs"].items():
+            for step in job.get("steps", []):
+                for line in str(step.get("run", "")).splitlines():
+                    if "GITHUB_STEP_SUMMARY" in line:
+                        for forbidden in ("advisories-", ".md", "cat "):
+                            self.assertNotIn(forbidden, line, f"{job_name}: {line}")
+
+    def test_sbom_cve_monitor_fails_closed_on_missing_sarif_and_uploads_directly(self):
+        wf = self._load_workflow("sbom-cve-monitor.yml")
+        steps = {step["name"]: step for step in wf["jobs"]["scan-shipped-sbom"]["steps"] if step.get("name")}
+        verify = steps["Verify SBOM SARIF was produced"]
+        self.assertNotIn("continue-on-error", verify)
+        self.assertIn("exit 1", verify["run"])
+        upload = steps["Upload SBOM SARIF to GitHub Code Scanning"]
+        self.assertTrue(upload["uses"].startswith("github/codeql-action/upload-sarif@"))
+        self.assertNotIn("upload-sbom-sarif", wf["jobs"])
+
+    def test_security_nightly_files_privately_before_sarif_and_serializes_matrix(self):
+        wf = self._load_workflow("security-nightly.yml")
+        job = wf["jobs"]["supported-release-image-scan"]
+        self.assertEqual(1, job["strategy"].get("max-parallel"))
+        self.assertNotIn("issues", job.get("permissions", {}))
+        names = [step.get("name") for step in job["steps"] if step.get("name")]
+        self.assertLess(
+            names.index("File findings in the private security tracker"),
+            names.index("Submit release image SARIF"),
+        )
+        steps = {step["name"]: step for step in job["steps"] if step.get("name")}
+        verify = steps["Verify release image SARIF was produced"]
+        self.assertNotIn("continue-on-error", verify)
+        self.assertIn("exit 1", verify["run"])
+        upload = steps["Submit release image SARIF"]
+        self.assertTrue(upload["uses"].startswith("github/codeql-action/upload-sarif@"))
+        self.assertNotIn("supported-release-image-sarif", wf["jobs"])
 
 
 if __name__ == "__main__":

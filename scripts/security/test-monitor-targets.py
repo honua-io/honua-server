@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -94,6 +96,23 @@ class RetainedModuleGuardTests(unittest.TestCase):
         ]}
         findings = mt.find_fixable_actionable(trivy_doc, vex_doc, retained)
         self.assertEqual(["CVE-2026-90001"], [f["VulnerabilityID"] for f in findings])
+
+    def test_check_fixable_cli_emits_counts_only_without_advisory_detail(self) -> None:
+        trivy_doc = {"Results": [{"Vulnerabilities": [
+            _vuln("CVE-2026-90001", "CRITICAL", {"pkg": "Honua.Ai", "fixed": "1.0.1", "purl": "pkg:nuget/Honua.Ai@1.0.0"}),
+        ]}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            trivy_path = Path(tmp) / "scan.trivy.json"
+            vex_path = Path(tmp) / "missing.openvex.json"
+            trivy_path.write_text(json.dumps(trivy_doc), encoding="utf-8")
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                code = mt.main(["check-fixable", "--trivy", str(trivy_path), "--vex", str(vex_path), "--mode", "fail"])
+        self.assertEqual(1, code)
+        self.assertEqual({"fixableActionableCount": 1}, json.loads(stdout.getvalue()))
+        combined = stdout.getvalue() + stderr.getvalue()
+        for sensitive in ("CVE-2026-90001", "Honua.Ai", "1.0.0", "1.0.1"):
+            self.assertNotIn(sensitive, combined)
 
 
 class MonitorMatrixTests(unittest.TestCase):

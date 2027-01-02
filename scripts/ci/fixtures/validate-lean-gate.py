@@ -606,3 +606,8 @@ require(
 assert TEXT.index("- name: Regenerate admin parity exports") < TEXT.index("- name: Run .NET Tests (Server Fast Tier)")
 require(r'python3 scripts/ci/test-projects\.py gate-fast\s',
         'execute the catalogued isolated Fast smoke without another build')
+require(
+    r"python3 -m unittest discover -s certification/bounded-roster/tests",
+    "run bounded-roster unit tests in PR Gate",
+    text=PR_GATE_TEXT,
+)

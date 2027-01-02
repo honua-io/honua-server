@@ -102,7 +102,26 @@ jobs:
           trivyignores: ${{ runner.temp }}/existing-image-empty.trivyignore
           exit-code: '0'
       - name: Bind inventory and enforce fixed high severity findings
-        run: python3 scripts/security/existing-image-scan.py verdict
+        run: |
+          set -euo pipefail
+          status=0
+          python3 scripts/security/existing-image-scan.py verdict || status=$?
+          if [[ -f existing-image-verdict.json ]]; then
+            python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          verdict = json.loads(Path("existing-image-verdict.json").read_text(encoding="utf-8"))
+          summary = {
+              "status": verdict["status"],
+              "findingCount": verdict["findingCount"],
+              "blockingCount": len(verdict["blockingFindings"]),
+              "inventorySha256": verdict["inventorySha256"],
+          }
+          Path("existing-image-summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+          PY
+          fi
+          exit "$status"
       - name: Retain immutable scan evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -111,8 +130,7 @@ jobs:
           path: |
             existing-image-identity.json
             existing-image-inspect.json
-            existing-image-trivy.json
-            existing-image-verdict.json
+            existing-image-summary.json
             requested-manifest.json
           if-no-files-found: warn
           retention-days: 90
@@ -685,7 +703,6 @@ jobs:
           set -euo pipefail
           python3 scripts/security/test-existing-image-scan.py
           python3 scripts/security/test-release-images.py
-          python3 scripts/security/test-merge-sarif.py
           python3 scripts/security/test-bind-platform-image.py
           node --test scripts/security/private-findings.test.js
           python3 scripts/security/release_images.py inventory-validate
@@ -711,7 +728,6 @@ jobs:
         run: |
           python3 scripts/security/test-existing-image-scan.py
           python3 scripts/security/test-release-images.py
-          python3 scripts/security/test-merge-sarif.py
           python3 scripts/security/test-bind-platform-image.py
           node --test scripts/security/private-findings.test.js
       - name: Read supported release digests
@@ -729,17 +745,26 @@ jobs:
     if: needs.supported-release-inventory.outputs.count != '0'
     name: Rescan release image (${{ matrix.key }})
     runs-on: ubuntu-latest
+    # SECURITY_FINDINGS_TOKEN writes to the private tracker. It belongs in this environment,
+    # whose deployment rule admits trunk only; once no repository secret of that name remains,
+    # a branch's copy of this workflow cannot read it. Because it wraps the scan job so raw
+    # verdicts never leave the job as artifacts, a branch dispatch skips the scan as well.
     environment: security-tracker
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      # Serialize matrix runs so private-findings.js cannot race on two digests
+      # sharing the same release and platform title key.
+      max-parallel: 1
       matrix: ${{ fromJSON(needs.supported-release-inventory.outputs.matrix) }}
     permissions:
       contents: read
       packages: read
-      issues: write
       security-events: write
     env:
+      # Findings with package and advisory detail go only to the private security tracker.
+      # Both are optional: without them the public fallback issue carries counts only. The
+      # token itself reaches only the github-script step that files the issues.
       SCAN_IMAGE: ${{ matrix.image }}
       SCAN_PLATFORM: ${{ matrix.platform }}
       SCAN_REVISION: ${{ matrix.sourceRevision }}
@@ -802,21 +827,6 @@ jobs:
           ignore-unfixed: false
           trivyignores: ${{ runner.temp }}/release-image-empty.trivyignore
           exit-code: '0'
-      - name: Verify release image SARIF was produced
-        if: ${{ github.event_name != 'pull_request' }}
-        run: |
-          set -euo pipefail
-          sarif="release-image-${SCAN_KEY}.sarif"
-          if [[ ! -s "$sarif" ]]; then
-            echo "::error::No release image SARIF document was produced for ${SCAN_KEY}."
-            exit 1
-          fi
-      - name: Submit release image SARIF
-        if: ${{ github.event_name != 'pull_request' }}
-        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
-        with:
-          sarif_file: release-image-${{ matrix.key }}.sarif
-          category: trivy-release-${{ matrix.key }}
       - name: Bind inventory and classify findings
         id: classify
         run: |
@@ -855,6 +865,21 @@ jobs:
             await require('./scripts/security/private-findings.js')({
               github, env: process.env, readFileSync: require('fs').readFileSync,
             });
+      - name: Verify release image SARIF was produced
+        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+        run: |
+          set -euo pipefail
+          sarif="release-image-${SCAN_KEY}.sarif"
+          if [[ ! -s "$sarif" ]]; then
+            echo "::error::No release image SARIF document was produced for ${SCAN_KEY}."
+            exit 1
+          fi
+      - name: Submit release image SARIF
+        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: release-image-${{ matrix.key }}.sarif
+          category: trivy-release-${{ matrix.key }}
       - name: Retain release scan evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -938,7 +963,7 @@ jobs:
               labels: ['security', 'automated', 'high-priority'],
               body: [
                 'The nightly rescan of supported release images found a high or critical finding with an available fix.',
-                'Remediation is tracked privately. The private finding bridge (SECURITY_FINDINGS_TOKEN and SECURITY_FINDINGS_REPO) is not configured, so a maintainer must file the findings from the run evidence by hand.',
+                'Remediation is tracked privately. The private finding bridge (SECURITY_FINDINGS_TOKEN and SECURITY_FINDINGS_REPO) is not configured, so a maintainer must file the findings from the Code Scanning alerts (category trivy-release-<key>) by hand.',
                 '', 'Follow docs/internal/security/security-patch-releases.md. Do not add vulnerability or exploit detail to this issue.',
               ].join('\n'),
             });

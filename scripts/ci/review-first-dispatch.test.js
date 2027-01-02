@@ -178,6 +178,8 @@ test('transient API errors are retried during final stabilization without failin
   assert.equal(calls, 3);
   assert.equal(isTransientApiError(transient), true);
   assert.equal(isTransientApiError(Object.assign(new Error('Forbidden'), { status: 403 })), false);
+  assert.equal(isTransientApiError(Object.assign(new Error('service unavailable for rule 502'), { status: 422 })), false);
+  assert.equal(isTransientApiError(new Error('502 Bad Gateway')), true);
   assert.equal(isTransientApiError(new Error('Review-first review/admission state changed during final joint snapshot.')), false);
 });
 
