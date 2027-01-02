@@ -184,14 +184,8 @@ internal sealed class GeoprocessingJobDispatcher
         };
         payload = payload with { SubmitterSecurityContextSeal = SealProposalSubmitter(payload) };
 
-        var openAgentPlans = policyRef == GeoprocessingJobService.AgentPlanExecutionPolicyRef
-            && payload.IdempotencyKey is null
-            && !string.IsNullOrWhiteSpace(requestedBy)
-            ? _openAgentPlans
-            : null;
-        await using var turn = openAgentPlans is null
-            ? null
-            : await openAgentPlans.TakeTurnAsync(payload, cancellationToken).ConfigureAwait(false);
+        var openAgentPlans = FilesAnUnkeyedAgentPlan(policyRef, payload) ? _openAgentPlans : null;
+        await using var turn = openAgentPlans is null ? null : await openAgentPlans.TakeTurnAsync(payload, cancellationToken).ConfigureAwait(false);
         if (openAgentPlans is not null
             && await openAgentPlans.FindAsync(payload, cancellationToken).ConfigureAwait(false) is { } openProposalId)
         {
@@ -248,6 +242,11 @@ internal sealed class GeoprocessingJobDispatcher
 
         throw new GeoprocessingApprovalRequiredException(policyRef, detail: null, proposalId: result.ProposalId);
     }
+
+    private static bool FilesAnUnkeyedAgentPlan(string policyRef, GeoprocessExecutionPayload payload)
+        => policyRef == GeoprocessingJobService.AgentPlanExecutionPolicyRef
+            && payload.IdempotencyKey is null
+            && !string.IsNullOrWhiteSpace(payload.RequestedBy);
 
     public Task<bool> HasNativeWorkerAsync(CancellationToken cancellationToken)
         => _availability.ServesGeoprocessingAsync(RuntimeProfiles.Native, cancellationToken);
@@ -645,8 +644,7 @@ internal sealed class GeoprocessingJobDispatcher
 internal sealed class GeoprocessApprovalServices(
     IOperationGateway? gateway = null,
     IOperationEnvelopeFactory? envelopeFactory = null,
-    IJobSecurityContextSealer? sealer = null,
-    OpenAgentPlans? openAgentPlans = null)
+    IJobSecurityContextSealer? sealer = null)
 {
     public IOperationGateway? Gateway { get; } = gateway;
 
@@ -654,5 +652,5 @@ internal sealed class GeoprocessApprovalServices(
 
     public IJobSecurityContextSealer? Sealer { get; } = sealer;
 
-    public OpenAgentPlans? OpenAgentPlans { get; } = openAgentPlans;
+    public OpenAgentPlans? OpenAgentPlans { get; init; }
 }

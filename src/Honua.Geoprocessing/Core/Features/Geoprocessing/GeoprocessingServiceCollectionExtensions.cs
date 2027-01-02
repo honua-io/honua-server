@@ -136,8 +136,10 @@ internal static class GeoprocessingServiceCollectionExtensions
         services.TryAddSingleton(static provider => new GeoprocessApprovalServices(
             provider.GetService<IOperationGateway>(),
             provider.GetService<IOperationEnvelopeFactory>(),
-            provider.GetService<IJobSecurityContextSealer>(),
-            CreateOpenAgentPlans(provider)));
+            provider.GetService<IJobSecurityContextSealer>())
+        {
+            OpenAgentPlans = CreateOpenAgentPlans(provider),
+        });
         services.TryAddSingleton<RuntimeProfileAvailability>();
         services.TryAddSingleton<GeoprocessingJobDispatcher>();
         services.TryAddSingleton<CustomCodeJobSubmissionGate>();

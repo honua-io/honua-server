@@ -6,7 +6,7 @@ using Honua.Core.Features.Operations.Abstractions;
 namespace Honua.Core.Features.Operations.Services;
 
 // Two equal calls at the same moment take turns, so the second one finds what the first one filed.
-internal sealed class SameRequestTurn : IAsyncDisposable
+internal sealed class SameRequestTurns(IOperationInstanceStore instances, TimeProvider clock)
 {
     internal const string TakenReason = "The same request is being filed by another call; ask again for its proposal.";
 
@@ -14,22 +14,7 @@ internal sealed class SameRequestTurn : IAsyncDisposable
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan RetryDelay = TimeSpan.FromMilliseconds(100);
 
-    private readonly IOperationInstanceStore _instances;
-    private readonly string _leaseId;
-    private readonly string _owner;
-
-    private SameRequestTurn(IOperationInstanceStore instances, string leaseId, string owner)
-    {
-        _instances = instances;
-        _leaseId = leaseId;
-        _owner = owner;
-    }
-
-    internal static async Task<SameRequestTurn?> TakeAsync(
-        IOperationInstanceStore instances,
-        string requestHash,
-        TimeProvider clock,
-        CancellationToken cancellationToken)
+    internal async Task<SameRequestTurn?> TakeAsync(string requestHash, CancellationToken cancellationToken)
     {
         var leaseId = "same-request:" + requestHash;
         var owner = Guid.NewGuid().ToString("N");
@@ -46,7 +31,10 @@ internal sealed class SameRequestTurn : IAsyncDisposable
 
         return new SameRequestTurn(instances, leaseId, owner);
     }
+}
 
+internal sealed class SameRequestTurn(IOperationInstanceStore instances, string leaseId, string owner) : IAsyncDisposable
+{
     public async ValueTask DisposeAsync()
-        => await _instances.ReleaseLeaseAsync(_leaseId, _owner, CancellationToken.None).ConfigureAwait(false);
+        => await instances.ReleaseLeaseAsync(leaseId, owner, CancellationToken.None).ConfigureAwait(false);
 }

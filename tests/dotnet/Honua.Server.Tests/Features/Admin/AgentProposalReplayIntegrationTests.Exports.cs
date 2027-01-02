@@ -101,7 +101,7 @@ public sealed partial class AgentProposalReplayIntegrationTests
         var exportId = NewExportId();
         var token = await ExchangeForPortalTokenAsync(await CreateKeyAsync(["admin:*"]));
         using var agent = _fixture.CreateClient(
-            client => client.DefaultRequestHeaders.Add("X-Esri-Authorization", $"Bearer {token}"));
+            client => client.DefaultRequestHeaders.Add(PortalTokenAuthenticationHandler.GeoServicesAuthorizationHeader, $"Bearer {token}"));
 
         var answer = await CallMcpAsync(agent, "honua_admin_exports_create", ExportArguments(exportId));
 
@@ -298,8 +298,8 @@ public sealed partial class AgentProposalReplayIntegrationTests
     private async Task<int> ServiceLayerIndexAsync(string service)
     {
         var snapshot = await _fixture.Services.GetRequiredService<IMetadataV2GraphProvider>().GetCurrentAsync(CancellationToken.None);
-        var serviceId = snapshot.Graph.Services.Single(candidate => candidate.Metadata.Name == service).Metadata.Id;
-        return snapshot.Graph.Publications.Single(layer => layer.ServiceId == serviceId).LayerIndex!.Value;
+        var serviceId = snapshot.Graph.Services.First(candidate => candidate.Metadata.Name == service).Metadata.Id;
+        return snapshot.Graph.Publications.First(layer => layer.ServiceId == serviceId).LayerIndex!.Value;
     }
 
     private static string[] ReaderAgent => ["agent", "admin:read", "admin:write", "read:*"];

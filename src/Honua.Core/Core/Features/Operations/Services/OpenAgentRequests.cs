@@ -6,7 +6,16 @@ using Honua.Core.Features.Operations.Domain;
 
 namespace Honua.Core.Features.Operations.Services;
 
-internal sealed record AgentRequestIdentity(string OperationId, string? TenantId, string? SubmittedBy, string RequestHash);
+internal sealed record AgentRequestIdentity
+{
+    public required string OperationId { get; init; }
+
+    public string? TenantId { get; init; }
+
+    public string? SubmittedBy { get; init; }
+
+    public required string RequestHash { get; init; }
+}
 
 // Finds the request that an agent has filed before and that is still open, so a repeated call stores no second one.
 internal sealed class OpenAgentRequests(

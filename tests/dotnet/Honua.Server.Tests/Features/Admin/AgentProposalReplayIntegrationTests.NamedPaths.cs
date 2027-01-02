@@ -65,7 +65,8 @@ public sealed partial class AgentProposalReplayIntegrationTests
             var filedWhileUnused = await SubmitMcpAsync(agent, "honua_admin_connections_tables_delete", delete);
             await _fixture.Postgres.ExecuteDdlUnderLockAsync($"CREATE VIEW {schema}.{table}_names AS SELECT name FROM {schema}.{table};");
 
-            (await CallMcpAsync(agent, "honua_admin_connections_tables_delete", delete)).Replace("\\u0027", "'", StringComparison.Ordinal).Should().Contain(refusal);
+            using var otherAgent = ApiKeyClient(await CreateKeyAsync(ReaderAgent));
+            (await CallMcpAsync(otherAgent, "honua_admin_connections_tables_delete", delete)).Replace("\\u0027", "'", StringComparison.Ordinal).Should().Contain(refusal);
             (await _proposals.ListActiveAsync()).Where(proposal => proposal.Plan!.ExecutionPayload!.Contains(table, StringComparison.Ordinal))
                 .Should().ContainSingle("nobody is asked to approve the second one").Which.ProposalId.Should().Be(filedWhileUnused);
 

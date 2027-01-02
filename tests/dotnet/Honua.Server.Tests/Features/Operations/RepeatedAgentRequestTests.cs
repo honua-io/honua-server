@@ -6,6 +6,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Infrastructure.Authentication;
+using Honua.Server.Features.Operations;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -115,6 +116,7 @@ public sealed class RepeatedAgentRequestTests : IAsyncLifetime
 
         await _host.ApproveAsync(proposalId);
         (await _mcp.WaitForJobAsync(await _mcp.ReadApprovedJobIdAsync(proposalId))).Should().Be("Succeeded");
+        await ReconcileUntilEndedAsync(proposalId);
         ProposalId(await FileAsync(tool, arguments)).Should().NotBe(proposalId, "the first request has ended");
     }
 
@@ -161,6 +163,22 @@ public sealed class RepeatedAgentRequestTests : IAsyncLifetime
         foreach (var proposalId in await OpenProposalIdsAsync())
         {
             await _host.ApproveCompletedAsync(proposalId);
+        }
+    }
+
+    // The server settles a finished job's proposal on a timer; the test runs those sweeps itself.
+    private async Task ReconcileUntilEndedAsync(string proposalId)
+    {
+        var services = _host.Fixture.Services;
+        using var operations = ActivatorUtilities.CreateInstance<QueuedOperationReconciler>(services);
+        using var approvals = ActivatorUtilities.CreateInstance<PlannedProposalReconciler>(services);
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(60);
+        while (!OperationProposalStatuses.HasEnded((await services.GetRequiredService<IOperationProposalStore>().GetAsync(proposalId))!.Status))
+        {
+            DateTimeOffset.UtcNow.Should().BeBefore(deadline, "the finished job ends its proposal");
+            await operations.SweepOnceAsync();
+            await approvals.SweepOnceAsync();
+            await Task.Delay(TimeSpan.FromMilliseconds(250));
         }
     }
 

@@ -23,12 +23,12 @@ namespace Honua.Server.Tests.Features.Admin;
 
 public sealed partial class ExportEndpointTests
 {
-    private const string RowRuleField = "status";
-    private const string ReadableStatus = "active";
-    private const int ReadableFeatures = 5;
-    private const int AllFeatures = 10;
+    private const string RowRuleField = "category";
+    private const string ReadableCategory = "test";
+    private const int ReadableFeatures = 3;
+    private const int AllFeatures = 5;
     private const string CrewRole = "export-field-crew";
-    private const string CrewStatusClaim = "crew_status";
+    private const string CrewCategoryClaim = "crew_category";
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/exports")]
@@ -36,8 +36,8 @@ public sealed partial class ExportEndpointTests
     [Endpoint("GET /api/v1/exports/{exportId}/{version}/{fileName}")]
     public async Task Export_RequesterWithARowRule_HoldsOnlyTheirRowsAndOnlyTheyAndWholeLayerReadersGetIt()
     {
-        using var requester = SignInCrew(ReadableStatus);
-        using var otherCrew = SignInCrew("inactive");
+        using var requester = SignInCrew(ReadableCategory);
+        using var otherCrew = SignInCrew("sample");
         await using var rule = await RestrictCrewAsync(new ReadRestriction { ByRowRule = true });
 
         var version = await ExportAsAsync(requester);
@@ -76,7 +76,7 @@ public sealed partial class ExportEndpointTests
     public async Task Export_RequesterWithARowRule_DoesNotReplaceAVersionOfTheWholeLayer()
     {
         var whole = await PublishAsync(IdentityField);
-        using var requester = SignInCrew(ReadableStatus);
+        using var requester = SignInCrew(ReadableCategory);
         await using var rule = await RestrictCrewAsync(new ReadRestriction { ByRowRule = true });
 
         var (status, json) = await RunAsync(PublishBody(IdentityField), requester);
@@ -93,7 +93,7 @@ public sealed partial class ExportEndpointTests
     [Endpoint("POST /api/v1/admin/exports")]
     public async Task Export_RowRuleAddedWhileTheLayerIsRead_FailsAndKeepsThePreviousVersion()
     {
-        using var requester = SignInCrew(ReadableStatus);
+        using var requester = SignInCrew(ReadableCategory);
         var previous = await ExportAsAsync(requester);
         var rule = new ReadRestriction { ByRowRule = true };
         host.AfterUpload = async () =>
@@ -133,7 +133,7 @@ public sealed partial class ExportEndpointTests
         var services = _fixture.Services;
         await using var scope = services.CreateAsyncScope();
         var keys = scope.ServiceProvider.GetRequiredService<IAdminApiKeyStore>();
-        var issued = await keys.CreateAsync(ReadableStatus, ["admin"], DateTimeOffset.UtcNow.AddHours(1), "test", CancellationToken.None);
+        var issued = await keys.CreateAsync(ReadableCategory, ["admin"], DateTimeOffset.UtcNow.AddHours(1), "test", CancellationToken.None);
         var principal = ApiKeyAuthenticationHandler.CreatePrincipal(issued.Record)!;
         await keys.RevokeAsync(issued.Record.Id, CancellationToken.None);
 
@@ -178,15 +178,15 @@ public sealed partial class ExportEndpointTests
         throw new TimeoutException($"Job {jobId} did not end.");
     }
 
-    private HttpClient SignInCrew(string status)
+    private HttpClient SignInCrew(string category)
         => _fixture.CreateClient(client => client.DefaultRequestHeaders.Authorization = new("Bearer", ExportHost.IssueToken(
         [
-            new Claim("sub", $"crew-{status}"),
+            new Claim("sub", $"crew-{category}"),
             new Claim("jti", Guid.NewGuid().ToString("D")),
             new Claim("roles", "admin"),
             new Claim("roles", CrewRole),
             new Claim("scope", OperatorScopeCatalog.Full),
-            new Claim(CrewStatusClaim, status),
+            new Claim(CrewCategoryClaim, category),
         ])));
 
     private async Task<PublishedExportVersion> ExportAsAsync(HttpClient requester)
@@ -212,7 +212,7 @@ public sealed partial class ExportEndpointTests
                 Service = "*",
                 Layer = layer,
                 Attribute = RowRuleField,
-                ClaimType = CrewStatusClaim,
+                ClaimType = CrewCategoryClaim,
             });
         }
         else
