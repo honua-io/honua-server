@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -657,6 +658,71 @@ public sealed class FeatureServerQueryTopFeaturesTests : IClassFixture<WebAppFix
         features.Should().NotBeNull();
         features!.FeatureCount.Should().BeGreaterThan(0);
         features.FieldCount.Should().Be(1);
+    }
+
+    [IntegrationTheory]
+    [InlineData("description")]
+    [InlineData("name")]
+    [Operation(Operations.QueryTopFeatures)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/queryTopFeatures")]
+    public async Task QueryTopFeatures_WithPartialOutFieldsAsPbf_WritesPublishedObjectId(string outFields)
+    {
+        const long publishedObjectId = 5_001L;
+        var fixture = new WebAppFixture();
+        await fixture.InitializeAsync();
+        try
+        {
+            PublishParcelIdAsObjectIdAndHideDescription(fixture);
+            var storageObjectId = await InsertParcelAsync(fixture, publishedObjectId);
+            storageObjectId.Should().NotBe(publishedObjectId);
+
+            var topFilter = JsonSerializer.Serialize(
+                new { groupByFields = "category", topCount = 1, orderByFields = "name asc" });
+            using var response = await fixture.Client.GetAsync(
+                $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/queryTopFeatures?topFilter={Uri.EscapeDataString(topFilter)}&where={Uri.EscapeDataString("category='parcel'")}&outFields={outFields}&f=pbf");
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            var decoded = FeatureCollectionPBufferAssertions.Decode(await response.Content.ReadAsByteArrayAsync());
+            var features = decoded.QueryResult.FeatureResult;
+            features.Should().NotBeNull();
+            features!.ObjectIdFieldName.Should().Be("parcel_id");
+            features.ObjectIds.Should().Equal(publishedObjectId);
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    private static void PublishParcelIdAsObjectIdAndHideDescription(WebAppFixture fixture)
+    {
+        fixture.UpdateV2ResourceSchemaField(WebAppFixture.TestLayerId, new MetadataV2Field
+        {
+            Name = "parcel_id",
+            Type = MetadataV2FieldType.BigInteger,
+            SemanticRoles = ["id.primary"]
+        });
+        fixture.UpdateV2ResourceSchemaField(WebAppFixture.TestLayerId, new MetadataV2Field
+        {
+            Name = "description",
+            Type = MetadataV2FieldType.String,
+            Nullable = true,
+            Hidden = true
+        });
+    }
+
+    private static async Task<long> InsertParcelAsync(WebAppFixture fixture, long parcelId)
+    {
+        await using var connection = await fixture.Postgres.GetConnectionAsync(fixture.CurrentSchema!);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO features (layer_id, geometry, attributes)
+            VALUES (@layerId, NULL, jsonb_build_object('name', 'parcel', 'category', 'parcel', 'parcel_id', @parcelId))
+            RETURNING objectid;
+            """;
+        command.Parameters.AddWithValue("layerId", WebAppFixture.TestLayerId);
+        command.Parameters.AddWithValue("parcelId", parcelId);
+        return Convert.ToInt64(await command.ExecuteScalarAsync(), CultureInfo.InvariantCulture);
     }
 
     private async Task<HttpResponseMessage> QueryTopFeaturesForHiddenFieldAsync(string format)
