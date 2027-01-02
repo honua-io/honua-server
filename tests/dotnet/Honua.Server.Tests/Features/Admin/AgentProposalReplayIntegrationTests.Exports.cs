@@ -313,13 +313,13 @@ public sealed partial class AgentProposalReplayIntegrationTests
 
     private static object ExportArguments(
         string exportId, int layerId = WebAppFixture.TestLayerId, string serviceId = WebAppFixture.TestServiceId) => new
-    {
-        source = new { kind = "layer", serviceId, layerId },
-        exportId,
-        identityField = ExportIdentityField,
-        minZoom = 0,
-        maxZoom = 1,
-    };
+        {
+            source = new { kind = "layer", serviceId, layerId },
+            exportId,
+            identityField = ExportIdentityField,
+            minZoom = 0,
+            maxZoom = 1,
+        };
 
     private static async Task<string> CallMcpAsync(HttpClient agent, string tool, object arguments)
     {
