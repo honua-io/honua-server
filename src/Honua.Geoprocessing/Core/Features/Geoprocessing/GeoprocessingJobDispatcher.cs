@@ -50,6 +50,7 @@ internal sealed class GeoprocessingJobDispatcher
     private readonly IOperationEnvelopeFactory? _operationEnvelopeFactory;
     private readonly ExecutionAdmissionCoordinator _admissionCoordinator;
     private readonly IJobSecurityContextSealer? _sealer;
+    private readonly OpenAgentPlans? _openAgentPlans;
     private readonly RuntimeProfileAvailability _availability;
 
     internal IGeoprocessingHostRuntime HostRuntime { get; init; } = ProcessEnvironmentHostRuntime.Instance;
@@ -77,6 +78,7 @@ internal sealed class GeoprocessingJobDispatcher
         _operationEnvelopeFactory = approvals?.EnvelopeFactory;
         _admissionCoordinator = admissionCoordinator ?? ExecutionAdmissionCoordinator.ProcessLocal;
         _sealer = approvals?.Sealer;
+        _openAgentPlans = approvals?.OpenAgentPlans;
         _availability = availability ?? new RuntimeProfileAvailability(workloadRegistry);
     }
 
@@ -181,6 +183,18 @@ internal sealed class GeoprocessingJobDispatcher
             SubmitterSecurityContext = submitterSecurityContext,
         };
         payload = payload with { SubmitterSecurityContextSeal = SealProposalSubmitter(payload) };
+
+        var openAgentPlans = policyRef == GeoprocessingJobService.AgentPlanExecutionPolicyRef && payload.IdempotencyKey is null
+            ? _openAgentPlans
+            : null;
+        await using var turn = openAgentPlans is null
+            ? null
+            : await openAgentPlans.TakeTurnAsync(payload, cancellationToken).ConfigureAwait(false);
+        if (openAgentPlans is not null
+            && await openAgentPlans.FindAsync(payload, cancellationToken).ConfigureAwait(false) is { } openProposalId)
+        {
+            throw new GeoprocessingApprovalRequiredException(policyRef, detail: null, proposalId: openProposalId) { AlreadyFiled = true };
+        }
 
         // The envelope and gateway derive the proposal identity from the idempotency key and
         // tenant alone, so scope the key to the durable submitter before it reaches them: two
@@ -623,16 +637,20 @@ internal sealed class GeoprocessingJobDispatcher
 }
 
 // What the dispatcher needs to park a plan for approval and resume it: the proposal gateway, the
-// envelope factory, and the sealer for the submitter snapshot the proposal carries. Each is absent
+// envelope factory, the sealer for the submitter snapshot the proposal carries, and the lookup of
+// plans an agent has already filed. Each is absent
 // on a lightweight host, which then refuses plans that need approval.
 internal sealed class GeoprocessApprovalServices(
     IOperationGateway? gateway = null,
     IOperationEnvelopeFactory? envelopeFactory = null,
-    IJobSecurityContextSealer? sealer = null)
+    IJobSecurityContextSealer? sealer = null,
+    OpenAgentPlans? openAgentPlans = null)
 {
     public IOperationGateway? Gateway { get; } = gateway;
 
     public IOperationEnvelopeFactory? EnvelopeFactory { get; } = envelopeFactory;
 
     public IJobSecurityContextSealer? Sealer { get; } = sealer;
+
+    public OpenAgentPlans? OpenAgentPlans { get; } = openAgentPlans;
 }

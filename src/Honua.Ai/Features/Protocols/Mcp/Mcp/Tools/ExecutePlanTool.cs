@@ -128,6 +128,7 @@ internal sealed class ExecutePlanTool : IMcpProposingTool
         {
             ProposalId = proposal.ProposalId,
             PolicyRef = proposal.PolicyRef,
+            AlreadyFiled = proposal.AlreadyFiled,
             Summary = DescribePlan(plan),
             NextStep = $"Read {McpResourceUris.ProposalUri(proposal.ProposalId)} until status is Succeeded; its "
                 + "executionOperationId is the jobId to poll with honua://jobs/{jobId}. " + McpApprovalProposals.Unresolved,
