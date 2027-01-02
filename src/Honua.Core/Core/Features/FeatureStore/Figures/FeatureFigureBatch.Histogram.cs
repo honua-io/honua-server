@@ -138,7 +138,7 @@ public sealed partial class FeatureFigureBatch
         }
 
         builder.Add(range.Max);
-        return builder.MoveToImmutable();
+        return builder.ToImmutable();
     }
 
     private static FeatureFigureBin[] CountIntoBins(
