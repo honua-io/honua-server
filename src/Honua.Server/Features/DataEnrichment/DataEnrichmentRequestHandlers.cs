@@ -652,54 +652,13 @@ internal static class DataEnrichmentRequestHandlers
     private static SpatialAnalyticsFeature MapRowToFeature(IReadOnlyDictionary<string, object?> row)
     {
         var properties = new Dictionary<string, object?>(row);
-        SpatialAnalyticsGeometry? geometry = null;
-
-        if (TryExtractGeometry(properties, "geometry", out var extracted))
-        {
-            geometry = extracted;
-        }
+        var geometry = SpatialAnalyticsGeometry.ExtractGeoJson(properties, "geometry");
 
         return new SpatialAnalyticsFeature
         {
             Geometry = geometry,
             Properties = properties
         };
-    }
-
-    private static bool TryExtractGeometry(
-        Dictionary<string, object?> properties, string key, out SpatialAnalyticsGeometry? geometry)
-    {
-        geometry = null;
-        if (!properties.TryGetValue(key, out var raw) || raw is not string geoJsonStr)
-        {
-            return false;
-        }
-
-        properties.Remove(key);
-
-        try
-        {
-            using var doc = JsonDocument.Parse(geoJsonStr);
-            var root = doc.RootElement;
-            var geoType = root.TryGetProperty("type", out var typeEl) && typeEl.ValueKind == JsonValueKind.String
-                ? typeEl.GetString() ?? "Point"
-                : "Point";
-
-            var coordsJson = root.TryGetProperty("coordinates", out var coords) ? coords.GetRawText() : null;
-
-            geometry = new SpatialAnalyticsGeometry
-            {
-                Type = geoType,
-                CoordinatesJson = coordsJson
-            };
-            return true;
-        }
-        catch (JsonException)
-        {
-            properties[key] = geoJsonStr;
-            geometry = null;
-            return false;
-        }
     }
 
     private static readonly Action<ILogger, string, int, Exception?> _enrichFailed =
