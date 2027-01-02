@@ -35,23 +35,15 @@ public sealed class FormatReaderSecurityLimitsTests
     [Fact]
     public async Task CsvRecordSampler_SamplePrefetchExceedingAggregateCap_ThrowsInvalidDataException()
     {
-        var builder = new StringBuilder();
-        builder.Append("id,note\n");
-        builder.Append("1,\"").Append('a', 25).Append('\n');
-        for (var i = 0; i < 8; i++)
-        {
-            builder.Append('a', 28).Append('\n');
-        }
-
-        builder.Append("\"\n");
-        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(builder.ToString()));
+        var content = string.Join('\n', Enumerable.Repeat(new string('a', 32), 7));
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(content));
         using var reader = new StreamReader(stream, Encoding.UTF8);
         var lineReader = new BoundedTextLineReader(reader, maxRecordBytes: 32);
 
         var act = async () =>
         {
             var sampleReader = await CsvRecordSampler.ReadSampleLinesAsync(lineReader, CancellationToken.None);
-            _ = await CsvRecordSampler.DetectDelimiterAsync(sampleReader, CancellationToken.None);
+            _ = await sampleReader.PeekLineAsync(6, CancellationToken.None);
         };
 
         await act.Should().ThrowAsync<InvalidDataException>()
