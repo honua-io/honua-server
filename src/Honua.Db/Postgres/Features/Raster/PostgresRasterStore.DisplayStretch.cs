@@ -216,6 +216,12 @@ internal sealed partial class PostgresRasterStore
             && query.BandArithmetic is null
             && query.Terrain is null;
 
+    // A GeoTIFF or COG tile carries data, so floating-point samples inside the 8-bit range keep their values.
+    private static IReadOnlyList<StretchBounds>? ResolveTileStretch(IReadOnlyList<RasterStatistics> stats, RasterFormat format)
+        => RequiresDisplayBandCap(format) || DefaultDisplayStretch.ExceedsByteRange(stats)
+            ? DefaultDisplayStretch.Resolve(stats)
+            : null;
+
     private static bool RequiresDisplayBandCap(RasterFormat format)
         => format is RasterFormat.PNG or RasterFormat.JPEG;
 

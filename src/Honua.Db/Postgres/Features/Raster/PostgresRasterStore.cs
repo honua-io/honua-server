@@ -2459,7 +2459,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         }
 
         var tileStats = await GetStatisticsOnConnectionAsync(connection, new SingleRasterStatsRead { LayerId = layerId, RasterId = rasterId }, cancellationToken).ConfigureAwait(false);
-        var tileStretchBounds = DefaultDisplayStretch.Resolve(tileStats);
+        var tileStretchBounds = ResolveTileStretch(tileStats, format);
 
         await using var dynCommand = connection.CreateCommand();
         dynCommand.CommandText = BuildImageTileCommandText(new ImageTileCommand(WebMercatorTileCtes, format, tileStretchBounds)
@@ -2528,7 +2528,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
             TileFormat = tileFormat,
             TileCreationOptions = tileCreationOptions,
             TileExpression = RasterCorrectedNearestSql.RestoreAfterMosaic("rast", "(SELECT rast FROM tile_metadata)"),
-            StretchBounds = DefaultDisplayStretch.Resolve(stats),
+            StretchBounds = ResolveTileStretch(stats, format),
         };
     }
 
@@ -2649,7 +2649,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         }
 
         var tileStats = await GetStatisticsOnConnectionAsync(connection, new SingleRasterStatsRead { LayerId = layerId, RasterId = rasterId }, cancellationToken).ConfigureAwait(false);
-        var tileStretchBounds = DefaultDisplayStretch.Resolve(tileStats);
+        var tileStretchBounds = ResolveTileStretch(tileStats, format);
 
         // The tile reference raster is aligned to the gridset window bounds in the gridset SRID, so
         // ST_Transform uses that reference directly to reproject into the gridset CRS and register the

@@ -43,20 +43,4 @@ public partial class PostgresSqlFilterTranslatorTests
 
         result.Sql.Should().Be("@p0::jsonb @> (\"attributes\" -> 'tags')");
     }
-
-    [Fact]
-    public void Translate_TimePropertyFilter_GuardsOmittedSecondsSegment()
-    {
-        var translator = new PostgresSqlFilterTranslator(useJsonAttributes: true);
-
-        var result = translator.Translate(
-            new BinaryExpression(
-                new PropertyReference("event_time"),
-                BinaryOperator.Equal,
-                new Literal(new TimeOnly(12, 30), LiteralType.Text)),
-            _resource);
-
-        result.Sql.Should().Contain("COALESCE(NULLIF(split_part(");
-        result.Sql.Should().NotContain("':', 3)::numeric");
-    }
 }

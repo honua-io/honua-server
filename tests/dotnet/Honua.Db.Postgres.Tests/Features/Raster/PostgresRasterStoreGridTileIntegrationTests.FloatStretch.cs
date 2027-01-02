@@ -10,8 +10,11 @@ namespace Honua.Db.Postgres.Tests.Features.Raster;
 
 public sealed partial class PostgresRasterStoreGridTileIntegrationTests
 {
-    [IntegrationTest]
-    public async Task GetImageTileAsync_FloatZeroToOne_StretchesToFullGreyscale()
+    [IntegrationTheory]
+    [InlineData(RasterFormat.PNG, 255d, 1d)]
+    [InlineData(RasterFormat.TIFF, 0.9d, 0.0001d)]
+    public async Task GetImageTileAsync_FloatZeroToOne_StretchesPicturesAndKeepsGeoTiffValues(
+        RasterFormat format, double expectedMaximum, double tolerance)
     {
         var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterStoreGridTileIntegrationTests));
         try
@@ -30,12 +33,12 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests
                 TileHeight = 2
             };
 
-            var tile = await CreateStore(schemaName).GetImageTileAsync(LayerId, rasterId, window, RasterFormat.PNG);
+            var tile = await CreateStore(schemaName).GetImageTileAsync(LayerId, rasterId, window, format);
             tile.Should().NotBeNull();
 
             var (minCorner, maxCorner) = await ReadCornerPixelValuesAsync(connection, tile!.Value.Data);
             minCorner.Should().Be(0d);
-            maxCorner.Should().BeApproximately(255d, 1d);
+            maxCorner.Should().BeApproximately(expectedMaximum, tolerance);
         }
         finally
         {
@@ -59,14 +62,14 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests
 
     private static async Task<(double MinCorner, double MaxCorner)> ReadCornerPixelValuesAsync(
         NpgsqlConnection connection,
-        byte[] png)
+        byte[] image)
     {
         await using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT ST_Value(rast, 1, 1, 1, FALSE), ST_Value(rast, 1, 2, 2, FALSE)
-            FROM (SELECT ST_FromGDALRaster(@png) AS rast) image;
+            FROM (SELECT ST_FromGDALRaster(@image) AS rast) decoded;
             """;
-        command.Parameters.AddWithValue("png", png);
+        command.Parameters.AddWithValue("image", image);
         await using var reader = await command.ExecuteReaderAsync();
         (await reader.ReadAsync()).Should().BeTrue();
         return (reader.GetDouble(0), reader.GetDouble(1));
