@@ -105,7 +105,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var geometryColumn = introspection.GeometryColumn?.Name;
         var serviceSrid = await ResolveExistingServiceSridAsync(databases.Catalog, serviceName, cancellationToken)
             .ConfigureAwait(false);
-        var srid = PublishedSrid(serviceSrid, request, sourceSrid: request.Srid);
+        var sourceSrid = ResolveSqlQuerySourceSrid(introspection, request);
+        var srid = PublishedSrid(serviceSrid, request, sourceSrid);
+        var storageSrid = sourceSrid ?? srid;
         var (fields, primaryKeyName, fieldWarnings) = BuildSqlQueryFields(request, introspection, geometryColumn);
         var layerId = await ReserveLayerIdAsync(databases.Catalog, transaction: null, cancellationToken)
             .ConfigureAwait(false);
@@ -117,13 +119,32 @@ internal sealed partial class PostgreSqlLayerPublishingService
             Table = logicalTable,
             PrimaryKeyColumn = primaryKeyName,
             GeometryColumn = geometryColumn,
-            StorageSrid = srid,
+            StorageSrid = storageSrid,
             SqlQuery = request.SqlQuery!
         });
 
         return CreateSqlQueryCatalogPlan(
             (request, serviceName, databases.ForeignConnectionId, publicationScope, capabilities),
             (layerId, srid, geometryColumn, primaryKeyName, storage, fields, fieldWarnings));
+    }
+
+    private static int? ResolveSqlQuerySourceSrid(SqlQueryIntrospectionResult introspection, LayerPublishRequest request)
+    {
+        if (introspection.GeometryColumn is null)
+        {
+            return null;
+        }
+
+        var sourceSrid = introspection.GeometrySrid is > 0
+            ? introspection.GeometrySrid
+            : request.Srid is > 0 ? request.Srid : null;
+        if (sourceSrid is null)
+        {
+            throw InvalidPublication(
+                "Unable to determine the SRID of the SQL query geometry column. Provide 'srid' or return geometries with a non-zero SRID.");
+        }
+
+        return sourceSrid;
     }
 
     private static PublicationCatalogPlan CreateSqlQueryCatalogPlan(

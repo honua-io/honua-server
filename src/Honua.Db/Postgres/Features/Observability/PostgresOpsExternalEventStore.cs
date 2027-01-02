@@ -53,11 +53,11 @@ internal sealed class PostgresOpsExternalEventStore : IOpsExternalEventStore
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
         {
             await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
-            canonical = new OpsExternalEvent(reader.GetString(0), reader.GetFieldValue<DateTimeOffset>(1), reader.GetString(2));
+            canonical = ReadEvent(reader);
         }
 
         await using var prune = new NpgsqlCommand($"""
-            DELETE FROM {_table} WHERE received_at < now() - interval '30 days'
+            DELETE FROM {_table} WHERE received_at < now() - make_interval(days => {OpsStoredEvent.RetentionDays})
               AND event_id NOT IN (SELECT event_id FROM ({_latestEventOfEachCondition}) AS condition)
             """, connection, transaction);
         await prune.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
@@ -88,6 +88,41 @@ internal sealed class PostgresOpsExternalEventStore : IOpsExternalEventStore
         return await ReadEventsAsync(command, cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task<OpsStoredEventPage> ListStoredAsync(OpsStoredEventQuery query, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await _connections.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = new NpgsqlCommand($"""
+            SELECT event_id, occurred_at, body::text, received_at FROM {_table}
+            WHERE occurred_at >= COALESCE(@from, '-infinity')
+              AND occurred_at <= COALESCE(@to, 'infinity')
+              AND occurred_at <= COALESCE(@after_at, 'infinity')
+              AND (@after_id IS NULL OR occurred_at < @after_at OR event_id > @after_id)
+              AND (@kind IS NULL OR body->>'detail-type' = @kind)
+            ORDER BY occurred_at DESC, event_id LIMIT @limit
+            """, connection);
+        command.Parameters.AddWithValue("from", NpgsqlDbType.TimestampTz, query.From is { } from ? from.ToUniversalTime() : DBNull.Value);
+        command.Parameters.AddWithValue("to", NpgsqlDbType.TimestampTz, query.To is { } to ? to.ToUniversalTime() : DBNull.Value);
+        command.Parameters.AddWithValue("after_id", NpgsqlDbType.Text, (object?)query.After?.EventId ?? DBNull.Value);
+        command.Parameters.AddWithValue("after_at", NpgsqlDbType.TimestampTz, query.After is { } after ? after.OccurredAt : DBNull.Value);
+        command.Parameters.AddWithValue("kind", NpgsqlDbType.Text, (object?)query.Kind ?? DBNull.Value);
+        command.Parameters.AddWithValue("limit", NpgsqlDbType.Integer, query.PageSize + 1);
+
+        var events = new List<OpsStoredEvent>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            events.Add(new OpsStoredEvent(ReadEvent(reader), reader.GetFieldValue<DateTimeOffset>(3)));
+        }
+
+        if (events.Count <= query.PageSize)
+        {
+            return new OpsStoredEventPage(events, null);
+        }
+
+        var shown = events.GetRange(0, query.PageSize);
+        return new OpsStoredEventPage(shown, new OpsStoredEventCursor(shown[^1].Event.OccurredAt, shown[^1].Event.Id));
+    }
+
     public async Task<IReadOnlyList<OpsExternalEvent>> ReadUnchangedConditionsAsync(DateTimeOffset unchangedSince, CancellationToken cancellationToken = default)
     {
         await using var connection = await _connections.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -99,13 +134,16 @@ internal sealed class PostgresOpsExternalEventStore : IOpsExternalEventStore
         return await ReadEventsAsync(command, cancellationToken).ConfigureAwait(false);
     }
 
+    private static OpsExternalEvent ReadEvent(NpgsqlDataReader reader) =>
+        new(reader.GetString(0), reader.GetFieldValue<DateTimeOffset>(1), reader.GetString(2));
+
     private static async Task<List<OpsExternalEvent>> ReadEventsAsync(NpgsqlCommand command, CancellationToken cancellationToken)
     {
         var events = new List<OpsExternalEvent>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            events.Add(new OpsExternalEvent(reader.GetString(0), reader.GetFieldValue<DateTimeOffset>(1), reader.GetString(2)));
+            events.Add(ReadEvent(reader));
         }
 
         return events;

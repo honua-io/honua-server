@@ -25,6 +25,11 @@ internal static class ExportProposalAuthorization
             return AuthenticatedRequesterRequired;
         }
 
+        if (ApprovedOperationRequester.HasExchangedToken(context))
+        {
+            return ApprovedOperationRequester.ExchangedTokenRefused;
+        }
+
         if (ReadRequest(request.Plan?.ExecutionPayload ?? request.ExecutionPayload) is not { } export
             || !await ApprovedOperationRequester.MayAdministerAsync(context.User, context).ConfigureAwait(false))
         {

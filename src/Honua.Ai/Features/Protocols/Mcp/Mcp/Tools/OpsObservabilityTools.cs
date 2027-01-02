@@ -117,6 +117,9 @@ internal sealed class AlertEventsTool(ILogger<AlertEventsTool> logger) : IMcpToo
         Title = "Alert events",
         Description =
             "Read-only deterministic alert-event query over GIS alert events and ops notifications. "
+            + "An ops notification carries its title, body, whatToDo and the job, import or finding it is about "
+            + "(jobId, findingId, attributes); layerId, objectId and triggerType are on GIS alerts only. deliveries lists each "
+            + "channel with its status; it is absent when no channel was set up or the delivery record has expired. "
             + "Supports bounded pageSize, cursor, time range, severity, lifecycle, source, and rule filters.",
         InputSchema = McpOpsObservabilitySchemas.AlertEventsInputSchema,
         OutputSchema = McpOpsObservabilitySchemas.AlertEventsOutputSchema,
@@ -164,7 +167,7 @@ internal sealed class OperateEventsTool(ILogger<OperateEventsTool> logger) : IMc
         Title = "Operate events",
         Description =
             "Read-only deterministic fused Operate timeline query. Mirrors the admin operate-events GET "
-            + "surface and supports bounded pageSize plus kind, correlationId, operationId, releaseId, "
+            + "surface; detailsJson of an alert is its honua_alert_events item. Supports bounded pageSize plus kind, correlationId, operationId, releaseId, "
             + "and time-range filters.",
         InputSchema = McpOpsObservabilitySchemas.OperateEventsInputSchema,
         OutputSchema = McpOpsObservabilitySchemas.OperateEventsOutputSchema,
@@ -190,6 +193,55 @@ internal sealed class OperateEventsTool(ILogger<OperateEventsTool> logger) : IMc
         return McpToolHelpers.SuccessJsonElement(
             payload,
             static _ => "Operate-event page returned in structuredContent.");
+    }
+
+    private static IMcpOpsObservabilityReader ResolveReader(HttpContext httpContext) =>
+        httpContext.RequestServices.GetRequiredService<IMcpOpsObservabilityReader>();
+}
+
+internal sealed class OpsEventsTool(ILogger<OpsEventsTool> logger) : IMcpTool
+{
+    public const string ToolName = "honua_ops_events";
+
+    public string Name => ToolName;
+
+    public string WorkflowFamily => McpTelemetry.WorkflowFamily.Results;
+
+    public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.ReadOnly;
+
+    public McpToolDescriptor Describe() => new()
+    {
+        Name = ToolName,
+        Title = "Stored operations events",
+        Description =
+            "Read-only list of the operations events this server received from its cloud, such as alarms, deployments and "
+            + "database events, newest first. An event stays listed after its finding is closed, so use this to see "
+            + "what happened, and honua_ops_findings to see what is still wrong. hasMore tells whether more pages "
+            + "follow, keptSince how far back events are kept, and collecting whether this server receives events at all.",
+        InputSchema = McpOpsObservabilitySchemas.OpsEventsInputSchema,
+        OutputSchema = McpOpsObservabilitySchemas.OpsEventsOutputSchema,
+        Annotations = McpToolAnnotationSets.ReadOnly("Stored operations events")
+    };
+
+    public async Task<McpToolsCallResult> InvokeAsync(
+        HttpContext httpContext,
+        JsonElement? arguments,
+        CancellationToken cancellationToken)
+    {
+        McpTelemetry.EnrichActivity("ListOpsEvents");
+        McpLog.ToolInvoked(logger, ToolName, WorkflowFamily);
+
+        var principal = McpAuthorizationHelper.EnsurePrincipal(httpContext);
+        var argument = McpToolHelpers.ParseOptionalArguments(
+            arguments,
+            McpJsonContext.Default.McpOpsEventsArgument);
+        var payload = await ResolveReader(httpContext)
+            .ListOpsEventsAsync(principal, argument, cancellationToken)
+            .ConfigureAwait(false);
+
+        return McpToolHelpers.SuccessJsonElement(
+            payload,
+            static _ => "Stored operations events returned in structuredContent.");
     }
 
     private static IMcpOpsObservabilityReader ResolveReader(HttpContext httpContext) =>

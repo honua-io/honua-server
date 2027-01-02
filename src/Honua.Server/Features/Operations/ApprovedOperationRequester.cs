@@ -23,6 +23,9 @@ internal static class ApprovedOperationRequester
     internal const string RightsUnavailable =
         "The requester's rights changed or could not be confirmed after approval. Submit a new proposal.";
 
+    internal const string ExchangedTokenRefused =
+        "A token that was exchanged for another credential cannot propose this change. Use that credential itself.";
+
     internal static bool ChecksRequesterRights(string? operationId) => operationId is "admin.exports.create"
         or LayerStyleProposalAuthorization.SetOperationId or LayerStyleProposalAuthorization.ImportSldOperationId;
 
@@ -31,6 +34,11 @@ internal static class ApprovedOperationRequester
             && !context.User.IsInRole(AdminApiKeyPermission.ApprovedOperationRole)
             && CanonicalSecurityActor.Resolve(context.User) is { IsDurablyRevalidatable: true } actor
             && actor.ActorId == request.RequestedBy;
+
+    // The requester's credential is read again when the change runs, and the subject of an exchanged token does not identify one.
+    internal static bool HasExchangedToken(HttpContext context)
+        => string.Equals(CanonicalSecurityActor.Resolve(context.User)?.AuthenticationScheme,
+            PortalTokenAuthenticationExtensions.PortalTokenScheme, StringComparison.OrdinalIgnoreCase);
 
     internal static async Task<bool> MayAdministerAsync(ClaimsPrincipal requester, HttpContext context)
         => (await context.RequestServices.GetRequiredService<IAuthorizationService>()

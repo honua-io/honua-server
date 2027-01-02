@@ -58,6 +58,7 @@ public sealed partial class McpTaxonomyAlignmentTests
             ["honua_platform_release_status"] = "platform_release_status",
             ["honua_deploy_operations"] = "deploy_operations",
             ["honua_supported_operation_kinds"] = "supported_operation_kinds",
+            ["honua_ops_events"] = "ops_events",
             ["honua_propose_rollback"] = "propose_rollback",
             ["honua_propose_finding"] = "propose_finding",
             ["honua_propose_deploy_plan"] = "propose_deploy_plan",

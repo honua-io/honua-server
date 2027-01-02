@@ -8,7 +8,7 @@
   },
   "summary": {
     "operationCount": 576,
-    "unresolvedCount": 0,
+    "unresolvedCount": 1,
     "capabilityCount": 25,
     "perSpec": {
       "admin-api": 502,
@@ -5809,5 +5809,12 @@
       "catalogEntryId": "post-stac-search"
     }
   ],
-  "unresolved": []
+  "unresolved": [
+    {
+      "spec": "admin-api",
+      "method": "GET",
+      "path": "/api/v1/admin/observability/ops-events",
+      "operationId": "listOpsEvents"
+    }
+  ]
 }

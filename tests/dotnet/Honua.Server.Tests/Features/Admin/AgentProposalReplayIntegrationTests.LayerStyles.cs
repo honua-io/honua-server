@@ -6,6 +6,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Server.Features.Admin;
+using Honua.Server.Features.Operations;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -60,6 +61,21 @@ public sealed partial class AgentProposalReplayIntegrationTests
         JsonSerializer.Deserialize<JsonElement>(answer).ToString().Should().Contain("may not change its style", reason);
         (await _proposals.ListActiveAsync()).Should().NotContain(
             proposal => proposal.Plan!.ExecutionPayload!.Contains(color, StringComparison.Ordinal), "nobody is asked to approve it");
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.Admin, TestProtocols.Mcp)]
+    [Operation(Operations.Update)]
+    [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/style")]
+    public async Task LayerStyle_RequesterWithATokenExchangedForAKey_IsRefusedBeforeAPersonIsAsked()
+    {
+        var token = await ExchangeForPortalTokenAsync(await CreateKeyAsync(["admin:*"]));
+        using var agent = _fixture.CreateClient(
+            client => client.DefaultRequestHeaders.Add("X-Esri-Authorization", $"Bearer {token}"));
+
+        var answer = await CallMcpAsync(agent, StyleSetTool, StyleArguments(StyleSetTool, NewColor()));
+
+        answer.Should().Contain(ApprovedOperationRequester.ExchangedTokenRefused);
     }
 
     [IntegrationTheory]

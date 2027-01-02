@@ -29,9 +29,14 @@ internal static class LayerStyleProposalAuthorization
             return SignedInRequesterRequired;
         }
 
+        if (ApprovedOperationRequester.HasExchangedToken(context))
+        {
+            return ApprovedOperationRequester.ExchangedTokenRefused;
+        }
+
         var parameters = ApprovedOperationRequester.ReadParameters(request.Plan?.ExecutionPayload ?? request.ExecutionPayload);
         if (!int.TryParse(parameters?.GetValueOrDefault("storageLayerId"), NumberStyles.None, CultureInfo.InvariantCulture, out var storageLayerId)
-            || !await ApprovedOperationRequester.MayAdministerAsync(context!.User, context).ConfigureAwait(false))
+            || !await ApprovedOperationRequester.MayAdministerAsync(context.User, context).ConfigureAwait(false))
         {
             return RequesterRefused;
         }

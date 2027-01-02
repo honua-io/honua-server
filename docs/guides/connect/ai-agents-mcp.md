@@ -65,6 +65,8 @@ API-key creation and rotation are excluded from the MCP catalog because they pro
 
 Clients may send one printable `Idempotency-Key` header of up to 128 characters on proposal calls. The runtime binds it to the authenticated principal, tenant, proposal mode and request fingerprint. An identical retry returns the existing proposal; changed input cannot reuse that key. Proposal calls bypass the published response cache. Missing durable proposal, audit or secret-aware runtime support fails closed. This source behavior does not establish installed qualification.
 
+Without a key, an agent that files the same change again while its first request is still open gets that request back, with the same `proposalId`, and the answer says that it was already filed. Once the request has ended, the same change files a new one.
+
 ## Folder management
 
 The `folders` view exposes `honua_list_folders`, `honua_create_folder`,
@@ -275,8 +277,9 @@ Read-only ops tools give an agent the same operational posture a human sees in C
 
 - `honua_ops_health` and `honua://ops/health` — current operational posture.
 - `honua_ops_findings` and `honua://ops/findings` — deterministic findings and recommended actions where real executors exist.
-- `honua_alert_events` — Preview customer GIS alert events and ops notifications. Customer alerting requires explicit opt-in for 2026.1.
+- `honua_alert_events` — Preview customer GIS alert events and ops notifications. Customer alerting requires explicit opt-in for 2026.1. An ops notification carries its title, body, next step, what it is about, and each channel with its delivery status.
 - `honua_operate_events` — fused Operate timeline events.
+- `honua_ops_events` — stored cloud operations events, such as alarms and deployments, including ones whose finding is closed.
 - `honua_supported_operation_kinds` — the live catalog of operation classes that can actually be routed.
 
 Mutating control-plane requests use schema-closed proposal tools: `honua_propose_finding`, `honua_propose_deploy_operation`, `honua_propose_rollback`, and `honua_propose_platform_release_convergence`. `honua_propose_deploy_plan` is a read-only preview of a deploy plan (it files no proposal and accepts only `targetId`, `desiredRevision`, and optional `currentRevision`). The `operate` view lists `honua_propose_finding`, `honua_propose_rollback` and `honua_propose_platform_release_convergence`. `honua_propose_deploy_plan` and `honua_propose_deploy_operation` are in no workflow view: they appear only in the paginated `full` catalog (`{"method":"tools/list","params":{"view":"full"}}`, following `nextCursor` until it is absent), so an agent that selects only named views does not see them. Each proposal returns its id; one person (who may be the requester unless self-approval is turned off) approves it in Console with an interactive sign-in. MCP does not approve its own proposals and does not accept opaque execution payloads. The full observe → diagnose → propose → approve loop is in [Operating Honua](../operate/README.md).
@@ -367,7 +370,7 @@ There are two MCP surfaces in the Honua platform, and it is easy to conflate the
 | What it does | Serves geospatial data-access and publishing workflows and reads bounded operational evidence; at most it *proposes* a control-plane action a human approves | Consumes this server's evidence tools and acts on them through its own day-2 loop |
 | Licensing | Fair Core (FCL-1.0-ALv2), included in Community | Fair Core (FCL-1.0-ALv2); built from source or run as a container, not installed from a package registry |
 
-The eight ops-evidence tools on this page (`honua_ops_health`, `honua_ops_findings`, `honua_alert_events`, `honua_operate_events`, `honua_platform_release_status`, `honua_deploy_operations`, `honua_supported_operation_kinds`, `honua_propose_rollback`) are deliberately public: they expose bounded read-only facts and human-gated proposals, not operator reasoning.
+The nine ops-evidence tools on this page (`honua_ops_health`, `honua_ops_findings`, `honua_alert_events`, `honua_operate_events`, `honua_ops_events`, `honua_platform_release_status`, `honua_deploy_operations`, `honua_supported_operation_kinds`, `honua_propose_rollback`) are deliberately public: they expose bounded read-only facts and human-gated proposals, not operator reasoning.
 
 ## Workflow views (bounded discovery)
 
@@ -391,7 +394,7 @@ The curated prompts select the view that owns each stage. Hosted map publication
 | `metadata` | Service and layer metadata (`metadata.v2`, 18 tools): layer, service, settings and connection-layer discovery reads, then descriptions, discovery metadata, field aliases and schema, display, popup, time info edits, and enabling or disabling a layer (`honua_admin_layer_set_enabled`). An agent's edits file a proposal for human approval. |
 | `access` | API keys, roles, users and effective permissions (`access.v1`, 15 tools), then service access policy, role permissions (`honua_admin_role_permissions_set`), user roles, key restrictions and key revocation. An agent's changes file a proposal for human approval; listing grants no authority. |
 | `folders` | Folder and Service discovery (`folders.v1`, 6 tools): `honua_list_folders`, `honua_admin_services_list`, `honua_create_folder`, `honua_update_folder`, `honua_delete_folder` and `honua_move_service`. Select `configure` for publishing and access policy. |
-| `operate` | Operations (`operate.v4`, 17 tools): health, findings, events, alerts, platform-release status, deploy operations, supported operation kinds, job investigation (`honua_list_jobs`, `honua_diagnose_job`, `honua_job_evidence`, `honua_cancel_job`), import inspection (`honua_list_imports`, `honua_get_import_report`), waiting approvals (`honua_list_proposals`), `honua_propose_finding`, and upgrade/rollback proposals (`honua_propose_platform_release_convergence`, `honua_propose_rollback`). |
+| `operate` | Operations (`operate.v5`, 18 tools): health, findings, events, alerts, platform-release status, deploy operations, supported operation kinds, job investigation (`honua_list_jobs`, `honua_diagnose_job`, `honua_job_evidence`, `honua_cancel_job`), import inspection (`honua_list_imports`, `honua_get_import_report`), waiting approvals (`honua_list_proposals`), `honua_propose_finding`, and upgrade/rollback proposals (`honua_propose_platform_release_convergence`, `honua_propose_rollback`). |
 | `analyze` | Grounding and analysis (`analyze.v3`, 13 tools): grounding, geocoding, STAC search (`honua_search_stac`), layer reads, and plan/process/job tools (`honua_validate_plan`, `honua_dry_run_plan`, `honua_execute_plan`, `honua_start_process`, `honua_list_jobs`, `honua_get_job_results`, `honua_cancel_job`). A published-layer buffer is process `analytics.buffer-aggregate` (`layerId`). `geometry.buffer` accepts one WKB and does not read a published layer. |
 | `setup` | The bounded terminal path (`setup.v9`, 20 tools): readiness, read-only connection and table discovery, inline ingest and completed job-artifact ingest, publish (`honua_publish_service`, `honua_publish_result`, and `honua_publish_map` with human approval), verify, style and render, and bounded GP. |
 | `default` | The 11-tool discovery and plan/job surface (`default.v3`). It does not contain the admin roster. |

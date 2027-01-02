@@ -13,6 +13,10 @@
         {
           "sourceSha": "5c844454e7170727d8f7adb1eb7db655a75f5519",
           "scope": "deploy_operations.result.schema.json, platform_release_status.result.schema.json, and matching fixtures"
+        },
+        {
+          "sourceSha": "d86d939dcb70a5b5eab01955ae03b604f302268e",
+          "scope": "alert_events.result.schema.json and its result fixture"
         }
       ],
       "pinnedAt": "2026-12-21",
@@ -24,7 +28,7 @@
         {
           "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/README.md",
           "owner": "honua-server",
-          "sha256": "1a33fd77554e41a37ef2b9ac827e7be194aec1d9871ae378cd828ea7169aedac"
+          "sha256": "e830faccaaee76443f5c8d863eb183406ddb7ac5c89ecc1230b3d62efa92a757"
         },
         {
           "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/resources/artifact/artifact-reference-wire-kind.json",
@@ -89,7 +93,7 @@
         {
           "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/alert_events/alert_events_result.json",
           "owner": "producer",
-          "sha256": "e4ce211f34a8d1908a12d154a8511e7ad0a719828b594192408a2357466e0f2b"
+          "sha256": "2dc00a8cf7054c9d9caf767806c70e893ff4e0d8cbb83ade7f6ab791cd7e41a1"
         },
         {
           "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/fixtures/tools/apply_style_preset/apply_style_preset.json",
@@ -449,12 +453,12 @@
         {
           "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/index.json",
           "owner": "honua-server",
-          "sha256": "507d828a115a475c292a31c37ef00d24e81059ee4ab23ad6586008a04e123d75"
+          "sha256": "fae99429013f6b6dd23e3073cd7fdc99df9755d9037a4bbeac7ba287f6d69e73"
         },
         {
           "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/ops-parity-map.yaml",
           "owner": "honua-server",
-          "sha256": "483dcba195e21c0a4ef4b41b447038c943f1fe07501499d31fac7ef783ba72c1"
+          "sha256": "be573be99ed21c3e2ac3df79146d31fb44195ffa82ee169947b5a8072b482b8a"
         },
         {
           "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/resources/app-template.schema.json",
@@ -549,7 +553,7 @@
         {
           "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/alert_events.result.schema.json",
           "owner": "producer",
-          "sha256": "61a0a097250d03cf6dc7606657a15abb11d7f20047c58b3f7bc21907ffef5d1d"
+          "sha256": "c8c544eb82acc6bfcde98564364870f37901e593fc47ff9d155f3198f5ae2484"
         },
         {
           "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/alert_events.schema.json",
@@ -720,6 +724,11 @@
           "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/operate_events.schema.json",
           "owner": "producer",
           "sha256": "ff333acf9b19d8a047dc277f664b46987620a0985c95241abd359dc2297e7224"
+        },
+        {
+          "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/ops_events.schema.json",
+          "owner": "honua-server",
+          "sha256": "be9e65dd43d5142a6f06c223de33fbd28e57a3c1c9a8d651616d4bab753e3897"
         },
         {
           "path": "tests/dotnet/Honua.Ai.Tests/ConformanceSchemas/geospatial-mcp/tools/ops_findings.schema.json",
