@@ -14,7 +14,8 @@ ROOT = Path(__file__).resolve().parents[3]
 WORKFLOW = ROOT / ".github/workflows/gdal-driver-e2e.yml"
 
 
-def check_summary_case(script: str, tmp: str, outcomes: tuple[str, str, str], expected: tuple[str, str, str]) -> None:
+def check_summary_case(script: str, tmp: str, case: tuple[tuple[str, str, str], tuple[str, str, str]]) -> None:
+    outcomes, expected = case
     o1, o2, o3 = outcomes
     e1, e2, e3 = expected
     run_env = {
@@ -59,8 +60,8 @@ def main() -> int:
         (("success", "failure", "skipped"), ("PASS", "FAIL", "SKIPPED")),
     ]
     with tempfile.TemporaryDirectory() as tmp:
-        for outcomes, expected in cases:
-            check_summary_case(script, tmp, outcomes, expected)
+        for case in cases:
+            check_summary_case(script, tmp, case)
 
     print("gdal-driver-e2e summary outcome check ok.")
     return 0

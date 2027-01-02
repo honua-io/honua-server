@@ -214,14 +214,21 @@ async function delayBeforeRetry(delayMs, attempt) {
   }
 }
 
-async function callWithTransientRetry(evaluate, { maxAttempts = 3, retryDelayMs = 250 } = {}) {
+async function attemptEvaluation(evaluate, attempt, { maxAttempts, retryDelayMs }) {
+  try {
+    return { ok: true, value: await evaluate() };
+  } catch (error) {
+    if (!isTransientApiError(error) || attempt >= maxAttempts) throw error;
+    await delayBeforeRetry(retryDelayMs, attempt);
+    return { ok: false };
+  }
+}
+
+async function callWithTransientRetry(evaluate, options = {}) {
+  const settings = { maxAttempts: 3, retryDelayMs: 250, ...options };
   for (let attempt = 1; ; attempt += 1) {
-    try {
-      return await evaluate();
-    } catch (error) {
-      if (!isTransientApiError(error) || attempt >= maxAttempts) throw error;
-      await delayBeforeRetry(retryDelayMs, attempt);
-    }
+    const result = await attemptEvaluation(evaluate, attempt, settings);
+    if (result.ok) return result.value;
   }
 }
 
