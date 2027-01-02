@@ -226,6 +226,65 @@ public sealed partial class WorkflowPackageEndpointsTests
         (await GetStoredPackageAsync(packageId)).Should().BeNull();
     }
 
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/console/workflow-packages")]
+    public async Task SavePackage_PostUpdateOverIdempotentPackage_PreservesIdempotencyHash()
+    {
+        var idempotencyKey = $"idem-preserve-{Guid.NewGuid():N}";
+        var initialPayload = CreatePackageRequest("idempotent-original", CreateAreaGraph());
+        using var initialRequest = new HttpRequestMessage(HttpMethod.Post, "/api/v1/console/workflow-packages")
+        {
+            Content = JsonContent.Create(initialPayload, options: JsonOptions)
+        };
+        initialRequest.Headers.Add("Idempotency-Key", idempotencyKey);
+        using var created = await _client.SendAsync(initialRequest);
+        created.StatusCode.Should().Be(HttpStatusCode.Created);
+        using var createdDoc = await ReadJsonAsync(created);
+        var packageId = createdDoc.RootElement.GetProperty("data").GetProperty("packageId").GetString()!;
+
+        using var postUpdate = await _client.PostAsJsonAsync(
+            "/api/v1/console/workflow-packages",
+            CreatePackageRequest("idempotent-updated", CreateAreaGraph(), packageId),
+            JsonOptions);
+        postUpdate.StatusCode.Should().Be(HttpStatusCode.Created);
+
+        var stored = await GetStoredPackageAsync(packageId);
+        stored!.Metadata.Should().ContainKey("honua.idempotency.requestHash");
+
+        using var retryRequest = new HttpRequestMessage(HttpMethod.Post, "/api/v1/console/workflow-packages")
+        {
+            Content = JsonContent.Create(initialPayload, options: JsonOptions)
+        };
+        retryRequest.Headers.Add("Idempotency-Key", idempotencyKey);
+        using var retried = await _client.SendAsync(retryRequest);
+        retried.StatusCode.Should().Be(HttpStatusCode.Created);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/console/workflow-packages")]
+    public async Task SavePackage_NewNonIdempotentPackage_StripsCallerIdempotencyHash()
+    {
+        var packageId = $"strip-idem-{Guid.NewGuid():N}";
+        var payload = new
+        {
+            packageId,
+            name = "strip-caller-hash",
+            graph = CreateAreaGraph(),
+            metadata = new Dictionary<string, string>
+            {
+                ["honua.idempotency.requestHash"] = "forged-hash",
+                ["team"] = "ops"
+            }
+        };
+
+        using var response = await _client.PostAsJsonAsync("/api/v1/console/workflow-packages", payload, JsonOptions);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Created);
+        var stored = await GetStoredPackageAsync(packageId);
+        stored!.Metadata.Should().NotContainKey("honua.idempotency.requestHash");
+        stored.Metadata.Should().Contain("team", "ops");
+    }
+
     private static object OversizedPackageRequest(string packageId, string oversized) => new
     {
         packageId,

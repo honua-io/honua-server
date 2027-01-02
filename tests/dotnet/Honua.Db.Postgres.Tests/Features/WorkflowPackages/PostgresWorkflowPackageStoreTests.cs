@@ -240,6 +240,36 @@ public sealed class PostgresWorkflowPackageStoreTests(PostgresFixture fixture)
         }
     }
 
+    [IntegrationTest]
+    public async Task SavePublication_DuplicatePublicationId_ThrowsWorkflowPublicationConflictException()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync("wf_pkg_pub_dup");
+        try
+        {
+            await ApplyMigrationAsync(schema);
+            var store = new PostgresWorkflowPackageStore(new TestConnectionProvider(fixture.DataSource, schema), schema);
+            var package = await store.SavePackageAsync(SamplePackage("pkg-pub-dup"));
+            var hash = WorkflowPackageGraphHasher.Compute(package.Graph);
+            var version = await store.CreateVersionAsync(
+                package.PackageId,
+                hash,
+                package.Graph,
+                WorkflowPackageValidationResult.Success(hash),
+                "author");
+            var publication = SamplePublication(package.PackageId, version.Version, "pub-dup-conflict");
+            await store.SavePublicationAsync(publication);
+
+            var duplicate = () => store.SavePublicationAsync(publication);
+
+            var ex = await duplicate.Should().ThrowAsync<WorkflowPublicationConflictException>();
+            ex.Which.PublicationId.Should().Be("pub-dup-conflict");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
     private static WorkflowPackage IncompleteSamplePackage(string packageId)
         => SamplePackage(packageId) with
         {

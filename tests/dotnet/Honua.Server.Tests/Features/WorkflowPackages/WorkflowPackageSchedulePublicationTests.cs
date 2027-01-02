@@ -416,12 +416,13 @@ public sealed partial class WorkflowPackageSchedulePublicationTests
 
     private static WorkflowPackageService CreateService(
         IWorkflowPackageStore packages,
-        IWorkflowDefinitionStore definitions)
+        IWorkflowDefinitionStore definitions,
+        TimeProvider? clock = null)
         => new(
             packages,
             new EchoNodeRegistry(),
             new AllowingJobService(),
-            TimeProvider.System,
+            clock ?? TimeProvider.System,
             NullLogger<WorkflowPackageService>.Instance,
             definitions);
 

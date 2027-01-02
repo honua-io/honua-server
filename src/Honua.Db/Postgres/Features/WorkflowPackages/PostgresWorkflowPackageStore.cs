@@ -307,7 +307,7 @@ internal sealed class PostgresWorkflowPackageStore : IWorkflowPackageStore
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
         {
-            throw new InvalidOperationException($"Workflow publication '{publication.PublicationId}' already exists.", ex);
+            throw new WorkflowPublicationConflictException(publication.PublicationId, ex);
         }
     }
 

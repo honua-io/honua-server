@@ -76,7 +76,7 @@ internal sealed partial class WorkflowPackageService(
             CreatedBy = existing?.CreatedBy ?? ResolveActor(principal),
             UpdatedBy = ResolveActor(principal),
             LatestVersion = existing?.LatestVersion,
-            Metadata = NormalizeMetadata(request.Metadata)
+            Metadata = PreserveIdempotencyHash(existing?.Metadata, NormalizeMetadata(request.Metadata))
         };
 
         var saved = requestedId is null
@@ -343,6 +343,17 @@ internal sealed partial class WorkflowPackageService(
             : null;
 
         var provenance = BuildProvenance(packageVersion, publicationId, request.Target, processId);
+
+        // Persist the publication row before the scheduler definition. A failed insert then
+        // cannot leave a cron that no publication references. The first definition write is
+        // dormant. After it lands, the row is read again and the trigger is armed only when
+        // that row is still active, so a concurrent delete or disable cannot observe an
+        // enabled cron for a publication that is already gone or turned off. A failed write
+        // removes the row and the definition.
+        await using var hold = scheduleDefinition is null
+            ? null
+            : await HoldScheduleChangesAsync(packageId, cancellationToken).ConfigureAwait(false);
+        var workToken = hold?.WorkToken ?? cancellationToken;
         var publication = new WorkflowPublication
         {
             PublicationId = publicationId,
@@ -360,17 +371,6 @@ internal sealed partial class WorkflowPackageService(
             CreatedBy = ResolveActor(principal),
             Provenance = provenance
         };
-
-        // Persist the publication row before the scheduler definition. A failed insert then
-        // cannot leave a cron that no publication references. The first definition write is
-        // dormant. After it lands, the row is read again and the trigger is armed only when
-        // that row is still active, so a concurrent delete or disable cannot observe an
-        // enabled cron for a publication that is already gone or turned off. A failed write
-        // removes the row and the definition.
-        await using var hold = scheduleDefinition is null
-            ? null
-            : await HoldScheduleChangesAsync(packageId, cancellationToken).ConfigureAwait(false);
-        var workToken = hold?.WorkToken ?? cancellationToken;
         var saved = await store.SavePublicationAsync(publication, workToken).ConfigureAwait(false);
         if (scheduleDefinition is not null)
         {
@@ -391,7 +391,7 @@ internal sealed partial class WorkflowPackageService(
 
         if (scheduleDefinition?.Trigger?.Enabled == true && saved.Status == WorkflowPublicationStatus.Active)
         {
-            await SupersedeEarlierSchedulesAsync(saved, workToken).ConfigureAwait(false);
+            await SupersedeOtherActiveSchedulesAsync(saved, workToken).ConfigureAwait(false);
         }
 
         WorkflowPackageLog.PackagePublished(logger, packageId, version, publicationId, request.Target.ToString());
@@ -400,13 +400,12 @@ internal sealed partial class WorkflowPackageService(
         return saved;
     }
 
-    // A package keeps one armed schedule, so a republished workflow fires once per occurrence. The new
-    // publication is already armed. Only publications created before it are disabled, so two concurrent
-    // publishes cannot disable each other; a failure here leaves the earlier one running and is logged.
-    private Task SupersedeEarlierSchedulesAsync(WorkflowPublication current, CancellationToken cancellationToken)
+    // A package keeps one armed schedule, so a republished workflow fires once per occurrence.
+    // The hold serializes schedule publishes, so superseding every other active schedule leaves only the new one armed.
+    private Task SupersedeOtherActiveSchedulesAsync(WorkflowPublication current, CancellationToken cancellationToken)
         => SupersedeSchedulesAsync(
             current,
-            publication => IsCreatedBefore(publication, current),
+            publication => !string.Equals(publication.PublicationId, current.PublicationId, StringComparison.Ordinal),
             cancellationToken);
 
     private async Task SupersedeSchedulesAsync(
@@ -432,12 +431,6 @@ internal sealed partial class WorkflowPackageService(
             }
         }
     }
-
-    // Creation time, then publication id, gives every pair of publications one order.
-    private static bool IsCreatedBefore(WorkflowPublication candidate, WorkflowPublication current)
-        => candidate.CreatedAt != current.CreatedAt
-            ? candidate.CreatedAt < current.CreatedAt
-            : string.CompareOrdinal(candidate.PublicationId, current.PublicationId) < 0;
 
     // A metadata-release failure must not fail a publication that is already saved.
     private async Task EmitMetadataReleaseArtifactAsync(
@@ -514,12 +507,10 @@ internal sealed partial class WorkflowPackageService(
                 var updated = await SetHeldPublicationStatusAsync(existing, status, workToken).ConfigureAwait(false);
                 if (existing.Target == WorkflowPublicationTarget.Schedule
                     && status == WorkflowPublicationStatus.Active
-                    && updated?.Status == WorkflowPublicationStatus.Active)
+                    && updated?.Status == WorkflowPublicationStatus.Active
+                    && updated.Schedule?.Enabled != false)
                 {
-                    await SupersedeSchedulesAsync(
-                        updated,
-                        publication => !string.Equals(publication.PublicationId, updated.PublicationId, StringComparison.Ordinal),
-                        workToken).ConfigureAwait(false);
+                    await SupersedeOtherActiveSchedulesAsync(updated, workToken).ConfigureAwait(false);
                 }
 
                 return updated;
@@ -534,7 +525,7 @@ internal sealed partial class WorkflowPackageService(
         await SyncScheduleDefinitionAsync(
             existing,
             remove: false,
-            enabled: status == WorkflowPublicationStatus.Active,
+            enabled: status == WorkflowPublicationStatus.Active && existing.Schedule?.Enabled != false,
             cancellationToken).ConfigureAwait(false);
         return await store.SetPublicationStatusAsync(existing.PublicationId, status, cancellationToken).ConfigureAwait(false);
     }
@@ -780,9 +771,10 @@ internal sealed partial class WorkflowPackageService(
         GeoprocessingValidationFailure violation,
         WorkflowPublicationTarget? target,
         bool orchestrationAvailable)
-        => violation.Code is "MULTI_STEP_NOT_EXECUTABLE" or "GEOPROCESS_STEP_NOT_FIRST"
+        => (violation.Code is "MULTI_STEP_NOT_EXECUTABLE"
+            or "GEOPROCESS_STEP_NOT_FIRST"
             or "NO_EXECUTABLE_STEP"
-            || violation.Code == "WORKFLOW_ONLY_PROCESS"
+            or "WORKFLOW_ONLY_PROCESS")
             && (target is null
                 || target == WorkflowPublicationTarget.Schedule && orchestrationAvailable);
 
@@ -1358,12 +1350,6 @@ internal sealed class WorkflowPackageValidationException(WorkflowPackageValidati
 
 internal sealed class WorkflowPackageIdInUseException(string packageId)
     : InvalidOperationException($"Workflow package '{packageId}' already exists.");
-
-internal sealed class WorkflowPublicationConflictException(string publicationId)
-    : InvalidOperationException($"Workflow publication '{publicationId}' already exists.")
-{
-    public string PublicationId { get; } = publicationId;
-}
 
 internal sealed class WorkflowPublicationChangeInProgressException()
     : InvalidOperationException("Another change to this workflow package's publications is in progress. Try again.");
