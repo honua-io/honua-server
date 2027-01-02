@@ -32,8 +32,8 @@ internal static class RasterMosaicSql
             RasterMergeStrategy.Max => $"ST_Union({input}, 'MAX')",
             RasterMergeStrategy.Min => $"ST_Union({input}, 'MIN')",
 
-            // Oldest is an explicit FIRST/oldest-acquisition selection regardless of the
-            // requested ordering; ordering only refines the newest/Northwest/lock cases below.
+            // Oldest selects the first raster in the requested ordering (earliest acquisition
+            // under default ordering).
             RasterMergeStrategy.Oldest => $"ST_Union({input}, 'FIRST' ORDER BY {OrderByClause(options.Ordering, options.AttributeSort)})",
 
             // Newest (and the default) honour the requested ordering via a LAST union: the row
@@ -149,7 +149,8 @@ internal static class RasterMosaicSql
     }
 
     // The ORDER BY orients the union so the desired raster sorts LAST (and therefore wins a
-    // LAST union). 'id ASC' is always appended as a unique tiebreaker for determinism.
+    // LAST union). A unique 'id' tiebreaker ('id DESC' for AcquisitionOldest, 'id ASC' otherwise)
+    // is always appended for determinism.
     private static string OrderByClause(RasterMosaicOrdering ordering, RasterMosaicAttributeSort? attributeSort) => ordering switch
     {
         // esriMosaicAttribute over a non-date attribute: the raster with the winning attribute
@@ -161,9 +162,8 @@ internal static class RasterMosaicSql
         RasterMosaicOrdering.Attribute when attributeSort is { } sort =>
             $"{sort.Column} {(sort.Ascending ? "DESC" : "ASC")}, id ASC",
 
-        // Oldest-first: ascending acquisition means the newest sorts last. For a FIRST union
-        // this keeps the oldest pixel; for a LAST union it keeps the newest.
-        RasterMosaicOrdering.AcquisitionOldest => "effective_acquisition ASC, created_at ASC, id ASC",
+        // Oldest-first: descending acquisition puts the oldest raster last so it wins a LAST union.
+        RasterMosaicOrdering.AcquisitionOldest => "effective_acquisition DESC, created_at DESC, id DESC",
 
         // Northwest: the upper-left-most raster must sort last so a LAST union keeps it.
         // Highest YMax (further north) sorts last via ASC; lowest XMin (further west)

@@ -618,12 +618,33 @@ public sealed partial class PostgresRasterStoreQueryTests(PostgresFixture fixtur
         {
             var store = CreateStore(schemaName);
 
-            // In the x[1,2] overlap, the oldest acquisition (west, value 20, 2024-01-01) must win.
             var winner = await ExportAndSampleOverlapPixelAsync(
                 store, [ids.West, ids.OverlapNewest, ids.East],
-                RasterMergeStrategy.Oldest, RasterMosaicOrdering.AcquisitionOldest);
+                RasterMergeStrategy.Newest, RasterMosaicOrdering.AcquisitionOldest);
 
             winner.Should().Be(20);
+
+            var identify = await store.IdentifyMosaicAsync(
+                LayerId, [ids.West, ids.OverlapNewest, ids.East],
+                RasterMergeStrategy.Newest, x: 1.5, y: 1.5, srid: 4326,
+                ordering: RasterMosaicOrdering.AcquisitionOldest);
+
+            identify.HasData.Should().BeTrue();
+            Convert.ToDouble(identify.BandValues[1], CultureInfo.InvariantCulture).Should().Be(20);
+            identify.ContributingRasterIds.Should().Equal([ids.West]);
+
+            await CreateRasterStatisticsTableAsync(schemaName);
+            var tile = await store.GetMosaicImageTileAsync(new RasterMosaicTileRequest
+            {
+                LayerId = LayerId,
+                RasterIds = [ids.West, ids.OverlapNewest, ids.East],
+                MergeStrategy = RasterMergeStrategy.Newest,
+                Ordering = RasterMosaicOrdering.AcquisitionOldest,
+                Window = new RasterTileWindow { MinX = 1, MinY = 1, MaxX = 2, MaxY = 2, Srid = 4326, TileWidth = 4, TileHeight = 4 },
+                Format = RasterFormat.TIFF,
+            });
+            tile.Should().NotBeNull();
+            (await SamplePixelAsync(schemaName, tile!.Value.Data, x: 1.5, y: 1.5)).Should().Be(20);
         }
         finally
         {

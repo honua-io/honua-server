@@ -426,12 +426,15 @@ footprint, and the seam falls back to a newest-acquisition tiebreak), and
 ranked by the off-nadir angle persisted in the per-raster sensor/orientation
 metadata `raster_sensor_metadata.exterior_orientation` (`offNadirAngle`); rasters
 with no recorded off-nadir angle rank last, with a newest-acquisition tiebreak among
-equal/unknown angles); an `id ASC` tiebreaker is always appended for determinism. A
+equal/unknown angles); a deterministic `id` tiebreaker (`id DESC` for oldest-first date
+ordering, `id ASC` otherwise) is always appended. A
 per-raster footprint and a default seamline (equal to the footprint) are persisted at
 import; automatic seamline generation/editing is out of scope. The merge strategy
 (pixel-resolution operation) is the request `mosaicRule.operation`, then the layer
 default, then `newest` (`newest`/`oldest`/`average`/`max`/`min` via PostGIS
-`ST_Union`). `esriMosaicAttribute` over a non-allowlisted (e.g. raw
+`ST_Union`). Because `newest` uses PostGIS `LAST` and `oldest` uses `FIRST`, pairing
+merge strategy `oldest` with an ascending acquisition-date rule reverses the sort order
+so the newest raster wins. `esriMosaicAttribute` over a non-allowlisted (e.g. raw
 sensor/orientation) field and the remaining unmodeled methods (`esriMosaicCenter`,
 `esriMosaicViewpoint`) return 501 when more than one raster is selected. Temporal
 `time` filters use newest-batch semantics (see
