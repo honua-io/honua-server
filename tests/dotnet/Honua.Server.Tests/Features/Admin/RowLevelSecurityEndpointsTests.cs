@@ -7,6 +7,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
 using FluentAssertions.Execution;
+using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Domain;
 using Honua.Server.Features.Admin.Models;
@@ -33,6 +34,7 @@ public sealed partial class RowLevelSecurityEndpointsTests : IAsyncLifetime
     private const string AdminPassword = "rls-admin-key";
 
     private readonly WebAppFixture _fixture = new WebAppFixture()
+        .WithTestLicense(HonuaEdition.Pro)
         .ConfigureWebHost(builder =>
         {
             // Real admin gating (not dev-bypass) so anonymous admin calls are rejected.
@@ -286,24 +288,36 @@ public sealed partial class RowLevelSecurityEndpointsTests : IAsyncLifetime
             visibleToSample.Should().OnlyContain(r => r.Category == "sample");
             visibleToSample.Should().NotContain(r => r.ObjectId == hiddenObjectId);
 
-            // deleteFeatures of the hidden objectId must NOT succeed — either rejected outright
-            // (write-RBAC) or returned as a per-row failure ("Feature not found" from the RLS guard).
-            var deleteSucceeded = await EditHiddenRowSucceededAsync(
+            // Prove licensing and write-RBAC are active by updating a visible 'sample' row.
+            var visibleObjectId = visibleToSample[0].ObjectId;
+            var visibleUpdateJson =
+                "[{\"attributes\":{\"objectid\":" + visibleObjectId.ToString(CultureInfo.InvariantCulture) + ",\"description\":\"rls-visible-update\"}}]";
+            var visibleUpdate = await SendEditorEditAsync(
+                claimCategory: "sample",
+                path: $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/updateFeatures",
+                form: [new KeyValuePair<string, string>("features", visibleUpdateJson)],
+                resultsProperty: "updateResults");
+            visibleUpdate.Success.Should().BeTrue("an editor with a Pro license must be able to update a visible row");
+
+            // deleteFeatures of the hidden objectId must return HTTP 200 with per-row failure from the RLS guard.
+            var deleteResult = await SendEditorEditAsync(
                 claimCategory: "sample",
                 path: $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/deleteFeatures",
                 form: [new KeyValuePair<string, string>("objectIds", hiddenObjectId.ToString(CultureInfo.InvariantCulture))],
                 resultsProperty: "deleteResults");
-            deleteSucceeded.Should().BeFalse("an RLS-hidden row must not be deletable via its OBJECTID");
+            deleteResult.Success.Should().BeFalse("an RLS-hidden row must not be deletable via its OBJECTID");
+            deleteResult.ErrorDescription.Should().Contain("Feature not found");
 
-            // updateFeatures of the hidden objectId must likewise not succeed.
+            // updateFeatures of the hidden objectId must likewise return HTTP 200 with per-row failure.
             var updateFeatureJson =
                 "[{\"attributes\":{\"objectid\":" + hiddenObjectId.ToString(CultureInfo.InvariantCulture) + ",\"category\":\"pwned\"}}]";
-            var updateSucceeded = await EditHiddenRowSucceededAsync(
+            var updateResult = await SendEditorEditAsync(
                 claimCategory: "sample",
                 path: $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/updateFeatures",
                 form: [new KeyValuePair<string, string>("features", updateFeatureJson)],
                 resultsProperty: "updateResults");
-            updateSucceeded.Should().BeFalse("an RLS-hidden row must not be updatable via its OBJECTID");
+            updateResult.Success.Should().BeFalse("an RLS-hidden row must not be updatable via its OBJECTID");
+            updateResult.ErrorDescription.Should().Contain("Feature not found");
 
             // The row still exists and is unchanged: drop the policy and re-query unrestricted.
             _ = await adminClient.DeleteAsync($"/api/v1/admin/rls-policies/{policyId.Value}");
@@ -448,7 +462,7 @@ public sealed partial class RowLevelSecurityEndpointsTests : IAsyncLifetime
             .ToList();
     }
 
-    private async Task<bool> EditHiddenRowSucceededAsync(
+    private async Task<(bool Success, string? ErrorDescription)> SendEditorEditAsync(
         string claimCategory,
         string path,
         IEnumerable<KeyValuePair<string, string>> form,
@@ -456,6 +470,7 @@ public sealed partial class RowLevelSecurityEndpointsTests : IAsyncLifetime
     {
         var client = _fixture.CreateClient();
         client.DefaultRequestHeaders.Add(RlsClaimsTestAuthHandler.UserHeader, "rls-user");
+        client.DefaultRequestHeaders.Add(RlsClaimsTestAuthHandler.RolesHeader, "editor");
         client.DefaultRequestHeaders.Add(RlsClaimsTestAuthHandler.CategoryHeader, claimCategory);
 
         var body = new List<KeyValuePair<string, string>>(form) { new("f", "json") };
@@ -463,22 +478,22 @@ public sealed partial class RowLevelSecurityEndpointsTests : IAsyncLifetime
         var response = await client.PostAsync(path, content);
         var payload = await response.Content.ReadAsStringAsync();
 
-        if (response.StatusCode != HttpStatusCode.OK)
-        {
-            // Write-RBAC rejected the request entirely; the row was never touched.
-            return false;
-        }
+        response.StatusCode.Should().Be(HttpStatusCode.OK, payload);
 
         using var document = JsonDocument.Parse(payload);
-        if (!document.RootElement.TryGetProperty(resultsProperty, out var results)
-            || results.ValueKind != JsonValueKind.Array
-            || results.GetArrayLength() == 0)
+        var results = document.RootElement.GetProperty(resultsProperty);
+        results.GetArrayLength().Should().Be(1, payload);
+
+        var first = results[0];
+        var success = first.GetProperty("success").GetBoolean();
+        string? errorDescription = null;
+        if (!success && first.TryGetProperty("error", out var error)
+            && error.TryGetProperty("description", out var description))
         {
-            return false;
+            errorDescription = description.GetString();
         }
 
-        return results[0].TryGetProperty("success", out var success)
-            && success.ValueKind == JsonValueKind.True;
+        return (success, errorDescription);
     }
 
     private async Task<IReadOnlyList<string?>> QueryCategoriesAsync(string? claimCategory)
