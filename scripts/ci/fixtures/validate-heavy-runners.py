@@ -23,7 +23,7 @@ HOSTED_JOBS = {
     "ci-router-validation", "dotnet-foundation-tests", "js-typecheck", "js-integration-tests",
     "maplibre-compat", "test-all",
     "ci-gate", "dev-image-handoff", "protocol-profiles", "shard-runner-split",
-    "release-promise-receipt",
+    "release-promise-receipt", "aot-build",
 }
 REUSABLE_JOBS = {
     "store-image-proofs": "./.github/workflows/store-image-size.yml",
@@ -79,7 +79,7 @@ def bracket_contexts(expression):
 READY_HEAVY_RUNNER = "${{ needs.runner-select.outputs.heavy_ready == 'true' && " + TRUSTED_HEAVY_RUNNER + " || 'ubuntu-latest' }}"
 START_HEAVY_RUNNER = READY_HEAVY_RUNNER.replace("heavy_ready", "start_heavy")
 LIGHT_ONLY_RUNNER = "${{ " + TRUSTED_LIGHT_RUNNER + " || 'ubuntu-latest' }}"
-# Native AOT is not a matrix: every trusted run takes the heavy pool, forks stay hosted.
+# Every trusted run takes the heavy pool, forks stay hosted.
 FULL_BUILD_RUNNER = "vars.HONUA_HEAVY_RUNNER" + FORK_GUARD + " || vars.HONUA_CI_HEAVY_RUNNER || 'ubuntu-latest' }}"
 # Full runs use the operator label or standard hosted runners. Affected runs keep the pool.
 FULL_RUN_HOSTED = ("(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'"
@@ -216,10 +216,8 @@ class HeavyRunnerContractTests(unittest.TestCase):
                 self.assertEqual(self.jobs[name]["runs-on"],
                                  "${{ vars.HONUA_CI_HEAVY_RUNNER || 'ubuntu-latest' }}")
 
-    def test_full_server_builds_use_the_fork_guarded_heavy_pool_with_hosted_fallback(self):
-        for name, pool in (("aot-build", TRUNK_FULL_POOL), ("core-package-compatibility", "")):
-            with self.subTest(job=name):
-                self.assertEqual(self.jobs[name]["runs-on"], "${{ " + pool + FULL_BUILD_RUNNER)
+    def test_package_compatibility_uses_the_fork_guarded_heavy_pool_with_hosted_fallback(self):
+        self.assertEqual(self.jobs["core-package-compatibility"]["runs-on"], "${{ " + FULL_BUILD_RUNNER)
 
     def test_hosted_jobs_stay_on_ubuntu_latest(self):
         for name in HOSTED_JOBS:
@@ -238,7 +236,7 @@ class HeavyRunnerContractTests(unittest.TestCase):
                 self.assertNotIn("runs-on", self.jobs[name])
 
     def test_every_ci_job_has_a_runner_class(self):
-        self.assertEqual(set(self.jobs), HEAVY_JOBS | HOSTED_JOBS | PINNED_JOBS | set(REUSABLE_JOBS) | {"build", "aot-build", "core-package-compatibility", SHARD_JOBS["ci.yml"][0], "server-tests-light"})
+        self.assertEqual(set(self.jobs), HEAVY_JOBS | HOSTED_JOBS | PINNED_JOBS | set(REUSABLE_JOBS) | {"build", "core-package-compatibility", SHARD_JOBS["ci.yml"][0], "server-tests-light"})
 
     def test_honua_light_runner_jobs_declare_no_services_or_containers(self):
         offenders = []
