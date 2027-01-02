@@ -341,6 +341,8 @@ class ExpectedPairsContractTests(unittest.TestCase):
                     str(ROOT / "scripts/client-compat/diff-baselines.py"),
                     "--baselines",
                     str(ROOT / "tests/baselines/client-compat"),
+                    "--expected-pairs",
+                    str(ROOT / "tests/baselines/client-compat/expected-pairs.json"),
                     "--current",
                     str(root / "current"),
                     "--gap-report",
