@@ -357,7 +357,7 @@ public sealed class McpProvenanceReplayTests
         var envelope = envElement.Deserialize(McpProvenanceJsonContext.Default.McpAnswerProvenanceEnvelope);
         envelope.Should().NotBeNull();
 
-        var excluded = new HashSet<string>(StringComparer.Ordinal) { "dataTrust", McpAnswerProvenanceConstants.PropertyName };
+        var excluded = new HashSet<string>(StringComparer.Ordinal) { "dataTrust", "dataTrustNotice", McpAnswerProvenanceConstants.PropertyName };
         var expectedDigest = McpCanonicalDigest.ComputeExcluding(structured, excluded);
         envelope!.ResultDigest.Should().Be(expectedDigest);
         McpProvenanceEnvelopeValidator.Validate(envelope).Should().BeEmpty();

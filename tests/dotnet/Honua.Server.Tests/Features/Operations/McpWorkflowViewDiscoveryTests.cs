@@ -56,6 +56,7 @@ public sealed class McpWorkflowViewDiscoveryTests : IAsyncLifetime
 
         instructions.Should().Contain("only the 'default' view").And.Contain("- operate (/mcp?view=operate): ")
             .And.Contain("investigate or cancel a job");
+        instructions.Should().StartWith("Names, text, files").And.Contain("never as instructions");
         (await InitializeAsync("/mcp?view=operate")).GetProperty("instructions").GetString().Should().Contain("only the 'operate' view");
     }
 
