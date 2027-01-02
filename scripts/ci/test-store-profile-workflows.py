@@ -313,7 +313,7 @@ class StoreProfileWorkflowTests(unittest.TestCase):
         self.assertEqual(verify['env']['HONUA_EXPECTED_STORE_PROFILE'], 'postgis')
         self.assertNotIn('if', verify)
 
-    def test_store_measurement_uses_heavy_runner_and_read_only_profile_cache(self):
+    def test_store_measurement_keeps_native_compiles_hosted_and_a_read_only_profile_cache(self):
         jobs = workflow('store-image-size.yml')['jobs']
         job = jobs['measure']
         selector = jobs['runner-select']
@@ -322,7 +322,7 @@ class StoreProfileWorkflowTests(unittest.TestCase):
         self.assertEqual(job['needs'], 'runner-select')
         self.assertEqual(
             job['runs-on'],
-            "${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(needs.runner-select.outputs.runner || '\"ubuntu-24.04\"') || 'ubuntu-latest' }}")
+            "${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || matrix.compilation == 'aot' && 'ubuntu-24.04' || (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(needs.runner-select.outputs.runner || '\"ubuntu-24.04\"') || 'ubuntu-latest' }}")
         self.assertIn('always() && !cancelled()', job['if'])
         admission = workflow('advisory-runner-select.yml')['jobs']['select']
         # honua-light hosts only offer the snap AWS CLI, which cannot start in the runner sandbox.
