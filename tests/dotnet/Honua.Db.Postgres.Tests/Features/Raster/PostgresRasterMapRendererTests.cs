@@ -21,7 +21,7 @@ using Npgsql;
 namespace Honua.Db.Postgres.Tests.Features.Raster;
 
 [Collection("Database")]
-public sealed class PostgresRasterMapRendererTests(PostgresFixture fixture)
+public sealed partial class PostgresRasterMapRendererTests(PostgresFixture fixture)
 {
     private const int LayerId = 9001;
 

@@ -84,12 +84,24 @@ internal sealed partial class PostgresRasterStore
         var withAlpha = colorBands == DefaultDisplayStretch.ColorBands
             ? $"CASE WHEN ST_NumBands(u.rast) = 4 THEN ST_AddBand({bytes}, {BuildByteAlphaExpression("u.rast", 4)}) ELSE {bytes} END"
             : bytes;
-        var maskedBranch = format == RasterFormat.PNG
-            ? $"WHEN ST_BandPixelType(u.rast, 1) IN ('8BSI', '16BSI', '32BSI', '32BF', '64BF') "
-                + $"AND ST_BandNoDataValue(u.rast, 1) IS NOT NULL THEN {BuildMaskedByteDisplayExpression("u.rast", colorBands)} "
-            : string.Empty;
         return $"(WITH u AS MATERIALIZED (SELECT {rasterExpression} AS rast) "
-            + $"SELECT CASE WHEN ST_BandPixelType(u.rast, 1) = '16BUI' THEN {withAlpha} {maskedBranch}ELSE u.rast END FROM u)";
+            + $"SELECT CASE WHEN ST_BandPixelType(u.rast, 1) = '16BUI' THEN {withAlpha} {BuildSignedNoDataBranch(colorBands, format)}ELSE u.rast END FROM u)";
+    }
+
+    internal static string BuildSignedNoDataDisplayExpression(string rasterExpression, int colorBands)
+        => $"(WITH u AS MATERIALIZED (SELECT {rasterExpression} AS rast) "
+            + $"SELECT CASE {BuildSignedNoDataBranch(colorBands, RasterFormat.PNG)}ELSE u.rast END FROM u)";
+
+    private static string BuildSignedNoDataBranch(int colorBands, RasterFormat format)
+    {
+        if (format != RasterFormat.PNG)
+        {
+            return string.Empty;
+        }
+
+        var maskedColorBands = colorBands == 2 ? 1 : colorBands;
+        return "WHEN ST_BandPixelType(u.rast, 1) IN ('8BSI', '16BSI', '32BSI', '32BF', '64BF') "
+            + $"AND ST_BandNoDataValue(u.rast, 1) IS NOT NULL THEN {BuildMaskedByteDisplayExpression("u.rast", maskedColorBands)} ";
     }
 
     private static string BuildMaskedByteDisplayExpression(string raster, int colorBands)
