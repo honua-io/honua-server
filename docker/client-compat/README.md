@@ -168,8 +168,9 @@ docker compose -f docker/client-compat/compose.yml --profile multidim-fixture do
      name to the `client_lane` value the lane writes into its
      `.cert.json` envelopes (a missing entry fails the run with
      `::error::No client_lane mapping for '<lane>'`).
-4. Add the lane to `scripts/client-compat/refresh-baselines.sh` (its
-   `DEFAULT_LANES` and `ALLOWED_LANES` arrays mirror the workflow matrix).
+4. Register the lane in `docker/client-compat/lanes.json`
+   (`scripts/client-compat/refresh-baselines.sh` reads its lane list from
+   `scripts/client-compat/client_lanes.py matrix`).
 5. Add the `(client_lane, protocol)` pair(s) the lane will emit to
    [`tests/baselines/client-compat/expected-pairs.json`](../../tests/baselines/client-compat/expected-pairs.json)
    and seed real baselines via

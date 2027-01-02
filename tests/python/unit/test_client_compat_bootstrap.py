@@ -130,3 +130,50 @@ def test_baseline_refresh_uses_supported_compose_run_flags():
     assert "build seed honua" in script
     assert "run --rm" in script
     assert "run --no-build" not in script
+
+
+def test_baseline_refresh_lanes_match_matrix_manifest(tmp_path):
+    import json
+    import os
+    import subprocess
+
+    manifest_lanes = sorted(
+        json.loads((ROOT / "docker/client-compat/lanes.json").read_text(encoding="utf-8"))["lanes"]
+    )
+    assert "leaflet-gsr" in manifest_lanes
+
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    invoked = tmp_path / "docker.args"
+    fake_git = fake_bin / "git"
+    fake_git.write_text("#!/bin/sh\nprintf '%040d\\n' 0\n", encoding="utf-8")
+    fake_git.chmod(0o755)
+    fake_docker = fake_bin / "docker"
+    fake_docker.write_text(
+        f"#!/bin/sh\nprintf '%s\\n' \"$*\" >> {invoked}\nexit 0\n",
+        encoding="utf-8",
+    )
+    fake_docker.chmod(0o755)
+
+    env = {**os.environ, "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}"}
+    script = ROOT / "scripts/client-compat/refresh-baselines.sh"
+
+    all_run = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, timeout=30)
+    assert all_run.returncode == 0, all_run.stderr
+    built_lanes = [
+        line.split()[line.split().index("--profile") + 1]
+        for line in invoked.read_text(encoding="utf-8").splitlines()
+        if "build seed honua" in line
+    ]
+    assert sorted(built_lanes) == manifest_lanes
+
+    leaflet_run = subprocess.run(
+        ["bash", str(script), "leaflet-gsr"], env=env, capture_output=True, text=True, timeout=30
+    )
+    assert leaflet_run.returncode == 0, leaflet_run.stderr
+
+    unknown_run = subprocess.run(
+        ["bash", str(script), "no-such-lane"], env=env, capture_output=True, text=True, timeout=30
+    )
+    assert unknown_run.returncode == 2
+    assert "Unknown lane" in unknown_run.stderr
