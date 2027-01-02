@@ -2,7 +2,33 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Generic;
+using System.Collections.Immutable;
+using Honua.Core.Configuration;
+using Honua.Core.Features.Caching;
+using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Geometry.Abstractions;
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Caching;
+using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Query;
+using Honua.Core.Features.Security;
+using Honua.Core.Features.Security.Abstractions;
+using Honua.Core.Features.Security.Domain;
+using Honua.Core.Features.Validation;
+using Honua.Core.Queries.Filters;
+using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Caching;
+using Honua.Protocols.OData;
 using Honua.Protocols.OData.Services;
+using Honua.TestKit.Infrastructure;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using NSubstitute;
 using Xunit;
 
 namespace Honua.Protocols.OData.Tests.Services;
@@ -159,5 +185,100 @@ public sealed class ODataComputeServiceTests
     {
         var result = EvaluateSingle(expression, new Dictionary<string, object?> { ["x"] = input });
         Assert.Null(result);
+    }
+
+    [Theory]
+    [InlineData("population div 1000 as population", "10")]
+    [InlineData("population div 1000 as population", "1500")]
+    [InlineData("population div 1000 as ObjectId", "10")]
+    [InlineData("population div 1000 as LayerId", "1500")]
+    [InlineData("population div 1000 as Geometry", "10")]
+    public async Task HandleGetFeaturesAsync_ComputeAliasCollidingWithFieldOrReserved_ReturnsBadRequest(
+        string compute,
+        string top)
+    {
+        var (handler, services) = CreateStreamingQueryHandler();
+        var context = new DefaultHttpContext { RequestServices = services };
+        context.Request.QueryString = new QueryString($"?$compute={Uri.EscapeDataString(compute)}&$top={top}");
+
+        var result = await handler.HandleGetFeaturesAsync(
+            context,
+            layerId: 1,
+            compute: compute,
+            top: top,
+            cancellationToken: CancellationToken.None);
+
+        var statusCode = Assert.IsAssignableFrom<IStatusCodeHttpResult>(result);
+        Assert.Equal(StatusCodes.Status400BadRequest, statusCode.StatusCode);
+    }
+
+    private static (ODataStreamingQueryHandler Handler, IServiceProvider Services) CreateStreamingQueryHandler()
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        var feature = Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("population", 5000L));
+        reader.QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(QueryResult<Feature>.Create(1, ImmutableArray.Create(feature)));
+        var graphProvider = CreateCitiesGraphProvider();
+        var deps = CreateQueryDependencies(reader, graphProvider);
+
+        var queryHandler = new ODataQueryHandler(deps, NullLogger<ODataQueryHandler>.Instance);
+        var streamingHandler = new ODataStreamingQueryHandler(
+            deps,
+            Substitute.For<IStreamingFeatureStore>(),
+            NullLogger<ODataStreamingQueryHandler>.Instance);
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<IMetadataV2GraphProvider>(graphProvider);
+        services.AddSingleton<IAccessPolicyEvaluator>(new AccessPolicyEvaluator());
+        services.AddSingleton<IOptions<RbacOptions>>(Options.Create(new RbacOptions()));
+        services.AddSingleton<IOptions<LimitsOptions>>(Options.Create(new LimitsOptions()));
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
+        services.AddSingleton(queryHandler);
+        return (streamingHandler, services.BuildServiceProvider());
+    }
+
+    private static TestMetadataV2GraphProvider CreateCitiesGraphProvider()
+        => new TestMetadataV2GraphBuilder()
+            .AddResource(
+                "res-1",
+                "cities",
+                MetadataV2ObjectType.FeatureDataset,
+                fields:
+                [
+                    new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.Integer, Nullable = false },
+                    new MetadataV2Field { Name = "population", Type = MetadataV2FieldType.BigInteger }
+                ],
+                accessPolicy: new AccessPolicy { AllowAnonymous = true })
+            .AddService(
+                "svc-1",
+                "cities",
+                protocols: ["OData"],
+                accessPolicy: new AccessPolicy { AllowAnonymous = true })
+            .AddPublication("pub-1", "svc-1", "res-1", layerIndex: 1, publicationType: MetadataV2LayerType.ODataEntitySet)
+            .BuildProvider();
+
+    private static ODataQueryDependencies CreateQueryDependencies(
+        IFeatureReader reader,
+        IMetadataV2GraphProvider graphProvider)
+    {
+        var odataOptions = Options.Create(new ODataOptions());
+        var filterService = new FilterExpressionService(Substitute.For<IFilterExpressionTranslator>());
+        var adapter = new ODataQueryParameterAdapter(filterService, odataOptions, NullLogger<ODataQueryParameterAdapter>.Instance);
+        var queryProcessor = Substitute.For<IQueryProcessor>();
+        queryProcessor.OptimizeQuery(Arg.Any<UnifiedQuery>(), Arg.Any<MetadataV2Object>()).Returns(c => c.ArgAt<UnifiedQuery>(0));
+        queryProcessor.ValidateQuery(Arg.Any<UnifiedQuery>(), Arg.Any<MetadataV2Object>()).Returns(QueryValidationResult.Success());
+        queryProcessor.ToFeatureQuery(Arg.Any<UnifiedQuery>(), Arg.Any<MetadataV2Object>()).Returns(new FeatureQuery { Limit = 10 });
+
+        var queryService = new ODataQueryService(filterService, adapter, queryProcessor);
+        var resolver = new ODataFeatureProviderResolver(reader, Substitute.For<IFeatureWriter>(), providerQueryRouter: null);
+        var searchDeps = new ODataSearchDependencies(
+            reader, Substitute.For<IRelationshipStore>(), Substitute.For<IStreamingFeatureStore>(),
+            Substitute.For<IGeometryService>(), Substitute.For<ICrsRegistry>(), graphProvider, resolver, odataOptions);
+        var querySearch = new ODataQuerySearchService(queryService, new ODataSearchService(searchDeps, queryService), Substitute.For<ICrsRegistry>());
+        var validation = new ODataValidationService(new CommonQueryValidator(Options.Create(new LimitsOptions())), odataOptions);
+        return new ODataQueryDependencies(
+            reader, Substitute.For<IGeometryService>(), Substitute.For<ICrsRegistry>(), validation, querySearch,
+            Substitute.For<IResponseCache>(), new ETagService(), Options.Create(new CacheOptions { Enabled = false }), resolver);
     }
 }

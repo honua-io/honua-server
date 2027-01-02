@@ -131,6 +131,10 @@ internal sealed partial class ODataStreamingQueryHandler
             {
                 return DeltaRecovery(context, "InvalidQueryOption", computeError!, 400);
             }
+            if (ODataComputeService.ValidateAliasesAgainstResource(compute, resource) is { } aliasError)
+            {
+                return DeltaRecovery(context, "InvalidQueryOption", aliasError, 400);
+            }
             var (current, overflow) = await SerializeDeltaSnapshotFeaturesAsync(
                 context,
                 new DeltaSnapshotFeatureInput { Query = query, Resource = resource, Items = result.Items, Compute = compute },

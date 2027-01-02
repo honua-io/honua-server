@@ -22,7 +22,7 @@ using NSubstitute;
 
 namespace Honua.Protocols.OData.UnitTests;
 
-public sealed class OData401Wave3RegressionTests
+public sealed partial class OData401Wave3RegressionTests
 {
     private static MetadataV2Object NumericResource() => new()
     {
