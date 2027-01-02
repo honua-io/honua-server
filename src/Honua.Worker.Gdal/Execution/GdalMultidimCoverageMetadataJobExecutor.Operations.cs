@@ -187,7 +187,8 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor
 
     private static string ClassifyMdimInfoFailureCode(string? standardError)
     {
-        if (string.IsNullOrWhiteSpace(standardError))
+        if (string.IsNullOrWhiteSpace(standardError)
+            || GdalRasterInputProbe.IsTransientRemoteError(standardError))
         {
             return MultidimensionalCoverageProblemCodes.ScanFailed;
         }
@@ -195,8 +196,7 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor
         if (standardError.Contains("not recognized as", StringComparison.OrdinalIgnoreCase)
             || standardError.Contains("not a supported file format", StringComparison.OrdinalIgnoreCase)
             || standardError.Contains("unsupported file format", StringComparison.OrdinalIgnoreCase)
-            || standardError.Contains("not a valid netcdf", StringComparison.OrdinalIgnoreCase)
-            || standardError.Contains("unable to open", StringComparison.OrdinalIgnoreCase))
+            || standardError.Contains("not a valid netcdf", StringComparison.OrdinalIgnoreCase))
         {
             return MultidimensionalCoverageProblemCodes.ScanUnrecognizedFormat;
         }
