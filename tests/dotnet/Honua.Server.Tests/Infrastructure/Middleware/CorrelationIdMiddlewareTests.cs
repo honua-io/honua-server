@@ -2,9 +2,16 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Diagnostics;
+using Honua.Infrastructure.Middleware;
+using Honua.Infrastructure.Monitoring;
+using Honua.ServiceDefaults;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using NSubstitute;
 using Xunit.Abstractions;
 
 namespace Honua.Server.Tests.Infrastructure.Middleware;
@@ -198,28 +205,42 @@ public sealed class CorrelationIdMiddlewareTests : IClassFixture<WebAppFixture>
         Assert.Equal(clientCorrelationId, values.First());
     }
 
-    [IntegrationTest]
-    [Endpoint("GET /healthz/live")]
+    [UnitTest]
     public async Task CorrelationIdMiddleware_IntegrationWithOpenTelemetry_WorksWithActivity()
     {
-        // Arrange - Start an Activity to simulate OpenTelemetry context
         using var activity = new Activity("TestActivity");
         activity.Start();
+        Assert.NotNull(activity.Id);
 
-        // Act - make request without client correlation ID
-        // Middleware should prefer Activity.Current.Id if no client ID provided
-        var response = await _fixture.Client.GetAsync("/healthz/live");
+        var findingsOptions = Substitute.For<IOptionsMonitor<OpsFindingsOptions>>();
+        findingsOptions.CurrentValue.Returns(new OpsFindingsOptions());
+        string? traceIdentifierInNext = null;
+        string? tagInNext = null;
+        string? baggageInNext = null;
 
-        // Assert
-        response.EnsureSuccessStatusCode();
-        Assert.True(response.Headers.TryGetValues("X-Correlation-ID", out var values));
+        var middleware = new CorrelationIdMiddleware(
+            ctx =>
+            {
+                traceIdentifierInNext = ctx.TraceIdentifier;
+                tagInNext = activity.GetTagItem(HonuaTelemetry.Tags.CorrelationId)?.ToString();
+                baggageInNext = activity.GetBaggageItem("correlation.id");
+                return Task.CompletedTask;
+            },
+            NullLogger<CorrelationIdMiddleware>.Instance,
+            findingsOptions);
 
-        var correlationId = values.First();
-        Assert.NotNull(correlationId);
-        Assert.NotEmpty(correlationId);
+        var context = new DefaultHttpContext();
+        context.Request.Path = "/healthz/live";
 
-        // Note: In test environment, the Activity.Current might not be the same activity
-        // due to HttpClient creating its own activities, but we verify structure is reasonable
-        Assert.True(correlationId.Length > 10); // Should be substantial ID
+        await middleware.InvokeAsync(context);
+
+        var correlationId = context.Response.Headers["X-Correlation-ID"].ToString();
+        Assert.Equal(activity.Id, correlationId);
+        Assert.Equal(activity.Id, context.TraceIdentifier);
+        Assert.Equal(activity.Id, traceIdentifierInNext);
+        Assert.Equal(activity.Id, tagInNext);
+        Assert.Equal(activity.Id, baggageInNext);
+        Assert.Equal(activity.Id, activity.GetTagItem(HonuaTelemetry.Tags.CorrelationId)?.ToString());
+        Assert.Equal(activity.Id, activity.GetBaggageItem("correlation.id"));
     }
 }
