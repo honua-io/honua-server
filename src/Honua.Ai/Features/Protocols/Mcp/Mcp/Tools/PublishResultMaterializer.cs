@@ -192,20 +192,57 @@ internal static class PublishResultMaterializer
         string? requested,
         CancellationToken cancellationToken)
     {
-        var catalog = services.GetService<IConfiguration>()?["ConnectionStrings:DefaultConnection"];
         if (requested is not null)
         {
-            return Guid.TryParse(requested, out var id)
-                && await CatalogConnectionDiscovery.IsCatalogConnectionAsync(services, id, cancellationToken).ConfigureAwait(false)
-                ? id.ToString("D")
-                : throw new GeoprocessingValidationException("connectionId must name an active registered connection to the catalog database.");
+            return await VerifyRequestedConnectionIdAsync(services, requested, cancellationToken)
+                .ConfigureAwait(false);
         }
 
-        var match = await CatalogConnectionDiscovery.FindUniqueAsync(services, catalog, cancellationToken).ConfigureAwait(false);
-        return match.Connection?.ConnectionId.ToString("D")
-            ?? throw new GeoprocessingPreconditionFailedException(match.Ambiguous
-                ? "More than one registered connection points at the catalog database; pass connectionId to choose one."
-                : "No registered connection points at the catalog database, so the result cannot be published as a layer.");
+        var resolution = await McpCatalogConnectionResolver.ResolveAsync(services, cancellationToken)
+            .ConfigureAwait(false);
+        if (resolution.ConnectionId is not null)
+        {
+            return resolution.ConnectionId;
+        }
+
+        if (resolution.HasLookupError)
+        {
+            throw new GeoprocessingStoreUnavailableException(
+                "Unable to verify the catalog database connection right now; retry shortly.",
+                resolution.LookupError);
+        }
+
+        throw new GeoprocessingPreconditionFailedException(resolution.Ambiguous
+            ? "More than one registered connection points at the catalog database; pass connectionId to choose one."
+            : "No registered connection points at the catalog database, so the result cannot be published as a layer.");
+    }
+
+    private static async Task<string> VerifyRequestedConnectionIdAsync(
+        IServiceProvider services,
+        string requested,
+        CancellationToken cancellationToken)
+    {
+        if (!Guid.TryParse(requested, out var id))
+        {
+            throw new GeoprocessingValidationException("connectionId must name an active registered connection to the catalog database.");
+        }
+
+        bool isCatalog;
+        try
+        {
+            isCatalog = await CatalogConnectionDiscovery.IsCatalogConnectionAsync(services, id, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException and not OutOfMemoryException)
+        {
+            throw new GeoprocessingStoreUnavailableException(
+                "Unable to verify the catalog database connection right now; retry shortly.",
+                exception);
+        }
+
+        return isCatalog
+            ? id.ToString("D")
+            : throw new GeoprocessingValidationException("connectionId must name an active registered connection to the catalog database.");
     }
 
     private static string Digest(string value)

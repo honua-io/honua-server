@@ -30,8 +30,7 @@ public static class CatalogConnectionDiscovery
         }
         catch (Exception exception) when (exception is not OperationCanceledException and not OutOfMemoryException)
         {
-            // Discovery is optional; callers retain their import receipt without a connection hint.
-            return default;
+            return new CatalogConnectionMatch(null, false, exception);
         }
     }
 
@@ -64,12 +63,20 @@ public static class CatalogConnectionDiscovery
         public async Task<CatalogConnectionMatch> FindUniqueAsync(string connectionString, CancellationToken cancellationToken)
         {
             DataConnection? match = null;
+            Exception? firstError = null;
             var connections = await registry.GetActiveConnectionsAsync(cancellationToken).ConfigureAwait(false);
             foreach (var connection in connections)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (!connection.IsActive || string.IsNullOrWhiteSpace(connection.Name) ||
-                    !await MatchesAsync(connection, connectionString, cancellationToken).ConfigureAwait(false))
+                if (!connection.IsActive || string.IsNullOrWhiteSpace(connection.Name))
+                {
+                    continue;
+                }
+
+                var (isMatch, error) = await TryMatchAsync(connection, connectionString, cancellationToken)
+                    .ConfigureAwait(false);
+                firstError ??= error;
+                if (!isMatch)
                 {
                     continue;
                 }
@@ -82,23 +89,38 @@ public static class CatalogConnectionDiscovery
                 match = connection;
             }
 
-            return new CatalogConnectionMatch(match, false);
+            return match is not null
+                ? new CatalogConnectionMatch(match, false)
+                : new CatalogConnectionMatch(null, false, firstError);
         }
 
         public async Task<bool> MatchesAsync(DataConnection connection, string connectionString, CancellationToken token)
         {
+            var registered = await resolver.ResolveConnectionStringAsync(connection.Name, token).ConfigureAwait(false);
+            return matcher.IsMatch(connection.NormalizedProvider, connectionString, registered);
+        }
+
+        private async Task<(bool Matched, Exception? Error)> TryMatchAsync(
+            DataConnection connection, string connectionString, CancellationToken token)
+        {
             try
             {
-                var registered = await resolver.ResolveConnectionStringAsync(connection.Name, token).ConfigureAwait(false);
-                return matcher.IsMatch(connection.NormalizedProvider, connectionString, registered);
+                return (await MatchesAsync(connection, connectionString, token).ConfigureAwait(false), null);
             }
             catch (Exception exception) when (exception is not OperationCanceledException and not OutOfMemoryException)
             {
-                // An unavailable secret must not hide another matching registration.
-                return false;
+                // An unavailable secret must not hide another matching registration,
+                // but is reported when no healthy registration matches.
+                return (false, exception);
             }
         }
     }
 }
 
-public readonly record struct CatalogConnectionMatch(DataConnection? Connection, bool Ambiguous);
+public readonly record struct CatalogConnectionMatch(
+    DataConnection? Connection,
+    bool Ambiguous,
+    Exception? LookupError = null)
+{
+    public bool HasLookupError => LookupError is not null;
+}

@@ -2,12 +2,19 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.MultiTenancy.Abstractions;
+using Honua.Core.Features.Security.Abstractions;
+using Honua.Core.Features.Security.Domain;
+using Honua.Geoprocessing;
 using Honua.Ai.Protocols.Mcp.Tools;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 
 namespace Honua.Server.Tests.Features.Protocols.Mcp;
 
@@ -38,6 +45,76 @@ public sealed class PublishResultMaterializerTests
         second.TenantId.Should().Be(first.TenantId);
         second.IntentId.Should().Be(first.IntentId);
         second.Table.Should().Be(first.Table);
+    }
+
+    [UnitTest]
+    [Operation(Operations.StudioLifecycle)]
+    public async Task ResolveConnectionIdAsync_FreshInstallWithoutPreRegisteredConnection_EnsuresBuiltInCatalogConnection()
+    {
+        var builtInId = Guid.Parse("11111111-2222-3333-4444-555555555555");
+        var importedData = Substitute.For<IImportedDataConnection>();
+        importedData.EnsureConnectionIdAsync(Arg.Any<CancellationToken>()).Returns(builtInId);
+        var registry = Substitute.For<ISecureConnectionRegistry>();
+        registry.GetActiveConnectionsAsync(Arg.Any<CancellationToken>())
+            .Returns(Array.Empty<DataConnection>());
+        var services = new ServiceCollection()
+            .AddSingleton<IConfiguration>(new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["ConnectionStrings:DefaultConnection"] = "Host=localhost;Database=honua"
+                })
+                .Build())
+            .AddSingleton(importedData)
+            .AddSingleton(registry)
+            .AddSingleton(Substitute.For<ISecureConnectionResolver>())
+            .AddSingleton(Substitute.For<ICatalogConnectionIdentityMatcher>())
+            .BuildServiceProvider();
+
+        var resolved = await PublishResultMaterializer.ResolveConnectionIdAsync(
+            services, requested: null, CancellationToken.None);
+
+        resolved.Should().Be(builtInId.ToString("D"));
+        await importedData.Received(1).EnsureConnectionIdAsync(Arg.Any<CancellationToken>());
+    }
+
+    [UnitTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [Operation(Operations.StudioLifecycle)]
+    public async Task ResolveConnectionIdAsync_SecretStoreOrRegistryFailure_ThrowsStoreUnavailableNotPreconditionFailed(
+        bool failRegistry)
+    {
+        var registry = Substitute.For<ISecureConnectionRegistry>();
+        var resolver = Substitute.For<ISecureConnectionResolver>();
+        if (failRegistry)
+        {
+            registry.GetActiveConnectionsAsync(Arg.Any<CancellationToken>())
+                .ThrowsAsync(new InvalidOperationException("registry unavailable"));
+        }
+        else
+        {
+            registry.GetActiveConnectionsAsync(Arg.Any<CancellationToken>())
+                .Returns([new DataConnection { Name = "catalog", IsActive = true }]);
+            resolver.ResolveConnectionStringAsync("catalog", Arg.Any<CancellationToken>())
+                .ThrowsAsync(new InvalidOperationException("secret store offline"));
+        }
+
+        var services = new ServiceCollection()
+            .AddSingleton<IConfiguration>(new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["ConnectionStrings:DefaultConnection"] = "Host=localhost;Database=honua"
+                })
+                .Build())
+            .AddSingleton(registry)
+            .AddSingleton(resolver)
+            .AddSingleton(Substitute.For<ICatalogConnectionIdentityMatcher>())
+            .BuildServiceProvider();
+
+        var act = () => PublishResultMaterializer.ResolveConnectionIdAsync(
+            services, requested: null, CancellationToken.None);
+
+        await act.Should().ThrowAsync<GeoprocessingStoreUnavailableException>();
     }
 
     private static Microsoft.AspNetCore.Http.DefaultHttpContext ApproverContext(string approver)

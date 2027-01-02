@@ -5,10 +5,8 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.Import.Domain;
-using Honua.Core.Features.Security;
 using Honua.Geocoding.Features.Geocoding.Abstractions;
 using Honua.Geocoding.Features.Geocoding.Domain;
 using Honua.Geoprocessing;
@@ -482,38 +480,10 @@ internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
     }
 
     // Imported tables live in the server's own database, so its built-in connection is the answer
-    // whenever it can exist; on a fresh install it is created here rather than on first listing.
-    // Lookup failures return a CatalogConnectionMatch with a null connection id so the ingest can still succeed, but cancellation is not swallowed.
-    private static async Task<CatalogConnectionMatch> TryResolveCatalogConnectionIdAsync(
+    private static Task<McpCatalogConnectionResolution> TryResolveCatalogConnectionIdAsync(
         IServiceProvider services,
         CancellationToken cancellationToken)
-    {
-        if (await TryEnsureImportedDataConnectionAsync(services, cancellationToken).ConfigureAwait(false) is { } builtIn)
-        {
-            return new CatalogConnectionMatch(builtIn.ToString("D"), Ambiguous: false);
-        }
-
-        var configuration = services.GetService<IConfiguration>();
-        var match = await CatalogConnectionDiscovery.FindUniqueAsync(
-            services, configuration?["ConnectionStrings:DefaultConnection"], cancellationToken).ConfigureAwait(false);
-        return new CatalogConnectionMatch(match.Connection?.ConnectionId.ToString("D"), match.Ambiguous);
-    }
-
-    private static async Task<Guid?> TryEnsureImportedDataConnectionAsync(IServiceProvider services, CancellationToken cancellationToken)
-    {
-        try
-        {
-            return services.GetService<IImportedDataConnection>() is { } importedData
-                ? await importedData.EnsureConnectionIdAsync(cancellationToken).ConfigureAwait(false)
-                : null;
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException and not OutOfMemoryException)
-        {
-            return null;
-        }
-    }
-
-    private readonly record struct CatalogConnectionMatch(string? ConnectionId, bool Ambiguous);
+        => McpCatalogConnectionResolver.ResolveAsync(services, cancellationToken);
 
     private static ImportLoadMode ResolveLoadMode(string? loadMode) => NormalizeOption(loadMode) switch
     {
