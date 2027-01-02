@@ -21,7 +21,7 @@ public sealed class TenantLifecycleServiceTests
     public async Task FullLifecycle_CreateSuspendResumeDelete_TransitionsAndAudits()
     {
         var audit = new CapturingAuditLog();
-        var service = new TenantLifecycleService(new InMemoryCatalog(), audit);
+        var service = new TenantLifecycleService(new InMemoryCatalog(), new TenantLifecycleAuditTrail(audit));
 
         var created = await service.CreateAsync("acme", "Acme Inc", "pro", Actor);
         created.Outcome.Should().Be(TenantLifecycleOutcome.Created);
@@ -52,7 +52,7 @@ public sealed class TenantLifecycleServiceTests
     public async Task Create_DuplicateTenant_ReturnsConflictAndDoesNotAudit()
     {
         var audit = new CapturingAuditLog();
-        var service = new TenantLifecycleService(new InMemoryCatalog(), audit);
+        var service = new TenantLifecycleService(new InMemoryCatalog(), new TenantLifecycleAuditTrail(audit));
 
         await service.CreateAsync("acme", "Acme", null, Actor);
         var second = await service.CreateAsync("acme", "Acme Again", null, Actor);
@@ -65,7 +65,7 @@ public sealed class TenantLifecycleServiceTests
     [Fact]
     public async Task Suspend_NonActiveTenant_ReturnsInvalidTransition()
     {
-        var service = new TenantLifecycleService(new InMemoryCatalog(), new CapturingAuditLog());
+        var service = new TenantLifecycleService(new InMemoryCatalog(), new TenantLifecycleAuditTrail(new CapturingAuditLog()));
         await service.CreateAsync("acme", "Acme", null, Actor);
         await service.SuspendAsync("acme", Actor);
 
@@ -78,7 +78,7 @@ public sealed class TenantLifecycleServiceTests
     [Fact]
     public async Task Resume_ActiveTenant_ReturnsInvalidTransition()
     {
-        var service = new TenantLifecycleService(new InMemoryCatalog(), new CapturingAuditLog());
+        var service = new TenantLifecycleService(new InMemoryCatalog(), new TenantLifecycleAuditTrail(new CapturingAuditLog()));
         await service.CreateAsync("acme", "Acme", null, Actor);
 
         var resume = await service.ResumeAsync("acme", Actor);
@@ -90,7 +90,7 @@ public sealed class TenantLifecycleServiceTests
     [Fact]
     public async Task Operations_OnUnknownTenant_ReturnNotFound()
     {
-        var service = new TenantLifecycleService(new InMemoryCatalog(), new CapturingAuditLog());
+        var service = new TenantLifecycleService(new InMemoryCatalog(), new TenantLifecycleAuditTrail(new CapturingAuditLog()));
 
         (await service.SuspendAsync("ghost", Actor)).Outcome.Should().Be(TenantLifecycleOutcome.NotFound);
         (await service.DeleteAsync("ghost", Actor)).Outcome.Should().Be(TenantLifecycleOutcome.NotFound);
@@ -104,7 +104,7 @@ public sealed class TenantLifecycleServiceTests
     [InlineData("0tenant")]
     public async Task Create_ValidTenantId_Succeeds(string tenantId)
     {
-        var service = new TenantLifecycleService(new InMemoryCatalog(), new CapturingAuditLog());
+        var service = new TenantLifecycleService(new InMemoryCatalog(), new TenantLifecycleAuditTrail(new CapturingAuditLog()));
 
         var result = await service.CreateAsync(tenantId, "Valid", null, Actor);
 
@@ -129,7 +129,7 @@ public sealed class TenantLifecycleServiceTests
     {
         var catalog = new InMemoryCatalog();
         var audit = new CapturingAuditLog();
-        var service = new TenantLifecycleService(catalog, audit);
+        var service = new TenantLifecycleService(catalog, new TenantLifecycleAuditTrail(audit));
 
         var result = await service.CreateAsync(tenantId, "bad", null, Actor);
 
@@ -142,7 +142,7 @@ public sealed class TenantLifecycleServiceTests
     [Fact]
     public async Task Create_OverLengthTenantId_ReturnsInvalid()
     {
-        var service = new TenantLifecycleService(new InMemoryCatalog(), new CapturingAuditLog());
+        var service = new TenantLifecycleService(new InMemoryCatalog(), new TenantLifecycleAuditTrail(new CapturingAuditLog()));
 
         (await service.CreateAsync(new string('a', TenantLifecycleService.MaxTenantIdLength + 1), "too-long", null, Actor))
             .Outcome.Should().Be(TenantLifecycleOutcome.Invalid);
@@ -157,7 +157,7 @@ public sealed class TenantLifecycleServiceTests
         CancellationTokenSource? activeCts = createCts;
         var catalog = new CancelOnCommitCatalog(new InMemoryCatalog(), () => activeCts?.Cancel());
         var audit = new CancellationHonoringAuditLog();
-        var service = new TenantLifecycleService(catalog, audit);
+        var service = new TenantLifecycleService(catalog, new TenantLifecycleAuditTrail(audit));
 
         var created = await service.CreateAsync("acme", "Acme", "pro", Actor, createCts.Token);
         activeCts = suspendCts;
@@ -172,9 +172,10 @@ public sealed class TenantLifecycleServiceTests
     [Fact]
     public async Task LifecycleTransitions_WhenTheAuditWriteTimesOut_ReturnTheCommittedChangeAndLogTheLostEvent()
     {
-        var logger = new RecordingLogger<TenantLifecycleService>();
+        var clock = new ManualTimeProvider();
+        var logger = new RecordingLogger<TenantLifecycleAuditTrail>();
         var service = new TenantLifecycleService(
-            new InMemoryCatalog(), new BlockedAuditLog(), new ElapsedTimeProvider(), logger);
+            new InMemoryCatalog(), new TenantLifecycleAuditTrail(new StalledAuditLog(clock), clock, logger));
 
         var created = await service.CreateAsync("acme", "Acme", "pro", Actor);
         var suspended = await service.SuspendAsync("acme", Actor);
@@ -186,19 +187,14 @@ public sealed class TenantLifecycleServiceTests
         logger.Messages[1].Should().Contain("acme").And.Contain("tenant.suspend");
     }
 
-    private sealed class BlockedAuditLog : IAuditLog
+    private sealed class StalledAuditLog(ManualTimeProvider clock) : IAuditLog
     {
         public async Task<string?> RecordAsync(AuditEvent auditEvent, CancellationToken cancellationToken = default)
         {
+            clock.Advance(TimeSpan.FromMinutes(1));
             await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
             return null;
         }
-    }
-
-    private sealed class ElapsedTimeProvider : TimeProvider
-    {
-        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
-            => base.CreateTimer(callback, state, TimeSpan.Zero, period);
     }
 
     private sealed class CancelOnCommitCatalog(ITenantCatalog inner, Action onCommit) : ITenantCatalog

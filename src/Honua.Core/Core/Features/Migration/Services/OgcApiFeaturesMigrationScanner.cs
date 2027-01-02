@@ -152,10 +152,10 @@ public sealed partial class OgcApiFeaturesMigrationScanner : IOgcApiFeaturesMigr
         OgcApiFeaturesLink[] landingLinks,
         Uri serviceUri)
     {
-        var collectionsUri = FindLinkUri(landingLinks, serviceUri, "data", "application/json")
-            ?? FindLinkUriByAddress(landingLinks, serviceUri, LinkLooksLikeCollections, "application/json")
+        var collectionsUri = FindLinkUri(landingLinks.Where(static link => IsRel(link, "data")), serviceUri, "application/json")
+            ?? FindLinkUri(landingLinks.Where(LinkLooksLikeCollections), serviceUri, "application/json")
             ?? MigrationSourceUrls.AppendPath(serviceUri, "collections");
-        var conformanceUri = FindLinkUri(landingLinks, serviceUri, "conformance", "application/json")
+        var conformanceUri = FindLinkUri(landingLinks.Where(static link => IsRel(link, "conformance")), serviceUri, "application/json")
             ?? MigrationSourceUrls.AppendPath(serviceUri, "conformance");
         return (collectionsUri, conformanceUri);
     }
@@ -283,11 +283,7 @@ public sealed partial class OgcApiFeaturesMigrationScanner : IOgcApiFeaturesMigr
         OgcApiFeaturesLink[] links,
         CollectionReadRequest input)
     {
-        var itemsUri = FindLinkUri(links, input.ServiceUri, "items", "application/geo+json")
-            ?? FindLinkUriByAddress(links, input.ServiceUri, LinkLooksLikeItems, "application/geo+json")
-            ?? MigrationSourceUrls.AppendPath(input.ServiceUri, $"collections/{Uri.EscapeDataString(input.Id)}/items");
-        itemsUri = AddMissingQueryParameter(itemsUri, "limit", Math.Max(input.ScanRequest.ItemsProbeLimit, 1).ToString(CultureInfo.InvariantCulture));
-
+        var itemsUri = ResolveItemsProbeUri(links, input);
         try
         {
             using var document = await GetJsonDocumentAsync(itemsUri, input.Budget.ScanToken).ConfigureAwait(false);
@@ -319,6 +315,15 @@ public sealed partial class OgcApiFeaturesMigrationScanner : IOgcApiFeaturesMigr
 
             return new ItemsProbeResult(null, null, [], []);
         }
+    }
+
+    private static Uri ResolveItemsProbeUri(OgcApiFeaturesLink[] links, CollectionReadRequest input)
+    {
+        var itemsUri = FindLinkUri(links.Where(static link => IsRel(link, "items")), input.ServiceUri, "application/geo+json")
+            ?? FindLinkUri(links.Where(LinkLooksLikeItems), input.ServiceUri, "application/geo+json")
+            ?? MigrationSourceUrls.AppendPath(input.ServiceUri, $"collections/{Uri.EscapeDataString(input.Id)}/items");
+        return AddMissingQueryParameter(
+            itemsUri, "limit", Math.Max(input.ScanRequest.ItemsProbeLimit, 1).ToString(CultureInfo.InvariantCulture));
     }
 
     private Task<JsonDocument> GetJsonDocumentAsync(Uri uri, CancellationToken cancellationToken)
@@ -597,28 +602,11 @@ public sealed partial class OgcApiFeaturesMigrationScanner : IOgcApiFeaturesMigr
     }
 
     private static Uri? FindLinkUri(
-        IEnumerable<OgcApiFeaturesLink> links,
+        IEnumerable<OgcApiFeaturesLink> candidates,
         Uri baseUri,
-        string rel,
         string preferredMediaType)
-        => ResolvePreferredLinkUri(
-            OrderByMediaTypePreference(links.Where(link => IsRel(link, rel)), preferredMediaType), baseUri);
-
-    private static Uri? FindLinkUriByAddress(
-        IEnumerable<OgcApiFeaturesLink> links,
-        Uri baseUri,
-        Func<OgcApiFeaturesLink, bool> addressMatches,
-        string preferredMediaType)
-        => ResolvePreferredLinkUri(
-            OrderByMediaTypePreference(links.Where(addressMatches), preferredMediaType), baseUri);
-
-    private static IEnumerable<OgcApiFeaturesLink> OrderByMediaTypePreference(
-        IEnumerable<OgcApiFeaturesLink> links,
-        string preferredMediaType)
-        => links.OrderBy(link => GetJsonLinkPreference(link.Type, preferredMediaType));
-
-    private static Uri? ResolvePreferredLinkUri(IEnumerable<OgcApiFeaturesLink> links, Uri baseUri)
-        => links
+        => candidates
+            .OrderBy(link => GetJsonLinkPreference(link.Type, preferredMediaType))
             .Select(link => MigrationSourceUrls.ResolveUri(link.Href, baseUri))
             .FirstOrDefault(static uri => uri != null);
 
