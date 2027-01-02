@@ -231,7 +231,6 @@ public sealed partial class Wfs20TransactionRegressionTests
                 spatial: new MetadataV2ObjectSpatial
                 {
                     GeometryType = MetadataV2GeometryType.Point,
-                    PrimaryGeometryField = "geom",
                     SpatialReference = new MetadataV2SpatialReference { Srid = 4326, Crs = "EPSG:4326", IsGeographic = true }
                 })
             .AddStorageBinding("bind-cities", "res-cities", "test.layers.1", storageLayerId: 1)

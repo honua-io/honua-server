@@ -300,22 +300,29 @@ public sealed partial class Wfs20CqlFilterTests
             Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active }
         };
 
+        var towns = resource with { Metadata = resource.Metadata with { Id = "res-2", Name = "towns", Title = "Towns" } };
+        var townsBinding = binding with
+        {
+            Metadata = binding.Metadata with { Id = "binding-2", Name = "binding-2" },
+            ResourceId = towns.Metadata.Id,
+            StorageLayerId = 2
+        };
+        var townsPublication = publication with
+        {
+            Metadata = publication.Metadata with { Id = "towns", Name = "towns" },
+            ResourceId = towns.Metadata.Id,
+            StorageBindingId = townsBinding.Metadata.Id,
+            LayerIndex = 2,
+            ServiceLocalId = "towns"
+        };
+
         var snapshot = new MetadataV2GraphSnapshot(
             new MetadataV2Graph
             {
                 Services = [service],
-                Resources = [resource],
-                StorageBindings = [binding],
-                Publications =
-                [
-                    publication,
-                    publication with
-                    {
-                        Metadata = publication.Metadata with { Id = "towns", Name = "towns" },
-                        LayerIndex = 2,
-                        ServiceLocalId = "towns"
-                    }
-                ]
+                Resources = [resource, towns],
+                StorageBindings = [binding, townsBinding],
+                Publications = [publication, townsPublication]
             },
             "\"test\"",
             DateTimeOffset.UtcNow);

@@ -29,8 +29,7 @@ public sealed partial class Wfs20EndpointsTests
     {
         await using var fixture = new WebAppFixture()
             .WithTestLicense(HonuaEdition.Pro)
-            .ReplaceService<IMetadataV2GraphProvider>(BuildCoHostedMetadataProvider())
-            .ShareSchemaWith(_fixture);
+            .ReplaceService<IMetadataV2GraphProvider>(BuildCoHostedMetadataProvider());
         await fixture.InitializeAsync();
         var featureId = await fixture.InsertFeatureAsync(WebAppFixture.TestLayerId, "Co-hosted original");
         var requestBody = $"""
