@@ -2,6 +2,7 @@ import os
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -573,13 +574,15 @@ class StoreProfileWorkflowTests(unittest.TestCase):
                 self.assertEqual(result.stdout, 'ghcr.io/honua/server:' + source)
 
     @staticmethod
-    def _run_manifest_jit_with_fake_docker(
-            script: str, tags: list[str], refusals: tuple[int, str] = (2, 'unexpected status: 429 Too Many Requests')
+    def _run_manifest_with_fake_docker(
+            script: str, tags: list[str], refusals: tuple[int, str] = (2, 'unexpected status: 429 Too Many Requests'),
+            *, refused: str = 'docker.io/honuaio/honua-server:nightly-jit-abc1234-full-amd64', retry_budget: int = 480
     ) -> tuple[subprocess.CompletedProcess[str], list[str], list[str]]:
         failures, error = refusals
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / 'scripts/ci').mkdir(parents=True)
+            (root / 'scripts/ci/lib').mkdir(parents=True)
+            shutil.copy(ROOT / 'scripts/ci/lib/retry-registry.sh', root / 'scripts/ci/lib')
             (root / 'scripts/ci/immutable-container-tags.py').write_text(
                 'import sys\nprint(sys.stdin.read(), end="")\n', encoding='utf-8')
             log, sleeps, attempts = root / 'docker.log', root / 'sleeps.log', root / 'attempts'
@@ -589,10 +592,11 @@ class StoreProfileWorkflowTests(unittest.TestCase):
             docker = bin_dir / 'docker'
             docker.write_text(
                 '#!/usr/bin/env bash\nset -euo pipefail\nprintf "%s\\n" "$*" >> "$LOG"\n'
-                'if [[ "$*" == *"docker.io/honuaio/honua-server:nightly-jit-abc1234-full-amd64"* ]]; then\n'
+                'if [[ "$*" == *"$REFUSED"* ]]; then\n'
                 '  n=$(( $(cat "$ATTEMPTS") + 1 )); printf "%s" "$n" > "$ATTEMPTS"\n'
                 '  if [ "$n" -le "$FAILURES" ]; then echo "ERROR: $REGISTRY_ERROR" >&2; exit 7; fi\n'
-                'fi\n',
+                'fi\n'
+                'if [[ "$*" == *"imagetools inspect"* ]]; then echo "sha256:read"; fi\n',
                 encoding='utf-8',
             )
             docker.chmod(0o755)
@@ -604,8 +608,12 @@ class StoreProfileWorkflowTests(unittest.TestCase):
                 'IMAGE_VERSION': '2026.1.0-nightly.gabc1234', 'RELEASE_VERSION': '2026.1.0-nightly.gabc1234',
                 'CANDIDATE_SHA': 'a' * 40, 'REGISTRY_GHCR': 'ghcr.io', 'IMAGE_NAME_GHCR': 'honua-io/honua-server',
                 'LOG': str(log), 'SLEEPS': str(sleeps), 'ATTEMPTS': str(attempts),
-                'FAILURES': str(failures), 'REGISTRY_ERROR': error,
+                'FAILURES': str(failures), 'REGISTRY_ERROR': error, 'REFUSED': refused,
+                'GITHUB_OUTPUT': str(root / 'output'), 'ECS_ONLY': 'false',
             }
+            library = root / 'scripts/ci/lib/retry-registry.sh'
+            library.write_text(library.read_text(encoding='utf-8').replace(
+                'retry_budget_seconds=480', f'retry_budget_seconds={retry_budget}'), encoding='utf-8')
             result = subprocess.run(['bash', '-c', script], cwd=root, env=env, text=True, capture_output=True)
             calls = log.read_text(encoding='utf-8').splitlines() if log.exists() else []
             delays = sleeps.read_text(encoding='utf-8').splitlines() if sleeps.exists() else []
@@ -626,18 +634,41 @@ class StoreProfileWorkflowTests(unittest.TestCase):
                  ('unexpected status: 429 Too Many Requests', 5, ['15', '30', '60', '120'])]
         for error, attempts, waits in cases:
             with self.subTest(error=error):
-                result, calls, delays = self._run_manifest_jit_with_fake_docker(
+                result, calls, delays = self._run_manifest_with_fake_docker(
                     self._full_manifest_script(), tags, (99, error))
                 self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
                 self.assertIn(error, result.stderr)
                 self.assertEqual((len(calls), delays), (attempts, waits))
 
     def test_nightly_jit_manifest_stops_retrying_when_its_time_budget_is_spent(self):
-        script = self._full_manifest_script().replace('retry_budget_seconds=480', 'retry_budget_seconds=20')
-        result, calls, delays = self._run_manifest_jit_with_fake_docker(
-            script, ['docker.io/honuaio/honua-server:nightly-jit-abc1234-full'],
-            (99, 'unexpected status: 429 Too Many Requests'))
+        result, calls, delays = self._run_manifest_with_fake_docker(
+            self._full_manifest_script(), ['docker.io/honuaio/honua-server:nightly-jit-abc1234-full'],
+            (99, 'unexpected status: 429 Too Many Requests'), retry_budget=20)
         self.assertEqual((result.returncode, len(calls), delays), (7, 2, ['15']))
+
+    def test_nightly_aot_manifests_retry_a_throttled_registry_and_stop_at_a_permanent_error(self):
+        jobs = workflow('nightly-container-build.yml')['jobs']
+        for job, tag in [('manifest-aot', 'nightly-aot-abc1234'), ('manifest-lambda-aot', 'nightly-lambda-aot-abc1234')]:
+            script = next(step['run'] for step in jobs[job]['steps'] if step.get('id') == 'manifest').replace(
+                '${{ needs.select-candidate.outputs.sha7 }}', 'abc1234')
+            reference = f'ghcr.io/honua-io/honua-server:{tag}'
+            for command, refused, earlier in [('create', f'{reference}-amd64', 0), ('inspect', f'inspect {reference}', 1)]:
+                with self.subTest(job=job, command=command):
+                    result, calls, delays = self._run_manifest_with_fake_docker(script, [reference], refused=refused)
+                    self.assertEqual((result.returncode, delays), (0, ['15', '30']), result.stderr)
+                    self.assertEqual(sum(f'imagetools {command}' in call for call in calls), 3, calls)
+                    result, calls, delays = self._run_manifest_with_fake_docker(
+                        script, [reference], (99, 'unexpected status: 401 Unauthorized'), refused=refused)
+                    self.assertEqual((result.returncode, len(calls), delays), (7, earlier + 1, []), result.stderr)
+
+    def test_nightly_manifests_take_the_retry_from_the_commit_of_their_own_workflow(self):
+        jobs = workflow('nightly-container-build.yml')['jobs']
+        for job in ('manifest-aot', 'manifest-lambda-aot', 'manifest-jit'):
+            with self.subTest(job=job):
+                refusal, checkout = jobs[job]['steps'][:2]
+                self.assertIn('"${CANDIDATE_SHA}" != "${GITHUB_SHA}"', refusal['run'])
+                self.assertEqual(checkout['with']['ref'], refusal['env']['CANDIDATE_SHA'])
+                self.assertIn('scripts/ci/lib/retry-registry.sh', checkout['with']['sparse-checkout'].splitlines())
 
     def test_nightly_jit_manifest_batches_by_source_tag_and_retries_429(self):
         script = self._full_manifest_script()
@@ -648,7 +679,7 @@ class StoreProfileWorkflowTests(unittest.TestCase):
             'docker.io/honuaio/honua-server:nightly-abc1234-full',
             'docker.io/honuaio/honua-server:nightly-jit-abc1234-full',
         ]
-        result, calls, delays = self._run_manifest_jit_with_fake_docker(script, tags)
+        result, calls, delays = self._run_manifest_with_fake_docker(script, tags)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         # 4 source_tag groups (ghcr nightly, docker nightly, docker trunk, docker sha7) + 2 retries on sha7
         self.assertEqual(len(calls), 6, calls)
