@@ -201,9 +201,11 @@ instead of silently retaining their defaults: `Alerts` (including delivery chann
 `Geoprocessing:Workspace`.
 
 Review those values before upgrading, especially environment variables already present
-in deployment manifests. Defaults are unchanged when a key is absent. Existing
-`Alerts:Enabled` / `Alerts__Enabled` behavior is unchanged; this correction applies to
-the nested evaluation, dispatch, delivery-channel, and operations settings.
+in deployment manifests. Defaults are unchanged when a key is absent. Out-of-range
+values under `Limits:Validation` and `Alerts` now fail startup validation instead of
+being ignored. Existing `Alerts:Enabled` / `Alerts__Enabled` behavior is unchanged;
+this correction applies to the nested evaluation, dispatch, delivery-channel, and
+operations settings.
 
 ### Single-tenant deployments are the default
 

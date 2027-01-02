@@ -96,7 +96,9 @@ internal sealed partial class OgcFeaturesCrudHandler
         CancellationToken cancellationToken)
     {
         var created = await CommittedEditReadback.ReadOrFallbackAsync(
-            () => commit.Handler._featureReader.GetAsync(commit.LayerId, objectId, cancellationToken), null).ConfigureAwait(false);
+            () => commit.Handler._featureReader.GetAsync(commit.LayerId, objectId, cancellationToken),
+            null,
+            commit.Handler._logger).ConfigureAwait(false);
         await commit.Handler.TryPublishFeatureChangeAsync(
             commit.Context,
             commit.LayerId,
@@ -108,7 +110,8 @@ internal sealed partial class OgcFeaturesCrudHandler
             : await CommittedEditReadback.ReadOrFallbackAsync(
                 () => OgcFeaturesResponseHelpers.LoadFeatureForResponseAsync(
                     commit.Handler._featureReader, commit.LayerId, commit.Resource, objectId, commit.InputCrs, cancellationToken),
-                null).ConfigureAwait(false);
+                null,
+                commit.Handler._logger).ConfigureAwait(false);
         if (created is not { } stored || responseFeature is not { } projected)
         {
             HonuaTelemetry.SetSuccess(commit.Activity);

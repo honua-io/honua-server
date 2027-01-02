@@ -412,7 +412,7 @@ internal sealed partial class ODataCrudService
             }
 
             var result = await CommittedEditReadback.ReadOrFallbackAsync(
-                () => reader.GetAsync(storageLayerId, objectId, cancellationToken), null).ConfigureAwait(false);
+                () => reader.GetAsync(storageLayerId, objectId, cancellationToken), null, _logger).ConfigureAwait(false);
             if (!result.HasValue)
             {
                 return ODataCrudResult<Dictionary<string, object?>>.Success(CommittedWriteAcknowledgement(layerId, objectId));
