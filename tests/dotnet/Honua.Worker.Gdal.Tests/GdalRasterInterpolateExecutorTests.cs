@@ -600,11 +600,11 @@ public sealed class GdalRasterInterpolateExecutorTests
         try
         {
             var maxVal = ((double)float.MaxValue).ToString("R", CultureInfo.InvariantCulture);
-            var oversizedPoints = $$"""
+            var oversizedPoints = $$$"""
                 {"type":"FeatureCollection","features":[
                   {"type":"Feature","properties":{"value":0},"geometry":{"type":"Point","coordinates":[0,0]}},
-                  {"type":"Feature","properties":{"value":{{maxVal}} },"geometry":{"type":"Point","coordinates":[0,1]}},
-                  {"type":"Feature","properties":{"value":{{maxVal}} },"geometry":{"type":"Point","coordinates":[1,0]}}]}
+                  {"type":"Feature","properties":{"value":{{{maxVal}}} },"geometry":{"type":"Point","coordinates":[0,1]}},
+                  {"type":"Feature","properties":{"value":{{{maxVal}}} },"geometry":{"type":"Point","coordinates":[1,0]}}]}
                 """;
             var job = GdalJobFactory.Job(
                 GdalRasterInterpolateJobExecutor.KrigingProcessId,
