@@ -96,6 +96,42 @@ def test_pip_failure_raises(source_root) -> None:
         restore_requirements(source_root, "requirements.txt", runner=fake_runner)
 
 
+def test_restore_passes_timeout_to_pip(source_root, monkeypatch) -> None:
+    monkeypatch.setenv("HONUA_PIP_TIMEOUT_SECONDS", "90.0")
+    (source_root / "requirements.txt").write_text("requests==2.31.0\n", encoding="utf-8")
+    seen: list[float | None] = []
+
+    def fake_runner(cmd, **kwargs):
+        seen.append(kwargs.get("timeout"))
+        return subprocess.CompletedProcess(cmd, 0, stdout="ok", stderr="")
+
+    restore_requirements(source_root, "requirements.txt", runner=fake_runner)
+    assert seen == [90.0]
+
+
+def test_restore_default_passes_positive_timeout_to_pip(source_root) -> None:
+    (source_root / "requirements.txt").write_text("requests==2.31.0\n", encoding="utf-8")
+    seen: list[object] = []
+
+    def fake_runner(cmd, **kwargs):
+        seen.append(kwargs.get("timeout"))
+        return subprocess.CompletedProcess(cmd, 0, stdout="ok", stderr="")
+
+    restore_requirements(source_root, "requirements.txt", runner=fake_runner)
+    assert len(seen) == 1 and isinstance(seen[0], (int, float)) and seen[0] > 0
+
+
+def test_restore_translates_timeout_expired(source_root, monkeypatch) -> None:
+    monkeypatch.setenv("HONUA_PIP_TIMEOUT_SECONDS", "2.5")
+    (source_root / "requirements.txt").write_text("requests==2.31.0\n", encoding="utf-8")
+
+    def fake_runner(cmd, **kwargs):
+        raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout"))
+
+    with pytest.raises(DepsRestoreError, match="timed out"):
+        restore_requirements(source_root, "requirements.txt", runner=fake_runner)
+
+
 def test_restore_runs_pip_without_job_credentials(source_root, monkeypatch) -> None:
     (source_root / "requirements.txt").write_text("requests==2.31.0\n", encoding="utf-8")
     monkeypatch.setenv("HONUA_JOB_TOKEN", "scoped")

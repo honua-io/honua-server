@@ -87,6 +87,12 @@ public enum RasterTelemetryOutcome
 
     [JsonStringEnumMemberName("refused")]
     Refused,
+
+    [JsonStringEnumMemberName("in-progress")]
+    InProgress,
+
+    [JsonStringEnumMemberName("unknown")]
+    Unknown,
 }
 
 // What ended a failed execution. Capacity is split by resource because each needs a different fix.
