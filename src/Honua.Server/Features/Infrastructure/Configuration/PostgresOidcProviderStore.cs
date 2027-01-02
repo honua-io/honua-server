@@ -3,10 +3,14 @@
 
 using Honua.Core.Features.Identity.Abstractions;
 using Honua.Core.Features.Identity.Domain;
+using Microsoft.Extensions.Logging;
 
 namespace Honua.Server.Features.Infrastructure.Configuration;
 
-internal sealed class PostgresOidcProviderStore(PostgresConfigurationDocuments documents, IHttpClientFactory? httpClientFactory = null) : IOidcProviderStore
+internal sealed class PostgresOidcProviderStore(
+    PostgresConfigurationDocuments documents,
+    IHttpClientFactory? httpClientFactory = null,
+    ILogger<PostgresOidcProviderStore>? logger = null) : IOidcProviderStore
 {
     internal const string DocumentKind = "oidc-provider";
 
@@ -56,7 +60,7 @@ internal sealed class PostgresOidcProviderStore(PostgresConfigurationDocuments d
     public async Task<OidcProviderTestResult> TestProviderAsync(Guid providerId, CancellationToken cancellationToken = default)
     {
         var result = await OidcProviderDiscoveryProbe.TestAsync(await GetProviderAsync(providerId, cancellationToken).ConfigureAwait(false),
-            httpClientFactory, cancellationToken).ConfigureAwait(false);
+            new OidcDiscoveryProbeContext(httpClientFactory, logger), cancellationToken).ConfigureAwait(false);
         await UpdateProviderAsync(providerId, current => WithTestResult(current, result), cancellationToken).ConfigureAwait(false);
         return result;
     }

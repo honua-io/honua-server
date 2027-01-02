@@ -4,17 +4,23 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Honua.ControlPlane.Security;
 using Honua.Core.Features.Identity.Domain;
+using Honua.Core.Features.Observability.Domain;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Monitoring;
 using Honua.Server.Features.Infrastructure.Configuration;
+using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Monitoring;
 
 [Protocol(TestProtocols.TestQuality)]
-public sealed class OpsSelfCheckSourceTests
+public sealed partial class OpsSelfCheckSourceTests
 {
     [UnitTheory]
     [InlineData("https://127.0.0.1")]
@@ -209,6 +215,139 @@ public sealed class OpsSelfCheckSourceTests
         Assert.NotNull(handler.ConnectCallback);
     }
 
+    [UnitTheory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task TestAsync_NullOrWhitespaceAuthority_ReturnsUnreachableWithoutException(string? authority)
+    {
+        using var factory = new FakeClients("{}");
+        var provider = new OidcProviderConfiguration
+        {
+            Name = "Test",
+            ProviderType = "Generic",
+            Authority = authority!,
+            ClientId = "client",
+            Enabled = true,
+        };
+
+        var result = await OidcProviderDiscoveryProbe.TestAsync(provider, factory, default);
+
+        Assert.False(result.IsReachable);
+        Assert.Equal("Authority URL must be a public HTTPS address.", result.Message);
+        Assert.Equal(0, factory.Requests);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task ReadProviders_DiscoveryException_LogsProviderIdAndSanitizedFailureClass()
+    {
+        var providerId = Guid.Parse("643bcfd3-a3d1-470c-a659-f9547d6d3447");
+        using var logCapture = new LogEventCapture();
+        using var factory = new FakeClients("{}")
+        {
+            Failure = new HttpRequestException(HttpRequestError.NameResolutionError, "secret-token-value private-idp.internal"),
+        };
+        var registry = new OidcRuntimeProviderRegistry();
+        registry.Replace([new OidcRuntimeProvider(
+            providerId.ToString("D"), "Generic", "Test", "https://8.8.8.8", "client", true, "secret-client-value")]);
+
+        using var services = BuildSelfCheckServices(logCapture, factory, sc =>
+        {
+            sc.Configure<OidcAuthenticationOptions>(options => options.Enabled = true);
+            sc.AddSingleton<IOidcRuntimeProviderSource>(registry);
+        });
+        var source = services.GetRequiredService<IOpsSelfCheckSource>();
+
+        var result = Assert.Single(await source.ReadIdentityProvidersAsync(default));
+
+        Assert.False(result.IsReachable);
+        var entry = Assert.Single(logCapture.Events, item => item.Level == LogLevel.Warning);
+        Assert.Equal(OidcProviderDiscoveryProbe.DiscoveryProbeFailedEventId, entry.EventId.Id);
+        Assert.Equal(providerId, entry.Properties["ProviderId"]);
+        Assert.Equal("HttpRequestException:NameResolutionError", entry.Properties["FailureClass"]);
+        Assert.Null(entry.Exception);
+        Assert.All(entry.Properties.Values, value =>
+        {
+            var text = value?.ToString() ?? string.Empty;
+            Assert.DoesNotContain("secret-token-value", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("private-idp.internal", text, StringComparison.Ordinal);
+        });
+    }
+
+    [UnitTheory]
+    [InlineData("invalid-operation", "InvalidOperationException")]
+    [InlineData("timeout", "timeout")]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Evaluate_ManagedKeyFailure_ReportsCriticalFindingAndLogsSanitizedFailureClass(
+        string failureKind, string expectedFailureClass)
+    {
+        Exception exception = failureKind == "timeout"
+            ? new TimeoutException("secret-kms-endpoint.internal")
+            : new InvalidOperationException("secret-kms-key-arn");
+        using var logCapture = new LogEventCapture();
+        using var factory = new FakeClients("{}") { Status = HttpStatusCode.NotFound };
+        using var services = BuildSelfCheckServices(logCapture, factory, sc =>
+        {
+            sc.Configure<OidcAuthenticationOptions>(options => options.Enabled = false);
+            sc.AddSingleton(_ => new ManagedKeyRingProtection(new FailingWrappingKey(exception)));
+        });
+
+        var finding = Assert.Single(await services.GetRequiredService<OpsSelfChecks>().EvaluateAsync());
+        AssertManagedKeyFailure(finding, logCapture, expectedFailureClass);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Evaluate_ManagedKeyBudgetTimeout_ReportsCriticalFindingAndLogsTimeout()
+    {
+        using var logCapture = new LogEventCapture();
+        using var loggerFactory = LoggerFactory.Create(b => b.AddProvider(logCapture));
+        using var factory = new FakeClients("{}") { Status = HttpStatusCode.NotFound };
+        var env = new OpsSelfCheckEnvironment(new ManagedKeyRingProtection(new HangingWrappingKey()), "2026.1")
+        {
+            Logger = loggerFactory.CreateLogger<OpsSelfCheckSource>(),
+            RequestTimeout = TimeSpan.FromMilliseconds(20),
+        };
+        var source = new OpsSelfCheckSource(factory, _ => Task.FromResult<IReadOnlyList<OidcProviderRegistration>>([]), env);
+        using var checks = new OpsSelfChecks(TimeProvider.System, source);
+
+        var finding = Assert.Single(await checks.EvaluateAsync());
+        AssertManagedKeyFailure(finding, logCapture, "timeout");
+    }
+
+    private static void AssertManagedKeyFailure(OpsFinding finding, LogEventCapture logCapture, string expectedFailureClass)
+    {
+        Assert.Equal(OpsSelfChecks.ManagedKeyRule, finding.Rule);
+        Assert.Equal(OpsFindingSeverity.Critical, finding.Severity);
+        var entry = Assert.Single(logCapture.Events, item => item.Level == LogLevel.Warning);
+        Assert.Equal(9499, entry.EventId.Id);
+        Assert.Equal(OpsSelfChecks.KeyRingComponent, entry.Properties["Component"]);
+        Assert.Equal(expectedFailureClass, entry.Properties["FailureClass"]);
+        Assert.Null(entry.Exception);
+        Assert.All(entry.Properties.Values, value =>
+            Assert.DoesNotContain("secret-kms", value?.ToString() ?? string.Empty, StringComparison.Ordinal));
+    }
+
+    private static ServiceProvider BuildSelfCheckServices(
+        LogEventCapture logCapture,
+        FakeClients factory,
+        Action<IServiceCollection> configure)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging(logging =>
+        {
+            logging.SetMinimumLevel(LogLevel.Debug);
+            logging.AddProvider(logCapture);
+        });
+        services.AddSingleton(TimeProvider.System);
+        configure(services);
+        services.AddOpsSelfChecks(new ConfigurationBuilder().Build());
+        services.AddSingleton<IHttpClientFactory>(factory);
+        return services.BuildServiceProvider();
+    }
+
     private static OpsSelfCheckSource Create(FakeClients factory, IReadOnlyList<OidcProviderRegistration>? providers = null)
         => new(factory, _ => Task.FromResult<IReadOnlyList<OidcProviderRegistration>>(providers ?? []), new(null, "2026.1"));
 
@@ -222,6 +361,7 @@ public sealed class OpsSelfCheckSourceTests
         public Uri? LastUri { get; private set; }
         public string? Authorization { get; private set; }
         public HttpStatusCode Status { get; init; } = HttpStatusCode.OK;
+        public Exception? Failure { get; init; }
         public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -230,7 +370,29 @@ public sealed class OpsSelfCheckSourceTests
             Requests++;
             LastUri = request.RequestUri;
             Authorization = request.Headers.Authorization?.ToString();
+            if (Failure is not null)
+            {
+                throw Failure;
+            }
+
             return Task.FromResult(new HttpResponseMessage(Status) { Content = new StringContent(body, Encoding.UTF8, "application/json") });
         }
+    }
+
+    private sealed class FailingWrappingKey(Exception failure) : IManagedWrappingKey
+    {
+        public Task<byte[]> WrapAsync(byte[] plaintext, ManagedKeyContext context, CancellationToken cancellationToken) => Task.FromException<byte[]>(failure);
+        public Task<byte[]> UnwrapAsync(byte[] ciphertext, ManagedKeyContext context, CancellationToken cancellationToken) => Task.FromException<byte[]>(failure);
+    }
+
+    private sealed class HangingWrappingKey : IManagedWrappingKey
+    {
+        public async Task<byte[]> WrapAsync(byte[] plaintext, ManagedKeyContext context, CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return [];
+        }
+
+        public Task<byte[]> UnwrapAsync(byte[] ciphertext, ManagedKeyContext context, CancellationToken cancellationToken) => WrapAsync(ciphertext, context, cancellationToken);
     }
 }
