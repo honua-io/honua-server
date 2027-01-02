@@ -340,7 +340,7 @@ public sealed class UniversalImportJobServiceDurableDispatchTests
     [UnitTest]
     public async Task CancelJobAsync_RemoteJobWithConcurrentVersionBump_StampsBeforeCancelAndRetriesCas()
     {
-        var jobStore = new InMemoryExecutionJobStore(enforceVersionCas: true);
+        var jobStore = new InMemoryExecutionJobStore();
         var progressStore = new AcceptingInMemoryProgressStore();
         DateTimeOffset? stampedAtDuringCancel = null;
         string? observedPhaseDuringCancel = null;
@@ -503,13 +503,13 @@ public sealed class UniversalImportJobServiceDurableDispatchTests
         }
     }
 
-    private sealed class InMemoryExecutionJobStore(bool enforceVersionCas = false) : IExecutionJobStore
+    private sealed class InMemoryExecutionJobStore : IExecutionJobStore
     {
         private readonly object _gate = new();
         private readonly ConcurrentDictionary<string, ExecutionJobRecord> _records = new(StringComparer.Ordinal);
 
         public Task<bool> TryCreateAsync(ExecutionJobRecord job, TimeSpan? ttl = null, CancellationToken cancellationToken = default)
-            => Task.FromResult(_records.TryAdd(job.OperationId, enforceVersionCas ? job with { Version = 1 } : job));
+            => Task.FromResult(_records.TryAdd(job.OperationId, job with { Version = 1 }));
 
         public Task<ExecutionJobRecord?> GetAsync(string operationId, CancellationToken cancellationToken = default)
             => Task.FromResult(_records.TryGetValue(operationId, out var record) ? record : null);
@@ -518,7 +518,7 @@ public sealed class UniversalImportJobServiceDurableDispatchTests
         {
             lock (_gate)
             {
-                _records[job.OperationId] = enforceVersionCas ? job with { Version = job.Version + 1 } : job;
+                _records[job.OperationId] = job with { Version = job.Version + 1 };
             }
             return Task.CompletedTask;
         }
@@ -527,12 +527,12 @@ public sealed class UniversalImportJobServiceDurableDispatchTests
         {
             lock (_gate)
             {
-                if (enforceVersionCas && (!_records.TryGetValue(job.OperationId, out var existing) || existing.Version != job.Version))
+                if (!_records.TryGetValue(job.OperationId, out var existing) || existing.Version != job.Version)
                 {
                     return Task.FromResult(false);
                 }
 
-                _records[job.OperationId] = enforceVersionCas ? job with { Version = job.Version + 1 } : job;
+                _records[job.OperationId] = job with { Version = job.Version + 1 };
                 return Task.FromResult(true);
             }
         }
