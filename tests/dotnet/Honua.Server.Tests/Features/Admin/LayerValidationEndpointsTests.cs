@@ -409,6 +409,7 @@ public sealed class LayerValidationEndpointsTests : IAsyncLifetime
 
     [IntegrationTest]
     [Operation(Operations.Metadata)]
+    [Endpoint("GET /api/v1/admin/metadata/layers/{storageLayerId}/validation")]
     public async Task ValidateLayerAsync_WhenExternalTableReadFails_PreservesGenericErrorAndLogsWarning()
     {
         var connectionId = Guid.NewGuid();

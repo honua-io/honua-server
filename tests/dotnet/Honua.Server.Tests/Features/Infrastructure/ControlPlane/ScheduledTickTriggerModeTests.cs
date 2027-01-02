@@ -22,6 +22,7 @@ using Microsoft.Extensions.Hosting;
 
 namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 
+[Protocol(TestProtocols.Infrastructure)]
 public sealed class ScheduledTickTriggerModeTests
 {
     private static readonly (Type TimerType, Type HandlerType)[] ProductionScheduledTickPairs =
