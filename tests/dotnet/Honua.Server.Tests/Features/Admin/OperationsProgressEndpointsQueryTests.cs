@@ -264,16 +264,24 @@ public sealed partial class OperationsProgressEndpointsTests
     [Endpoint("GET /api/v1/admin/operations/active")]
     public async Task ListActiveOperations_WhenNoneActive_ReturnsEmptyList()
     {
-        // Use a unique type filter to avoid matching other operations
+        var completedUploadId = Guid.NewGuid().ToString("N");
+        var completedUpload = UploadProgress.CreateInitial(completedUploadId, "done.geojson", 42) with
+        {
+            Status = OperationStatus.Completed,
+            CompletedAt = DateTimeOffset.UtcNow
+        };
+        await _progressStore.SetProgressAsync(completedUploadId, completedUpload, TimeSpan.FromMinutes(5));
+        _operationIds.Add(completedUploadId);
+
         var response = await _client.GetAsync("/api/v1/admin/operations/active?type=Upload");
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         var content = await response.Content.ReadAsStringAsync();
         using var json = JsonDocument.Parse(content);
 
-        // The response should be parseable and contain an operations array
         var operations = GetOperationsArray(json.RootElement);
         operations.ValueKind.Should().Be(JsonValueKind.Array);
+        operations.GetArrayLength().Should().Be(0);
     }
 
     [IntegrationTest]
