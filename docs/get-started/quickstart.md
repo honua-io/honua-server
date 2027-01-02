@@ -250,7 +250,7 @@ services:
     user: "0:0"
     entrypoint: ["sh", "-c"]
     # The servers run as gid 1001. Secret files stay yours; only their group changes.
-    command: ["for f in /secrets/postgres_password /secrets/honua_*; do [ ! -f \"$$f\" ] || chgrp 1001 \"$$f\" || exit 1; done"]
+    command: ["for f in /secrets/postgres_password /secrets/honua_* /secrets/console_tls_key; do [ ! -f \"$$f\" ] || chgrp 1001 \"$$f\" || exit 1; done"]
     volumes:
       - ./secrets:/secrets
     restart: "no"

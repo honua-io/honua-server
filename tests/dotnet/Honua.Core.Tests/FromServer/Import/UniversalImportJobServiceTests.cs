@@ -52,6 +52,41 @@ public sealed partial class UniversalImportJobServiceTests
         table.GetString().Should().Be("imp_widgets_123");
     }
 
+    [UnitTheory]
+    [Operation(Operations.Import)]
+    [InlineData("request:same-key", "request:same-key")]
+    [InlineData(null, null)]
+    public async Task QueueImportAsync_PreservesCallerAppendOnceIdOrDefaultsToJobId(
+        string? appendOnceId,
+        string? expected)
+    {
+        ImportRequest? captured = null;
+        var progressStore = new ComparingInMemoryProgressStore();
+        var importService = new FakeFileImportService((request, _, _) =>
+        {
+            captured = request;
+            return Task.FromResult(ImportResult.CreateSuccess("widgets", SupportedFileFormat.GeoJson, featureCount: 1));
+        });
+        using var jobService = CreateService(importService, progressStore);
+
+        using var stream = new MemoryStream([0x01]);
+        var jobId = await jobService.QueueImportAsync(
+            new ImportRequest
+            {
+                FileStream = stream,
+                FileName = "widgets.geojson",
+                TableName = "widgets",
+                LoadMode = ImportLoadMode.Append,
+                AppendOnceId = appendOnceId,
+            },
+            fileSize: 1);
+
+        var progress = await WaitForTerminalProgressAsync(jobService, jobId);
+
+        progress.Status.Should().Be(ImportStatus.Completed);
+        captured!.AppendOnceId.Should().Be(expected ?? jobId);
+    }
+
     [UnitTest]
     [Operation(Operations.Import)]
     public async Task QueueImportAsync_CompletedTickBeforeResult_RemainsProcessingUntilReceiptExists()

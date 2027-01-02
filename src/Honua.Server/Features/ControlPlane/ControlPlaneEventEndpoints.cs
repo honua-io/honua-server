@@ -2,7 +2,9 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text.Json.Serialization;
+using Honua.Core.Features.Security.Abstractions;
 using Honua.Infrastructure.Security;
+using Honua.Server.Features.Infrastructure.Configuration;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 
@@ -48,7 +50,7 @@ internal static class ControlPlaneEventEndpoints
         HttpRequest httpRequest,
         CancellationToken cancellationToken)
     {
-        var authResult = CheckAuthorization(httpRequest, configuration);
+        var authResult = await CheckAuthorizationAsync(httpRequest, configuration, cancellationToken).ConfigureAwait(false);
         if (authResult is not null)
         {
             return authResult;
@@ -75,7 +77,7 @@ internal static class ControlPlaneEventEndpoints
         HttpRequest httpRequest,
         CancellationToken cancellationToken)
     {
-        var authResult = CheckAuthorization(httpRequest, configuration);
+        var authResult = await CheckAuthorizationAsync(httpRequest, configuration, cancellationToken).ConfigureAwait(false);
         if (authResult is not null)
         {
             return authResult;
@@ -96,15 +98,32 @@ internal static class ControlPlaneEventEndpoints
         return Results.Ok();
     }
 
-    // Authorization fails closed with 503 when the token is not configured, so an unconfigured deployment cannot be invoked unauthenticated.
+    // Authorization fails closed with 503 when the token is not configured or cannot be resolved, so an unconfigured deployment cannot be invoked unauthenticated.
     internal static IResult? CheckAuthorization(HttpRequest httpRequest, IConfiguration configuration)
     {
-        var expected = configuration["ControlPlane:EventToken"]
-            ?? configuration["HONUA_CONTROL_PLANE_EVENT_TOKEN"];
+        var raw = ReadConfiguredToken(configuration);
+        var expected = SecretReferenceResolutionHelper.TryResolveSync(raw, "ControlPlane:EventToken");
+        return EvaluateToken(httpRequest, expected);
+    }
 
-        // No token configured => fail closed (PA-060) with 503, so a deployment that has not set a
-        // token does not allow unauthenticated access and operators discover the misconfiguration
-        // rather than silently getting no auth.
+    internal static async Task<IResult?> CheckAuthorizationAsync(
+        HttpRequest httpRequest,
+        IConfiguration configuration,
+        CancellationToken cancellationToken = default)
+    {
+        var raw = ReadConfiguredToken(configuration);
+        var secretProvider = httpRequest.HttpContext?.RequestServices?.GetService<ISecretProvider>();
+        var expected = await SecretReferenceResolutionHelper
+            .ResolveAsync(raw, new(secretProvider, "ControlPlane:EventToken"), cancellationToken)
+            .ConfigureAwait(false);
+        return EvaluateToken(httpRequest, expected);
+    }
+
+    private static string? ReadConfiguredToken(IConfiguration configuration)
+        => configuration["ControlPlane:EventToken"] ?? configuration["HONUA_CONTROL_PLANE_EVENT_TOKEN"];
+
+    private static IResult? EvaluateToken(HttpRequest httpRequest, string? expected)
+    {
         if (string.IsNullOrEmpty(expected))
         {
             return Problem(

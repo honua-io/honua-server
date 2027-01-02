@@ -150,9 +150,8 @@ public static partial class MetadataCompatibilityAnalyzer
                 MetadataCompatibilityCoverageState.NotApplicable));
         }
 
-        foreach (var protocol in (source.EnabledProtocols ?? Array.Empty<string>())
-            .Where(protocol => target.EnabledProtocols is null ||
-                !target.EnabledProtocols.Contains(protocol, StringComparer.OrdinalIgnoreCase)))
+        foreach (var protocol in source.Protocols
+            .Where(protocol => !target.Protocols.Contains(protocol, StringComparer.OrdinalIgnoreCase)))
         {
             findings.Add(Finding(
                 MetadataCompatibilityCode.ServiceProtocolMissing,

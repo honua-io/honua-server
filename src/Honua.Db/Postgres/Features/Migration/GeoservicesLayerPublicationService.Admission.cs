@@ -79,6 +79,37 @@ internal sealed partial class GeoservicesLayerPublicationService
         }
     }
 
+    public async Task RequirePublishedLayersAccessibleAsync(
+        NpgsqlTransaction transaction, StagedLayer staged, CancellationToken cancellationToken)
+    {
+        if (_layerPublishingService is null)
+        {
+            return;
+        }
+
+        var scope = new ImportCommitScope
+        {
+            Transaction = transaction,
+            Schema = staged.Target.Schema,
+            PhysicalTable = staged.Target.Name,
+            StagingTable = staged.StagingTable,
+            FeatureCount = 0,
+            ReplacesExistingTable = true
+        };
+        try
+        {
+            await _layerPublishingService.RequirePublishedLayersAccessibleAsync(scope, cancellationToken).ConfigureAwait(false);
+        }
+        catch (LayerPublishingException ex)
+        {
+            throw new GeoservicesImportAbortedException(
+                $"The layers published from table '{staged.Layer.Request.TableName}' cannot serve the new rows, so the existing table was kept: {ex.Message}")
+            {
+                ErrorCode = ImportValidationErrorCodes.PublicationRefused
+            };
+        }
+    }
+
     private async Task<IReadOnlyList<string>> DescribeBrokenLayersAsync(
         ImportCommitScope scope, ImportReplacementContract.Replacement replacement, CancellationToken cancellationToken)
     {
@@ -109,6 +140,7 @@ internal sealed partial class GeoservicesLayerPublicationService
 
         try
         {
+            await RemapReplacedTableAttachmentsAsync(replaced, CancellationToken.None).ConfigureAwait(false);
             await RefreshReplacedTableAsync(replaced, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)

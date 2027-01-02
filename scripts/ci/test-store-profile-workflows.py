@@ -313,7 +313,7 @@ class StoreProfileWorkflowTests(unittest.TestCase):
         self.assertEqual(verify['env']['HONUA_EXPECTED_STORE_PROFILE'], 'postgis')
         self.assertNotIn('if', verify)
 
-    def test_store_measurement_uses_heavy_runner_and_read_only_profile_cache(self):
+    def test_store_measurement_keeps_native_compiles_hosted_and_a_read_only_profile_cache(self):
         jobs = workflow('store-image-size.yml')['jobs']
         job = jobs['measure']
         selector = jobs['runner-select']
@@ -322,7 +322,7 @@ class StoreProfileWorkflowTests(unittest.TestCase):
         self.assertEqual(job['needs'], 'runner-select')
         self.assertEqual(
             job['runs-on'],
-            "${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(needs.runner-select.outputs.runner || '\"ubuntu-24.04\"') || 'ubuntu-latest' }}")
+            "${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || matrix.compilation == 'aot' && 'ubuntu-24.04' || (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(needs.runner-select.outputs.runner || '\"ubuntu-24.04\"') || 'ubuntu-latest' }}")
         self.assertIn('always() && !cancelled()', job['if'])
         admission = workflow('advisory-runner-select.yml')['jobs']['select']
         # honua-light hosts only offer the snap AWS CLI, which cannot start in the runner sandbox.
@@ -559,7 +559,8 @@ class StoreProfileWorkflowTests(unittest.TestCase):
     def test_nightly_jit_tag_mapping_uses_existing_architecture_tags(self):
         job = workflow('nightly-container-build.yml')['jobs']['manifest-jit']
         script = next(step['run'] for step in job['steps'] if step.get('id') == 'manifest')
-        mapping = script[script.index('repository='):script.index('docker buildx imagetools create')]
+        start = script.index('repository=')
+        mapping = script[start:script.index('esac', start) + len('esac')]
         for tag, source in [('nightly', 'nightly-jit'), ('trunk', 'trunk-jit'),
                             ('nightly-full', 'nightly-jit-full'), ('trunk-full', 'trunk-jit-full'),
                             ('nightly-abc1234-full', 'nightly-jit-abc1234-full'),
@@ -570,6 +571,99 @@ class StoreProfileWorkflowTests(unittest.TestCase):
                                         text=True, capture_output=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout, 'ghcr.io/honua/server:' + source)
+
+    @staticmethod
+    def _run_manifest_jit_with_fake_docker(
+            script: str, tags: list[str], refusals: tuple[int, str] = (2, 'unexpected status: 429 Too Many Requests')
+    ) -> tuple[subprocess.CompletedProcess[str], list[str], list[str]]:
+        failures, error = refusals
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'scripts/ci').mkdir(parents=True)
+            (root / 'scripts/ci/immutable-container-tags.py').write_text(
+                'import sys\nprint(sys.stdin.read(), end="")\n', encoding='utf-8')
+            log, sleeps, attempts = root / 'docker.log', root / 'sleeps.log', root / 'attempts'
+            attempts.write_text('0', encoding='utf-8')
+            bin_dir = root / 'bin'
+            bin_dir.mkdir()
+            docker = bin_dir / 'docker'
+            docker.write_text(
+                '#!/usr/bin/env bash\nset -euo pipefail\nprintf "%s\\n" "$*" >> "$LOG"\n'
+                'if [[ "$*" == *"docker.io/honuaio/honua-server:nightly-jit-abc1234-full-amd64"* ]]; then\n'
+                '  n=$(( $(cat "$ATTEMPTS") + 1 )); printf "%s" "$n" > "$ATTEMPTS"\n'
+                '  if [ "$n" -le "$FAILURES" ]; then echo "ERROR: $REGISTRY_ERROR" >&2; exit 7; fi\n'
+                'fi\n',
+                encoding='utf-8',
+            )
+            docker.chmod(0o755)
+            sleep = bin_dir / 'sleep'
+            sleep.write_text('#!/usr/bin/env bash\nprintf "%s\\n" "$1" >> "$SLEEPS"\n', encoding='utf-8')
+            sleep.chmod(0o755)
+            env = {
+                **os.environ, 'PATH': f"{bin_dir}:{os.environ['PATH']}", 'TAGS': '\n'.join(tags),
+                'IMAGE_VERSION': '2026.1.0-nightly.gabc1234', 'RELEASE_VERSION': '2026.1.0-nightly.gabc1234',
+                'CANDIDATE_SHA': 'a' * 40, 'REGISTRY_GHCR': 'ghcr.io', 'IMAGE_NAME_GHCR': 'honua-io/honua-server',
+                'LOG': str(log), 'SLEEPS': str(sleeps), 'ATTEMPTS': str(attempts),
+                'FAILURES': str(failures), 'REGISTRY_ERROR': error,
+            }
+            result = subprocess.run(['bash', '-c', script], cwd=root, env=env, text=True, capture_output=True)
+            calls = log.read_text(encoding='utf-8').splitlines() if log.exists() else []
+            delays = sleeps.read_text(encoding='utf-8').splitlines() if sleeps.exists() else []
+            return result, calls, delays
+
+    @staticmethod
+    def _full_manifest_script():
+        job = workflow('nightly-container-build.yml')['jobs']['manifest-jit']
+        script = next(step['run'] for step in job['steps'] if step.get('id') == 'manifest')
+        return script.replace('${{ matrix.store_suffix }}', '-full').replace(
+            '${{ needs.select-candidate.outputs.sha7 }}', 'abc1234')
+
+    def test_nightly_jit_manifest_fails_when_the_registry_keeps_failing(self):
+        tags = ['docker.io/honuaio/honua-server:nightly-jit-abc1234-full']
+        cases = [('unexpected status: 401 Unauthorized', 1, []),
+                 ('sha256:ab429cd: unexpected status: 401 Unauthorized', 1, []),
+                 ('sha256:ab-429-cd: unexpected status: 401 Unauthorized', 1, []),
+                 ('unexpected status: 429 Too Many Requests', 5, ['15', '30', '60', '120'])]
+        for error, attempts, waits in cases:
+            with self.subTest(error=error):
+                result, calls, delays = self._run_manifest_jit_with_fake_docker(
+                    self._full_manifest_script(), tags, (99, error))
+                self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
+                self.assertIn(error, result.stderr)
+                self.assertEqual((len(calls), delays), (attempts, waits))
+
+    def test_nightly_jit_manifest_stops_retrying_when_its_time_budget_is_spent(self):
+        script = self._full_manifest_script().replace('retry_budget_seconds=480', 'retry_budget_seconds=20')
+        result, calls, delays = self._run_manifest_jit_with_fake_docker(
+            script, ['docker.io/honuaio/honua-server:nightly-jit-abc1234-full'],
+            (99, 'unexpected status: 429 Too Many Requests'))
+        self.assertEqual((result.returncode, len(calls), delays), (7, 2, ['15']))
+
+    def test_nightly_jit_manifest_batches_by_source_tag_and_retries_429(self):
+        script = self._full_manifest_script()
+        tags = [
+            'ghcr.io/honua-io/honua-server:nightly-full', 'ghcr.io/honua-io/honua-server:nightly-jit-full',
+            'docker.io/honuaio/honua-server:nightly-full', 'docker.io/honuaio/honua-server:nightly-jit-full',
+            'docker.io/honuaio/honua-server:trunk-full', 'docker.io/honuaio/honua-server:trunk-jit-full',
+            'docker.io/honuaio/honua-server:nightly-abc1234-full',
+            'docker.io/honuaio/honua-server:nightly-jit-abc1234-full',
+        ]
+        result, calls, delays = self._run_manifest_jit_with_fake_docker(script, tags)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        # 4 source_tag groups (ghcr nightly, docker nightly, docker trunk, docker sha7) + 2 retries on sha7
+        self.assertEqual(len(calls), 6, calls)
+        expected = [
+            ('ghcr.io/honua-io/honua-server', 'nightly-full', 'nightly-jit-full', 'nightly-jit-full', 1),
+            ('docker.io/honuaio/honua-server', 'nightly-full', 'nightly-jit-full', 'nightly-jit-full', 1),
+            ('docker.io/honuaio/honua-server', 'trunk-full', 'trunk-jit-full', 'trunk-jit-full', 1),
+            ('docker.io/honuaio/honua-server', 'nightly-abc1234-full', 'nightly-jit-abc1234-full',
+             'nightly-jit-abc1234-full', 3),
+        ]
+        for repo, alias, primary, src, count in expected:
+            needle = f'-t {repo}:{alias} -t {repo}:{primary}'
+            suffix = f'{repo}:{src}-amd64 {repo}:{src}-arm64'
+            self.assertEqual(sum(needle in c and c.endswith(suffix) for c in calls), count, calls)
+        self.assertEqual(delays, ['15', '30'])
 
     def test_nightly_container_build_runs_candidate_aot_certification_tests(self):
         job = workflow('nightly-container-build.yml')['jobs']['candidate-aot-certification']

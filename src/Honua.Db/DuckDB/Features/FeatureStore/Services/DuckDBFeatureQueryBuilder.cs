@@ -412,7 +412,8 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         foreach (var clause in request.Query.OrderBy.Value)
         {
             var expression = ResolveStatisticsOrderByExpression(clause.Field, request.Statistics, request.GroupByFields);
-            terms.Add($"{expression} {(clause.Ascending ? "ASC" : "DESC")}");
+            var nullOrdering = GetNullOrderingSuffix(clause.NullOrdering);
+            terms.Add($"{expression} {(clause.Ascending ? "ASC" : "DESC")}{nullOrdering}");
         }
 
         sb.Append(CultureInfo.InvariantCulture, $" ORDER BY {string.Join(", ", terms)}");
@@ -471,20 +472,11 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
             groupByResolved.Add(ResolveDeclaredField(field, mapping, "GROUP BY"));
         }
 
-        var orderByExprs = new List<string>(topFilter.OrderByFields.Length);
-        foreach (var orderBy in topFilter.OrderByFields)
-        {
-            ValidateFieldName(orderBy.Field);
-            var resolved = ResolveDeclaredField(orderBy.Field, mapping, "ORDER BY");
-            var dir = orderBy.Ascending ? "ASC" : "DESC";
-            orderByExprs.Add($"{DuckDBExternalSourceSql.QuoteIdentifier(resolved)} {dir}");
-        }
+        var orderByStr = BuildTopFeaturesWindowOrderBy(topFilter, mapping);
 
         var geometryExpr = BuildGeometryWkbExpression(mapping, query);
         var columnsExpr = BuildAttributeColumnsExpression(mapping, query);
         var partitionFields = string.Join(", ", groupByResolved.Select(DuckDBExternalSourceSql.QuoteIdentifier));
-
-        var orderByStr = string.Join(", ", orderByExprs);
 
         sb.Append(CultureInfo.InvariantCulture,
             $"""
@@ -509,7 +501,40 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         sb.Append(CultureInfo.InvariantCulture,
             $") AS ranked WHERE ranked.rn <= {topFilter.TopCount}");
 
+        if (query.Limit.HasValue || query.Offset.HasValue)
+        {
+            sb.Append(CultureInfo.InvariantCulture,
+                $" ORDER BY ranked.rn, ranked.{mapping.QuotedObjectIdColumn}");
+        }
+
+        AppendPagination(sb, query, ref paramIndex, parameters);
+
         return new ParameterizedQuery(sb.ToString(), parameters);
+    }
+
+    private static string BuildTopFeaturesWindowOrderBy(TopFilter topFilter, DuckDBLayerMapping mapping)
+    {
+        var orderByExprs = new List<string>(topFilter.OrderByFields.Length + 1);
+        var hasObjectIdOrder = false;
+        foreach (var orderBy in topFilter.OrderByFields)
+        {
+            ValidateFieldName(orderBy.Field);
+            var resolved = ResolveDeclaredField(orderBy.Field, mapping, "ORDER BY");
+            if (string.Equals(resolved, mapping.ObjectIdColumn, StringComparison.OrdinalIgnoreCase))
+            {
+                hasObjectIdOrder = true;
+            }
+
+            var dir = orderBy.Ascending ? "ASC" : "DESC";
+            orderByExprs.Add($"{DuckDBExternalSourceSql.QuoteIdentifier(resolved)} {dir}");
+        }
+
+        if (!hasObjectIdOrder)
+        {
+            orderByExprs.Add($"{mapping.QuotedObjectIdColumn} ASC");
+        }
+
+        return string.Join(", ", orderByExprs);
     }
 
     public ParameterizedQuery BuildTopFeaturesCountQuery(
@@ -924,12 +949,16 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         if (query.TextSearch is { } search)
         {
             var searchIndex = paramIndex;
-            var predicate = FeatureTextSearchSql.Build(search, field => { EnsureFieldIsConfigured(field, mapping); ValidateFieldName(field); return DuckDBExternalSourceSql.QuoteIdentifier(field); }, text =>
-            {
-                var marker = "$" + (searchIndex++).ToString(CultureInfo.InvariantCulture);
-                parameters.Add(text);
-                return marker;
-            }, (column, value) => $"STRPOS({column}, {value})");
+            var predicate = FeatureTextSearchSql.Build(
+                search,
+                field => ResolveTextSearchColumnExpression(field, mapping),
+                text =>
+                {
+                    var marker = "$" + (searchIndex++).ToString(CultureInfo.InvariantCulture);
+                    parameters.Add(text);
+                    return marker;
+                },
+                (column, value) => $"STRPOS({column}, {value})");
             paramIndex = searchIndex;
             sb.Append(" AND ").Append(predicate);
         }
@@ -1199,12 +1228,21 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
 
             var resolved = ResolveDeclaredField(orderBy.Field, mapping, "ORDER BY");
             var direction = orderBy.Ascending ? "ASC" : "DESC";
-            clauses.Add($"{DuckDBExternalSourceSql.QuoteIdentifier(resolved)} {direction}");
+            var nullOrdering = GetNullOrderingSuffix(orderBy.NullOrdering);
+            clauses.Add($"{DuckDBExternalSourceSql.QuoteIdentifier(resolved)} {direction}{nullOrdering}");
         }
 
         sb.Append(CultureInfo.InvariantCulture, $" ORDER BY {string.Join(", ", clauses)}");
         AppendPrimaryKeyTiebreakerIfPaged(sb, mapping, query);
     }
+
+    private static string GetNullOrderingSuffix(NullOrdering nullOrdering)
+        => nullOrdering switch
+        {
+            NullOrdering.NullsFirst => " NULLS FIRST",
+            NullOrdering.NullsLast => " NULLS LAST",
+            _ => string.Empty
+        };
 
     private static void AppendPrimaryKeyTiebreakerIfPaged(StringBuilder sb, DuckDBLayerMapping mapping, FeatureQuery query)
     {
@@ -1328,13 +1366,22 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
             fieldName,
             clause);
 
-    private static void EnsureFieldIsConfigured(string fieldName, DuckDBLayerMapping mapping)
+    private static string ResolveTextSearchColumnExpression(string fieldName, DuckDBLayerMapping mapping)
     {
-        if (!mapping.AttributeColumns.Contains(fieldName, StringComparer.OrdinalIgnoreCase))
-        {
-            throw new ArgumentException(
-                $"Field '{fieldName}' is not defined on layer {mapping.LayerId}.");
-        }
+        ValidateFieldName(fieldName);
+        var resolved = RelationalFeatureStoreHelpers.ResolveDeclaredField(
+            new DeclaredFieldScope
+            {
+                LayerId = mapping.LayerId,
+                PrimaryKeyColumn = mapping.ObjectIdColumn,
+                AttributeColumns = mapping.AttributeColumns,
+            },
+            fieldName,
+            "TextSearch");
+        var quoted = DuckDBExternalSourceSql.QuoteIdentifier(resolved);
+        return resolved.Equals(mapping.ObjectIdColumn, StringComparison.OrdinalIgnoreCase)
+            ? $"CAST({quoted} AS VARCHAR)"
+            : quoted;
     }
 
     private static string ValidateCalendarUnit(string unit) =>
@@ -1391,10 +1438,10 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
             {
                 var field = nullMatch.Groups["field"].Value;
                 ValidateFieldName(field);
-                EnsureFieldIsConfigured(field, mapping);
+                var resolved = ResolveDeclaredField(field, mapping, "WHERE");
                 var notToken = nullMatch.Groups["not"].Value;
                 var notClause = string.IsNullOrWhiteSpace(notToken) ? string.Empty : "NOT ";
-                parameterizedExpressions.Add($"{DuckDBExternalSourceSql.QuoteIdentifier(field)} IS {notClause}NULL");
+                parameterizedExpressions.Add($"{DuckDBExternalSourceSql.QuoteIdentifier(resolved)} IS {notClause}NULL");
                 continue;
             }
 
@@ -1404,12 +1451,12 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
             {
                 var field = compMatch.Groups["field"].Value;
                 ValidateFieldName(field);
-                EnsureFieldIsConfigured(field, mapping);
+                var resolved = ResolveDeclaredField(field, mapping, "WHERE");
                 var op = LegacyWhereClauseParser.NormalizeOperator(compMatch.Groups["op"].Value, LegacyWhereGrammar.Basic);
                 var valueToken = compMatch.Groups["value"].Value;
                 var value = LegacyWhereClauseParser.ParseValueToken(valueToken);
 
-                parameterizedExpressions.Add($"{DuckDBExternalSourceSql.QuoteIdentifier(field)} {op} ${paramIndex++}");
+                parameterizedExpressions.Add($"{DuckDBExternalSourceSql.QuoteIdentifier(resolved)} {op} ${paramIndex++}");
                 parameters.Add(value);
                 continue;
             }

@@ -808,7 +808,7 @@ public sealed class MigrationManifestTranslatorTests
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public void Translate_WithGeoServicesManyToManyRelationship_ClassifiesAsAssisted()
+    public void Translate_WithGeoServicesManyToManyRelationship_ClassifiesAsManualReview()
     {
         var inventory = CreateGeoServicesRelationshipInventory(
             classifications:
@@ -829,7 +829,7 @@ public sealed class MigrationManifestTranslatorTests
             .TargetResources.Should().ContainSingle().Subject
             .Relationships.Should().ContainSingle().Subject;
         record.Cardinality.Should().Be("esriRelCardinalityManyToMany");
-        record.Classification.Should().Be(MigrationManifestRelationshipClassifications.Assisted);
+        record.Classification.Should().Be(MigrationManifestRelationshipClassifications.ManualReview);
         record.Reason.Should().Contain("M:N");
         record.RelatedLayerIds.Should().Equal("0", "2", "5");
     }

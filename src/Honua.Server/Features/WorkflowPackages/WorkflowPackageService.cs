@@ -258,6 +258,10 @@ internal sealed partial class WorkflowPackageService(
         var schedule = request.Target == WorkflowPublicationTarget.Schedule
             ? request.Schedule ?? packageVersion.Graph.Schedule
             : null;
+        if (schedule is not null)
+        {
+            schedule = schedule with { TimeZone = Normalize(schedule.TimeZone) };
+        }
         if (request.Target == WorkflowPublicationTarget.Schedule && schedule is null)
         {
             var result = WorkflowPackageValidationResult.Failed(
@@ -1003,7 +1007,7 @@ internal sealed partial class WorkflowPackageService(
         WorkflowPackageGraphCompiler.ValidateScheduledCatalogBindings(steps, version.PackageHash);
 
         var now = clock.GetUtcNow();
-        return new WorkflowDefinition
+        var workflowDefinition = new WorkflowDefinition
         {
             WorkflowId = workflowDefinitionId,
             Name = packageName,
@@ -1013,13 +1017,16 @@ internal sealed partial class WorkflowPackageService(
             {
                 Kind = WorkflowTriggerKind.Cron,
                 CronExpression = schedule.CronExpression,
-                TimeZone = schedule.TimeZone,
+                TimeZone = Normalize(schedule.TimeZone),
                 Enabled = triggerEnabled
             },
             CreatedAt = now,
             UpdatedAt = now,
             Metadata = BuildProvenance(version, workflowDefinitionId, WorkflowPublicationTarget.Schedule, processId: null)
         };
+
+        ValidateCompiledDefinition(workflowDefinition, version.PackageHash);
+        return workflowDefinition;
     }
 
     // The publisher's layer binding is stored on the definition, because later ticks run under an admin identity.
@@ -1277,6 +1284,11 @@ internal sealed partial class WorkflowPackageService(
         if (request.Graph is null)
         {
             throw new ArgumentException("Workflow package graph is required.", nameof(request));
+        }
+
+        if (WorkflowPackageRequestLimits.FindMalformedGraphEntry(request.Graph) is { } malformed)
+        {
+            throw new ArgumentException(malformed);
         }
 
         if (WorkflowPackageRequestLimits.FindExceededLimit(request) is { } exceeded)
