@@ -114,38 +114,17 @@ public sealed partial class WorkflowPackageSchedulePublicationTests
     {
         var clock = new SteppingTimeProvider(new DateTimeOffset(2026, 10, 1, 0, 0, 0, TimeSpan.Zero));
         var packages = new InMemoryWorkflowPackageStore();
-        var innerDefinitions = new FakeWorkflowDefinitionStore();
-        var firstArrived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var allowFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var definitions = new HookedDefinitionStore(
-            innerDefinitions,
-            (_, _, _) => Task.CompletedTask,
-            async (call, _, ct) =>
-            {
-                if (call == 1)
-                {
-                    firstArrived.TrySetResult();
-                    await allowFirst.Task.WaitAsync(ct).ConfigureAwait(false);
-                }
-            });
+        var (innerDefinitions, definitions, firstArrived, allowFirst) = CreateGatedFirstHoldStore();
         var service = CreateService(packages, definitions, clock);
         var version = await PublishableVersionAsync(service, packages);
 
         var firstTask = service.PublishVersionAsync(
-            version.PackageId,
-            version.Version,
-            ScheduleRequest("pub-first", enabled: true, scheduleEnabled: true, cron: "0 0 * * *"),
-            Author(),
-            CancellationToken.None);
+            version.PackageId, version.Version, ScheduleRequest("pub-first", true, true, "0 0 * * *"), Author(), CancellationToken.None);
         await firstArrived.Task;
 
         clock.Advance(TimeSpan.FromMinutes(1));
         var second = await service.PublishVersionAsync(
-            version.PackageId,
-            version.Version,
-            ScheduleRequest("pub-second", enabled: true, scheduleEnabled: true, cron: "30 0 * * *"),
-            Author(),
-            CancellationToken.None);
+            version.PackageId, version.Version, ScheduleRequest("pub-second", true, true, "30 0 * * *"), Author(), CancellationToken.None);
 
         clock.Advance(TimeSpan.FromMinutes(1));
         allowFirst.SetResult();
@@ -157,6 +136,29 @@ public sealed partial class WorkflowPackageSchedulePublicationTests
         var publications = await service.ListPublicationsAsync(version.PackageId, CancellationToken.None);
         Assert.Equal(WorkflowPublicationStatus.Active, publications.Single(item => item.PublicationId == first.PublicationId).Status);
         Assert.Equal(WorkflowPublicationStatus.Disabled, publications.Single(item => item.PublicationId == second.PublicationId).Status);
+    }
+
+    private static (
+        FakeWorkflowDefinitionStore Inner,
+        HookedDefinitionStore Hooked,
+        TaskCompletionSource FirstArrived,
+        TaskCompletionSource AllowFirst) CreateGatedFirstHoldStore()
+    {
+        var inner = new FakeWorkflowDefinitionStore();
+        var firstArrived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hooked = new HookedDefinitionStore(
+            inner,
+            (_, _, _) => Task.CompletedTask,
+            async (call, _, ct) =>
+            {
+                if (call == 1)
+                {
+                    firstArrived.TrySetResult();
+                    await allowFirst.Task.WaitAsync(ct).ConfigureAwait(false);
+                }
+            });
+        return (inner, hooked, firstArrived, allowFirst);
     }
 
     private sealed class SteppingTimeProvider(DateTimeOffset initial) : TimeProvider
