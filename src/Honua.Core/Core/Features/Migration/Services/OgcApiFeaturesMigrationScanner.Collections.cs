@@ -305,9 +305,7 @@ public sealed partial class OgcApiFeaturesMigrationScanner
     }
 
     private static Uri? FindNextCollectionsPageUri(JsonElement root, Uri currentPageUri)
-        => ReadLinks(root)
-            .Where(static link => IsRel(link, "next"))
-            .OrderBy(static link => GetJsonLinkPreference(link.Type))
+        => OrderByMediaTypePreference(ReadLinks(root).Where(static link => IsRel(link, "next")), "application/json")
             .Select(link => ResolvePageRelativeUri(link.Href, currentPageUri))
             .FirstOrDefault(static uri => uri is not null);
 
@@ -325,12 +323,21 @@ public sealed partial class OgcApiFeaturesMigrationScanner
                 : null;
     }
 
-    private static int GetJsonLinkPreference(string? mediaType)
-        => string.IsNullOrWhiteSpace(mediaType)
-            ? 1
-            : mediaType.Contains("json", StringComparison.OrdinalIgnoreCase)
-                ? 0
-                : 2;
+    private static int GetJsonLinkPreference(string? mediaType, string? preferredMediaType = null)
+    {
+        if (string.IsNullOrWhiteSpace(mediaType))
+        {
+            return 2;
+        }
+
+        var bare = mediaType.Split(';', 2)[0].Trim();
+        if (preferredMediaType is not null && bare.Equals(preferredMediaType, StringComparison.OrdinalIgnoreCase))
+        {
+            return 0;
+        }
+
+        return bare.Contains("json", StringComparison.OrdinalIgnoreCase) ? 1 : 3;
+    }
 
     private static string NormalizePageKey(Uri uri)
         => uri.GetLeftPart(UriPartial.Query);

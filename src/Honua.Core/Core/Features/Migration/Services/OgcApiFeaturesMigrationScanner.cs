@@ -151,9 +151,9 @@ public sealed partial class OgcApiFeaturesMigrationScanner : IOgcApiFeaturesMigr
         OgcApiFeaturesLink[] landingLinks,
         Uri serviceUri)
     {
-        var collectionsUri = FindLinkUri(landingLinks, serviceUri, static link => IsRel(link, "data") || LinkLooksLikeCollections(link))
+        var collectionsUri = FindJsonLinkUri(landingLinks, serviceUri, static link => IsRel(link, "data") || LinkLooksLikeCollections(link))
             ?? MigrationSourceUrls.AppendPath(serviceUri, "collections");
-        var conformanceUri = FindLinkUri(landingLinks, serviceUri, static link => IsRel(link, "conformance"))
+        var conformanceUri = FindJsonLinkUri(landingLinks, serviceUri, static link => IsRel(link, "conformance"))
             ?? MigrationSourceUrls.AppendPath(serviceUri, "conformance");
         return (collectionsUri, conformanceUri);
     }
@@ -281,7 +281,7 @@ public sealed partial class OgcApiFeaturesMigrationScanner : IOgcApiFeaturesMigr
         OgcApiFeaturesLink[] links,
         CollectionReadRequest input)
     {
-        var itemsUri = FindLinkUri(links, input.ServiceUri, static link => IsRel(link, "items") || LinkLooksLikeItems(link))
+        var itemsUri = FindGeoJsonLinkUri(links, input.ServiceUri, static link => IsRel(link, "items") || LinkLooksLikeItems(link))
             ?? MigrationSourceUrls.AppendPath(input.ServiceUri, $"collections/{Uri.EscapeDataString(input.Id)}/items");
         itemsUri = AddMissingQueryParameter(itemsUri, "limit", Math.Max(input.ScanRequest.ItemsProbeLimit, 1).ToString(CultureInfo.InvariantCulture));
 
@@ -593,11 +593,25 @@ public sealed partial class OgcApiFeaturesMigrationScanner : IOgcApiFeaturesMigr
         return null;
     }
 
-    private static Uri? FindLinkUri(
+    private static Uri? FindJsonLinkUri(
         IEnumerable<OgcApiFeaturesLink> links,
         Uri baseUri,
         Func<OgcApiFeaturesLink, bool> predicate)
-        => links.Where(predicate)
+        => ResolvePreferredLinkUri(OrderByMediaTypePreference(links.Where(predicate), "application/json"), baseUri);
+
+    private static Uri? FindGeoJsonLinkUri(
+        IEnumerable<OgcApiFeaturesLink> links,
+        Uri baseUri,
+        Func<OgcApiFeaturesLink, bool> predicate)
+        => ResolvePreferredLinkUri(OrderByMediaTypePreference(links.Where(predicate), "application/geo+json"), baseUri);
+
+    private static IEnumerable<OgcApiFeaturesLink> OrderByMediaTypePreference(
+        IEnumerable<OgcApiFeaturesLink> links,
+        string preferredMediaType)
+        => links.OrderBy(link => GetJsonLinkPreference(link.Type, preferredMediaType));
+
+    private static Uri? ResolvePreferredLinkUri(IEnumerable<OgcApiFeaturesLink> links, Uri baseUri)
+        => links
             .Select(link => MigrationSourceUrls.ResolveUri(link.Href, baseUri))
             .FirstOrDefault(static uri => uri != null);
 
