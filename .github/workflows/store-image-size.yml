@@ -73,9 +73,6 @@ jobs:
     timeout-minutes: ${{ matrix.compilation == 'aot' && 180 || 30 }}
     env:
       IMAGE: honua-store-measure:${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.profile }}-${{ matrix.compilation }}-${{ matrix.arch }}
-    # ARM64 Native AOT is the primary rc.3 deploy target and stays blocking;
-    # the legacy amd64 AOT leg remains advisory while JIT fallback gates stay active.
-    continue-on-error: ${{ matrix.compilation == 'aot' && matrix.arch != 'arm64' }}
     strategy:
       fail-fast: false
       matrix:

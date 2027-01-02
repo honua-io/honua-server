@@ -8,13 +8,122 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
-from typing import Sequence
+from typing import Any, Sequence
+
+BLOCKING_SEVERITIES = frozenset({"CRITICAL", "HIGH"})
+KNOWN_SEVERITIES = frozenset({"CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN", "INFO", "NONE"})
+HIGH_SECURITY_SEVERITY_FLOOR = 7.0
+SEVERITY_MESSAGE_PATTERN = re.compile(
+    r"\bSeverity:\s*(CRITICAL|HIGH|MEDIUM|LOW|UNKNOWN|INFO|NONE)\b",
+    re.IGNORECASE,
+)
+
+
+def _rule_index(run: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    tool = run.get("tool")
+    driver = tool.get("driver") if isinstance(tool, dict) else None
+    rules = driver.get("rules") if isinstance(driver, dict) else None
+    if not isinstance(rules, list):
+        return {}
+    return {
+        rule["id"]: rule
+        for rule in rules
+        if isinstance(rule, dict) and isinstance(rule.get("id"), str)
+    }
+
+
+def _severity_label_from_properties(properties: object) -> str | None:
+    if not isinstance(properties, dict):
+        return None
+    direct = properties.get("severity")
+    if isinstance(direct, str) and direct.upper() in KNOWN_SEVERITIES:
+        return direct.upper()
+    tags = properties.get("tags")
+    if not isinstance(tags, list):
+        return None
+    for tag in tags:
+        if isinstance(tag, str) and tag.upper() in KNOWN_SEVERITIES:
+            return tag.upper()
+    return None
+
+
+def _severity_label(entry: dict[str, Any]) -> str | None:
+    from_props = _severity_label_from_properties(entry.get("properties"))
+    if from_props is not None:
+        return from_props
+    message = entry.get("message")
+    text = message.get("text") if isinstance(message, dict) else None
+    if not isinstance(text, str):
+        return None
+    match = SEVERITY_MESSAGE_PATTERN.search(text)
+    return match.group(1).upper() if match else None
+
+
+def _severity_score_is_blocking(entry: dict[str, Any]) -> bool | None:
+    properties = entry.get("properties")
+    raw_score = properties.get("security-severity") if isinstance(properties, dict) else None
+    if raw_score is None:
+        return None
+    try:
+        return float(raw_score) >= HIGH_SECURITY_SEVERITY_FLOOR
+    except (TypeError, ValueError):
+        return None
+
+
+def _sarif_level_is_blocking(level: object) -> bool | None:
+    if not isinstance(level, str):
+        return None
+    normalized = level.lower()
+    if normalized == "error":
+        return True
+    if normalized in ("warning", "note", "none"):
+        return False
+    return None
+
+
+def _is_blocking_finding(result: dict[str, Any], rules: dict[str, dict[str, Any]]) -> bool:
+    rule_id = result.get("ruleId")
+    rule = rules.get(rule_id, {}) if isinstance(rule_id, str) else {}
+
+    label = _severity_label(result) or _severity_label(rule)
+    if label is not None:
+        return label in BLOCKING_SEVERITIES
+
+    score_verdict = _severity_score_is_blocking(result)
+    if score_verdict is None:
+        score_verdict = _severity_score_is_blocking(rule)
+    if score_verdict is not None:
+        return score_verdict
+
+    default_config = rule.get("defaultConfiguration")
+    rule_level = default_config.get("level") if isinstance(default_config, dict) else None
+    level_verdict = _sarif_level_is_blocking(result.get("level"))
+    if level_verdict is None:
+        level_verdict = _sarif_level_is_blocking(rule_level)
+    return True if level_verdict is None else level_verdict
+
+
+def _count_run_findings(run: dict[str, Any]) -> int:
+    results = run.get("results")
+    if results is None:
+        return 0
+    if not isinstance(results, list):
+        raise ValueError("Trivy SARIF 'results' field is not an array")
+    rules = _rule_index(run)
+    total = 0
+    for result in results:
+        if not isinstance(result, dict):
+            raise ValueError("Trivy SARIF 'results' entry is not an object")
+        if _is_blocking_finding(result, rules):
+            total += 1
+    return total
 
 
 def count_sarif_findings(sarif_path: Path) -> int:
-    """Return total finding count across SARIF runs, or raise ValueError if unreadable."""
+    """Return CRITICAL/HIGH finding count across SARIF runs, or raise ValueError if unreadable."""
     if not sarif_path.is_file():
         raise ValueError(f"Trivy SARIF output not found at {sarif_path}")
 
@@ -35,12 +144,7 @@ def count_sarif_findings(sarif_path: Path) -> int:
     for run in runs:
         if not isinstance(run, dict):
             raise ValueError("Trivy SARIF 'runs' entry is not an object")
-        results = run.get("results")
-        if results is None:
-            continue
-        if not isinstance(results, list):
-            raise ValueError("Trivy SARIF 'results' field is not an array")
-        total += len(results)
+        total += _count_run_findings(run)
     return total
 
 

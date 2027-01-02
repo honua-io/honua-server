@@ -11,6 +11,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import yaml
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_PATH = Path(__file__).resolve().parent / "check-trivy-sarif.py"
 
 
@@ -25,10 +28,25 @@ def load_module():
 CHECK = load_module()
 
 
-def write_sarif(directory: Path, results: list[dict]) -> Path:
+def write_sarif(directory: Path, results: list[dict], rules: list[dict] | None = None) -> Path:
     sarif = directory / "scan.sarif"
-    sarif.write_text(json.dumps({"runs": [{"results": results}]}), encoding="utf-8")
+    run: dict = {"results": results}
+    if rules is not None:
+        run["tool"] = {"driver": {"name": "Trivy", "rules": rules}}
+    sarif.write_text(json.dumps({"runs": [run]}), encoding="utf-8")
     return sarif
+
+
+def make_rule(rule_id: str, severity: str, score: str) -> dict:
+    level = {"CRITICAL": "error", "HIGH": "error", "MEDIUM": "warning"}.get(severity, "note")
+    return {
+        "id": rule_id,
+        "defaultConfiguration": {"level": level},
+        "properties": {
+            "security-severity": score,
+            "tags": ["vulnerability", "security", severity],
+        },
+    }
 
 
 class CheckTrivySarifTests(unittest.TestCase):
@@ -78,6 +96,65 @@ class CheckTrivySarifTests(unittest.TestCase):
                     code = CHECK.main(["--sarif", str(sarif), "--mode", mode, "--summary", str(summary)])
                     self.assertEqual(code, 2, f"{sarif.name} in {mode} mode must fail")
                     self.assertIn("valid SARIF", summary.read_text(encoding="utf-8"))
+
+    def test_low_medium_and_unknown_findings_return_zero_and_pass_publish(self) -> None:
+        rules = [
+            make_rule("CVE-2026-0100", "LOW", "3.1"),
+            make_rule("CVE-2026-0101", "MEDIUM", "5.3"),
+            make_rule("CVE-2026-0102", "UNKNOWN", "0.0"),
+        ]
+        results = [
+            {"ruleId": "CVE-2026-0100", "level": "note", "message": {"text": "Severity: LOW"}},
+            {"ruleId": "CVE-2026-0101", "level": "warning", "message": {"text": "Severity: MEDIUM"}},
+            {"ruleId": "CVE-2026-0102", "level": "note", "message": {"text": "Severity: UNKNOWN"}},
+            {"ruleId": "CVE-2026-0103", "level": "warning"},
+            {"ruleId": "CVE-2026-0104", "properties": {"security-severity": "6.9"}},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sarif = write_sarif(root, results, rules=rules)
+            summary = root / "publish.md"
+            self.assertEqual(CHECK.count_sarif_findings(sarif), 0)
+            code = CHECK.main(["--sarif", str(sarif), "--mode", "publish", "--summary", str(summary)])
+            self.assertEqual(code, 0)
+            self.assertIn("clean", summary.read_text(encoding="utf-8"))
+
+    def test_mixed_severities_count_only_critical_and_high_findings(self) -> None:
+        rules = [
+            make_rule("CVE-2026-0200", "CRITICAL", "9.8"),
+            make_rule("CVE-2026-0201", "HIGH", "7.5"),
+            make_rule("CVE-2026-0202", "MEDIUM", "6.5"),
+            make_rule("CVE-2026-0203", "LOW", "2.0"),
+            make_rule("CVE-2026-0204", "UNKNOWN", "0.0"),
+        ]
+        results = [
+            {"ruleId": "CVE-2026-0200", "level": "error"},
+            {"ruleId": "CVE-2026-0201", "level": "error"},
+            {"ruleId": "CVE-2026-0202", "level": "warning"},
+            {"ruleId": "CVE-2026-0203", "level": "note"},
+            {"ruleId": "CVE-2026-0204", "level": "note"},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sarif = write_sarif(root, results, rules=rules)
+            summary = root / "publish.md"
+            self.assertEqual(CHECK.count_sarif_findings(sarif), 2)
+            code = CHECK.main(["--sarif", str(sarif), "--mode", "publish", "--summary", str(summary)])
+            self.assertEqual(code, 1)
+            self.assertIn("2 CRITICAL/HIGH", summary.read_text(encoding="utf-8"))
+
+    def test_geoai_workflow_limits_trivy_sarif_severities(self) -> None:
+        workflow = yaml.safe_load(
+            (REPO_ROOT / ".github/workflows/worker-nvidia-geoai-image.yml").read_text(encoding="utf-8")
+        )
+        steps = workflow["jobs"]["build-scan-sign"]["steps"]
+        scan_step = next(step for step in steps if step.get("name") == "Scan image with Trivy (CRITICAL/HIGH)")
+        scan_with = scan_step["with"]
+        self.assertEqual(scan_with.get("severity"), "CRITICAL,HIGH")
+        self.assertIsInstance(scan_with.get("ignore-unfixed"), bool)
+        self.assertTrue(scan_with.get("ignore-unfixed"))
+        self.assertIsInstance(scan_with.get("limit-severities-for-sarif"), bool)
+        self.assertTrue(scan_with.get("limit-severities-for-sarif"))
 
 
 if __name__ == "__main__":

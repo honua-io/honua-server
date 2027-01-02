@@ -266,6 +266,38 @@ class WorkerPublicationTests(unittest.TestCase):
             self.assertEqual("${{ github.token }}", steps[names.index(name)]["env"]["GH_TOKEN"])
         self.assertEqual("${{ github.token }}", workflow["jobs"]["publish-nightly"]["env"]["GH_TOKEN"])
 
+    def test_worker_workflows_cancel_in_progress_only_on_pull_requests(self):
+        expected = "${{ github.event_name == 'pull_request' }}"
+        for name in ("worker-gdal-image.yml", "worker-nvidia-geoai-image.yml"):
+            with self.subTest(workflow=name):
+                workflow = yaml.safe_load((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
+                self.assertEqual(expected, workflow["concurrency"]["cancel-in-progress"])
+
+    def test_geoai_pin_check_fails_when_forbidden_ref_or_range_is_present(self):
+        workflow = yaml.safe_load(
+            (ROOT / ".github/workflows/worker-nvidia-geoai-image.yml").read_text(encoding="utf-8")
+        )
+        steps = workflow["jobs"]["build-scan-sign"]["steps"]
+        pin_step = next(step for step in steps if step.get("name") == "Verify Dockerfile supply-chain pins")
+        base_dockerfile = (ROOT / "docker/worker-nvidia-geoai/Dockerfile").read_text(encoding="utf-8")
+        cases = (
+            ("valid", "", True),
+            ("geonemo-main-ref", "\nARG GEONEMO_GIT_REF=main\n", False),
+            ("unpinned-pip-range", '\nRUN pip install "requests>=2.0"\n', False),
+        )
+        for label, suffix, should_pass in cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as directory:
+                target = Path(directory) / "docker/worker-nvidia-geoai/Dockerfile"
+                target.parent.mkdir(parents=True)
+                target.write_text(base_dockerfile + suffix, encoding="utf-8")
+                result = subprocess.run(
+                    ["bash", "-c", pin_step["run"]],
+                    cwd=directory,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(result.returncode == 0, should_pass, result.stdout + result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
