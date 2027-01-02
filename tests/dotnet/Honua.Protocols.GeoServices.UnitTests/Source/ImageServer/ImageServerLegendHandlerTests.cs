@@ -241,7 +241,7 @@ public class ImageServerLegendHandlerTests
 
         // The same renderingRule the exportImage path threads onto RasterQuery.Colormap.
         const string renderingRule =
-            """{"rasterFunction":"Colormap","rasterFunctionArguments":{"Colorramp":{"type":"algorithmic","fromColor":[0,0,0],"toColor":[255,255,255],"algorithm":"esriHSVAlgorithm"}}}""";
+            """{"rasterFunction":"Colormap","rasterFunctionArguments":{"Colorramp":{"type":"algorithmic","fromColor":[255,0,0],"toColor":[0,0,255],"algorithm":"esriHSVAlgorithm"}}}""";
 
         var context = CreateImageServerContext();
         var result = await _handler.GetLegendAsync(context, 1, CancellationToken.None, renderingRule);
@@ -261,6 +261,8 @@ public class ImageServerLegendHandlerTests
         for (var i = 0; i < sortedStops.Length; i++)
         {
             legend[i].Values.Should().Equal(sortedStops[i].Value, sortedStops[i].Value);
+            ReadSwatchColor(legend[i]).Should().Be(new SKColor(
+                sortedStops[i].Red, sortedStops[i].Green, sortedStops[i].Blue, sortedStops[i].Alpha));
         }
     }
 
