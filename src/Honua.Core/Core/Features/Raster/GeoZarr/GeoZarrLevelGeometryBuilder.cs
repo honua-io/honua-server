@@ -177,28 +177,57 @@ internal static class GeoZarrLevelGeometryBuilder
         {
             if (input.Level.Scale is { Length: >= 2 } scale)
             {
-                var scaleY = scale[^2];
-                var scaleX = scale[^1];
-                var tx = input.Level.Translation is { Length: >= 1 } trX ? trX[^1] : 0.0;
-                var ty = input.Level.Translation is { Length: >= 2 } trY ? trY[^2] : 0.0;
-                return
-                [
-                    parentTransform[0] * scaleX,
-                    0.0,
-                    parentTransform[2] + (tx * parentTransform[0]),
-                    0.0,
-                    parentTransform[4] * scaleY,
-                    parentTransform[5] + (ty * parentTransform[4]),
-                ];
+                return DeriveExplicitScaleTransform(parentTransform, scale, input.Level.Translation);
             }
 
-            if (input.ParentLevel.SpatialBbox is { Length: 4 } parentBbox)
+            if (input.ParentLevel.SpatialShape is { Length: 2 } parentShape
+                && actualShape is { Length: 2 }
+                && actualShape[0] > 0
+                && actualShape[1] > 0)
             {
-                return GeoZarrSpatialParser.DeriveNorthUpTransform(parentBbox, actualShape);
+                return DeriveShapeRatioTransform(
+                    parentTransform,
+                    (parentShape, actualShape),
+                    input.RootSpatial.Registration);
             }
         }
 
         return input.RootSpatial.AffineTransform;
+    }
+
+    private static double[] DeriveExplicitScaleTransform(
+        double[] parentTransform,
+        double[] scale,
+        double[]? translation)
+    {
+        var scaleY = scale[^2];
+        var scaleX = scale[^1];
+        var tx = translation is { Length: >= 1 } trX ? trX[^1] : 0.0;
+        var ty = translation is { Length: >= 2 } trY ? trY[^2] : 0.0;
+        return
+        [
+            parentTransform[0] * scaleX,
+            0.0,
+            parentTransform[2] + (tx * parentTransform[0]),
+            0.0,
+            parentTransform[4] * scaleY,
+            parentTransform[5] + (ty * parentTransform[4]),
+        ];
+    }
+
+    private static double[] DeriveShapeRatioTransform(
+        double[] parentTransform,
+        (int[] Parent, int[] Child) shapes,
+        string registration)
+    {
+        var scaleY = (double)shapes.Parent[0] / shapes.Child[0];
+        var scaleX = (double)shapes.Parent[1] / shapes.Child[1];
+        var childA = parentTransform[0] * scaleX;
+        var childE = parentTransform[4] * scaleY;
+        var isNode = string.Equals(registration, "node", StringComparison.Ordinal);
+        var childC = isNode ? parentTransform[2] + (0.5 * (childA - parentTransform[0])) : parentTransform[2];
+        var childF = isNode ? parentTransform[5] + (0.5 * (childE - parentTransform[4])) : parentTransform[5];
+        return [childA, 0.0, childC, 0.0, childE, childF];
     }
 
     private static int FindDimIndex(ZarrArrayMetadata array, string? declared, SpatialAxisKind axis)

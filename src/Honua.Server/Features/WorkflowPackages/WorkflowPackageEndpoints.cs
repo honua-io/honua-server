@@ -691,7 +691,8 @@ internal static class WorkflowPackageEndpoints
             return "Workflow package graph is required.";
         }
 
-        return WorkflowPackageRequestLimits.FindExceededLimit(request);
+        return WorkflowPackageRequestLimits.FindMalformedGraphEntry(request.Graph)
+            ?? WorkflowPackageRequestLimits.FindExceededLimit(request);
     }
 
     private static void LogEndpointFailure(HttpContext context, string operation, Exception ex)

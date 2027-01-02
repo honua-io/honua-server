@@ -45,15 +45,18 @@ public sealed class FormCompatibilityEndpointTests : IAsyncLifetime
         manifest.CurrentPublishedVersion.Should().Be(published.Version);
     }
 
-    [IntegrationTest]
+    [IntegrationTheory]
+    [InlineData(999)]
+    [InlineData(0)]
+    [InlineData(-1)]
     [Operation(Operations.Configuration)]
     [Endpoint("GET /api/v1/forms/{formId}/compatibility")]
-    public async Task Compatibility_UnknownClientVersion_RequiresMigration()
+    public async Task Compatibility_UnknownClientVersion_RequiresMigration(int clientVersion)
     {
         var published = await PublishPackageAsync(CreatePackage("Compatibility unknown"));
 
         var manifest = await GetJsonAsync(
-            $"/api/v1/forms/{published.FormId}/compatibility?clientVersion=999",
+            $"/api/v1/forms/{published.FormId}/compatibility?clientVersion={clientVersion}",
             FormPackageJsonContext.Default.FormCompatibilityManifest);
 
         manifest.Compatibility.Should().Be(FormCompatibilityLevel.Unknown);

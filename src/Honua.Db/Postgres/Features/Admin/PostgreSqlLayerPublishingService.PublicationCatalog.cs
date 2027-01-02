@@ -38,6 +38,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         public string? ManagedCopySchema { get; init; }
 
+        // False for a source that is only read: it has no copied rows to take over.
+        public bool RowsCopied { get; init; }
+
         public required string ResourcePrimaryKeyColumn { get; init; }
 
         public string? ResourceGeometryColumn { get; init; }
@@ -115,6 +118,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
         await AcquireLayerPublishLockAsync(connection, transaction, plan.SourceSchema, plan.PublishedTable, cancellationToken)
             .ConfigureAwait(false);
         await plan.RequireSourceTableUnpublished(transaction).ConfigureAwait(false);
+        if (plan.RowsCopied)
+        {
+            await TakeOwnershipOfCopyAsync(transaction, plan.LayerId, cancellationToken).ConfigureAwait(false);
+        }
 
         var dataExtent = await WriteLayerCatalogRowsAsync(transactions, plan, cancellationToken).ConfigureAwait(false);
         var metadataMutation = await ProjectPublishedLayerMetadataAsync(
