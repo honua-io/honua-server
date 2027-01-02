@@ -57,8 +57,9 @@ public sealed partial class OpsFindingsServiceTests
             item => item.SourceId == OpsFindingsService.LayerSourceDriftSourceId);
         Assert.Equal(EvidencePostureVocabulary.Completeness.Partial, source.Completeness);
         Assert.Contains(EvidencePostureVocabulary.ReasonCodes.Truncated, source.ReasonCodes);
+        string[] layerRules = [OpsFindingsService.RuleLayerSourceDrift, OpsFindingsService.RuleLayerUnreadable, OpsFindingsService.RuleLayerEmptied];
         Assert.Equal(
-            [OpsFindingId.Create(OpsFindingsService.RuleLayerSourceDrift, new OpsFindingSubject { WorkloadId = "layer:42" })],
+            layerRules.Select(static rule => OpsFindingId.Create(rule, new OpsFindingSubject { WorkloadId = "layer:42" })),
             evaluation.UncheckedFindingIds);
     }
 
@@ -77,6 +78,23 @@ public sealed partial class OpsFindingsServiceTests
             item => item.SourceId == OpsFindingsService.LayerSourceDriftSourceId);
         Assert.Equal(EvidencePostureVocabulary.Completeness.Unavailable, source.Completeness);
         Assert.Contains(EvidencePostureVocabulary.ReasonCodes.SourceUnavailable, source.ReasonCodes);
+    }
+
+    [UnitTheory]
+    [Operation(Operations.TestInfrastructure)]
+    [InlineData(true, OpsFindingSeverity.Critical, "Layer 'parcels' cannot be read")]
+    [InlineData(false, OpsFindingSeverity.Warning, "Layer 'parcels' did not answer in time")]
+    public async Task Evaluate_LayerThatCannotBeRead_IsCriticalOnlyWhenTheDatabaseRefusedTheRead(bool refused, OpsFindingSeverity severity, string title)
+    {
+        var probe = Substitute.For<ILayerSourceDriftProbe>();
+        probe.ScanAsync(Arg.Any<CancellationToken>())
+            .Returns(new LayerSourceDriftScanResult([new LayerSourceDriftEntry(42, "parcels") { ReadFailure = "no answer", ReadRefused = refused }]));
+
+        var evaluation = await CreateDriftService(probe).EvaluateWithEvidenceAsync();
+
+        var finding = Assert.Single(evaluation.Findings, item => item.Rule == OpsFindingsService.RuleLayerUnreadable);
+        Assert.Equal(severity, finding.Severity);
+        Assert.Equal(title, finding.Title);
     }
 
     private static OpsFindingsService CreateDriftService(ILayerSourceDriftProbe probe)

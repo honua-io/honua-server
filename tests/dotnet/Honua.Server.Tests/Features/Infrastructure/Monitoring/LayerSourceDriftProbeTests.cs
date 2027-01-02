@@ -17,6 +17,7 @@ using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Npgsql;
 using NSubstitute;
@@ -217,7 +218,10 @@ public sealed class LayerSourceDriftProbeTests
     }
 
     private static Task<HealthCheckResult> HealthAsync(ILayerSourceDriftProbe probe)
-        => new PublishedLayersHealthCheck(new OpsFindingsExtendedSignals { LayerSourceDriftProbe = probe }).CheckHealthAsync(new HealthCheckContext());
+        => new PublishedLayersHealthCheck(new ServiceCollection()
+                .AddSingleton(new OpsFindingsExtendedSignals { LayerSourceDriftProbe = probe })
+                .BuildServiceProvider())
+            .CheckHealthAsync(new HealthCheckContext());
 
     private static async Task ExecuteAsync(NpgsqlConnection connection, string sql)
     {

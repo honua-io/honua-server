@@ -7,14 +7,15 @@ using Microsoft.Extensions.Diagnostics.HealthChecks;
 namespace Honua.Server.Features.HealthCheck;
 
 // Says which published layers users cannot use, so that a healthy server never hides a layer that answers nobody.
-internal sealed class PublishedLayersHealthCheck(OpsFindingsExtendedSignals signals) : IHealthCheck
+// The health service reports a failure inside a check, but a check that cannot be built fails the whole answer, so the signals are resolved inside.
+internal sealed class PublishedLayersHealthCheck(IServiceProvider services) : IHealthCheck
 {
     internal const string CheckName = "published-layers";
     private const int NamedLayers = 10;
 
     public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default)
     {
-        if (signals.LayerSourceDriftProbe is not { } probe)
+        if (services.GetRequiredService<OpsFindingsExtendedSignals>().LayerSourceDriftProbe is not { } probe)
         {
             return HealthCheckResult.Healthy("Published layers are not checked on this server.");
         }
