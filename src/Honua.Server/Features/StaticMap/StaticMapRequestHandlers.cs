@@ -324,12 +324,17 @@ internal static partial class StaticMapEndpoints
             var canvas = surface.Canvas;
             canvas.Clear(parameters.Format == "jpeg" ? SKColors.White : SKColors.Transparent);
 
-            // For center/zoom (renderSrid=3857), render in Mercator for correct pixel placement.
+            // For center/zoom (renderSrid=3857), keep the unclamped Mercator extent so
+            // low-zoom or near-antimeridian views keep uniform scale and center placement.
             // For bbox (renderSrid=4326), render in geographic as the user-specified extent defines.
             var useMercator = renderSrid == 3857;
-            var renderExtent = useMercator
-                ? CoordinateTransformer.TransformExtent(extent, 4326, 3857)
-                : extent;
+            var renderExtent = useMercator && parameters.Lon.HasValue && parameters.Lat.HasValue && parameters.Zoom.HasValue
+                ? CenterZoomToMercatorExtent(
+                    (parameters.Lon.Value, parameters.Lat.Value, parameters.Zoom.Value),
+                    (parameters.Width, parameters.Height))
+                : useMercator
+                    ? CoordinateTransformer.TransformExtent(extent, 4326, 3857)
+                    : extent;
             var transform = SkiaMapRenderer.BuildTransform(renderExtent, renderWidth, renderHeight);
 
             // Derived from the rendered extent rather than parameters.Zoom: the static map zoom is
@@ -686,25 +691,28 @@ internal static partial class StaticMapEndpoints
 
     // ----- Coordinate helpers -----
 
+    internal static RenderExtent CenterZoomToMercatorExtent(
+        (double Lon, double Lat, int Zoom) center,
+        (int Width, int Height) size)
+    {
+        var metersPerPixel = EarthCircumference / (256.0 * Math.Pow(2, center.Zoom));
+        var (cx, cy) = CoordinateTransformer.LonLatToWebMercator(center.Lon, center.Lat);
+        var halfW = size.Width / 2.0 * metersPerPixel;
+        var halfH = size.Height / 2.0 * metersPerPixel;
+        return new RenderExtent(cx - halfW, cy - halfH, cx + halfW, cy + halfH);
+    }
+
     internal static RenderExtent CenterZoomToExtent(
         double lon, double lat, int zoom, int width, int height)
     {
-        // Metres per pixel in the projected Web Mercator coordinate space.
-        var metersPerPixel = EarthCircumference / (256.0 * Math.Pow(2, zoom));
-
-        // Project the center to Web Mercator (internally clamps lat to ±85.0511°).
-        var (cx, cy) = CoordinateTransformer.LonLatToWebMercator(lon, lat);
-
-        // Offset in projected metres.
-        var halfW = width / 2.0 * metersPerPixel;
-        var halfH = height / 2.0 * metersPerPixel;
+        var mercator = CenterZoomToMercatorExtent((lon, lat, zoom), (width, height));
 
         // Clamp to the Web Mercator world bounds before inverse-projecting.
         var worldHalf = SpatialConstants.EarthRadius * Math.PI; // ≈ 20 037 508.34 m
-        var minX = Math.Clamp(cx - halfW, -worldHalf, worldHalf);
-        var maxX = Math.Clamp(cx + halfW, -worldHalf, worldHalf);
-        var minY = Math.Clamp(cy - halfH, -worldHalf, worldHalf);
-        var maxY = Math.Clamp(cy + halfH, -worldHalf, worldHalf);
+        var minX = Math.Clamp(mercator.MinX, -worldHalf, worldHalf);
+        var maxX = Math.Clamp(mercator.MaxX, -worldHalf, worldHalf);
+        var minY = Math.Clamp(mercator.MinY, -worldHalf, worldHalf);
+        var maxY = Math.Clamp(mercator.MaxY, -worldHalf, worldHalf);
 
         // Inverse-project corners back to geographic coordinates.
         var (minLon, minLat) = CoordinateTransformer.WebMercatorToLonLat(minX, minY);

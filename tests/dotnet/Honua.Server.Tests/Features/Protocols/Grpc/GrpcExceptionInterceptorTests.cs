@@ -3,12 +3,10 @@
 
 using FluentAssertions;
 using Grpc.Core;
-using Grpc.Core.Interceptors;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Infrastructure.Backpressure;
 using Honua.Server.Features.Protocols.Grpc;
 using Honua.TestKit.Attributes;
-using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 
 namespace Honua.Server.Tests.Features.Protocols.Grpc;
