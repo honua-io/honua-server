@@ -83,6 +83,12 @@ internal sealed partial class GdalRasterReclassifyJobExecutor(
             return JobExecutionResult.InvalidInput($"Invalid reclassify inputs: {noDataError}");
         }
 
+        if (!GdalNoData.TryValidateExplicitNoDataForType(explicitNoData, dataType, out var noDataTypeError))
+        {
+            Log.InvalidInputs(logger, job.OperationId, noDataTypeError);
+            return JobExecutionResult.InvalidInput($"Invalid reclassify inputs: {noDataTypeError}");
+        }
+
         if (!GdalJobInputReader.TryGetRasterInput(parameters, "source", opts, out var sourceInput, out var sourceError))
         {
             Log.InvalidInputs(logger, job.OperationId, sourceError);
@@ -122,6 +128,13 @@ internal sealed partial class GdalRasterReclassifyJobExecutor(
             args.Add("-A");
             args.Add(inputPath);
             dataType ??= GdalReclassifyDataType.Resolve(probe.RawJson, (remap, parameters));
+            var effectiveDataType = dataType ?? GdalNoData.ReadBandType(probe.RawJson, 1);
+            if (!GdalNoData.TryValidateExplicitNoDataForType(explicitNoData, effectiveDataType, out var effectiveNoDataError))
+            {
+                Log.InvalidInputs(logger, job.OperationId, effectiveNoDataError);
+                return JobExecutionResult.InvalidInput($"Invalid reclassify inputs: {effectiveNoDataError}");
+            }
+
             if (dataType is not null)
             {
                 args.Add("--type");
@@ -334,8 +347,9 @@ internal sealed partial class GdalRasterReclassifyJobExecutor(
         // gdal_calc.py matches source NoData with `==` (missing NaN) and multiplies
         // non-finite --NoDataValue by mask (NaN * 0 == NaN), so select a finite sentinel.
         var effectiveNoData = request.ExplicitNoData ?? sourceNoData;
+        var effectiveDataType = request.DataType ?? GdalNoData.ReadBandType(request.ProbeJson, 1);
         var fitsOutputType = effectiveNoData is { } checkNoData
-            && (request.DataType is null || request.ExplicitNoData.HasValue || GdalNoData.CanHold(request.DataType, checkNoData));
+            && (effectiveDataType is null || GdalNoData.CanHold(effectiveDataType, checkNoData));
         if (effectiveNoData is { } nodata && double.IsFinite(nodata) && fitsOutputType)
         {
             return (nodata.ToString("R", CultureInfo.InvariantCulture), null);

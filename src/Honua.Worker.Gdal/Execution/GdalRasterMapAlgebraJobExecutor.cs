@@ -93,6 +93,12 @@ internal sealed partial class GdalRasterMapAlgebraJobExecutor(
             return JobExecutionResult.InvalidInput($"Invalid map-algebra inputs: {noDataError}");
         }
 
+        if (!GdalNoData.TryValidateExplicitNoDataForType(explicitNoData, dataType, out var noDataTypeError))
+        {
+            Log.InvalidInputs(logger, job.OperationId, noDataTypeError);
+            return JobExecutionResult.InvalidInput($"Invalid map-algebra inputs: {noDataTypeError}");
+        }
+
         var workspace = GdalScratch.CreateWorkspace(opts.ScratchRoot, job.OperationId);
         try
         {
@@ -102,6 +108,7 @@ internal sealed partial class GdalRasterMapAlgebraJobExecutor(
             var sourceNoData = new List<double?>(sources.Count);
             var inputPaths = new List<string>(sources.Count);
             var args = new List<string>(sources.Count * 2 + 8);
+            string? inferredDataType = null;
             for (var i = 0; i < sources.Count; i++)
             {
                 var letter = (char)('A' + i);
@@ -117,8 +124,16 @@ internal sealed partial class GdalRasterMapAlgebraJobExecutor(
 
                 inputPaths.Add(inputPath);
                 sourceNoData.Add(GdalNoData.ParseBandNoData(probe.RawJson ?? string.Empty));
+                inferredDataType = GdalNoData.UnionBandType(inferredDataType, GdalNoData.ReadBandType(probe.RawJson, 1));
                 args.Add($"-{letter}");
                 args.Add(inputPath);
+            }
+
+            var effectiveDataType = dataType ?? inferredDataType;
+            if (!GdalNoData.TryValidateExplicitNoDataForType(explicitNoData, effectiveDataType, out var effectiveNoDataError))
+            {
+                Log.InvalidInputs(logger, job.OperationId, effectiveNoDataError);
+                return JobExecutionResult.InvalidInput($"Invalid map-algebra inputs: {effectiveNoDataError}");
             }
 
             if (dataType is not null)
@@ -136,7 +151,7 @@ internal sealed partial class GdalRasterMapAlgebraJobExecutor(
             // differences, false comparisons) are not masked out as nodata.
             var inheritedNoData = sourceNoData[0] is { } srcNd && srcNd is not 0d ? srcNd : (double?)null;
             var effectiveNoData = explicitNoData ?? inheritedNoData;
-            if (effectiveNoData is { } nodata && (!double.IsFinite(nodata) || (dataType is not null && !explicitNoData.HasValue && !GdalNoData.CanHold(dataType, nodata))))
+            if (effectiveNoData is { } nodata && (!double.IsFinite(nodata) || (effectiveDataType is not null && !GdalNoData.CanHold(effectiveDataType, nodata))))
             {
                 effectiveNoData = null;
             }
