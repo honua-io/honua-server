@@ -124,6 +124,26 @@ internal static partial class WfsTypeNameBinding
     [GeneratedRegex(@"[^\s,()]+")]
     private static partial Regex TypeNameToken();
 
+    public static void BindParameters(Dictionary<string, string> values)
+    {
+        if (FromParameters(values) is { } namespaceOfPrefix)
+        {
+            BindParameters(values, namespaceOfPrefix, new WfsTypeNameBudget());
+        }
+    }
+
+    public static void BindParameters(
+        Dictionary<string, string> values, Func<string, string?> namespaceOfPrefix, WfsTypeNameBudget budget)
+    {
+        foreach (var name in new[] { Wfs20Utilities.ParameterNames.TypeNames, Wfs20Utilities.ParameterNames.TypeName })
+        {
+            if (values.TryGetValue(name, out var typeNames) && !string.IsNullOrWhiteSpace(typeNames))
+            {
+                values[name] = BindList(typeNames, namespaceOfPrefix, budget)!;
+            }
+        }
+    }
+
     public static Func<string, string?> InScopeOf(XElement element)
         => XmlPrefixScope.Of(element).NamespaceUriOf;
 

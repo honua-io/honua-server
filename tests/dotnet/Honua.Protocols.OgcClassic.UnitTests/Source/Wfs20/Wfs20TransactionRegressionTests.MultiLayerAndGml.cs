@@ -46,14 +46,16 @@ public sealed partial class Wfs20TransactionRegressionTests
         </wfs:Update>
         """;
 
-    [UnitTheory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task HandleTransactionAsync_InsertWithGmlPointProperty_StoresGeometry(bool layerDeclaresGeometryField)
+    [UnitTest]
+    public Task HandleTransactionAsync_InsertWithGmlPointProperty_PopulatesPrimaryGeometryField()
+        => AssertGmlPointPropertyIsStoredAsync(CreateSpatialSingleLayerProvider());
+
+    [UnitTest]
+    public Task HandleTransactionAsync_GmlPointPropertyWithoutDeclaredGeometryField_StoresGeometry()
+        => AssertGmlPointPropertyIsStoredAsync(CreateSpatialAttributeOnlyProvider());
+
+    private static async Task AssertGmlPointPropertyIsStoredAsync(TestMetadataV2GraphProvider provider)
     {
-        var provider = layerDeclaresGeometryField
-            ? CreateSpatialSingleLayerProvider()
-            : CreateSpatialAttributeOnlyProvider();
         var reader = CreateFeatureReader(new Dictionary<(int, long), Feature>());
         FeatureEditBatch? captured = null;
         var writer = new OutboxCapableRecordingWriter((_, batch) =>

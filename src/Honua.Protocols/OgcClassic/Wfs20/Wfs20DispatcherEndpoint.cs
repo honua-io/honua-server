@@ -1263,7 +1263,7 @@ internal static partial class Wfs20DispatcherEndpoint
         if (!isPost)
         {
             context.Items[RequestParameterValuesItemKey] = values;
-            BindKvpTypeNames(values);
+            WfsTypeNameBinding.BindParameters(values);
             return new WfsRequestParameters(query, values);
         }
 
@@ -1283,7 +1283,7 @@ internal static partial class Wfs20DispatcherEndpoint
             }
 
             context.Items[RequestParameterValuesItemKey] = values;
-            BindKvpTypeNames(values);
+            WfsTypeNameBinding.BindParameters(values);
             return new WfsRequestParameters(query, values);
         }
 
@@ -1291,7 +1291,7 @@ internal static partial class Wfs20DispatcherEndpoint
         if (document is null)
         {
             context.Items[RequestParameterValuesItemKey] = values;
-            BindKvpTypeNames(values);
+            WfsTypeNameBinding.BindParameters(values);
             return new WfsRequestParameters(query, values);
         }
 
@@ -1329,7 +1329,7 @@ internal static partial class Wfs20DispatcherEndpoint
         CopyAttribute(root, values, Wfs20Utilities.ParameterNames.TypeNames, "typeNames");
         CopyAttribute(root, values, Wfs20Utilities.ParameterNames.TypeName, "typeName");
         var typeNameBudget = new WfsTypeNameBudget();
-        BindTypeNames(values, WfsTypeNameBinding.InScopeOf(root), typeNameBudget);
+        WfsTypeNameBinding.BindParameters(values, WfsTypeNameBinding.InScopeOf(root), typeNameBudget);
         CopyAttribute(root, values, Wfs20Utilities.ParameterNames.StoredQueryId, "storedQueryId");
 
         var typeNames = root
@@ -1540,28 +1540,6 @@ internal static partial class Wfs20DispatcherEndpoint
         return string.Join(
             ",",
             bound.Split([' ', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
-    }
-
-    private static void BindKvpTypeNames(Dictionary<string, string> values)
-    {
-        if (WfsTypeNameBinding.FromParameters(values) is { } namespaceOfPrefix)
-        {
-            BindTypeNames(values, namespaceOfPrefix, new WfsTypeNameBudget());
-        }
-    }
-
-    private static void BindTypeNames(
-        Dictionary<string, string> values,
-        Func<string, string?> namespaceOfPrefix,
-        WfsTypeNameBudget budget)
-    {
-        foreach (var name in new[] { Wfs20Utilities.ParameterNames.TypeNames, Wfs20Utilities.ParameterNames.TypeName })
-        {
-            if (values.TryGetValue(name, out var typeNames) && !string.IsNullOrWhiteSpace(typeNames))
-            {
-                values[name] = WfsTypeNameBinding.BindList(typeNames, namespaceOfPrefix, budget)!;
-            }
-        }
     }
 
     private static string? ParseXmlSortBy(XElement query)
