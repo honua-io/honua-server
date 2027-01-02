@@ -268,20 +268,6 @@ internal sealed class AwsS3FileStorage : CloudFileStorageBase
             await ReportCancelledUploadAsync(uploadId, request, totalBytes, initialProgress.StartedAt);
             throw;
         }
-        catch (Exception ex) when (AwsS3TransientErrors.IsTransientOrTimeout(ex, uploadToken))
-        {
-            await DrainProgressAsync(progressWriter).ConfigureAwait(false);
-            _ = await ReportFailedUploadAsync(
-                uploadId,
-                request,
-                stopwatch,
-                totalBytes,
-                initialProgress.StartedAt,
-                ex,
-                "File upload failed",
-                "File upload failed.");
-            throw AwsS3TransientErrors.WrapUnavailable(ex);
-        }
         catch (ArgumentException ex)
         {
             var (progressMessage, resultMessage) = ResolveArgumentFailureMessages(ex);
@@ -306,12 +292,9 @@ internal sealed class AwsS3FileStorage : CloudFileStorageBase
         // ReportFailedUploadAsync -> FileStorageLog.FileUploadFailed.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (progressWriter != null)
-            {
-                await progressWriter.CloseAndDrainAsync().ConfigureAwait(false);
-            }
+            await DrainProgressAsync(progressWriter).ConfigureAwait(false);
 
-            return await ReportFailedUploadAsync(
+            var failed = await ReportFailedUploadAsync(
                 uploadId,
                 request,
                 stopwatch,
@@ -320,6 +303,9 @@ internal sealed class AwsS3FileStorage : CloudFileStorageBase
                 ex,
                 "File upload failed",
                 "File upload failed.");
+            return AwsS3TransientErrors.IsTransientOrTimeout(ex, uploadToken)
+                ? throw AwsS3TransientErrors.WrapUnavailable(ex)
+                : failed;
         }
         finally
         {

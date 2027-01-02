@@ -22,8 +22,8 @@ internal sealed partial class PostgresAttachmentStore
         {
             if (!await RequireFileStorage().DeleteAsync(retired.StoragePath, cancellationToken).ConfigureAwait(false))
             {
-                // ICloudFileStorage.DeleteAsync returns false when the object was not found. The row no longer names it
-                // either, so the stores agree and an orphan record would be a false positive.
+                // ICloudFileStorage.DeleteAsync returns false when the object was not found. The stores agree then,
+                // and an orphan record would be a false positive.
                 AttachmentLog.AttachmentFileMissing(_logger, retired.StoragePath, retired.LayerId, retired.FeatureId);
             }
         }
