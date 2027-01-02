@@ -54,15 +54,7 @@ def main() -> None:
         server = HonuaServer(connection_string=connection_string, port=port)
         cleanup.callback(server.stop)
         server.start(timeout=timeout)
-        print(
-            json.dumps({
-                "base_url": server.base_url,
-                "service_id": service_id,
-                "layer_id": layer_id,
-                "api_key": server.admin_password,
-            }),
-            flush=True,
-        )
+        print(json.dumps({"base_url": server.base_url, "service_id": service_id, "layer_id": layer_id, "api_key": server.admin_password}), flush=True)
         while True:
             time.sleep(1)
 
