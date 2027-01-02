@@ -39,13 +39,14 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests
             };
 
             var tile = await CreateStore(schemaName).GetImageTileAsync(LayerId, rasterId, window, RasterFormat.PNG);
+            tile.Should().NotBeNull();
 
             command.Parameters.Clear();
             command.CommandText = """
                 SELECT ST_Value(rast, 1, 1, 1, FALSE), ST_Value(rast, 1, 2, 2, FALSE)
                 FROM (SELECT ST_FromGDALRaster(@png) AS rast) image;
                 """;
-            command.Parameters.AddWithValue("png", tile!.Data);
+            command.Parameters.AddWithValue("png", tile!.Value.Data);
             await using var reader = await command.ExecuteReaderAsync();
             (await reader.ReadAsync()).Should().BeTrue();
             reader.GetDouble(0).Should().Be(0d);
