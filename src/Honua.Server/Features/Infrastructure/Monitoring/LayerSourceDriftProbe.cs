@@ -18,6 +18,8 @@ internal sealed record LayerSourceDriftEntry(int StorageLayerId, string LayerNam
 
     public string? ReadFailure { get; init; }
 
+    public bool ReadRefused { get; init; }
+
     public bool LostItsFeatures { get; init; }
 }
 
@@ -204,7 +206,7 @@ internal sealed class LayerValidationSourceDriftProbe(
                 string.Equals(check.Severity, "error", StringComparison.OrdinalIgnoreCase)
                 && DriftCheckCodes.Contains(check.Code))
             .ToArray();
-        var readFailure = response.Checks.FirstOrDefault(static check => check.Code == LayerValidationService.FeaturesReadableCheckCode)?.Message;
+        var readFailure = response.Checks.FirstOrDefault(static check => check.Code == LayerValidationService.FeaturesReadableCheckCode);
         var lostItsFeatures = response.Checks.Any(static check => check.Code == LayerValidationService.FeaturesPresentCheckCode);
         if (driftErrors.Length == 0 && readFailure is null && !lostItsFeatures)
         {
@@ -228,7 +230,8 @@ internal sealed class LayerValidationSourceDriftProbe(
             QualifiedTableName = qualifiedTable,
             SourceMissing = sourceMissing,
             ChangedColumns = changedColumns,
-            ReadFailure = readFailure,
+            ReadFailure = readFailure?.Message,
+            ReadRefused = string.Equals(readFailure?.Severity, "error", StringComparison.OrdinalIgnoreCase),
             LostItsFeatures = lostItsFeatures,
         };
     }

@@ -160,6 +160,7 @@ public sealed class LayerSourceDriftProbeTests
                 var locked = Assert.Single((await probe.ScanAsync(CancellationToken.None)).DriftedLayers);
                 Assert.Equal(Roads, locked.StorageLayerId);
                 Assert.Contains("holds a lock", locked.ReadFailure, StringComparison.Ordinal);
+                Assert.False(locked.ReadRefused);
                 var health = await HealthAsync(probe);
                 Assert.Equal(HealthStatus.Degraded, health.Status);
                 Assert.Contains($"'layer_{Roads}'", health.Description, StringComparison.Ordinal);

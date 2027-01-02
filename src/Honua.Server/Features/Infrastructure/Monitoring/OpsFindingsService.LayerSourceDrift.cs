@@ -95,9 +95,9 @@ internal sealed partial class OpsFindingsService
         var source = layer.QualifiedTableName is null ? "its table" : $"table '{layer.QualifiedTableName}'";
         if (layer.ReadFailure is { } failure)
         {
-            yield return ToFinding(layer, now, new LayerProblem(RuleLayerUnreadable, OpsFindingSeverity.Critical)
+            yield return ToFinding(layer, now, new LayerProblem(RuleLayerUnreadable, layer.ReadRefused ? OpsFindingSeverity.Critical : OpsFindingSeverity.Warning)
             {
-                Title = $"Layer '{layer.LayerName}' cannot be read",
+                Title = layer.ReadRefused ? $"Layer '{layer.LayerName}' cannot be read" : $"Layer '{layer.LayerName}' did not answer in time",
                 Explanation = $"The server could not read one feature from {source}: {failure}. Requests for the layer fail or wait until this ends.",
             });
         }

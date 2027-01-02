@@ -445,7 +445,7 @@ internal sealed partial class LayerValidationService(
     {
         if (features?.Failure is { } failure)
         {
-            checks.Add(Error(FeaturesReadableCheckCode, failure));
+            checks.Add(features.Refused ? Error(FeaturesReadableCheckCode, failure) : Warning(FeaturesReadableCheckCode, failure));
         }
         else if (features is { FoundNone: true } && resource.ReadBbox() is not null)
         {
