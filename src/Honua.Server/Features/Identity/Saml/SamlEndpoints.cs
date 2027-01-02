@@ -57,9 +57,7 @@ internal static partial class SamlEndpoints
         group.MapPost("/slo", HandleSingleLogout).WithMetadata(new BrowserCsrfProtocolBindingMetadata()).WithDisplayName("SAML Single Logout Service");
     }
 
-    private static IResult HandleMetadata(
-        HttpContext context,
-        [FromServices] IOptions<SamlAuthenticationOptions> options)
+    private static IResult HandleMetadata([FromServices] IOptions<SamlAuthenticationOptions> options)
     {
         var opts = options.Value;
         if (!opts.Enabled || string.IsNullOrWhiteSpace(opts.EntityId) || string.IsNullOrWhiteSpace(opts.AssertionConsumerServiceUrl))
@@ -99,14 +97,14 @@ internal static partial class SamlEndpoints
         // cannot influence via this header.
         if (!context.Request.HasFormContentType)
         {
-            return BadRequest(context, "Expected an HTTP-POST SAML response form.");
+            return BadRequest("Expected an HTTP-POST SAML response form.");
         }
 
         var form = await context.Request.ReadFormAsync(context.RequestAborted).ConfigureAwait(false);
         var encodedResponse = form["SAMLResponse"].ToString();
         if (string.IsNullOrWhiteSpace(encodedResponse))
         {
-            return BadRequest(context, "Missing SAMLResponse.");
+            return BadRequest("Missing SAMLResponse.");
         }
 
         string responseXml;
@@ -116,7 +114,7 @@ internal static partial class SamlEndpoints
         }
         catch (FormatException)
         {
-            return BadRequest(context, "SAMLResponse is not valid base64.");
+            return BadRequest("SAMLResponse is not valid base64.");
         }
 
         var correlation = context.RequestServices.GetRequiredService<SamlRequestCorrelation>();
@@ -208,7 +206,6 @@ internal static partial class SamlEndpoints
     private static async Task<IResult> HandleSingleLogout(
         HttpContext context,
         [FromServices] IOptions<SamlAuthenticationOptions> options,
-        [FromServices] AdminAuthSessionStore sessionStore,
         [FromServices] ILogger<SamlEndpointsLog> logger)
     {
         var opts = options.Value;
@@ -222,7 +219,7 @@ internal static partial class SamlEndpoints
 
         if (!context.Request.HasFormContentType)
         {
-            return BadRequest(context, "Expected an HTTP-POST SAML logout form.");
+            return BadRequest("Expected an HTTP-POST SAML logout form.");
         }
 
         var form = await context.Request.ReadFormAsync(context.RequestAborted).ConfigureAwait(false);
@@ -233,13 +230,13 @@ internal static partial class SamlEndpoints
         if (string.IsNullOrWhiteSpace(form["SAMLRequest"]) && !string.IsNullOrWhiteSpace(form["SAMLResponse"]))
         {
             SamlLog.SingleLogoutRejected(logger, "unsigned SAMLResponse");
-            return LogoutRejected(context, "Unsigned SAML logout responses are not accepted.");
+            return LogoutRejected("Unsigned SAML logout responses are not accepted.");
         }
 
         var encodedRequest = form["SAMLRequest"].ToString();
         if (string.IsNullOrWhiteSpace(encodedRequest))
         {
-            return BadRequest(context, "Missing SAMLRequest.");
+            return BadRequest("Missing SAMLRequest.");
         }
 
         string requestXml;
@@ -249,7 +246,7 @@ internal static partial class SamlEndpoints
         }
         catch (FormatException)
         {
-            return BadRequest(context, "SAMLRequest is not valid base64.");
+            return BadRequest("SAMLRequest is not valid base64.");
         }
 
         XDocument document;
@@ -259,13 +256,13 @@ internal static partial class SamlEndpoints
         }
         catch (XmlException)
         {
-            return BadRequest(context, "Malformed SAML logout request XML.");
+            return BadRequest("Malformed SAML logout request XML.");
         }
 
         var logoutRequest = document.Root;
         if (logoutRequest is null || logoutRequest.Name.LocalName != "LogoutRequest")
         {
-            return BadRequest(context, "Expected a samlp:LogoutRequest.");
+            return BadRequest("Expected a samlp:LogoutRequest.");
         }
 
         if ((RejectUnverifiedLogoutSignature(context, logoutRequest, logger)
@@ -304,7 +301,7 @@ internal static partial class SamlEndpoints
         if (string.IsNullOrWhiteSpace(opts.IdpSigningCertificate))
         {
             SamlLog.SingleLogoutRejected(logger, "no signing certificate configured");
-            return LogoutRejected(context, "No IdP signing certificate configured.");
+            return LogoutRejected("No IdP signing certificate configured.");
         }
 
         X509Certificate2 certificate;
@@ -315,7 +312,7 @@ internal static partial class SamlEndpoints
         catch (Exception ex) when (ex is FormatException or CryptographicException)
         {
             SamlLog.SingleLogoutRejected(logger, "invalid signing certificate");
-            return LogoutRejected(context, "IdP signing certificate is not valid base64 DER.");
+            return LogoutRejected("IdP signing certificate is not valid base64 DER.");
         }
 
         using (certificate)
@@ -325,7 +322,7 @@ internal static partial class SamlEndpoints
             {
                 // Unsigned or forged LogoutRequests must not be able to terminate sessions.
                 SamlLog.SingleLogoutRejected(logger, signatureResult.Reason ?? "signature verification failed");
-                return LogoutRejected(context, signatureResult.Reason ?? "The SAML logout request could not be validated.");
+                return LogoutRejected(signatureResult.Reason ?? "The SAML logout request could not be validated.");
             }
         }
 
@@ -341,14 +338,14 @@ internal static partial class SamlEndpoints
             !string.Equals(issuer, opts.IdpEntityId, StringComparison.Ordinal))
         {
             SamlLog.SingleLogoutRejected(logger, "issuer mismatch");
-            return LogoutRejected(context, "SAML logout request issuer does not match the configured IdP.");
+            return LogoutRejected("SAML logout request issuer does not match the configured IdP.");
         }
 
         var logoutValidator = context.RequestServices.GetRequiredService<SamlLogoutRequestValidator>();
         if (logoutValidator.Validate(logoutRequest) is { } logoutFailure)
         {
             SamlLog.SingleLogoutRejected(logger, logoutFailure);
-            return LogoutRejected(context, logoutFailure);
+            return LogoutRejected(logoutFailure);
         }
 
         return null;
@@ -385,7 +382,7 @@ internal static partial class SamlEndpoints
         if (!await validator.TryClaimAsync(logoutRequest, callerSessionId, context.RequestAborted).ConfigureAwait(false))
         {
             SamlLog.SingleLogoutRejected(logger, "replay detected or replay store unavailable");
-            return SamlLogoutAttempt.Rejected(LogoutRejected(context, "SAML logout request replay was detected."));
+            return SamlLogoutAttempt.Rejected(LogoutRejected("SAML logout request replay was detected."));
         }
 
         // Indexed sessions end before the cookie is cleared, so a failed attempt leaves the cookie in
@@ -569,7 +566,7 @@ internal static partial class SamlEndpoints
         writer.WriteEndElement();
     }
 
-    private static IResult LogoutRejected(HttpContext context, string detail)
+    private static IResult LogoutRejected(string detail)
         => Results.Problem(title: "SAML logout request rejected", detail: detail, statusCode: StatusCodes.Status401Unauthorized);
 
     private static string BuildSpMetadata(SamlAuthenticationOptions opts)
@@ -639,7 +636,7 @@ internal static partial class SamlEndpoints
             });
     }
 
-    private static IResult BadRequest(HttpContext context, string detail)
+    private static IResult BadRequest(string detail)
         => Results.Problem(title: "Invalid SAML request", detail: detail, statusCode: StatusCodes.Status400BadRequest);
 
     private sealed class StringWriterUtf8 : StringWriter

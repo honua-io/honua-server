@@ -45,17 +45,46 @@ public static class Fes20Parser
                 RootElementReason);
         }
 
-        var firstChild = filterElement.Elements().FirstOrDefault();
-        if (firstChild == null)
+        var children = filterElement.Elements().ToArray();
+        if (children.Length == 0)
         {
             throw Fes20ParseException.Reportable("Filter element must contain at least one child element");
         }
 
-        ValidateExpressionDepth(firstChild, depth: 1);
-        var expression = ParseExpression(firstChild, defaultSrid);
+        var expression = children.Length == 1
+            ? ParseSingleFilterChild(children[0], defaultSrid)
+            : ParseMultipleFilterChildren(children);
         EnsureWithinGuard(() => FilterParserGuard.EnsureExpressionTree(expression));
         return expression;
     }
+
+    private static FilterExpression ParseSingleFilterChild(XElement child, int defaultSrid)
+    {
+        ValidateExpressionDepth(child, depth: 1);
+        return ParseExpression(child, defaultSrid);
+    }
+
+    private static FilterExpression ParseMultipleFilterChildren(XElement[] children)
+    {
+        if (!children.All(IsResourceIdElement))
+        {
+            throw Fes20ParseException.Reportable(
+                "Filter element must contain exactly 1 predicate child element or only ResourceId elements");
+        }
+
+        EnsureWithinGuard(() => FilterParserGuard.EnsureLogicalOperandCount(children.Length));
+
+        FilterExpression result = ParseResourceId(children[0]);
+        for (var i = 1; i < children.Length; i++)
+        {
+            result = new BinaryExpression(result, BinaryOperator.Or, ParseResourceId(children[i]));
+        }
+
+        return result;
+    }
+
+    private static bool IsResourceIdElement(XElement element)
+        => element.Name.NamespaceUri() == FesNamespace && element.Name.LocalName == "ResourceId";
 
     // Surfaces shared guard failures as the parser's own exception type so every
     // rejection from this parser maps to the same response.
@@ -232,13 +261,13 @@ public static class Fes20Parser
 
     private static UnaryExpression ParseNot(XElement element, int defaultSrid)
     {
-        var child = element.Elements().FirstOrDefault();
-        if (child == null)
+        var children = element.Elements().ToArray();
+        if (children.Length != 1)
         {
             throw Fes20ParseException.Reportable("Not element must contain exactly 1 child element");
         }
 
-        return new UnaryExpression(UnaryOperator.Not, ParseExpression(child, defaultSrid));
+        return new UnaryExpression(UnaryOperator.Not, ParseExpression(children[0], defaultSrid));
     }
 
     private static BinaryExpression ParseComparison(XElement element, BinaryOperator op, int defaultSrid)
@@ -314,40 +343,48 @@ public static class Fes20Parser
 
     private static UnaryExpression ParseIsNull(XElement element, int defaultSrid)
     {
-        var child = element.Elements().FirstOrDefault();
-        if (child == null)
+        var children = element.Elements().ToArray();
+        if (children.Length != 1)
         {
-            throw Fes20ParseException.Reportable("PropertyIsNull element must contain exactly 1 child element");
+            throw Fes20ParseException.Reportable($"{DescribeElementName(element.Name)} element must contain exactly 1 child element");
         }
 
-        var property = ParseExpression(child, defaultSrid);
+        var property = ParseExpression(children[0], defaultSrid);
         return new UnaryExpression(UnaryOperator.IsNull, property);
     }
 
     private static BinaryExpression ParseBetween(XElement element, int defaultSrid)
     {
-        var valueRef = element.Elements().FirstOrDefault(e => e.Name.LocalName == "ValueReference");
-        var lowerBoundary = element.Elements().FirstOrDefault(e => e.Name.LocalName == "LowerBoundary");
-        var upperBoundary = element.Elements().FirstOrDefault(e => e.Name.LocalName == "UpperBoundary");
+        var children = element.Elements().ToArray();
+        var valueRef = FindSingleChild(children, "ValueReference");
+        var lowerBoundary = FindSingleChild(children, "LowerBoundary");
+        var upperBoundary = FindSingleChild(children, "UpperBoundary");
 
-        if (valueRef == null || lowerBoundary == null || upperBoundary == null)
+        if (children.Length != 3 || valueRef is null || lowerBoundary is null || upperBoundary is null)
         {
-            throw Fes20ParseException.Reportable("PropertyIsBetween element must contain ValueReference, LowerBoundary, and UpperBoundary elements");
+            throw Fes20ParseException.Reportable(
+                "PropertyIsBetween element must contain exactly 1 ValueReference, 1 LowerBoundary, and 1 UpperBoundary element");
         }
 
         var property = ParseExpression(valueRef, defaultSrid);
-        var lowerChild = lowerBoundary.Elements().FirstOrDefault()
-            ?? throw Fes20ParseException.Reportable("LowerBoundary element must contain a child element");
-        var upperChild = upperBoundary.Elements().FirstOrDefault()
-            ?? throw Fes20ParseException.Reportable("UpperBoundary element must contain a child element");
-        var lower = ParseExpression(lowerChild, defaultSrid);
-        var upper = ParseExpression(upperChild, defaultSrid);
+        var lower = ParseBoundaryExpression(lowerBoundary, "LowerBoundary", defaultSrid);
+        var upper = ParseBoundaryExpression(upperBoundary, "UpperBoundary", defaultSrid);
 
-        // Convert to: property >= lower AND property <= upper
-        var greaterEqual = new BinaryExpression(property, BinaryOperator.GreaterThanOrEqual, lower);
-        var lessEqual = new BinaryExpression(property, BinaryOperator.LessThanOrEqual, upper);
+        return new BinaryExpression(
+            new BinaryExpression(property, BinaryOperator.GreaterThanOrEqual, lower),
+            BinaryOperator.And,
+            new BinaryExpression(property, BinaryOperator.LessThanOrEqual, upper));
+    }
 
-        return new BinaryExpression(greaterEqual, BinaryOperator.And, lessEqual);
+    private static XElement? FindSingleChild(XElement[] children, string localName)
+        => children.Where(c => c.Name.LocalName == localName).Take(2).ToArray() is [var match] ? match : null;
+
+    private static FilterExpression ParseBoundaryExpression(XElement boundary, string boundaryName, int defaultSrid)
+    {
+        var children = boundary.Elements().ToArray();
+        return children.Length == 1
+            ? ParseExpression(children[0], defaultSrid)
+            : throw Fes20ParseException.Reportable($"{boundaryName} element must contain exactly 1 child element");
     }
 
     private static SpatialPredicate ParseBBox(XElement element, int defaultSrid)

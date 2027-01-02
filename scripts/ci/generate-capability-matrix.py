@@ -126,7 +126,8 @@ def interop_freshness(cell: dict | None, anchor: dt.datetime | None) -> dict:
     if cell is None or anchor is None:
         return {"state": "unknown", "ageDays": None, "runDate": None}
     run_date = dt.datetime.fromisoformat(cell["runDate"].replace("Z", "+00:00"))
-    age_days = (anchor - run_date).days
+    # The anchor is the newest run in whole seconds, so that run itself can carry a later fraction.
+    age_days = (anchor - run_date.replace(microsecond=0)).days
     is_fresh = cell["state"] == "proven" and 0 <= age_days <= FRESHNESS_MAX_AGE_DAYS
     return {
         "state": "fresh" if is_fresh else "stale",

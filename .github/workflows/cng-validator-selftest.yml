@@ -1,0 +1,60 @@
+name: CNG Validator Self-Tests
+
+# Checks the validator that decides what the conformance lane claims. It needs no Docker and no geospatial
+# toolchain, and it proves nothing about the server: only cng-conformance.yml does that.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    paths:
+      - 'scripts/conformance/cng/**'
+      - '.github/workflows/cng-conformance.yml'
+      - '.github/workflows/cng-candidate.yml'
+      - '.github/workflows/cng-validator-selftest.yml'
+  push:
+    branches: [trunk]
+    paths:
+      - 'scripts/conformance/cng/**'
+      - '.github/workflows/cng-conformance.yml'
+      - '.github/workflows/cng-candidate.yml'
+      - '.github/workflows/cng-validator-selftest.yml'
+  workflow_call:
+    inputs:
+      harness_ref:
+        description: honua-server commit whose validator is tested
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cng-validator-selftest-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  validator-selftest:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    name: CNG Validator Self-Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: honua-io/honua-server
+          ref: ${{ inputs.harness_ref || github.sha }}
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Run CNG validator self-tests
+        # These assert the governed assignment roster, the artifact-producer
+        # attribution and the budget-profile evaluation that decides whether a
+        # certification cell may pass. They import the validator module directly and
+        # need none of the geospatial client toolchain the lane installs.
+        run: python3 -m unittest discover -s scripts/conformance/cng -p 'test_*.py' -v
+
+      - name: Run canonical JavaScript metadata observation tests
+        run: node --test scripts/conformance/cng/test-artifact-metadata.mjs scripts/conformance/cng/test-http-range-observer.mjs

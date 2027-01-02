@@ -657,22 +657,5 @@ public sealed class MetadataReleaseServiceTests
             var snapshot = await GetCurrentAsync(environment, cancellationToken).ConfigureAwait(false);
             return snapshot is not null && string.Equals(snapshot.Etag, etag, StringComparison.Ordinal) ? snapshot : null;
         }
-
-        public async IAsyncEnumerable<MetadataV2EnvironmentRevision> ListCurrentRevisionsAsync(
-            IReadOnlyList<string> environments,
-            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
-        {
-            await Task.Yield();
-            foreach (var snapshot in environments.Select(_currentSnapshots.GetValueOrDefault).OfType<MetadataV2GraphSnapshot>())
-            {
-                yield return new MetadataV2EnvironmentRevision
-                {
-                    Environment = snapshot.Graph.Environment,
-                    Revision = snapshot.Revision,
-                    ETag = snapshot.Etag,
-                    ActivatedAt = snapshot.LoadedAt,
-                };
-            }
-        }
     }
 }
