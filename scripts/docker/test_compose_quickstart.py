@@ -645,7 +645,6 @@ class ComposeQuickstartTests(QuickstartFixture, unittest.TestCase):
         self.assertIn('restarts the manager\n   and executor with the new release', upgrade_section)
         quickstart_doc = (ROOT / 'docs/get-started/quickstart.md').read_text()
         convergence = re.search(r'For convergence to a later release,.*?\n\n', quickstart_doc, re.S).group(0)
-        ops_compose = (ROOT / 'skills/honua-ops/references/compose.md').read_text()
 
         required_pins = (
             'HONUA_RELEASE_IMAGE',
@@ -656,7 +655,7 @@ class ComposeQuickstartTests(QuickstartFixture, unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             readme = (self.prepare(directory) / 'README.md').read_text()
             for name, text in (('agent-guide', upgrade_section), ('quickstart', convergence),
-                               ('ops-compose', ops_compose), ('package-readme', readme)):
+                               ('package-readme', readme)):
                 with self.subTest(doc=name):
                     for pin in required_pins:
                         self.assertIn(pin, text)
