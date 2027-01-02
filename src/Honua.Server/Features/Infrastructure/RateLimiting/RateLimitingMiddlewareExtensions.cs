@@ -16,10 +16,12 @@ public static class RateLimitingMiddlewareExtensions
         this IServiceCollection services,
         IConfiguration configuration)
     {
-        services.Configure<RateLimitingOptions>(
-            configuration.GetSection(RateLimitingOptions.SectionName));
-        services.Configure<RateLimitThrottleOptions>(
-            configuration.GetSection(RateLimitThrottleOptions.SectionName));
+        services.AddOptions<RateLimitingOptions>()
+            .Bind(configuration.GetSection(RateLimitingOptions.SectionName))
+            .ValidateOnStart();
+        services.AddOptions<RateLimitThrottleOptions>()
+            .Bind(configuration.GetSection(RateLimitThrottleOptions.SectionName))
+            .ValidateOnStart();
 
         services.TryAddSingleton<IRateLimitPolicyStore, InMemoryRateLimitPolicyStore>();
 
@@ -72,32 +74,22 @@ internal sealed class RateLimitingOptionsValidator : IValidateOptions<RateLimiti
     public ValidateOptionsResult Validate(string? name, RateLimitingOptions options)
     {
         var errors = new List<string>();
-
-        if (options.GlobalRequestsPerMinute <= 0)
-        {
-            errors.Add("GlobalRequestsPerMinute must be greater than 0");
-        }
-
-        if (options.GlobalRequestsPerMinute > 100000)
-        {
-            errors.Add("GlobalRequestsPerMinute must not exceed 100,000 for performance reasons");
-        }
-
-        if (options.QueryRequestsPerMinute <= 0)
-        {
-            errors.Add("QueryRequestsPerMinute must be greater than 0");
-        }
-
-        if (options.UploadRequestsPerMinute <= 0)
-        {
-            errors.Add("UploadRequestsPerMinute must be greater than 0");
-        }
-
-        if (options.MetadataRequestsPerMinute <= 0)
-        {
-            errors.Add("MetadataRequestsPerMinute must be greater than 0");
-        }
-
+        ValidateLimit(errors, nameof(options.GlobalRequestsPerMinute), (options.GlobalRequestsPerMinute, RateLimitingOptions.MaxGlobalRequestsPerMinute));
+        ValidateLimit(errors, nameof(options.QueryRequestsPerMinute), (options.QueryRequestsPerMinute, RateLimitingOptions.MaxQueryRequestsPerMinute));
+        ValidateLimit(errors, nameof(options.UploadRequestsPerMinute), (options.UploadRequestsPerMinute, RateLimitingOptions.MaxUploadRequestsPerMinute));
+        ValidateLimit(errors, nameof(options.MetadataRequestsPerMinute), (options.MetadataRequestsPerMinute, RateLimitingOptions.MaxMetadataRequestsPerMinute));
         return errors.Count > 0 ? ValidateOptionsResult.Fail(errors) : ValidateOptionsResult.Success;
+    }
+
+    private static void ValidateLimit(List<string> errors, string name, (int Value, int Max) bounds)
+    {
+        if (bounds.Value <= 0)
+        {
+            errors.Add($"{name} must be greater than 0");
+        }
+        else if (bounds.Value > bounds.Max)
+        {
+            errors.Add($"{name} must not exceed {bounds.Max:N0}");
+        }
     }
 }

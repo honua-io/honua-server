@@ -45,7 +45,13 @@ internal sealed partial class RateLimitingMiddleware
         StringComparison.OrdinalIgnoreCase);
     private static readonly FrozenSet<string> QueryTerminalSegments = new[]
     {
-        "query", "items", "search", "find", "identify", "export"
+        "query", "items", "search", "find", "identify", "export",
+        "exportImage", "queryTopFeatures", "queryDateBins", "queryBins", "queryH3",
+        "queryClusters", "spatialJoin", "queryBufferAggregate", "queryDensity",
+        "clusters", "spatial-join", "buffer-aggregate", "density",
+        "queryRelatedRecords", "queryAttachments", "generateRenderer",
+        "exportTiles", "generateKml", "image.kmz", "getSamples", "calculateVolume",
+        "computeStatisticsHistograms", "computeClassStatistics", "computeHistograms"
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     private static string FormatAuthenticatedSubjectKey(AuthenticatedSubjectKeyParts parts)
@@ -219,15 +225,16 @@ internal sealed partial class RateLimitingMiddleware
         return IsQueryRequest(path) ? RouteLimitCategory.Query : RouteLimitCategory.None;
     }
 
-    private static readonly FrozenSet<string> ClassicOgcCapabilitiesPaths = new[]
+    private static readonly FrozenSet<string> ClassicOgcCapabilitiesSuffixes = new[]
     {
-        "/wfs", "/wms", "/wmts", "/wcs", "/wps",
-        "/ogc/wfs", "/ogc/wms", "/ogc/wmts", "/ogc/wcs", "/ogc/wps"
+        "/wms", "/wcs", "/wfs", "/wmts", "/wps",
+        "/WMSServer", "/WMTSServer", "/WCSServer", "/WFSServer"
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
-    private static readonly FrozenSet<string> ClassicOgcAliasSuffixes = new[]
+    private static readonly FrozenSet<string> ClassicOgcQuerySuffixes = new[]
     {
-        "/WMSServer", "/WMTSServer", "/WCSServer", "/WFSServer"
+        "/wms", "/wcs", "/wfs",
+        "/WMSServer", "/WCSServer", "/WFSServer"
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     private static bool IsExplicitMetadataRequest(HttpContext context, ReadOnlySpan<char> path)
@@ -240,10 +247,7 @@ internal sealed partial class RateLimitingMiddleware
             return true;
         }
 
-        if (IsClassicOgcCapabilitiesPath(trimmed)
-            && context.Request.Query.TryGetValue("request", out var ogcRequest)
-            && ogcRequest.Count == 1
-            && string.Equals(ogcRequest[0], "GetCapabilities", StringComparison.OrdinalIgnoreCase))
+        if (IsGetCapabilitiesQuery(context) && IsClassicOgcCapabilitiesPath(trimmed))
         {
             return true;
         }
@@ -252,34 +256,51 @@ internal sealed partial class RateLimitingMiddleware
             && !trimmed.ContainsAny(CollectionNonMetadataTokens);
     }
 
+    private static bool IsGetCapabilitiesQuery(HttpContext context)
+        => context.Request.Query.TryGetValue("request", out var ogcRequest)
+            && ogcRequest.Count == 1
+            && string.Equals(ogcRequest[0], "GetCapabilities", StringComparison.OrdinalIgnoreCase);
+
     private static bool IsClassicOgcCapabilitiesPath(ReadOnlySpan<char> trimmedPath)
     {
-        if (ClassicOgcCapabilitiesPaths.GetAlternateLookup<ReadOnlySpan<char>>().Contains(trimmedPath))
+        if (StartsWithSegment(trimmedPath, "/ogc/wcs"))
         {
             return true;
         }
 
         var lastSlash = trimmedPath.LastIndexOf('/');
         return lastSlash >= 0
-            && ClassicOgcAliasSuffixes.GetAlternateLookup<ReadOnlySpan<char>>().Contains(trimmedPath[lastSlash..]);
+            && ClassicOgcCapabilitiesSuffixes.GetAlternateLookup<ReadOnlySpan<char>>().Contains(trimmedPath[lastSlash..]);
     }
 
     private static bool IsQueryRequest(ReadOnlySpan<char> path)
     {
         var trimmed = path.TrimEnd('/');
-        if (trimmed.StartsWith("/odata", StringComparison.OrdinalIgnoreCase)
-            || trimmed.StartsWith("/wfs", StringComparison.OrdinalIgnoreCase)
-            || trimmed.StartsWith("/wms", StringComparison.OrdinalIgnoreCase)
-            || trimmed.StartsWith("/wcs", StringComparison.OrdinalIgnoreCase)
+        if (StartsWithSegment(trimmed, "/odata")
+            || StartsWithSegment(trimmed, "/wfs")
+            || StartsWithSegment(trimmed, "/wms")
+            || StartsWithSegment(trimmed, "/wcs")
+            || StartsWithSegment(trimmed, "/ogc/wfs")
+            || StartsWithSegment(trimmed, "/ogc/wms")
+            || StartsWithSegment(trimmed, "/ogc/wcs")
             || trimmed.ContainsAny(QueryPathContainsTokens))
         {
             return true;
         }
 
         var lastSlash = trimmed.LastIndexOf('/');
-        return lastSlash >= 0
-            && QueryTerminalSegments.GetAlternateLookup<ReadOnlySpan<char>>().Contains(trimmed[(lastSlash + 1)..]);
+        if (lastSlash < 0)
+        {
+            return false;
+        }
+
+        return QueryTerminalSegments.GetAlternateLookup<ReadOnlySpan<char>>().Contains(trimmed[(lastSlash + 1)..])
+            || ClassicOgcQuerySuffixes.GetAlternateLookup<ReadOnlySpan<char>>().Contains(trimmed[lastSlash..]);
     }
+
+    private static bool StartsWithSegment(ReadOnlySpan<char> path, ReadOnlySpan<char> prefix)
+        => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            && (path.Length == prefix.Length || path[prefix.Length] == '/');
 
     private static string GetEndpointScope(Endpoint? endpoint, HttpContext context)
     {

@@ -382,10 +382,10 @@ Request-rate limiting belongs at your edge proxy, load balancer, or WAF. The ser
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `RateLimiting__General__Enabled` | `false` | General per-caller request limits. Off by default so ordinary map, query, tile and upload traffic is never refused by the server; opt in only to supplement edge limits. |
-| `RateLimiting__General__GlobalRequestsPerMinute` | `6000` | All requests from one caller (authenticated user or API key, otherwise source address). |
-| `RateLimiting__General__QueryRequestsPerMinute` | `3000` | Feature queries (`/items`, `query`, `find`, `identify`, WFS, WMS, WCS, OData). |
-| `RateLimiting__General__MetadataRequestsPerMinute` | `1200` | Service, layer and capabilities documents. |
-| `RateLimiting__General__UploadRequestsPerMinute` | `60` | Uploads, imports and attachment adds. |
+| `RateLimiting__General__GlobalRequestsPerMinute` | `6000` | All requests from one caller (authenticated user or API key, otherwise source address). Range `1`–`100000`. |
+| `RateLimiting__General__QueryRequestsPerMinute` | `3000` | Feature queries, map, image and tile-package exports, image statistics, and spatial analytics (`/items`, `query`, `queryRelatedRecords`, `queryAttachments`, `generateRenderer`, `queryTopFeatures`, `queryDateBins`, `queryBins`, `queryH3`, `queryClusters`, `spatialJoin`, `queryBufferAggregate`, `queryDensity`, `find`, `identify`, `export`, `exportImage`, `exportTiles`, `generateKml`, `image.kmz`, `getSamples`, `calculateVolume`, `computeStatisticsHistograms`, `computeClassStatistics`, `computeHistograms`, WFS, WMS, WCS, OData). Range `1`–`100000`. |
+| `RateLimiting__General__MetadataRequestsPerMinute` | `1200` | Service, layer and capabilities documents. Range `1`–`100000`. |
+| `RateLimiting__General__UploadRequestsPerMinute` | `60` | Uploads, imports and attachment adds. Range `1`–`10000`. |
 | `RateLimiting__Throttles__Enabled` | `true` | Authentication and abuse throttles. They stay on when general limiting is off. |
 | `RateLimiting__Throttles__PasswordSignInPerMinute` | `30` | Built-in administrator password sign-in (session and bearer), per source address. Failed passwords are also limited by `Authentication__FailedAttempts__*`. |
 | `RateLimiting__Throttles__SingleSignOnPerMinute` | `300` | Single sign-on start (authorize URL), code exchange and the browser sign-in callback, per source address. |

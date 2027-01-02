@@ -144,7 +144,7 @@ internal sealed partial class RateLimitingMiddleware
         catch (Exception exception) when (_postgresCounterStore is not null && exception is not OperationCanceledException and not OutOfMemoryException)
         {
             var (keyFamily, keyHash) = SplitRateLimitKey(rateLimitKey);
-            RateLimitingLog.RateLimitCheckFailed(_logger, keyFamily, keyHash, exception);
+            RateLimitingLog.RateLimitStoreUnavailableRefused(_logger, keyFamily, keyHash, exception);
             await BackpressureResponseWriter.WriteAsync(
                 context,
                 new BackpressureResponse
