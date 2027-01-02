@@ -37,7 +37,9 @@ internal static partial class FeatureServerEndpoints
         var values = ToCaseInsensitiveDictionary(context.Request.Query);
         if (!HttpMethods.IsGet(context.Request.Method))
         {
-            var (bodyValues, readError) = await TryReadRequestValuesAsync(context.Request, cancellationToken);
+            var (bodyValues, readError) = await GeoServicesRequestValueHelpers.TryReadOptionalRequestValuesAsync(
+                context.Request,
+                cancellationToken);
             if (bodyValues == null)
             {
                 if (TryGetUnsupportedMediaType(readError, out var receivedContentType))

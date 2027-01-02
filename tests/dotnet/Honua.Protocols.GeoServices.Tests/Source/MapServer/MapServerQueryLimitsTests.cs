@@ -144,4 +144,45 @@ public sealed class MapServerQueryLimitsTests : IClassFixture<MapServerQueryLimi
         document.RootElement.TryGetProperty("error", out _).Should().BeFalse("{0}", content);
         document.RootElement.GetProperty("type").GetString().Should().Be("simple");
     }
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /rest/services/{serviceId}/MapServer/{layerId}/generateRenderer")]
+    public async Task MapServer_LayerGenerateRenderer_PostWithEmptyBodyAndQueryString_ReturnsClassBreaksRenderer()
+    {
+        var classificationDef = Uri.EscapeDataString(
+            """{"type":"classBreaksDef","classificationField":"objectid","classificationMethod":"esriClassifyEqualInterval","breakCount":3}""");
+        using var emptyContent = new ByteArrayContent([]);
+        var response = await _fixture.Client.PostAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/{WebAppFixture.TestLayerId}/generateRenderer?classificationDef={classificationDef}&f=json",
+            emptyContent);
+
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, "{0}", content);
+        using var document = JsonDocument.Parse(content);
+        document.RootElement.TryGetProperty("error", out _).Should().BeFalse("{0}", content);
+        document.RootElement.GetProperty("type").GetString().Should().Be("classBreaks");
+        document.RootElement.GetProperty("field").GetString().Should().Be("objectid");
+        document.RootElement.GetProperty("classBreakInfos").ValueKind.Should().Be(JsonValueKind.Array);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.QueryRelatedRecords)]
+    [Endpoint("POST /rest/services/{serviceId}/MapServer/{layerId}/queryRelatedRecords")]
+    public async Task MapServer_LayerQueryRelatedRecords_PostWithEmptyBodyAndQueryString_ReturnsRelatedRecordGroups()
+    {
+        using var emptyContent = new ByteArrayContent([]);
+        var response = await _fixture.Client.PostAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/{WebAppFixture.TestLayerId}/queryRelatedRecords?objectIds=1&relationshipId=1&f=json",
+            emptyContent);
+
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, "{0}", content);
+        using var document = JsonDocument.Parse(content);
+        document.RootElement.TryGetProperty("error", out _).Should().BeFalse("{0}", content);
+        var queryResponse = JsonSerializer.Deserialize(content, FeatureServerJsonContext.Default.QueryRelatedRecordsResponse);
+
+        queryResponse.Should().NotBeNull();
+        queryResponse!.RelatedRecordGroups.Should().NotBeNull().And.HaveCount(1);
+    }
 }
