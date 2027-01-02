@@ -76,6 +76,9 @@ public sealed partial class FileImportJobExecutorCleanupTests
         public Task<IReadOnlyList<ImportReport>> ListForDatasetAsync(ImportReportDatasetQuery query, CancellationToken cancellationToken)
             => throw new NotSupportedException();
 
+        public Task<ImportListPage> ListImportsAsync(ImportListQuery query, CancellationToken cancellationToken)
+            => throw new NotSupportedException();
+
         public Task<ImportReportRowPage> ListRowsAsync(ImportReportRowQuery query, CancellationToken cancellationToken)
             => throw new NotSupportedException();
 

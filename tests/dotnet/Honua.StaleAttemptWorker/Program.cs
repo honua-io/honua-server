@@ -23,7 +23,6 @@ internal static class StaleAttemptWorkerProgram
         }
 
         var jobSchema = args[0];
-        var operationId = args[1];
         var checkpointKey = args[2];
         var resumeKey = args[3];
         var rejectedKey = args[4];

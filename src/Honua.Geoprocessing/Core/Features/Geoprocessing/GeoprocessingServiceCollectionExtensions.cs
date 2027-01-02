@@ -4,12 +4,14 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using Honua.ControlPlane;
+using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Capabilities;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Core.Features.Licensing.Abstractions;
+using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Orchestration.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.FileStorage;
@@ -141,7 +143,13 @@ internal static class GeoprocessingServiceCollectionExtensions
         // principal over a fresh scope rather than denied outright.
         services.AddHttpContextAccessor();
         services.TryAddSingleton<GeoprocessingLayerAccessGuard>();
-        services.TryAddSingleton<GeoprocessApprovalServices>();
+        services.TryAddSingleton(static provider => new GeoprocessApprovalServices(
+            provider.GetService<IOperationGateway>(),
+            provider.GetService<IOperationEnvelopeFactory>(),
+            provider.GetService<IJobSecurityContextSealer>())
+        {
+            OpenAgentPlans = CreateOpenAgentPlans(provider),
+        });
         services.TryAddSingleton<RuntimeProfileAvailability>();
         services.TryAddSingleton<GeoprocessingJobDispatcher>();
         services.TryAddSingleton<CustomCodeJobSubmissionGate>();
@@ -422,6 +430,12 @@ internal static class GeoprocessingServiceCollectionExtensions
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IJobExecutor, GeoprocessingDispatchJobExecutor>());
     }
+
+    private static OpenAgentPlans? CreateOpenAgentPlans(IServiceProvider provider)
+        => provider.GetService<IOperationProposalStore>() is { } proposals
+            && provider.GetService<IOperationInstanceStore>() is { } instances
+                ? new OpenAgentPlans(proposals, instances, provider.GetRequiredService<TimeProvider>())
+                : null;
 
     // [DynamicallyAccessedMembers] is REQUIRED for Native AOT: TryAddSingleton<T>()
     // annotates its type parameter with PublicConstructors so the trimmer roots the

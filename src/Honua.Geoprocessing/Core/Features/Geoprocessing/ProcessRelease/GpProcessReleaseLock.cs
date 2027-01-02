@@ -1163,7 +1163,6 @@ internal static partial class LockPatterns
     public static readonly Regex ConfigurationReference = ConfigurationReferenceRegex();
     public static readonly Regex JobDefinitionName = JobDefinitionNameRegex();
     public static readonly Regex ArtifactName = ArtifactNameRegex();
-    public static readonly Regex GeneratedAt = GeneratedAtRegex();
 
     public static bool TryParseGeneratedAt(string value, out DateTimeOffset instant)
         => DateTimeOffset.TryParseExact(value,
@@ -1205,7 +1204,4 @@ internal static partial class LockPatterns
 
     [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")]
     private static partial Regex ArtifactNameRegex();
-
-    [GeneratedRegex("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$")]
-    private static partial Regex GeneratedAtRegex();
 }

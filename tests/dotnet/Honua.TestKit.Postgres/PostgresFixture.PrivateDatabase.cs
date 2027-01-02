@@ -29,8 +29,6 @@ public sealed partial class PostgresFixture
 
     private string? _privateDatabaseName;
 
-    public bool UsesPrivateDatabase => !string.Equals(_connectionString, SharedState.SharedConnectionString, StringComparison.Ordinal);
-
     // Tests that migrate or publish into the honua schema change it for every other test on the
     // shared database. A private database gives them the same bootstrap without that reach.
     public async Task InitializePrivateDatabaseAsync(string ownerName)

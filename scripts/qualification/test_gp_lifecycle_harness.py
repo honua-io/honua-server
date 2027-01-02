@@ -933,5 +933,45 @@ class NativeEntryShimTests(unittest.TestCase):
         self.assertEqual("main ran", effect.read_text())
 
 
+class GpTenantLimitsCleanupTests(unittest.TestCase):
+    _SCRIPT = r'''
+set -uo pipefail; mkdir -p tmpfiles
+runtime_taint=""; preflight_failure=""; lane=self-test; receipt_root="$PWD"; base_url=http://127.0.0.1:18080; native_payload='{}'
+export HONUA_GP_TENANT_A_TOKEN=token-a HONUA_GP_TENANT_B_TOKEN=token-b; unset HONUA_GP_MAX_CONCURRENT_PARTITION HONUA_GP_MAX_CONCURRENT_GLOBAL
+scenario_state_reset() { scenario_name="$1"; scenario_finding=""; scenario_cleanup_failure=""; }
+mktemp() { command mktemp "$PWD/tmpfiles/file.XXXXXX"; }
+compose() {
+  printf '%s|p=%s|g=%s\n' "$*" "${HONUA_GP_MAX_CONCURRENT_PARTITION-}" "${HONUA_GP_MAX_CONCURRENT_GLOBAL-}" >> compose.log
+  [[ "$1" != up || -n "${HONUA_GP_MAX_CONCURRENT_PARTITION-}" || "$TEST_RESTORE" != server-recreate ]] && [[ "$1 $2" != "start worker" || "$TEST_RESTORE" != worker-start ]]
+}
+wait_ready() { [[ "$TEST_FAILURE" != wait-ready || -z "${HONUA_GP_MAX_CONCURRENT_PARTITION-}" ]] && [[ "$TEST_RESTORE" != wait-ready || -n "${HONUA_GP_MAX_CONCURRENT_PARTITION-}" ]]; }
+provision_tenant_role() { [[ "$TEST_FAILURE" != provision ]]; }; echo 0 > call_count
+tenant_curl() {
+  local n=$(( $(<call_count) + 1 )) out="" hdr=""; echo "$n" > call_count
+  while (($#)); do case "$1" in -o) out="$2"; shift 2;; -D) hdr="$2"; shift 2;; *) shift;; esac; done
+  if (( n == 1 )); then [[ "$TEST_FAILURE" == seed ]] && { echo '{}' > "$out"; echo 500; } || { echo '{"jobID":"job-seed"}' > "$out"; echo 201; }
+  elif (( n == 2 )); then [[ "$TEST_FAILURE" == quota ]] && { printf 'HTTP/1.1 201\r\n' > "$hdr"; echo '{}' > "$out"; echo 201; } || { printf 'HTTP/1.1 503\r\nRetry-After: 5\r\n' > "$hdr"; echo '{}' > "$out"; echo 503; }
+  else [[ "$TEST_FAILURE" == cross-tenant ]] && { echo '{"jobID":"job-seed"}' > "$out"; echo 200; } || { echo '{}' > "$out"; echo 404; }; fi
+}
+write_receipt() { printf '%s\n%s\n' "$2" "$3" > "$receipt_root/$1.json"; }; follow_up() { touch follow-up-executed; }; cleanup() { touch cleanup-executed; }
+status=0; run_scenario tenant-quotas-backpressure-nondisclosure run_tenant_limits || status=$?
+run_scenario sustained-soak follow_up || true; run_scenario cleanup cleanup || exit 72
+[[ -e cleanup-executed && -z "${HONUA_GP_MAX_CONCURRENT_PARTITION+x}" && -z "${HONUA_GP_MAX_CONCURRENT_GLOBAL+x}" && -z "$(ls -A tmpfiles)" ]] || exit 73
+grep -q '^up -d --force-recreate server|p=|g=$' compose.log && grep -q '^start worker|p=|g=$' compose.log || exit 74
+if [[ "$TEST_RESTORE" != none ]]; then [[ "$status" != 0 && -n "$runtime_taint" && ! -e follow-up-executed ]] && grep -q '^not executed: ' "$receipt_root/sustained-soak.json" && ! grep -q '^pass$' "$receipt_root/tenant-quotas-backpressure-nondisclosure.json" || exit 75
+elif [[ "$TEST_FAILURE" == none ]]; then [[ "$status" == 0 && -z "$runtime_taint" && -e follow-up-executed ]] && grep -q '^pass$' "$receipt_root/tenant-quotas-backpressure-nondisclosure.json" || exit 76
+else [[ "$status" != 0 && -z "$runtime_taint" && -e follow-up-executed ]] && ! grep -q '^pass$' "$receipt_root/tenant-quotas-backpressure-nondisclosure.json" || exit 77; fi
+'''
+
+    def test_tenant_limits_cleanup_and_restoration_taint(self):
+        source = HARNESS.read_text(encoding="utf-8")
+        functions = "\n".join(re.search(rf"^{name}\(\) \{{\n.*?^\}}", source, re.M | re.S).group(0) for name in ("run_tenant_limits", "run_tenant_limits_checks", "run_scenario"))
+        cases = [(f, "none") for f in ("wait-ready", "provision", "seed", "quota", "cross-tenant", "none")] + [(f, r) for r in ("server-recreate", "wait-ready", "worker-start") for f in ("none", "provision")]
+        for failure, restore in cases:
+            with self.subTest(failure=failure, restore=restore), tempfile.TemporaryDirectory() as directory:
+                completed = subprocess.run(["bash", "-c", functions + self._SCRIPT], cwd=directory, env={**os.environ, "TEST_FAILURE": failure, "TEST_RESTORE": restore}, capture_output=True, text=True, check=False)
+                self.assertEqual(0, completed.returncode, f"failure={failure} restore={restore} rc={completed.returncode} stderr={completed.stderr}")
+
+
 if __name__ == "__main__":
     unittest.main()

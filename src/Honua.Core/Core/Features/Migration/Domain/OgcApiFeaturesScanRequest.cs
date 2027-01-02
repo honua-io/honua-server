@@ -13,11 +13,15 @@ namespace Honua.Core.Features.Migration.Domain;
 
 public sealed record OgcApiFeaturesScanRequest
 {
+    public const int DefaultMaxCollections = 100;
+
+    public const int LargestMaxCollections = 1_000;
+
     public required string ServiceUrl { get; init; }
 
     public int TimeoutSeconds { get; init; } = 60;
 
-    public int MaxCollections { get; init; } = 100;
+    public int MaxCollections { get; init; } = DefaultMaxCollections;
 
     public int ItemsProbeLimit { get; init; } = 1;
 

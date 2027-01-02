@@ -164,6 +164,23 @@ public class StyleTranslatorTests
     }
 
     [UnitTest]
+    public void ResolveFillStyle_WithFillOpacityAndOutlineColor_ScalesOutlineAlpha()
+    {
+        var layers = StyleTranslator.ParseStyleLayers("""[{"id":"f","type":"fill","paint":{"fill-color":"#ff0000","fill-outline-color":"#000000","fill-opacity":0.2}}]""");
+
+        var style = StyleTranslator.ResolveFillStyle(layers[0], _emptyProps, _noZoom);
+
+        style.OutlineColor.Should().NotBeNull();
+        style.OutlineColor!.Value.Alpha.Should().Be((byte)51);
+
+        var transparentLayers = StyleTranslator.ParseStyleLayers("""[{"id":"f","type":"fill","paint":{"fill-color":"#ff0000","fill-outline-color":"#000000","fill-opacity":0}}]""");
+        var transparentStyle = StyleTranslator.ResolveFillStyle(transparentLayers[0], _emptyProps, _noZoom);
+
+        transparentStyle.OutlineColor.Should().NotBeNull();
+        transparentStyle.OutlineColor!.Value.Alpha.Should().Be((byte)0);
+    }
+
+    [UnitTest]
     public void ResolveLineStyle_NoPaint_ReturnsDefault()
     {
         var layer = new MapLibreStyleLayer { Type = "line" };
@@ -215,6 +232,32 @@ public class StyleTranslatorTests
         var style = StyleTranslator.ResolveCircleStyle(layers[0], _emptyProps, _noZoom);
 
         style.FillColor.Alpha.Should().BeInRange((byte)63, (byte)64);
+    }
+
+    [UnitTest]
+    public void ResolveCircleStyle_WithStrokeWidthAndOmittedStrokeColor_DefaultsToBlackWithStrokeOpacity()
+    {
+        var layers = StyleTranslator.ParseStyleLayers("""[{"id":"c","type":"circle","paint":{"circle-radius":8,"circle-color":"#00ff00","circle-stroke-width":2,"circle-stroke-opacity":0.5}}]""");
+
+        var style = StyleTranslator.ResolveCircleStyle(layers[0], _emptyProps, _noZoom);
+
+        style.StrokeColor.Should().NotBeNull();
+        style.StrokeColor!.Value.Red.Should().Be(0);
+        style.StrokeColor.Value.Green.Should().Be(0);
+        style.StrokeColor.Value.Blue.Should().Be(0);
+        style.StrokeColor.Value.Alpha.Should().BeInRange((byte)127, (byte)128);
+        style.StrokeWidth.Should().Be(2f);
+    }
+
+    [UnitTest]
+    public void ResolveCircleStyle_WithZeroStrokeWidthAndOmittedStrokeColor_LeavesStrokeColorNull()
+    {
+        var layers = StyleTranslator.ParseStyleLayers("""[{"id":"c","type":"circle","paint":{"circle-radius":8,"circle-color":"#00ff00"}}]""");
+
+        var style = StyleTranslator.ResolveCircleStyle(layers[0], _emptyProps, _noZoom);
+
+        style.StrokeColor.Should().BeNull();
+        style.StrokeWidth.Should().Be(0f);
     }
 
     [UnitTest]
