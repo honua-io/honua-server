@@ -25,7 +25,6 @@ internal sealed class StreamSubscriptionFilter
     private readonly StreamTemporalFilter? _temporalFilter;
     private readonly string[] _valueFilterFields;
     private readonly FeatureStreamRoutabilityGuard? _routabilityGuard;
-    private readonly MetadataV2GraphSnapshot? _metadataAtSubscribe;
 
     public StreamSubscriptionFilter(
         string? serviceId = null,
@@ -78,16 +77,10 @@ internal sealed class StreamSubscriptionFilter
         _subscriberSecurity?.HasRowPredicates == true ||
         _bbox is not null || _attributeFilter is not null || _temporalFilter is not null;
 
-    internal MetadataV2GraphSnapshot? MetadataAtSubscribe
-    {
-        init => _metadataAtSubscribe = value;
-    }
-
-    internal int? LayerOutsideChangeLog
-        => _metadataAtSubscribe is null ? null : FindLayerOutsideChangeLog(_metadataAtSubscribe, _layerIds, PublicationIds);
+    internal int? LayerOutsideChangeLog { get; init; }
 
     // The change log records edits to the server's own features table only.
-    private static int? FindLayerOutsideChangeLog(
+    internal static int? FindLayerOutsideChangeLog(
         MetadataV2GraphSnapshot snapshot,
         int[]? layerIds,
         string[]? publicationIds)

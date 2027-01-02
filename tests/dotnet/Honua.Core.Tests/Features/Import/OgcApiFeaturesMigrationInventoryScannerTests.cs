@@ -701,6 +701,57 @@ public sealed class OgcApiFeaturesMigrationInventoryScannerTests
         artifact.ExternalDependencies.Should().Contain(dependency => dependency.DependencyType == "pagination");
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ScanSourceAsync_UntypedDataLinkBesideTypedCollectionLink_ReadsTheCollectionList()
+    {
+        using var handler = new UntypedDataLinkHandler();
+        using var httpClient = new HttpClient(handler, disposeHandler: false)
+        {
+            BaseAddress = new Uri("https://demo.example")
+        };
+        var scanner = new OgcApiFeaturesMigrationScanner(
+            httpClient,
+            NullLogger<OgcApiFeaturesMigrationScanner>.Instance,
+            static (_, _) => Task.FromResult<IPAddress[]>([IPAddress.Parse("8.8.8.8")]));
+
+        var artifact = await scanner.ScanSourceAsync(new OgcApiFeaturesScanRequest
+        {
+            ServiceUrl = "https://demo.example/ogcapi/",
+            TimeoutSeconds = 5
+        });
+
+        artifact.Resources.Select(resource => resource.Id).Should().Equal("collection:parcels", "collection:roads");
+    }
+
+    private sealed class UntypedDataLinkHandler : HttpMessageHandler
+    {
+        private static readonly Dictionary<string, string> Responses = new(StringComparer.Ordinal)
+        {
+            ["/ogcapi/"] = """
+                {
+                  "title": "Untyped Links API",
+                  "links": [
+                    { "rel": "data", "href": "https://demo.example/ogcapi/collections" },
+                    { "rel": "item", "href": "https://demo.example/ogcapi/collections/roads", "type": "application/json" }
+                  ]
+                }
+                """,
+            ["/ogcapi/collections"] = """{ "collections": [ { "id": "parcels" }, { "id": "roads" } ] }""",
+            ["/ogcapi/collections/roads"] = """{ "id": "roads" }"""
+        };
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var found = Responses.TryGetValue(request.RequestUri!.PathAndQuery, out var body);
+            return Task.FromResult<HttpResponseMessage>(new Honua.TestKit.CallerOwnedHttpResponseMessage(
+                found ? HttpStatusCode.OK : HttpStatusCode.NotFound)
+            {
+                Content = new StringContent(body ?? "{}", System.Text.Encoding.UTF8, "application/json")
+            });
+        }
+    }
+
     private sealed class HtmlBeforeJsonLinksHandler : HttpMessageHandler
     {
         private static readonly Dictionary<string, (string MediaType, string Body)> Responses = new(StringComparer.Ordinal)

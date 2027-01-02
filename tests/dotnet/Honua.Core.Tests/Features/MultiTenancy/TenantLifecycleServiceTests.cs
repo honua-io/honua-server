@@ -7,6 +7,7 @@ using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.MultiTenancy.Domain;
 using Honua.Core.Features.MultiTenancy.Lifecycle;
+using Honua.TestKit.Helpers;
 
 namespace Honua.Core.Tests.Features.MultiTenancy;
 
@@ -165,6 +166,39 @@ public sealed class TenantLifecycleServiceTests
         created.Outcome.Should().Be(TenantLifecycleOutcome.Created);
         suspended.Outcome.Should().Be(TenantLifecycleOutcome.Updated);
         audit.Events.Select(e => e.Action).Should().ContainInOrder("tenant.create", "tenant.suspend");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task LifecycleTransitions_WhenTheAuditWriteTimesOut_ReturnTheCommittedChangeAndLogTheLostEvent()
+    {
+        var logger = new RecordingLogger<TenantLifecycleService>();
+        var service = new TenantLifecycleService(
+            new InMemoryCatalog(), new BlockedAuditLog(), new ElapsedTimeProvider(), logger);
+
+        var created = await service.CreateAsync("acme", "Acme", "pro", Actor);
+        var suspended = await service.SuspendAsync("acme", Actor);
+
+        created.Outcome.Should().Be(TenantLifecycleOutcome.Created);
+        suspended.Outcome.Should().Be(TenantLifecycleOutcome.Updated);
+        logger.Messages.Should().HaveCount(2);
+        logger.Messages[0].Should().Contain("acme").And.Contain("tenant.create");
+        logger.Messages[1].Should().Contain("acme").And.Contain("tenant.suspend");
+    }
+
+    private sealed class BlockedAuditLog : IAuditLog
+    {
+        public async Task<string?> RecordAsync(AuditEvent auditEvent, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return null;
+        }
+    }
+
+    private sealed class ElapsedTimeProvider : TimeProvider
+    {
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+            => base.CreateTimer(callback, state, TimeSpan.Zero, period);
     }
 
     private sealed class CancelOnCommitCatalog(ITenantCatalog inner, Action onCommit) : ITenantCatalog

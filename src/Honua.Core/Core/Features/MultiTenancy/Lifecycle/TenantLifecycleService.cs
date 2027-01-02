@@ -4,11 +4,13 @@
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.MultiTenancy.Domain;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Core.Features.MultiTenancy.Lifecycle;
 
 // The audit event is written only after the catalog commit, so the trail does not claim a transition that failed.
-public sealed class TenantLifecycleService
+public sealed partial class TenantLifecycleService
 {
     public const int MaxTenantIdLength = 128;
 
@@ -17,15 +19,18 @@ public sealed class TenantLifecycleService
     private readonly ITenantCatalog _catalog;
     private readonly IAuditLog _auditLog;
     private readonly TimeProvider _timeProvider;
+    private readonly ILogger<TenantLifecycleService> _logger;
 
     public TenantLifecycleService(
         ITenantCatalog catalog,
         IAuditLog auditLog,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        ILogger<TenantLifecycleService>? logger = null)
     {
         _catalog = catalog;
         _auditLog = auditLog;
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _logger = logger ?? NullLogger<TenantLifecycleService>.Instance;
     }
 
     public Task<TenantRecord?> GetAsync(string tenantId, CancellationToken cancellationToken = default)
@@ -200,8 +205,22 @@ public sealed class TenantLifecycleService
         };
 
         using var auditTimeout = new CancellationTokenSource(PostCommitAuditTimeout, _timeProvider);
-        await _auditLog.RecordAsync(auditEvent, auditTimeout.Token).ConfigureAwait(false);
+        try
+        {
+            await _auditLog.RecordAsync(auditEvent, auditTimeout.Token).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // The catalog change is committed, so a lost audit write must not report the change as failed.
+            AuditEventDropped(_logger, tenant.TenantId, action, exception);
+        }
     }
+
+    [LoggerMessage(
+        EventId = 116403,
+        Level = LogLevel.Error,
+        Message = "Tenant '{TenantId}' was changed by '{Action}', but its audit event could not be written.")]
+    private static partial void AuditEventDropped(ILogger logger, string tenantId, string action, Exception exception);
 
     public static bool IsValidTenantId(string? tenantId)
     {

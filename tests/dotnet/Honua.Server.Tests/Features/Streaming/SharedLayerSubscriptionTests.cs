@@ -53,6 +53,28 @@ public sealed class SharedLayerSubscriptionTests
         filter.RejectedByRoutability(edit).Should().BeTrue();
     }
 
+    [UnitTheory]
+    [InlineData("roads-edit-layer", null)]
+    [InlineData("connected-layer", SharedLayerId)]
+    [InlineData(null, SharedLayerId)]
+    public async Task LayerOutsideChangeLog_ConnectedTableSharesTheLayerId_IsDecidedByTheSubscribedPublication(
+        string? publicationId,
+        int? expectedLayerId)
+    {
+        var graph = CreateGraph();
+        var snapshot = await new TestMetadataV2GraphProvider(graph with
+        {
+            StorageBindings = [.. graph.StorageBindings.Select(binding => binding.Metadata.Id == "parcels-storage"
+                ? binding with { StorageLayerId = SharedLayerId, ConnectionId = "connected-database" }
+                : binding)]
+        }).GetCurrentAsync();
+
+        var layerId = StreamSubscriptionFilter.FindLayerOutsideChangeLog(
+            snapshot, [SharedLayerId], publicationId is null ? null : [publicationId]);
+
+        layerId.Should().Be(expectedLayerId);
+    }
+
     private static async Task<StreamSubscriptionFilter> CreateSubscriptionAsync(string serviceId)
     {
         var snapshot = await new TestMetadataV2GraphProvider(CreateGraph()).GetCurrentAsync();
@@ -99,6 +121,6 @@ public sealed class SharedLayerSubscriptionTests
         .AddService("parcels", "Parcels")
         .AddPublication("roads-edit-layer", "roads-edit", "roads-data", layerIndex: 0, storageBindingId: "roads-storage", isPrimary: true)
         .AddPublication("roads-view-layer", "roads-view", "roads-data", layerIndex: 0, storageBindingId: "roads-storage")
-        .AddPublication("parcels-layer", "parcels", "parcels-data", layerIndex: 0, storageBindingId: "parcels-storage")
+        .AddPublication("connected-layer", "parcels", "parcels-data", layerIndex: 0, storageBindingId: "parcels-storage")
         .Build();
 }
