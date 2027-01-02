@@ -46,11 +46,22 @@ internal static class WktFormatReader
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var line = await ReadNextLineOrThrowAsync(lineReader, accumulator.RemainingBytes(effectiveLimit), cancellationToken)
+            var line = await ReadNextLineOrThrowAsync(lineReader, effectiveLimit, cancellationToken)
                 .ConfigureAwait(false);
             if (line == null)
             {
                 break;
+            }
+
+            if (accumulator.FlushIfStartsNewRecord(line, recordParser) is { } broken)
+            {
+                yield return broken;
+            }
+
+            if (accumulator.WouldExceedLimit(line, effectiveLimit))
+            {
+                throw new InvalidDataException(
+                    $"WKT record exceeds maximum size limit of {effectiveLimit:N0} bytes.");
             }
 
             if (!accumulator.TryAppend(line))
@@ -84,8 +95,13 @@ internal static class WktFormatReader
 
         public bool HasBufferedText => _buffer.Length > 0;
 
-        public long RemainingBytes(long effectiveLimit)
-            => effectiveLimit - _accumulatedBytes - (_buffer.Length > 0 ? 1L : 0L);
+        public IFeature? FlushIfStartsNewRecord(string line, WktRecordParser parser)
+            => _depth > 0 && !IsGeometryCollectionRecord(_buffer) && StartsWithWktRecordPrefix(line)
+                ? Flush(parser)
+                : null;
+
+        public bool WouldExceedLimit(string line, long effectiveLimit)
+            => _accumulatedBytes + Encoding.UTF8.GetByteCount(line) + (_buffer.Length > 0 ? 1L : 0L) > effectiveLimit;
 
         public bool TryAppend(string line)
         {
@@ -155,6 +171,47 @@ internal static class WktFormatReader
         }
 
         return parts.Length == 1 || parts[1].ToUpperInvariant() is "Z" or "M" or "ZM";
+    }
+
+    private static bool IsGeometryCollectionRecord(StringBuilder buffer)
+    {
+        var text = StripEwktSridPrefix(buffer.ToString().TrimStart());
+        return text is not null && string.Equals(ReadLeadingKeyword(text), "GEOMETRYCOLLECTION", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool StartsWithWktRecordPrefix(string line)
+    {
+        var trimmed = line.TrimStart();
+        if (trimmed.Length == 0)
+        {
+            return false;
+        }
+
+        if (trimmed.StartsWith("SRID=", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var keyword = ReadLeadingKeyword(trimmed);
+        return keyword.Length > 0 && WktGeometryKeywords.Contains(keyword);
+    }
+
+    private static string ReadLeadingKeyword(string trimmed)
+    {
+        var end = 0;
+        while (end < trimmed.Length && char.IsAsciiLetter(trimmed[end]))
+        {
+            end++;
+        }
+
+        if (end == 0)
+        {
+            return string.Empty;
+        }
+
+        return end == trimmed.Length || char.IsWhiteSpace(trimmed[end]) || trimmed[end] == '('
+            ? trimmed[..end]
+            : string.Empty;
     }
 
     // Strips an optional EWKT SRID header, returning null when the input cannot be an incomplete prefix.
