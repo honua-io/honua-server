@@ -96,8 +96,7 @@ public class CogImportEndpointTests : IAsyncLifetime
         // Act
         var response = await _client.PostAsync("/api/v1/admin/import/raster", content);
 
-        // Assert — format signature is accepted and reaches PostGIS, which rejects the
-        // empty-IFD synthetic TIFF as a raster decode error (422) rather than 400/401/404/415/500.
+        // Empty-IFD synthetic TIFF reaches PostGIS decode and is rejected as invalid raster data.
         response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
         var body = await response.Content.ReadAsStringAsync();
         body.Should().Contain("PostGIS could not process raster file");
@@ -123,8 +122,7 @@ public class CogImportEndpointTests : IAsyncLifetime
         // Act
         var response = await _client.PostAsync("/api/v1/admin/import/raster", content);
 
-        // Assert — format signature is accepted and reaches PostGIS, which rejects the
-        // empty-IFD synthetic BigTIFF as a raster decode error (422) rather than 400/401/404/415/500.
+        // Empty-IFD synthetic BigTIFF reaches PostGIS decode and is rejected as invalid raster data.
         response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
         var body = await response.Content.ReadAsStringAsync();
         body.Should().Contain("PostGIS could not process raster file");

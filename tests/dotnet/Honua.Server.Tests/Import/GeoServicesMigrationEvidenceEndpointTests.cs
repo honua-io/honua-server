@@ -111,6 +111,60 @@ public sealed class GeoServicesMigrationEvidenceEndpointTests : IAsyncLifetime
     }
 
     [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/import/geoservices-rest/migrations/{runId}/manifest")]
+    public async Task StoreSaveManifest_WithNonUtcCreatedAtOffset_PersistsUtcInstant()
+    {
+        var nonUtc = DateTimeOffset.Parse("2026-12-28T10:00:00-05:00", System.Globalization.CultureInfo.InvariantCulture);
+        await SeedRun("run-store-offset", "https://example.com/geoservices/StoreOffset", nonUtc);
+
+        var listResponse = await _client.GetAsync("/api/v1/admin/import/geoservices-rest/migrations?sourceUrl=StoreOffset");
+        listResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var listPayload = await listResponse.Content.ReadFromJsonAsync<JsonDocument>();
+        var stored = listPayload!.RootElement.GetProperty("items")[0].GetProperty("createdAt").GetDateTimeOffset();
+        stored.Offset.Should().Be(TimeSpan.Zero);
+        stored.Should().Be(nonUtc.ToUniversalTime());
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/import/geoservices-rest/migrations/{runId}/manifest")]
+    public async Task RecordManifest_TwiceAfterParity_UpsertsManifestAndClearsParity()
+    {
+        await PostManifestAsync("run-upsert", new ManifestRequest("https://example.com/geoservices/Initial", "Initial Source", "11.1", "initial-actor", 1));
+        var parityResponse = await _client.PostAsJsonAsync(
+            "/api/v1/admin/import/geoservices-rest/migrations/run-upsert/parity",
+            new { parity = BuildParity(GeoServicesMigrationParityClassifications.Pass) });
+        parityResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        await PostManifestAsync("run-upsert", new ManifestRequest("https://example.com/geoservices/Updated", "Updated Source", "11.2", "updated-actor", 3));
+
+        var listResponse = await _client.GetAsync("/api/v1/admin/import/geoservices-rest/migrations");
+        listResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        using (var listPayload = await listResponse.Content.ReadFromJsonAsync<JsonDocument>())
+        {
+            listPayload!.RootElement.GetProperty("totalCount").GetInt32().Should().Be(1);
+            var item = listPayload.RootElement.GetProperty("items")[0];
+            item.GetProperty("runId").GetString().Should().Be("run-upsert");
+            item.GetProperty("sourceUrl").GetString().Should().Be("https://example.com/geoservices/Updated");
+            item.GetProperty("sourceDisplayName").GetString().Should().Be("Updated Source");
+            item.GetProperty("sourceVersion").GetString().Should().Be("11.2");
+            item.GetProperty("actor").GetString().Should().Be("updated-actor");
+            item.GetProperty("targetResourceCount").GetInt32().Should().Be(3);
+            item.GetProperty("status").GetString().Should().Be("manifest-only");
+            item.GetProperty("hasParity").GetBoolean().Should().BeFalse();
+        }
+
+        var manifestResponse = await _client.GetAsync("/api/v1/admin/import/geoservices-rest/migrations/run-upsert/manifest");
+        manifestResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        using (var manifestPayload = await manifestResponse.Content.ReadFromJsonAsync<JsonDocument>())
+        {
+            manifestPayload!.RootElement.GetProperty("targetResources").GetArrayLength().Should().Be(3);
+        }
+
+        var getParityResponse = await _client.GetAsync("/api/v1/admin/import/geoservices-rest/migrations/run-upsert/parity");
+        getParityResponse.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [IntegrationTest]
     [Endpoint("POST /api/v1/admin/import/geoservices-rest/migrations/{runId}/parity")]
     public async Task RecordParity_WithoutManifest_ReturnsConflict()
     {
@@ -258,6 +312,19 @@ public sealed class GeoServicesMigrationEvidenceEndpointTests : IAsyncLifetime
     }
 
     [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/import/geoservices-rest/migrations")]
+    public async Task ListMigrations_WithPagination_ReturnsRequestedSliceAndTotalCount()
+    {
+        var now = DateTimeOffset.UtcNow;
+        await SeedRun("run-oldest", "https://example.com/geoservices/Oldest", now.AddMinutes(-30));
+        await SeedRun("run-middle", "https://example.com/geoservices/Middle", now.AddMinutes(-20));
+        await SeedRun("run-newest", "https://example.com/geoservices/Newest", now.AddMinutes(-10));
+
+        await AssertPageAsync(page: 1, pageSize: 1, expectedRunId: "run-middle");
+        await AssertPageAsync(page: 1, pageSize: 2, expectedRunId: "run-oldest");
+    }
+
+    [IntegrationTest]
     [Endpoint("GET /api/v1/admin/import/geoservices-rest/migrations/{runId}/manifest")]
     public async Task GetManifest_KnownRun_ReturnsManifestArtifact()
     {
@@ -317,6 +384,45 @@ public sealed class GeoServicesMigrationEvidenceEndpointTests : IAsyncLifetime
         var response = await _client.GetAsync("/api/v1/admin/import/geoservices-rest/migrations/missing/parity");
 
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    private sealed record ManifestRequest(
+        string SourceUrl,
+        string SourceDisplayName,
+        string SourceVersion,
+        string Actor,
+        int TargetCount);
+
+    private async Task PostManifestAsync(string runId, ManifestRequest request)
+    {
+        var response = await _client.PostAsJsonAsync(
+            $"/api/v1/admin/import/geoservices-rest/migrations/{runId}/manifest",
+            new
+            {
+                sourceUrl = request.SourceUrl,
+                sourceDisplayName = request.SourceDisplayName,
+                sourceVersion = request.SourceVersion,
+                createdAt = DateTimeOffset.UtcNow,
+                actor = request.Actor,
+                manifest = BuildManifest(request.TargetCount)
+            });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    private async Task AssertPageAsync(int page, int pageSize, string expectedRunId)
+    {
+        var response = await _client.GetAsync($"/api/v1/admin/import/geoservices-rest/migrations?page={page}&pageSize={pageSize}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var payload = await response.Content.ReadFromJsonAsync<JsonDocument>();
+        var root = payload!.RootElement;
+        root.GetProperty("totalCount").GetInt32().Should().Be(3);
+        root.GetProperty("page").GetInt32().Should().Be(page);
+        root.GetProperty("pageSize").GetInt32().Should().Be(pageSize);
+        var items = root.GetProperty("items");
+        items.GetArrayLength().Should().Be(1);
+        items[0].GetProperty("runId").GetString().Should().Be(expectedRunId);
     }
 
     private async Task SeedRun(
