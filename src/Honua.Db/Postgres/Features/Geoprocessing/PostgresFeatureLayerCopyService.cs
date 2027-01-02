@@ -454,7 +454,7 @@ internal sealed partial class PostgresFeatureLayerCopyService(FeatureLayerCopySe
     private static partial class Log
     {
         [LoggerMessage(
-            EventId = 8410,
+            EventId = 8448,
             Level = LogLevel.Warning,
             Message = "Layer copy cleanup failed for {Schema}.{Table}")]
         public static partial void CopyCleanupFailed(ILogger logger, string schema, string table, Exception exception);

@@ -464,7 +464,7 @@ internal sealed partial class PostgresServerJobArtifactImportLedger : IServerJob
     private static partial class Log
     {
         [LoggerMessage(
-            EventId = 7440,
+            EventId = 7441,
             Level = LogLevel.Warning,
             Message = "Job artifact import recovery read failed for intent {IntentId}")]
         public static partial void CommittedReceiptRecoveryReadFailed(ILogger logger, string intentId, Exception exception);

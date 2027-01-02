@@ -5,7 +5,9 @@ using System.Collections.Immutable;
 using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Tiles;
+using Honua.Db.Postgres.Features.FeatureStore.Services;
 
 namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
@@ -88,4 +90,24 @@ public sealed partial class FeatureQueryBuilderH3SummaryTests
         result.Sql.Should().Contain("HAVING ST_Intersects(");
         result.WhereParameters.Should().Contain(parameter => parameter is double && (double)parameter > 0d);
     }
+
+    [Theory]
+    [InlineData(2, 1, 1)]
+    [InlineData(3, 1, 1)]
+    [InlineData(4, 2, 2)]
+    public void ComputeH3MaxCellDiameterWebMercator_NearThePole_CoversACellReachingPolewardOfTheTile(int z, int y, int resolution)
+    {
+        var tile = TileMath.GetTileBounds(0, y, z);
+        var (_, tileTop) = WebMercatorMath.WebMercatorToLonLat(0d, tile.YMax);
+        double[] averageEdgeKilometers = [1281.256, 483.056, 182.513];
+        var cellReachDegrees = 2d * averageEdgeKilometers[resolution] / 111.2d;
+        var cellTop = MercatorY(Math.Min(tileTop + cellReachDegrees, 85.05d));
+
+        var buffer = FeatureQueryBuilder.ComputeH3MaxCellDiameterWebMercator(resolution, tile.YMin, tile.YMax);
+
+        buffer.Should().BeGreaterThanOrEqualTo(cellTop - tile.YMax);
+    }
+
+    private static double MercatorY(double latitude)
+        => 6_378_137d * Math.Log(Math.Tan(Math.PI / 4d + latitude * Math.PI / 360d));
 }

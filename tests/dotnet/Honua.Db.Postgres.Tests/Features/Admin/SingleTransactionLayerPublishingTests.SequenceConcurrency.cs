@@ -4,6 +4,7 @@
 using FluentAssertions;
 using Honua.Core.Features.Admin.Domain;
 using Honua.TestKit.Attributes;
+using Npgsql;
 
 namespace Honua.Db.Postgres.Tests.Features.Admin;
 
@@ -33,6 +34,45 @@ public sealed partial class SingleTransactionLayerPublishingTests
         finally
         {
             await CleanupSequenceRaceServicesAsync(tableCount);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task PublishLayerAsync_WhileAnotherPublishIsStillCopying_ReservesItsOwnLayerId()
+    {
+        const int tableCount = 2;
+        var seededId = await SeedLaggingSequenceScenarioAsync(tableCount);
+        await using var blocker = new NpgsqlConnection(ConnectionString());
+        await blocker.OpenAsync();
+        await using var blockingTransaction = await blocker.BeginTransactionAsync();
+        await using (var blockCopies = new NpgsqlCommand("LOCK TABLE honua.features IN SHARE MODE", blocker, blockingTransaction))
+        {
+            await blockCopies.ExecuteNonQueryAsync();
+        }
+
+        var publishes = Enumerable.Range(0, tableCount)
+            .Select(index => PublishSequenceRaceTableAsync(index, Task.CompletedTask))
+            .ToArray();
+        try
+        {
+            await WaitForSequenceAsync(seededId + tableCount);
+
+            publishes.Should().OnlyContain(publish => !publish.IsCompleted);
+        }
+        finally
+        {
+            await blockingTransaction.RollbackAsync();
+            await Task.WhenAll(publishes);
+            await CleanupSequenceRaceServicesAsync(tableCount);
+        }
+    }
+
+    private async Task WaitForSequenceAsync(int layerId)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        while (await ReadScalarLongAsync("SELECT last_value FROM honua.layers_layer_id_seq", _ => { }) < layerId)
+        {
+            await Task.Delay(50, timeout.Token);
         }
     }
 

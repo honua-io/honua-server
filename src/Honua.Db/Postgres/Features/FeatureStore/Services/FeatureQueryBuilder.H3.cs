@@ -214,8 +214,13 @@ internal sealed partial class FeatureQueryBuilder
             // When SpatialReferenceSrid is null, geometry is assumed already in 4326.
             var geometryOperand = _geometryProcessor.GetGeometryOperand(
                 geometryStorageType, "f.geometry", query?.SpatialReferenceSrid);
+            var worldEdge = WebMercatorWorldWidthMeters / 2d;
             var tileArea = DatumOutputSelection.AreaForTile(
-                tileBounds.XMin, tileBounds.YMin, tileBounds.XMax, tileBounds.YMax, 3857);
+                Math.Max(tileBounds.XMin - sourceFilterBufferMapUnits, -worldEdge),
+                Math.Max(tileBounds.YMin - sourceFilterBufferMapUnits, -worldEdge),
+                Math.Min(tileBounds.XMax + sourceFilterBufferMapUnits, worldEdge),
+                Math.Min(tileBounds.YMax + sourceFilterBufferMapUnits, worldEdge),
+                3857);
             var geoExpr = EnsureWgs84(geometryOperand, query?.SpatialReferenceSrid, tileArea);
 
             // H3 cell computed once per row in inner subquery

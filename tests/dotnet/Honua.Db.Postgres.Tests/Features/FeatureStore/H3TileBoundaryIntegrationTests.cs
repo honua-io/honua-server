@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Tiles;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
 using Honua.TestKit;
@@ -129,6 +130,7 @@ public sealed class H3TileBoundaryIntegrationTests(PostgresFixture fixture)
             SELECT 1, 1 + g, ST_SetSRID(ST_MakePoint(11, 0), 4326), jsonb_build_object('score', '0')
             FROM generate_series(1, 99) AS g;
             INSERT INTO features VALUES (1, 200, ST_SetSRID(ST_MakePoint(30, 0), 4326), jsonb_build_object('score', '5'));
+            INSERT INTO features VALUES (1, 300, ST_SetSRID(ST_MakePoint(11, 0), 4326), jsonb_build_object('score', 'NaN'));
             """, connection);
         await setup.ExecuteNonQueryAsync();
     }
@@ -146,9 +148,9 @@ public sealed class H3TileBoundaryIntegrationTests(PostgresFixture fixture)
                 KRingDistance = 1,
                 MaxCells = 2,
                 OutStatistics = ImmutableArray.Create(
-                    new StatisticDefinition { StatisticType = StatisticType.Avg, OnStatisticField = "score", OutStatisticFieldName = "avg_score" },
-                    new StatisticDefinition { StatisticType = StatisticType.Var, OnStatisticField = "score", OutStatisticFieldName = "var_score" },
-                    new StatisticDefinition { StatisticType = StatisticType.Stddev, OnStatisticField = "score", OutStatisticFieldName = "stddev_score" })
+                    new StatisticDefinition { StatisticType = StatisticType.Avg, OnStatisticField = "score", FieldType = MetadataV2FieldType.Double, OutStatisticFieldName = "avg_score" },
+                    new StatisticDefinition { StatisticType = StatisticType.Var, OnStatisticField = "score", FieldType = MetadataV2FieldType.Double, OutStatisticFieldName = "var_score" },
+                    new StatisticDefinition { StatisticType = StatisticType.Stddev, OnStatisticField = "score", FieldType = MetadataV2FieldType.Double, OutStatisticFieldName = "stddev_" + new string('x', 53) })
             });
 
         await using var cmd = new NpgsqlCommand(query.Sql, connection);

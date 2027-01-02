@@ -63,7 +63,7 @@ internal sealed partial class PostgresHonuaLayerSink(
         {
             return await LoadValidatedAsync(new LayerSinkLoad(request, rows), cancellationToken).ConfigureAwait(false);
         }
-        catch (PostgresException ex) when (DescribeRejection(ex, request.Table) is { } cause)
+        catch (PostgresException ex) when (DescribeRejection(ex) is { } cause)
         {
             throw new HonuaLayerSinkRejectedException(cause, ex);
         }
@@ -71,13 +71,13 @@ internal sealed partial class PostgresHonuaLayerSink(
 
     // The cause is rebuilt from the error's code and object names: the server's message text can
     // quote stored row values, which the submitter may not be allowed to read.
-    private static string? DescribeRejection(PostgresException exception, string destinationTable) => exception.SqlState switch
+    private static string? DescribeRejection(PostgresException exception) => exception.SqlState switch
     {
         PostgresErrorCodes.CheckViolation => $"a feature violates check constraint \"{exception.ConstraintName}\"",
         PostgresErrorCodes.NotNullViolation => $"a feature has no value for required column \"{exception.ColumnName}\"",
         PostgresErrorCodes.UniqueViolation
             when !string.Equals(exception.SchemaName, "pg_catalog", StringComparison.Ordinal)
-                && string.Equals(exception.TableName, destinationTable, StringComparison.Ordinal)
+                && !string.Equals(exception.TableName, ReceiptsTableName, StringComparison.Ordinal)
             => $"a feature repeats a value of unique constraint \"{exception.ConstraintName}\"",
         PostgresErrorCodes.ForeignKeyViolation => $"a feature violates foreign key constraint \"{exception.ConstraintName}\"",
         PostgresErrorCodes.UndefinedColumn => "the destination is missing a column the load writes",
@@ -258,6 +258,11 @@ internal sealed partial class PostgresHonuaLayerSink(
         string schema,
         CancellationToken cancellationToken)
     {
+        if (await ReceiptsTableExistsAsync(transaction, schema, cancellationToken).ConfigureAwait(false))
+        {
+            return;
+        }
+
         await LockAsync(transaction, $"honua-layer-sink:schema:{schema}:receipts", cancellationToken).ConfigureAwait(false);
         var sql = $"""
             CREATE SCHEMA IF NOT EXISTS "{schema}";
@@ -273,6 +278,15 @@ internal sealed partial class PostgresHonuaLayerSink(
 
         await using var command = new NpgsqlCommand(sql, connection, transaction);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<bool> ReceiptsTableExistsAsync(
+        NpgsqlTransaction transaction, string schema, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            "SELECT to_regclass(@receiptsTable) IS NOT NULL", transaction.Connection, transaction);
+        command.Parameters.AddWithValue("receiptsTable", $"\"{schema}\".\"{ReceiptsTableName}\"");
+        return (bool)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
     }
 
     private static async Task<HonuaLayerSinkOutcome?> TryReadReceiptAsync(
