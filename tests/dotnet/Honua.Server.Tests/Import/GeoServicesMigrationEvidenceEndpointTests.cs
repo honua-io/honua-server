@@ -129,13 +129,13 @@ public sealed class GeoServicesMigrationEvidenceEndpointTests : IAsyncLifetime
     [Endpoint("POST /api/v1/admin/import/geoservices-rest/migrations/{runId}/manifest")]
     public async Task RecordManifest_TwiceAfterParity_UpsertsManifestAndClearsParity()
     {
-        await PostManifestAsync("run-upsert", new ManifestRequest("https://example.com/geoservices/Initial", "Initial Source", "11.1", "initial-actor", 1));
+        await PostManifestAsync("run-upsert", BuildManifestRequest("Initial", "11.1", 1));
         var parityResponse = await _client.PostAsJsonAsync(
             "/api/v1/admin/import/geoservices-rest/migrations/run-upsert/parity",
             new { parity = BuildParity(GeoServicesMigrationParityClassifications.Pass) });
         parityResponse.StatusCode.Should().Be(HttpStatusCode.OK);
 
-        await PostManifestAsync("run-upsert", new ManifestRequest("https://example.com/geoservices/Updated", "Updated Source", "11.2", "updated-actor", 3));
+        await PostManifestAsync("run-upsert", BuildManifestRequest("Updated", "11.2", 3));
 
         var listResponse = await _client.GetAsync("/api/v1/admin/import/geoservices-rest/migrations");
         listResponse.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -386,12 +386,24 @@ public sealed class GeoServicesMigrationEvidenceEndpointTests : IAsyncLifetime
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
-    private sealed record ManifestRequest(
-        string SourceUrl,
-        string SourceDisplayName,
-        string SourceVersion,
-        string Actor,
-        int TargetCount);
+    private static ManifestRequest BuildManifestRequest(string label, string version, int targetCount)
+        => new()
+        {
+            SourceUrl = $"https://example.com/geoservices/{label}",
+            SourceDisplayName = $"{label} Source",
+            SourceVersion = version,
+            Actor = $"{label.ToLowerInvariant()}-actor",
+            TargetCount = targetCount
+        };
+
+    private sealed record ManifestRequest
+    {
+        public required string SourceUrl { get; init; }
+        public required string SourceDisplayName { get; init; }
+        public required string SourceVersion { get; init; }
+        public required string Actor { get; init; }
+        public required int TargetCount { get; init; }
+    }
 
     private async Task PostManifestAsync(string runId, ManifestRequest request)
     {
