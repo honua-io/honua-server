@@ -48,6 +48,7 @@ jobs:
     permissions:
       contents: read
       packages: read
+      security-events: write
     env:
       SCAN_IMAGE: ${{ inputs.image }}
       SCAN_PLATFORM: ${{ inputs.platform }}
@@ -137,6 +138,20 @@ jobs:
           ignore-unfixed: false
           trivyignores: ${{ runner.temp }}/release-empty.trivyignore
           exit-code: '0'
+      - name: Write release assets SARIF
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: ${{ inputs.platform }}
+          TRIVY_VEX: ${{ steps.names.outputs.asset_name }}.openvex.json
+        with:
+          scan-type: image
+          image-ref: ${{ env.RESOLVED_IMAGE }}
+          scanners: vuln
+          format: sarif
+          output: release-assets.sarif
+          ignore-unfixed: false
+          trivyignores: ${{ runner.temp }}/release-empty.trivyignore
+          exit-code: '0'
       - name: Refuse a release image with a fixable high or critical finding
         run: |
           set -euo pipefail
@@ -162,8 +177,15 @@ jobs:
             echo "## Release security assets: $name"
             echo "- Attestation-free platform manifest: \`$PLATFORM_REF\`"
             jq -r '"- Findings: \(.findingCount); documented not affected (VEX): \(.suppressedFindings|length); fixable high/critical: \(.blockingFindings|length)"' "$name.verdict.json"
+            echo "- Finding detail is uploaded to GitHub Code Scanning under \`trivy-release-assets-${SCAN_PLATFORM#linux/}\`."
           } >> "$GITHUB_STEP_SUMMARY"
           jq -e '.status == "pass"' "$name.verdict.json" >/dev/null
+      - name: Upload release assets SARIF to GitHub Code Scanning
+        if: ${{ !cancelled() && hashFiles('release-assets.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: release-assets.sarif
+          category: trivy-release-assets-${{ inputs.platform == 'linux/arm64' && 'arm64' || 'amd64' }}
       - name: Upload release security assets
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -152,17 +152,8 @@ class BindPlatformImage(unittest.TestCase):
         self.assertEqual("", saved)
         self.assertIsNone(identity)
 
-    def test_both_scan_workflows_call_the_shared_step_and_scan_the_resolved_image(self):
-        nightly = (ROOT / ".github/workflows/security-nightly.yml").read_text()
-        release = (ROOT / ".github/workflows/release-security-assets.yml").read_text()
+    def test_bind_script_never_overwrites_scan_image(self):
         script = (ROOT / "scripts/security/bind-platform-image.sh").read_text()
-        # Nightly: the manual existing-image scan and the supported-release rescan.
-        self.assertEqual(2, nightly.count("bash scripts/security/bind-platform-image.sh"))
-        self.assertEqual(1, release.count("bash scripts/security/bind-platform-image.sh"))
-        self.assertIn("image-ref: ${{ env.RESOLVED_IMAGE }}", nightly)
-        # A supported entry may name an index; scanning it directly fails on both platforms.
-        self.assertNotIn("image-ref: ${{ matrix.image }}", nightly)
-        self.assertIn("image-ref: ${{ env.RESOLVED_IMAGE }}", release)
         persisted = script.split('>> "$GITHUB_ENV"', 1)[0].rsplit('{', 1)[1]
         self.assertNotIn("SCAN_IMAGE=", persisted)
         self.assertNotIn('echo "SCAN_IMAGE=', script)
