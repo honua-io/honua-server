@@ -1,9 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Globalization;
-using System.Text.Json;
-
 namespace Honua.Core.Features.Metadata.Domain.V2;
 
 
@@ -174,7 +171,7 @@ public static partial class MetadataCompatibilityAnalyzer
             }
         }
 
-        findings = ApplyDataScriptCoverage(findings, targetSnapshot, dataScripts);
+        findings = ApplyDataScriptCoverage(findings, targetSnapshot, dataScripts, targetSnapshot.Graph.Environment);
         var dependents = BuildAffectedDependents(package, targetSnapshot, changedSemanticIds, findings);
         return BuildReport(
             package,

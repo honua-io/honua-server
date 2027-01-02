@@ -8,7 +8,9 @@ name: Trunk-red hold release
 # too, and its green run also releases holds. A full CI run dispatched with the
 # Actions token raises no workflow_run event, so its CI Gate dispatches this
 # workflow with its own run id, and the job waits for that run to settle before
-# the newest verdict is read. The job checks out nothing and only calls the API.
+# the newest verdict is read. trunk-signal-watchdog.yml dispatches it without a run id
+# when it closes "Trunk CI is red"; no hold is released while that issue
+# is open. The job checks out nothing and only calls the API.
 on:
   workflow_run:
     workflows: [CI, "Real-Client Interop Matrix (Nightly)"]
@@ -16,8 +18,8 @@ on:
   workflow_dispatch:
     inputs:
       after_run:
-        description: 'Run id of a full CI run on trunk to wait for (up to 20 min) before releasing holds.'
-        required: true
+        description: 'Run id of a full CI run on trunk to wait for (up to 20 min) before releasing holds. Empty when the red-trunk alarm closed.'
+        required: false
 
 permissions: {}
 
@@ -42,6 +44,10 @@ jobs:
         with:
           script: |
             const runId = process.env.AFTER_RUN;
+            if (runId === '') {
+              core.setOutput('release', 'true');
+              return;
+            }
             if (!/^[0-9]+$/.test(runId)) throw new Error('after_run must be a run id');
             for (let attempt = 0; attempt < 40; attempt += 1) {
               const { data: run } = await github.rest.actions.getWorkflowRun({ ...context.repo, run_id: Number(runId) });
@@ -93,6 +99,7 @@ jobs:
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
+          permission-issues: read
           permission-pull-requests: write
 
       - name: Remove trunk-red-hold from open pull requests
@@ -150,6 +157,15 @@ jobs:
                 return;
               }
             }
+            // The watchdog keeps this issue open while a job that failed in an affected run has not passed since.
+            const openRedTrunkAlarm = async () => (await github.paginate(github.rest.issues.listForRepo, {
+              ...context.repo, state: 'open', labels: 'trunk-signal', per_page: 100 }))
+              .find(issue => issue.title === 'Trunk CI is red' && issue.user?.login === 'github-actions[bot]');
+            const alarm = await openRedTrunkAlarm();
+            if (alarm) {
+              core.info(`Holds stay: ${alarm.html_url} is open.`);
+              return;
+            }
             const held = await github.paginate(github.rest.issues.listForRepo, {
               ...context.repo, state: 'open', labels: 'trunk-red-hold', per_page: 100 });
             const pulls = held.filter(issue => issue.pull_request);
@@ -162,4 +178,4 @@ jobs:
                 if (error.status !== 404) throw error;
               }
             }
-            await core.summary.addRaw(`Released ${pulls.length} trunk-red hold(s) after ${process.env.GREEN_RUN_URL}.`).write();
+            await core.summary.addRaw(`Released ${pulls.length} trunk-red hold(s) after ${process.env.GREEN_RUN_URL || 'the red-trunk alarm closed'}.`).write();

@@ -55,8 +55,6 @@ public static class MetadataCompatibilityCode
 
     public const string PublicationCapabilityMissing = "metadata.compat.publication.capability_missing";
 
-    public const string ProjectionRequiredSemanticRemoved = "metadata.compat.projection.required_semantic_removed";
-
     public const string PolicyReferenceMissing = "metadata.compat.policy.reference_missing";
 
     public const string ScriptBeforeContractMismatch = "metadata.compat.script.before_contract_mismatch";

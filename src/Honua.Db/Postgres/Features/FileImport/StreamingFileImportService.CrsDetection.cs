@@ -207,7 +207,7 @@ internal sealed partial class StreamingFileImportService
         }
 
         var header = Encoding.UTF8.GetString(buffer, 0, bytesRead);
-        var match = _wktSridRegex.Match(header);
+        var match = WktSridRegex().Match(header);
         if (!match.Success || !int.TryParse(match.Groups[1].Value, out var srid))
         {
             return null;

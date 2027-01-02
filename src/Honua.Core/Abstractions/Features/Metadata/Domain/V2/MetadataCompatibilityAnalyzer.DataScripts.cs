@@ -1,9 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Globalization;
-using System.Text.Json;
-
 namespace Honua.Core.Features.Metadata.Domain.V2;
 
 public static partial class MetadataCompatibilityAnalyzer
@@ -11,14 +8,13 @@ public static partial class MetadataCompatibilityAnalyzer
     private static List<MetadataCompatibilityFinding> ApplyDataScriptCoverage(
         List<MetadataCompatibilityFinding> findings,
         MetadataV2GraphSnapshot targetSnapshot,
-        IReadOnlyList<MetadataDataScriptEntry> dataScripts)
+        IReadOnlyList<MetadataDataScriptEntry> dataScripts,
+        string targetEnvironment)
     {
         if (dataScripts.Count == 0)
         {
             return findings;
         }
-
-        var targetEnvironment = targetSnapshot.Graph.Environment;
 
         var updated = new List<MetadataCompatibilityFinding>(findings.Count);
         var scriptMismatchFindings = new List<MetadataCompatibilityFinding>();
