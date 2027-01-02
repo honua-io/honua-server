@@ -39,7 +39,7 @@ python scripts/deployment/generate-capability-profile.py \
   --caps serve.wfs,serve.wms \
   --format helm \
   --output honua-profile.values.json
-helm upgrade --install honua ./honua-helm/charts/honua \
+helm upgrade --install honua ./honua-helm/honua \
   -f honua-profile.values.json
 ```
 
