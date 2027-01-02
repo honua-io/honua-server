@@ -248,7 +248,56 @@ public sealed record MultidimensionalChunkLayout(
     string Compression,
     bool ShuffleFilter);
 
-public sealed record TemporalExtent(DateTimeOffset Start, DateTimeOffset End, long StepCount);
+public sealed record TemporalExtent(DateTimeOffset Start, DateTimeOffset End, long StepCount)
+{
+    public DateTimeOffset[]? StoredInstants { get; init; }
+
+    public static TemporalExtent FromStoredInstants(DateTimeOffset[] instants)
+    {
+        ArgumentNullException.ThrowIfNull(instants);
+        if (instants.Length == 0)
+        {
+            throw new ArgumentException("At least one instant is required.", nameof(instants));
+        }
+
+        return new TemporalExtent(instants.Min(), instants.Max(), instants.Length)
+        {
+            StoredInstants = instants
+        };
+    }
+
+    public static bool IsEvenlySpacedAscending(DateTimeOffset[] instants)
+    {
+        const double RelativeTolerance = 1e-6;
+        if (instants is null || instants.Length == 0)
+        {
+            return false;
+        }
+
+        if (instants.Length == 1)
+        {
+            return true;
+        }
+
+        var totalTicks = (double)(instants[^1] - instants[0]).Ticks;
+        if (totalTicks <= 0)
+        {
+            return false;
+        }
+
+        var expectedStep = totalTicks / (instants.Length - 1);
+        for (var i = 1; i < instants.Length; i++)
+        {
+            var gap = (double)(instants[i] - instants[i - 1]).Ticks;
+            if (gap <= 0 || Math.Abs(gap - expectedStep) > expectedStep * RelativeTolerance)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+}
 
 public sealed record VerticalExtent(double Min, double Max, long StepCount, string Units)
 {

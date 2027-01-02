@@ -1409,10 +1409,11 @@ public sealed class ImageServerSoapParityTests : IAsyncLifetime
             Srid = 4326,
             Extent = new RasterExtent { XMin = 0, YMin = 0, XMax = 0.14, YMax = 0.15, Srid = 4326 },
             Resolution = (ServiceLowCellSize, ServiceHighCellSize),
-            Temporal = new TemporalExtent(
+            Temporal = TemporalExtent.FromStoredInstants(
+            [
                 DateTimeOffset.FromUnixTimeMilliseconds(1_704_067_200_000),
                 DateTimeOffset.FromUnixTimeMilliseconds(1_704_153_600_000),
-                StepCount: 2),
+            ]),
             Variables =
             [
                 new MultidimensionalCoverageVariable(

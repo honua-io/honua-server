@@ -133,18 +133,15 @@ internal sealed class ImageServerMultidimensionalInfoBuilder(
         {
             var min = (double)temporal.Start.ToUnixTimeMilliseconds();
             var max = (double)temporal.End.ToUnixTimeMilliseconds();
-            var size = temporal.StepCount > 0 ? temporal.StepCount : dimension.Size;
-            var values = EnumerateRegularValues(min, max, size);
+            var size = dimension.Size > 0 ? dimension.Size : temporal.StepCount;
+            var values = ReadStoredInstants(temporal, size);
             return new ImageServerMultidimensionalDimension
             {
                 Name = StdTimeDimension,
                 Unit = "ISO8601",
                 Extent = [min, max],
-                // A regular axis whose coordinate values we can enumerate; surfacing the
-                // values lets the slices operation enumerate one slice per coordinate.
-                // Irregular/extent-only axes leave Values null.
                 Values = values,
-                HasRegularIntervals = values is not null,
+                HasRegularIntervals = values is not null && IsEvenlySpaced(values),
                 DimensionSize = size
             };
         }
@@ -175,6 +172,11 @@ internal sealed class ImageServerMultidimensionalInfoBuilder(
         };
     }
 
+    private static double[]? ReadStoredInstants(TemporalExtent temporal, long size)
+        => temporal.StoredInstants is { Length: > 0 and <= MaxEnumerableSize } instants && instants.Length == size
+            ? instants.Select(static instant => (double)instant.ToUnixTimeMilliseconds()).ToArray()
+            : null;
+
     private static double[]? ReadStoredLevels(VerticalExtent vertical, long size)
         => vertical.StoredLevels is { Length: <= MaxEnumerableSize } levels && levels.Length == size ? levels : null;
 
@@ -189,39 +191,5 @@ internal sealed class ImageServerMultidimensionalInfoBuilder(
         var step = (values[^1] - values[0]) / (values.Length - 1);
         return Math.Abs(step) > 0 && values.Zip(values.Skip(1), static (previous, next) => next - previous)
             .All(gap => Math.Abs(gap - step) <= Math.Abs(step) * RelativeTolerance);
-    }
-
-    // A regular axis that advertises dimensionSize N must emit N coordinates, and an axis that cannot be enumerated safely contributes no slices.
-    private static double[]? EnumerateRegularValues(double min, double max, long size)
-    {
-        if (size <= 0 || size > MaxEnumerableSize)
-        {
-            return null;
-        }
-
-        if (!double.IsFinite(min) || !double.IsFinite(max) || !double.IsFinite(max - min))
-        {
-            return null;
-        }
-
-        var count = (int)size;
-        var values = new double[count];
-        if (count == 1)
-        {
-            // A single-coordinate axis pins to its lower bound (== upper bound for a
-            // degenerate extent).
-            values[0] = min;
-            return values;
-        }
-
-        var step = (max - min) / (count - 1);
-        for (var i = 0; i < count; i++)
-        {
-            // Anchor the final value exactly on max to avoid floating-point drift at the
-            // inclusive upper bound.
-            values[i] = i == count - 1 ? max : min + (step * i);
-        }
-
-        return values;
     }
 }

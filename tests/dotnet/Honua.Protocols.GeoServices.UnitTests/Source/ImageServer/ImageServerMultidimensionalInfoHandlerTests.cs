@@ -169,6 +169,103 @@ public class ImageServerMultidimensionalInfoHandlerTests
         dimension.HasRegularIntervals.Should().BeFalse();
     }
 
+    [UnitTest]
+    [Operation(Operations.GetServiceInfo)]
+    public async Task GetMultidimensionalInfoAsync_IrregularTimeAxis_ReportsExactTimestampsAndNotRegular()
+    {
+        var gdalInfo = """
+            {"metadata":{"":{"NETCDF_DIM_EXTRA":"{time}","time#units":"days since 2000-01-01 00:00:00","NETCDF_DIM_time_VALUES":"{0,7305,7671}"}}}
+            """;
+        var variable = CreateTemperatureMetadata().Variables[0] with
+        {
+            Dimensions = [new MultidimensionalCoverageDimension("time", 3) { Axis = MultidimensionalAxisKind.Temporal }],
+        };
+        var metadata = GdalInfoCoverageEnricher.Enrich(
+            CreateTemperatureMetadata() with { Temporal = null, Vertical = null, Variables = [variable] },
+            gdalInfo);
+        _store.ListByLayerAsync(1, Arg.Any<CancellationToken>()).Returns([CreateRegistration(metadata)]);
+
+        var result = await CreateHandler().GetMultidimensionalInfoAsync(CreateImageServerContext(), 1);
+
+        var info = result.Should().BeOfType<JsonHttpResult<MultidimensionalInfoResponse>>().Which.Value!.MultidimensionalInfo;
+        var dimension = info.Variables.Should().ContainSingle().Which.Dimensions.Should().ContainSingle().Subject;
+        double[] expected =
+        [
+            new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds(),
+            new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds(),
+            new DateTimeOffset(2021, 1, 1, 0, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds(),
+        ];
+        dimension.Name.Should().Be("StdTime");
+        dimension.DimensionSize.Should().Be(3);
+        dimension.Extent.Should().Equal(expected[0], expected[2]);
+        dimension.Values.Should().Equal(expected);
+        dimension.HasRegularIntervals.Should().BeFalse();
+        ImageServerSlicesBuilder.Build(info)
+            .Select(static slice => slice.MultidimensionalDefinition.Single().Values.Single())
+            .Should().Equal(expected);
+    }
+
+    [UnitTest]
+    [Operation(Operations.GetServiceInfo)]
+    public async Task GetMultidimensionalInfoAsync_UnknownTemporalSpacing_OmitsSynthesizedValuesAndMarksIrregular()
+    {
+        var start = new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var end = new DateTimeOffset(2021, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var variable = CreateTemperatureMetadata().Variables[0] with
+        {
+            Dimensions = [new MultidimensionalCoverageDimension("time", 3) { Axis = MultidimensionalAxisKind.Temporal }],
+        };
+        var metadata = CreateTemperatureMetadata() with
+        {
+            Temporal = new TemporalExtent(start, end, StepCount: 3),
+            Vertical = null,
+            Variables = [variable],
+        };
+        _store.ListByLayerAsync(1, Arg.Any<CancellationToken>()).Returns([CreateRegistration(metadata)]);
+
+        var result = await CreateHandler().GetMultidimensionalInfoAsync(CreateImageServerContext(), 1);
+
+        var info = result.Should().BeOfType<JsonHttpResult<MultidimensionalInfoResponse>>().Which.Value!.MultidimensionalInfo;
+        var dimension = info.Variables.Should().ContainSingle().Which.Dimensions.Should().ContainSingle().Subject;
+        dimension.Name.Should().Be("StdTime");
+        dimension.DimensionSize.Should().Be(3);
+        dimension.Extent.Should().Equal(start.ToUnixTimeMilliseconds(), end.ToUnixTimeMilliseconds());
+        dimension.Values.Should().BeNull();
+        dimension.HasRegularIntervals.Should().BeFalse();
+        ImageServerSlicesBuilder.Build(info).Should().BeEmpty();
+    }
+
+    [UnitTest]
+    [Operation(Operations.GetServiceInfo)]
+    public async Task GetMultidimensionalInfoAsync_StoredInstantsShorterThanTimeDimension_OmitsMismatchedValues()
+    {
+        var variable = CreateTemperatureMetadata().Variables[0] with
+        {
+            Dimensions = [new MultidimensionalCoverageDimension("time", 3) { Axis = MultidimensionalAxisKind.Temporal }],
+        };
+        var metadata = CreateTemperatureMetadata() with
+        {
+            Temporal = TemporalExtent.FromStoredInstants(
+            [
+                new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero),
+                new DateTimeOffset(2021, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            ]),
+            Vertical = null,
+            Variables = [variable],
+        };
+        _store.ListByLayerAsync(1, Arg.Any<CancellationToken>()).Returns([CreateRegistration(metadata)]);
+
+        var result = await CreateHandler().GetMultidimensionalInfoAsync(CreateImageServerContext(), 1);
+
+        var info = result.Should().BeOfType<JsonHttpResult<MultidimensionalInfoResponse>>().Which.Value!.MultidimensionalInfo;
+        var dimension = info.Variables.Should().ContainSingle().Which.Dimensions.Should().ContainSingle().Subject;
+        dimension.Name.Should().Be("StdTime");
+        dimension.DimensionSize.Should().Be(3);
+        dimension.Values.Should().BeNull();
+        dimension.HasRegularIntervals.Should().BeFalse();
+        ImageServerSlicesBuilder.Build(info).Should().BeEmpty();
+    }
+
     private async Task<ImageServerMultidimensionalDimension> ReadAdvertisedLevelDimensionAsync(string levels)
     {
         var gdalInfo = """
@@ -199,10 +296,11 @@ public class ImageServerMultidimensionalInfoHandlerTests
         Srid = 4326,
         Extent = new RasterExtent { XMin = -122.525, YMin = 37.675, XMax = -122.325, YMax = 37.875, Srid = 4326 },
         Resolution = (0.05, 0.05),
-        Temporal = new TemporalExtent(
+        Temporal = TemporalExtent.FromStoredInstants(
+        [
             new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero),
             new DateTimeOffset(2024, 1, 2, 0, 0, 0, TimeSpan.Zero),
-            StepCount: 2),
+        ]),
         YAxisAscending = true,
         HasYAxisOrientation = true,
         Statistics = new CoverageSampleStatistics(11, 35, 23, null),
@@ -231,10 +329,11 @@ public class ImageServerMultidimensionalInfoHandlerTests
         Srid = 4326,
         Extent = new RasterExtent { XMin = -180, YMin = -90, XMax = 180, YMax = 90, Srid = 4326 },
         Resolution = (1.0, 1.0),
-        Temporal = new TemporalExtent(
+        Temporal = TemporalExtent.FromStoredInstants(
+        [
             DateTimeOffset.UnixEpoch,
             DateTimeOffset.UnixEpoch.AddDays(1),
-            StepCount: 2),
+        ]),
         Vertical = VerticalExtent.FromStoredLevels([1000, 13250, 25500, 37750, 50000], "Pa"),
         Variables =
         [
@@ -442,10 +541,13 @@ public class ImageServerSlicesBuilderTests
         Srid = 4326,
         Extent = new RasterExtent { XMin = -180, YMin = -90, XMax = 180, YMax = 90, Srid = 4326 },
         Resolution = (1.0, 1.0),
-        Temporal = new TemporalExtent(
+        Temporal = TemporalExtent.FromStoredInstants(
+        [
             DateTimeOffset.UnixEpoch,
+            DateTimeOffset.UnixEpoch.AddDays(1),
+            DateTimeOffset.UnixEpoch.AddDays(2),
             DateTimeOffset.UnixEpoch.AddDays(3),
-            StepCount: 4),
+        ]),
         Variables =
         [
             new MultidimensionalCoverageVariable(
