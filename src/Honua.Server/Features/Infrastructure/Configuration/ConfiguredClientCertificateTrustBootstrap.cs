@@ -25,38 +25,45 @@ internal sealed partial class ConfiguredClientCertificateTrustBootstrap(
             if (profiles.Generation != manifests.Generation) { continue; }
             var previous = manifests.Documents.FirstOrDefault(document => document.Key == ManifestKey);
             if (options.TrustProfilesRevision <= (previous?.Value.Revision ?? 0)) { return true; }
-            var everSaved = await documents.FindKeysEverSavedAsync(_profiles.Kind, token).ConfigureAwait(false);
-            var next = new ConfiguredTrustManifest { Revision = options.TrustProfilesRevision };
-            var changes = BuildChanges(new(profiles, everSaved), previous, next);
+            var saved = new SavedProfiles(profiles, await FindLostAsync(profiles, token).ConfigureAwait(false));
+            var changes = BuildChanges(saved, previous);
             if (await documents.WriteBatchAsync(profiles.Generation, changes, token).ConfigureAwait(false))
             {
-                LogRecreated(next);
+                LogRecreated(saved.LostKeys);
                 return true;
             }
         }
         throw new InvalidOperationException("Concurrent trust configuration updates exceeded the retry limit.");
     }
 
-    // The profiles that were created again from configuration and that no administrator has enabled since.
+    // A profile that the configuration no longer names needs no administrator.
     public static async Task<IReadOnlyList<string>> FindUnconfirmedAsync(PostgresConfigurationDocuments documents, CancellationToken token)
     {
         var manifest = await documents.FindAsync(_manifests, ManifestKey, token).ConfigureAwait(false);
-        if (manifest is not { Value.Recreated.Count: > 0 }) { return []; }
+        if (manifest is null) { return []; }
         var profiles = await documents.ReadAsync(_profiles, token).ConfigureAwait(false);
-        return profiles.Documents.Where(profile => IsUnconfirmed(manifest.Value, profile))
+        return profiles.Documents
+            .Where(profile => profile.Value.AwaitsConfirmation && manifest.Value.Profiles.ContainsKey(profile.Key))
             .Select(static profile => profile.Value.ProfileId).ToArray();
     }
 
-    private static bool IsUnconfirmed(ConfiguredTrustManifest? manifest, ConfigurationDocument<ClientCertificateTrustProfile> profile)
-        => !profile.Value.Enabled && manifest?.Recreated.Contains(profile.Key) == true;
-
     private readonly record struct SavedProfiles(
-        ConfigurationSnapshot<ClientCertificateTrustProfile> Snapshot, IReadOnlySet<string> KeysEverSaved);
+        ConfigurationSnapshot<ClientCertificateTrustProfile> Snapshot, IReadOnlySet<string> LostKeys);
+
+    // No API deletes a profile, so a configured one that was saved and is gone was lost with its revocations.
+    private async Task<IReadOnlySet<string>> FindLostAsync(ConfigurationSnapshot<ClientCertificateTrustProfile> profiles, CancellationToken token)
+    {
+        var lost = options!.TrustProfiles.Select(static profile => profile.ProfileId.Trim().ToUpperInvariant()).ToHashSet(StringComparer.Ordinal);
+        lost.IntersectWith(await documents.FindKeysEverSavedAsync(_profiles.Kind, token).ConfigureAwait(false));
+        lost.ExceptWith(profiles.Documents.Select(static document => document.Key));
+        return lost;
+    }
 
     private List<ConfigurationChange> BuildChanges(
-        SavedProfiles saved, ConfigurationDocument<ConfiguredTrustManifest>? previous, ConfiguredTrustManifest next)
+        SavedProfiles saved, ConfigurationDocument<ConfiguredTrustManifest>? previous)
     {
         var configuredOptions = options ?? throw new InvalidOperationException("Configured trust options are unavailable.");
+        var next = new ConfiguredTrustManifest { Revision = configuredOptions.TrustProfilesRevision };
         var snapshot = saved.Snapshot;
         var changes = new List<ConfigurationChange>();
         foreach (var configured in configuredOptions.TrustProfiles.Select(ClientCertificateTrustProfile.FromOptions))
@@ -65,15 +72,8 @@ internal sealed partial class ConfiguredClientCertificateTrustBootstrap(
             next.Profiles[key] = configured.PrincipalMappings.Select(mapping => mapping.MappingId.ToUpperInvariant()).ToArray();
             var current = snapshot.Documents.FirstOrDefault(document => document.Key == key);
             var formerlyConfigured = previous?.Value.Profiles.GetValueOrDefault(key) ?? [];
-            // No API deletes a profile, so one that was saved and is gone was lost with its revocations.
-            var lost = current is null && saved.KeysEverSaved.Contains(key);
-            var initial = lost ? configured with { Enabled = false } : configured;
+            var initial = saved.LostKeys.Contains(key) ? configured with { Enabled = false, AwaitsConfirmation = true } : configured;
             var merged = current is null ? initial : PostgresClientCertificateTrustStore.ApplyConfigured(current.Value, configured, formerlyConfigured);
-            if (configured.Enabled && (lost || (current is not null && IsUnconfirmed(previous?.Value, current))))
-            {
-                next.Recreated.Add(key);
-            }
-
             if (!ReferenceEquals(merged, current?.Value))
             {
                 changes.Add(documents.PrepareWrite(_profiles, new(key, current?.Revision ?? 0, merged)));
@@ -95,9 +95,9 @@ internal sealed partial class ConfiguredClientCertificateTrustBootstrap(
         }
     }
 
-    private void LogRecreated(ConfiguredTrustManifest manifest)
+    private void LogRecreated(IReadOnlySet<string> profileKeys)
     {
-        foreach (var key in manifest.Recreated)
+        foreach (var key in profileKeys)
         {
             ProfileRecreated(documents.Logger, key);
         }

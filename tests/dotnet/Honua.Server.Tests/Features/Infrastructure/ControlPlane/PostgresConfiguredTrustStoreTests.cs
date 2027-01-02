@@ -238,6 +238,27 @@ public sealed class PostgresConfiguredTrustStoreTests(DatabaseFixtureAdapter dat
         await redeployed.UpsertProfileAsync(recreated with { Enabled = true });
         (await redeployed.GetProfileAsync("partner"))!.Enabled.Should().BeTrue();
         (await CheckSavedSettingsAsync(harness)).Status.Should().Be(HealthStatus.Healthy);
+
+        await redeployed.DisableProfileAsync("partner");
+        (await CheckSavedSettingsAsync(harness)).Status.Should().Be(HealthStatus.Healthy, "an administrator disabled a confirmed profile on purpose");
+    }
+
+    [IntegrationTest]
+    public async Task Bootstrap_ProfileLostWhileConfigurationDisablesIt_IsStillReportedOnceConfigurationEnablesIt()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var options = TrustOptions(mappingEnabled: true);
+        await new PostgresClientCertificateTrustStore(harness.CreateConfigurationDocuments(), options).ListProfilesAsync();
+        await harness.ExecuteAsync($"DELETE FROM {harness.Table("configuration_documents")}");
+        options.Value.TrustProfiles.Single().Enabled = false;
+        await new PostgresClientCertificateTrustStore(harness.CreateConfigurationDocuments(), options).ListProfilesAsync();
+
+        options.Value.TrustProfiles.Single().Enabled = true;
+        options.Value.TrustProfilesRevision = 2;
+        var redeployed = new PostgresClientCertificateTrustStore(harness.CreateConfigurationDocuments(), options);
+
+        (await redeployed.GetProfileAsync("partner"))!.Enabled.Should().BeFalse();
+        (await CheckSavedSettingsAsync(harness)).Status.Should().Be(HealthStatus.Degraded);
     }
 
     private static async Task<HealthCheckResult> CheckSavedSettingsAsync(ControlPlaneStateHarness harness)

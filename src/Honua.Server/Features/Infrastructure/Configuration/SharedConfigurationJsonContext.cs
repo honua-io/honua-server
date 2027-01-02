@@ -26,8 +26,4 @@ internal sealed record ConfiguredTrustManifest
     public long Revision { get; init; }
 
     public Dictionary<string, string[]> Profiles { get; init; } = new(StringComparer.Ordinal);
-
-    // Profiles created again as disabled after their saved copy was lost. Settable, so that a manifest saved without the
-    // member keeps the empty list.
-    public List<string> Recreated { get; set; } = [];
 }
