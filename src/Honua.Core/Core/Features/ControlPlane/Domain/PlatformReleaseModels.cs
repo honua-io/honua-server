@@ -105,20 +105,12 @@ public static class PlatformReleaseProjection
         ArgumentNullException.ThrowIfNull(executionEntries);
 
         var skewedIds = new List<string>();
-
-        var serving = new List<PlatformReleasePlaneProjection>(servingEntries.Count);
-        foreach (var entry in servingEntries)
-        {
-            var releaseArtifact = release?.ServingArtifactReference;
-            serving.Add(BuildProjection(entry, releaseArtifact, skewedIds));
-        }
-
-        var execution = new List<PlatformReleasePlaneProjection>(executionEntries.Count);
-        foreach (var entry in executionEntries)
-        {
-            var releaseArtifact = release?.ResolveWorker(entry.RuntimeProfile)?.ArtifactReference;
-            execution.Add(BuildProjection(entry, releaseArtifact, skewedIds));
-        }
+        var serving = release is null
+            ? ProjectUndeclaredPlane(servingEntries)
+            : ProjectReleasePlane(servingEntries, _ => release.ServingArtifactReference, skewedIds);
+        var execution = release is null
+            ? ProjectUndeclaredPlane(executionEntries)
+            : ProjectReleasePlane(executionEntries, entry => release.ResolveWorker(entry.RuntimeProfile)?.ArtifactReference, skewedIds);
 
         var releaseDeclared = release is not null;
 
@@ -133,22 +125,57 @@ public static class PlatformReleaseProjection
         };
     }
 
-    private static PlatformReleasePlaneProjection BuildProjection(
-        PlatformReleasePlaneEntry entry,
-        string? releaseArtifact,
+    private static List<PlatformReleasePlaneProjection> ProjectUndeclaredPlane(
+        IReadOnlyList<PlatformReleasePlaneEntry> entries)
+    {
+        var projections = new List<PlatformReleasePlaneProjection>(entries.Count);
+        foreach (var entry in entries)
+        {
+            var effective = string.IsNullOrWhiteSpace(entry.ExplicitArtifactReference)
+                ? null
+                : entry.ExplicitArtifactReference;
+            projections.Add(new PlatformReleasePlaneProjection
+            {
+                Id = entry.Id,
+                RuntimeProfile = entry.RuntimeProfile,
+                EffectiveArtifactReference = effective,
+                ProjectedFromRelease = false,
+                Skewed = false
+            });
+        }
+
+        return projections;
+    }
+
+    private static List<PlatformReleasePlaneProjection> ProjectReleasePlane(
+        IReadOnlyList<PlatformReleasePlaneEntry> entries,
+        Func<PlatformReleasePlaneEntry, string?> resolveArtifact,
         List<string> skewedIds)
+    {
+        var projections = new List<PlatformReleasePlaneProjection>(entries.Count);
+        foreach (var entry in entries)
+        {
+            var projection = BuildReleaseProjection(entry, resolveArtifact(entry));
+            if (projection.Skewed)
+            {
+                skewedIds.Add(projection.Id);
+            }
+
+            projections.Add(projection);
+        }
+
+        return projections;
+    }
+
+    private static PlatformReleasePlaneProjection BuildReleaseProjection(
+        PlatformReleasePlaneEntry entry,
+        string? releaseArtifact)
     {
         var hasExplicit = !string.IsNullOrWhiteSpace(entry.ExplicitArtifactReference);
         var hasRelease = !string.IsNullOrWhiteSpace(releaseArtifact);
         var effective = hasExplicit ? entry.ExplicitArtifactReference : releaseArtifact;
-
-        var skewed = hasExplicit &&
-            hasRelease &&
-            !string.Equals(entry.ExplicitArtifactReference, releaseArtifact, StringComparison.Ordinal);
-        if (skewed)
-        {
-            skewedIds.Add(entry.Id);
-        }
+        var skewed = !hasRelease ||
+            (hasExplicit && !string.Equals(entry.ExplicitArtifactReference, releaseArtifact, StringComparison.Ordinal));
 
         return new PlatformReleasePlaneProjection
         {

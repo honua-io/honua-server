@@ -221,6 +221,57 @@ public sealed class RollbackDataPlaneHealthTests
         expired.Status.Should().Be(WorkflowOperationStatus.ManualInterventionRequired);
     }
 
+    [UnitTest]
+    public async Task Lambda_FunctionalProbeFailureDetail_SurfacesInObservationMessage()
+    {
+        var probe = RollbackDataPlaneTestSupport.HealthyProbe();
+        probe.FunctionalQuery = RollbackFunctionalQueryVerdict.Unreachable;
+        probe.FunctionalQueryDetail = "Golden-query endpoint returned status 503, expected 200.";
+        var backend = new AwsLambdaGitOpsDeployBackend(
+            new FixedLambdaAlias("41"),
+            NullLogger<AwsLambdaGitOpsDeployBackend>.Instance,
+            probe);
+
+        var expired = await backend.ObserveAsync(CreateSimpleOperation(
+            DeployTargetKind.AwsLambda,
+            "honua-gitops-aws-lambda",
+            "41",
+            expired: true,
+            extra: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["lambda.alias_name"] = "live",
+                ["lambda.function_name"] = "honua"
+            }));
+
+        expired.Status.Should().Be(WorkflowOperationStatus.Failed);
+        expired.Message.Should().Contain("Golden-query endpoint returned status 503, expected 200.");
+    }
+
+    [UnitTest]
+    public async Task Lambda_ReadinessProbeThrowsException_SurfacesDiagnosticAndRequiresIntervention()
+    {
+        var probe = RollbackDataPlaneTestSupport.HealthyProbe();
+        probe.ReadinessException = new HttpRequestException("connection refused by upstream");
+        var backend = new AwsLambdaGitOpsDeployBackend(
+            new FixedLambdaAlias("41"),
+            NullLogger<AwsLambdaGitOpsDeployBackend>.Instance,
+            probe);
+
+        var expired = await backend.ObserveAsync(CreateSimpleOperation(
+            DeployTargetKind.AwsLambda,
+            "honua-gitops-aws-lambda",
+            "41",
+            expired: true,
+            extra: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["lambda.alias_name"] = "live",
+                ["lambda.function_name"] = "honua"
+            }));
+
+        expired.Status.Should().Be(WorkflowOperationStatus.ManualInterventionRequired);
+        expired.Message.Should().Contain("HttpRequestException");
+    }
+
     private const string EcsPriorTask = "arn:aws:ecs:us-east-1:123456789012:task-definition/honua-app:41";
     private const string EcsCanaryTask = "arn:aws:ecs:us-east-1:123456789012:task-definition/honua-app:42";
     private const string EcsStableService = "honua-prod-stable";

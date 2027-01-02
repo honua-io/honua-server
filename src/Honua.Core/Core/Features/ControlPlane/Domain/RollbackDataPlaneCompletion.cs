@@ -49,6 +49,10 @@ public sealed record RollbackDataPlaneEvidence
 
     public RollbackFunctionalQueryVerdict FunctionalQuery { get; init; }
 
+    public string? ReadinessProbeDetail { get; init; }
+
+    public string? FunctionalQueryDetail { get; init; }
+
     public DateTimeOffset? RollbackStartedAt { get; init; }
 
     public TimeSpan Window { get; init; }
@@ -132,7 +136,7 @@ public interface IRollbackDataPlaneProbe
         CancellationToken cancellationToken = default);
 }
 
-public static class RollbackDataPlaneCompletion
+public static partial class RollbackDataPlaneCompletion
 {
     public const string ObservationStartedAtParameterKey = "deployment.rollback.observation_started_at";
 
@@ -171,6 +175,8 @@ public static class RollbackDataPlaneCompletion
     public const string ReasonRolledBack = "rollback.data_plane_proven";
 
     public const string ReasonReadinessUnproven = "rollback.readiness_unproven";
+
+    public const string ReasonIdentityUnproven = "rollback.identity_unproven";
 
     public const string ReasonFunctionalQueryFailed = "rollback.functional_query_failed";
 
@@ -253,7 +259,7 @@ public static class RollbackDataPlaneCompletion
         return Decide(
             evidence,
             RollbackDataPlaneDisposition.ManualInterventionRequired,
-            identityProven ? ReasonFunctionalQueryUnproven : ReasonReadinessUnproven,
+            identityProven ? ReasonFunctionalQueryUnproven : ReasonIdentityUnproven,
             identityProven
                 ? "The functional query was not proven before the rollback window elapsed."
                 : "The restored revision identity was not proven before the rollback window elapsed.");
@@ -312,87 +318,6 @@ public static class RollbackDataPlaneCompletion
             TimeoutSeconds = ReadInt(parameters, FunctionalQueryTimeoutSecondsParameterKey, 1, 60) ?? 5
         };
 
-    public static async Task<RollbackFunctionalQueryVerdict> ProbeFunctionalQueryAsync(
-        IRollbackDataPlaneProbe? probe,
-        IReadOnlyDictionary<string, string> parameters,
-        CancellationToken cancellationToken)
-    {
-        var expectation = ReadFunctionalExpectation(parameters);
-        if (string.IsNullOrWhiteSpace(expectation.Url))
-        {
-            return RollbackFunctionalQueryVerdict.NotConfigured;
-        }
-
-        if (!expectation.IsConfigured || probe is null)
-        {
-            return RollbackFunctionalQueryVerdict.NotProven;
-        }
-
-        try
-        {
-            var result = await probe.ProbeFunctionalQueryAsync(
-                    new RollbackFunctionalProbeRequest
-                    {
-                        Url = expectation.Url,
-                        ExpectedContains = expectation.ExpectedContains,
-                        ForbiddenContains = expectation.ForbiddenContains,
-                        ExpectedSha256 = expectation.ExpectedSha256,
-                        ExpectedStatusCode = expectation.ExpectedStatusCode,
-                        TimeoutSeconds = expectation.TimeoutSeconds
-                    },
-                    cancellationToken)
-                .ConfigureAwait(false);
-            return result.Verdict;
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            return RollbackFunctionalQueryVerdict.Unreachable;
-        }
-    }
-
-    public static async Task<bool?> ProbeReadinessAsync(
-        IRollbackDataPlaneProbe? probe,
-        IReadOnlyDictionary<string, string> parameters,
-        CancellationToken cancellationToken)
-    {
-        var url = ReadParameter(parameters, ReadinessUrlParameterKey);
-        if (string.IsNullOrWhiteSpace(url))
-        {
-            return null;
-        }
-
-        if (probe is null)
-        {
-            return false;
-        }
-
-        try
-        {
-            var result = await probe.ProbeReadinessAsync(
-                    new RollbackReadinessProbeRequest
-                    {
-                        Url = url,
-                        ExpectedStatusCode = ReadInt(parameters, ReadinessExpectedStatusParameterKey, 100, 599) ?? 200,
-                        TimeoutSeconds = ReadInt(parameters, ReadinessTimeoutSecondsParameterKey, 1, 60) ?? 5
-                    },
-                    cancellationToken)
-                .ConfigureAwait(false);
-            return result.Proven;
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            return false;
-        }
-    }
-
     private static bool IsWindowExpired(RollbackDataPlaneEvidence evidence, DateTimeOffset utcNow)
     {
         if (evidence.RollbackStartedAt is not { } started)
@@ -416,14 +341,36 @@ public static class RollbackDataPlaneCompletion
         string summary)
     {
         var serving = string.IsNullOrWhiteSpace(evidence.ServingRevision) ? "<none>" : evidence.ServingRevision;
+        var detailSuffix = FormatDetailSuffix(evidence, disposition);
         return new RollbackDataPlaneDecision
         {
             Disposition = disposition,
             ObservedRevision = evidence.ServingRevision,
             ReasonCode = reasonCode,
             Message = summary +
-                $" reason={reasonCode}; servingRevision={serving}; healthy={evidence.HealthyEndpointCount.ToString(CultureInfo.InvariantCulture)}; registered={evidence.RegisteredEndpointCount.ToString(CultureInfo.InvariantCulture)}; functionalQuery={evidence.FunctionalQuery}."
+                $" reason={reasonCode}; servingRevision={serving}; healthy={evidence.HealthyEndpointCount.ToString(CultureInfo.InvariantCulture)}; registered={evidence.RegisteredEndpointCount.ToString(CultureInfo.InvariantCulture)}; functionalQuery={evidence.FunctionalQuery}{detailSuffix}."
         };
+    }
+
+    private static string FormatDetailSuffix(RollbackDataPlaneEvidence evidence, RollbackDataPlaneDisposition disposition)
+    {
+        if (disposition == RollbackDataPlaneDisposition.RolledBack)
+        {
+            return string.Empty;
+        }
+
+        var suffix = string.Empty;
+        if (!string.IsNullOrWhiteSpace(evidence.ReadinessProbeDetail))
+        {
+            suffix += $"; readinessDetail={evidence.ReadinessProbeDetail}";
+        }
+
+        if (!string.IsNullOrWhiteSpace(evidence.FunctionalQueryDetail))
+        {
+            suffix += $"; functionalQueryDetail={evidence.FunctionalQueryDetail}";
+        }
+
+        return suffix;
     }
 
     private static string? ReadParameter(IReadOnlyDictionary<string, string> parameters, string key)

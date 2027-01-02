@@ -290,14 +290,13 @@ internal sealed partial class AwsLambdaGitOpsDeployBackend(
         string? aliasArn,
         CancellationToken cancellationToken)
     {
-        var readiness = await RollbackDataPlaneCompletion.ProbeReadinessAsync(
-                dataPlaneProbe,
-                spec.Parameters,
+        var probeContext = new RollbackProbeContext(dataPlaneProbe, spec.Parameters, logger);
+        var readiness = await RollbackDataPlaneCompletion.ProbeReadinessDetailAsync(
+                probeContext,
                 cancellationToken)
             .ConfigureAwait(false);
-        var functionalQuery = await RollbackDataPlaneCompletion.ProbeFunctionalQueryAsync(
-                dataPlaneProbe,
-                spec.Parameters,
+        var functionalQuery = await RollbackDataPlaneCompletion.ProbeFunctionalQueryDetailAsync(
+                probeContext,
                 cancellationToken)
             .ConfigureAwait(false);
         var decision = RollbackDataPlaneCompletion.Evaluate(
@@ -306,9 +305,11 @@ internal sealed partial class AwsLambdaGitOpsDeployBackend(
                 RoutingConverged = true,
                 PriorRevisionIdentityProven = string.Equals(servingVersion, spec.CurrentRevision, StringComparison.Ordinal),
                 ServingRevision = servingVersion,
-                HealthyEndpointCount = readiness == true ? 1 : 0,
-                RegisteredEndpointCount = readiness.HasValue ? 1 : 0,
-                FunctionalQuery = functionalQuery,
+                HealthyEndpointCount = readiness?.Proven == true ? 1 : 0,
+                RegisteredEndpointCount = readiness is not null ? 1 : 0,
+                FunctionalQuery = functionalQuery.Verdict,
+                ReadinessProbeDetail = readiness?.Detail,
+                FunctionalQueryDetail = functionalQuery.Detail,
                 RollbackStartedAt = RollbackDataPlaneCompletion.ReadObservationStartedAt(spec.Parameters),
                 Window = RollbackDataPlaneCompletion.ReadObservationWindow(spec.Parameters)
             },
