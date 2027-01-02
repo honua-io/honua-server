@@ -462,6 +462,12 @@ public sealed record GpProcessReleaseLock
             var configurationList = new List<GpReleaseConfigurationReference>();
             foreach (var item in configuration!.Value.EnumerateArray())
             {
+                if (item.ValueKind != JsonValueKind.Object)
+                {
+                    errors.Add("configurationReferences[] must be an object");
+                    continue;
+                }
+
                 RejectUnknown(item, "configurationReferences[]", ["name", "reference"]);
                 configurationList.Add(new GpReleaseConfigurationReference
                 {
@@ -473,6 +479,12 @@ public sealed record GpProcessReleaseLock
             var targetList = new List<GpReleaseTarget>();
             foreach (var item in targets!.Value.EnumerateArray())
             {
+                if (item.ValueKind != JsonValueKind.Object)
+                {
+                    errors.Add("targets[] must be an object");
+                    continue;
+                }
+
                 RejectUnknown(item, "targets[]", ["kind", "workerImageDigest", "chartVersion", "jobDefinitionName"]);
                 targetList.Add(new GpReleaseTarget
                 {
@@ -486,6 +498,12 @@ public sealed record GpProcessReleaseLock
             var artifactList = new List<GpReleaseArtifact>();
             foreach (var item in artifacts!.Value.EnumerateArray())
             {
+                if (item.ValueKind != JsonValueKind.Object)
+                {
+                    errors.Add("artifacts[] must be an object");
+                    continue;
+                }
+
                 RejectUnknown(item, "artifacts[]", ["name", "sha256", "sizeBytes"]);
                 artifactList.Add(new GpReleaseArtifact
                 {
@@ -498,6 +516,12 @@ public sealed record GpProcessReleaseLock
             var receiptList = new List<GpReleaseValidationReceipt>();
             foreach (var item in receipts!.Value.EnumerateArray())
             {
+                if (item.ValueKind != JsonValueKind.Object)
+                {
+                    errors.Add("validation.receipts[] must be an object");
+                    continue;
+                }
+
                 RejectUnknown(item, "validation.receipts[]", ["name", "sha256", "status"]);
                 receiptList.Add(new GpReleaseValidationReceipt
                 {

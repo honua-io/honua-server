@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.Json.Nodes;
 using FluentAssertions;
 using Honua.Geoprocessing.Release;
 using Xunit;
@@ -185,5 +186,28 @@ public sealed class GpProcessReleaseLockTests
         var formatted = GpProcessReleaseLock.FormatGeneratedAt(new DateTimeOffset(2026, 10, 15, 14, 0, 0, TimeSpan.FromHours(-10)));
 
         formatted.Should().Be("2026-10-16T00:00:00Z");
+    }
+
+    [Theory]
+    [InlineData("configurationReferences", "1", "configurationReferences[] must be an object")]
+    [InlineData("targets", "1", "targets[] must be an object")]
+    [InlineData("artifacts", "null", "artifacts[] must be an object")]
+    [InlineData("receipts", "\"bad\"", "validation.receipts[] must be an object")]
+    public void Parse_RejectsNonObjectArrayEntriesWithLockException(string arrayName, string badElement, string expectedError)
+    {
+        var root = JsonNode.Parse(CommittedLock)!.AsObject();
+        var replacement = new JsonArray(JsonNode.Parse(badElement));
+        if (arrayName == "receipts")
+        {
+            root["validation"]!.AsObject()["receipts"] = replacement;
+        }
+        else
+        {
+            root[arrayName] = replacement;
+        }
+
+        var parse = () => GpProcessReleaseLock.Parse(root.ToJsonString());
+
+        parse.Should().Throw<GpProcessReleaseLockException>().Which.Errors.Should().Contain(expectedError);
     }
 }
