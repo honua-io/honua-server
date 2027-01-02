@@ -173,7 +173,7 @@ public sealed class CsvPreviewTests
         await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(csvBuilder.ToString()));
 
         // The streaming reader should throw before consuming all available memory
-        var exception = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+        var exception = await Assert.ThrowsAsync<InvalidDataException>(async () =>
         {
             await foreach (var _ in CsvFormatReader.ReadStreamingAsync(stream, CancellationToken.None))
             {

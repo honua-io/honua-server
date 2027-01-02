@@ -41,7 +41,7 @@ public sealed class CsvRecordSamplerBoundsTests
         tenth.Should().HaveLength(60);
 
         var act = () => buffered.PeekLineAsync(10, CancellationToken.None);
-        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*prefetch*maximum aggregate size limit*");
+        await act.Should().ThrowAsync<InvalidDataException>().WithMessage("*prefetch*maximum aggregate size limit*");
     }
 
     [UnitTest]

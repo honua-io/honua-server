@@ -124,7 +124,7 @@ internal static partial class CsvFormatReader
 
             headers = NormalizeHeaders(ParseHeaderRecord(sampleRecords[0], delimiter));
         }
-        catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException)
+        catch (InvalidDataException)
         {
             return null;
         }
