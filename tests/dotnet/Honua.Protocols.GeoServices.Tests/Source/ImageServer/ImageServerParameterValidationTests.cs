@@ -133,7 +133,8 @@ public class ImageServerParameterValidationTests : IClassFixture<ImageServerPara
             "?f=json&bbox=0,0,4,2&size=512,512&format=png" +
             "&imageSr=4326&bboxSr=4326&interpolation=RSP_BilinearInterpolation");
 
-        await AssertExportAsync(response, 512, 512, expectedSrid: 4326);
+        await AssertExportAsync(response, 512, 512);
+        await AssertExtentSridAsync(response, 4326);
     }
 
     [IntegrationTest]
@@ -254,7 +255,8 @@ public class ImageServerParameterValidationTests : IClassFixture<ImageServerPara
             $"/rest/services/{TestLayerId}/ImageServer/exportImage",
             content);
 
-        await AssertExportAsync(response, 256, 256, expectedSrid: 3857);
+        await AssertExportAsync(response, 256, 256);
+        await AssertExtentSridAsync(response, 3857);
     }
 
     [IntegrationTest]
@@ -274,7 +276,8 @@ public class ImageServerParameterValidationTests : IClassFixture<ImageServerPara
             $"/rest/services/{TestLayerId}/ImageServer/exportImage",
             content);
 
-        await AssertExportAsync(response, 256, 256, expectedSrid: 3857);
+        await AssertExportAsync(response, 256, 256);
+        await AssertExtentSridAsync(response, 3857);
     }
 
     [IntegrationTest]
@@ -600,7 +603,7 @@ public class ImageServerParameterValidationTests : IClassFixture<ImageServerPara
         extent.GetProperty("ymax").GetDouble().Should().Be(2);
     }
 
-    private async Task AssertExportAsync(HttpResponseMessage response, int width, int height, string mediaType = "image/png", int? expectedSrid = null)
+    private async Task AssertExportAsync(HttpResponseMessage response, int width, int height, string mediaType = "image/png")
     {
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, body);
@@ -609,17 +612,8 @@ public class ImageServerParameterValidationTests : IClassFixture<ImageServerPara
         root.TryGetProperty("error", out _).Should().BeFalse(body);
         root.GetProperty("width").GetInt32().Should().Be(width);
         root.GetProperty("height").GetInt32().Should().Be(height);
-        var extent = root.GetProperty("extent");
-        extent.GetProperty("xmax").GetDouble().Should()
-            .BeGreaterThan(extent.GetProperty("xmin").GetDouble());
-        if (expectedSrid.HasValue)
-        {
-            var sr = extent.GetProperty("spatialReference");
-            var reportedSrid = sr.TryGetProperty("latestWkid", out var latestWkid)
-                ? latestWkid.GetInt32()
-                : sr.GetProperty("wkid").GetInt32();
-            reportedSrid.Should().Be(expectedSrid.Value);
-        }
+        root.GetProperty("extent").GetProperty("xmax").GetDouble().Should()
+            .BeGreaterThan(root.GetProperty("extent").GetProperty("xmin").GetDouble());
         var href = root.GetProperty("href").GetString();
         href.Should().NotBeNullOrWhiteSpace();
         using var image = await _client.GetAsync(href);
@@ -630,6 +624,16 @@ public class ImageServerParameterValidationTests : IClassFixture<ImageServerPara
         {
             await AssertImageAsync(image, mediaType, width, height);
         }
+    }
+
+    private static async Task AssertExtentSridAsync(HttpResponseMessage response, int expectedSrid)
+    {
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var sr = document.RootElement.GetProperty("extent").GetProperty("spatialReference");
+        var reportedSrid = sr.TryGetProperty("latestWkid", out var latestWkid)
+            ? latestWkid.GetInt32()
+            : sr.GetProperty("wkid").GetInt32();
+        reportedSrid.Should().Be(expectedSrid);
     }
 
     private static async Task AssertIdentifyAsync(HttpResponseMessage response)

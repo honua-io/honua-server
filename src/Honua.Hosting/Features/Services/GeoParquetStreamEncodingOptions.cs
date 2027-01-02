@@ -24,4 +24,6 @@ public sealed record GeoParquetStreamEncodingOptions
 
     // Writes the object id column as UTF-8 text, for artifacts whose identity is the object id rendered as text.
     public bool ObjectIdAsText { get; init; }
+
+    internal Func<int, GeoParquetFeatureWriter.BoundedParquetStream>? SpoolFactory { get; init; }
 }

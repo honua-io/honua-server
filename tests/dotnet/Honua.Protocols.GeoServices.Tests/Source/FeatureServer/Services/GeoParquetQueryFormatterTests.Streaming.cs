@@ -217,16 +217,16 @@ public sealed partial class GeoParquetQueryFormatterTests
                 ReturnGeometry = true,
                 OutputSrid = 4326,
                 GeometryLimits = new GeometryLimits(),
-                EncodingLimits = limits
-            },
-            maxBytes =>
-            {
-                var spool = new GeoParquetFeatureWriter.BoundedParquetStream(maxBytes);
-                scratchPath = spool.ScratchPath;
-                scratchPath.Should().NotBeNullOrEmpty();
-                Path.GetFileName(scratchPath).Should().StartWith("honua-parquet-");
-                File.Exists(scratchPath).Should().BeTrue();
-                return spool;
+                EncodingLimits = limits,
+                SpoolFactory = maxBytes =>
+                {
+                    var spool = new GeoParquetFeatureWriter.BoundedParquetStream(maxBytes);
+                    scratchPath = spool.ScratchPath;
+                    scratchPath.Should().NotBeNullOrEmpty();
+                    Path.GetFileName(scratchPath).Should().StartWith("honua-parquet-");
+                    File.Exists(scratchPath).Should().BeTrue();
+                    return spool;
+                }
             });
 
         await act.Should().ThrowAsync<GeoParquetLimitExceededException>();

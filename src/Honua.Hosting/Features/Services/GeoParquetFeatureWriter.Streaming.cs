@@ -11,23 +11,10 @@ namespace Honua.Infrastructure.Services;
 
 public static partial class GeoParquetFeatureWriter
 {
-    public static Task<(Stream response, string contentType)> FormatAsGeoParquetStreamAsync(
+    public static async Task<(Stream response, string contentType)> FormatAsGeoParquetStreamAsync(
         IAsyncEnumerable<Feature> features,
         MetadataV2Object resource,
         GeoParquetStreamEncodingOptions options,
-        CancellationToken cancellationToken = default)
-        => FormatAsGeoParquetStreamAsync(
-            features,
-            resource,
-            options,
-            static maxBytes => new BoundedParquetStream(maxBytes),
-            cancellationToken);
-
-    internal static async Task<(Stream response, string contentType)> FormatAsGeoParquetStreamAsync(
-        IAsyncEnumerable<Feature> features,
-        MetadataV2Object resource,
-        GeoParquetStreamEncodingOptions options,
-        Func<int, BoundedParquetStream> spoolFactory,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(features);
@@ -50,7 +37,7 @@ public static partial class GeoParquetFeatureWriter
             Limits = limits,
             IncludeGeometry = includeGeometry,
             Srid = srid,
-            SpoolFactory = spoolFactory
+            SpoolFactory = options.SpoolFactory ?? (static maxBytes => new BoundedParquetStream(maxBytes))
         };
 
         using var ordering = limits.OrderByBboxHilbert && includeGeometry

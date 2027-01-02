@@ -103,40 +103,11 @@ public sealed class ReplicationDurabilityTests : IAsyncLifetime
     {
         var replicaId = await CreateReplicaAsync("SyncGenTest");
         var repo = _fixture.GetService<IReplicaRepository>();
-        var beforeRecord = await repo.GetAsync(replicaId);
-        beforeRecord.Should().NotBeNull();
-        var beforeGen = beforeRecord!.Value.LastSyncGeneration;
+        var beforeGen = (await repo.GetAsync(replicaId))!.Value.LastSyncGeneration;
 
-        using var editContent = new FormUrlEncodedContent(
-        [
-            new KeyValuePair<string, string>("features", """[{"attributes":{"objectid":1,"name":"advance-gen-edit"}}]"""),
-            new KeyValuePair<string, string>("f", "json")
-        ]);
-        var editResponse = await _fixture.Client.PostAsync(
-            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/updateFeatures",
-            editContent);
-        editResponse.StatusCode.Should().Be(HttpStatusCode.OK);
-        var editJson = await editResponse.ReadGeoServicesSuccessAsync();
-        editJson.GetProperty("updateResults")[0].GetProperty("success").GetBoolean().Should().BeTrue();
+        await UpdateFeatureNameAsync(1, "advance-gen-edit");
 
-        var syncPayload = JsonSerializer.Serialize(new
-        {
-            replicaID = replicaId,
-            syncDirection = "download",
-            f = "json"
-        });
-
-        using var requestContent = new StringContent(syncPayload, Encoding.UTF8, "application/json");
-        var response = await _fixture.Client.PostAsync(
-            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/synchronizeReplica",
-            requestContent);
-
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-
-        var content = await response.Content.ReadAsStringAsync();
-        using var document = JsonDocument.Parse(content);
-        var root = document.RootElement;
-
+        var root = await SynchronizeReplicaAsync(replicaId, "download");
         root.GetProperty("success").GetBoolean().Should().BeTrue();
         var serverGen = root.GetProperty("serverGen").GetInt64();
         serverGen.Should().BeGreaterThan(beforeGen);
@@ -155,22 +126,8 @@ public sealed class ReplicationDurabilityTests : IAsyncLifetime
         var repo = _fixture.GetService<IReplicaRepository>();
         var changeTracker = _fixture.GetService<IChangeTracker>();
 
-        var syncPayload1 = JsonSerializer.Serialize(new
-        {
-            replicaID = replicaId,
-            syncDirection = "download",
-            f = "json"
-        });
-
-        using var requestContent1 = new StringContent(syncPayload1, Encoding.UTF8, "application/json");
-        var response1 = await _fixture.Client.PostAsync(
-            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/synchronizeReplica",
-            requestContent1);
-        response1.StatusCode.Should().Be(HttpStatusCode.OK);
-
-        var content1 = await response1.Content.ReadAsStringAsync();
-        using var doc1 = JsonDocument.Parse(content1);
-        var gen1 = doc1.RootElement.GetProperty("serverGen").GetInt64();
+        var baseline = await SynchronizeReplicaAsync(replicaId, "download");
+        var gen1 = baseline.GetProperty("serverGen").GetInt64();
         var beforeUpload = (await repo.GetAsync(replicaId))!.Value;
 
         const string updatedName = "updated-via-sync";
@@ -179,43 +136,55 @@ public sealed class ReplicationDurabilityTests : IAsyncLifetime
             new
             {
                 id = 0,
-                updates = new[]
-                {
-                    new { attributes = new { objectid = 1, name = updatedName } }
-                }
+                updates = new[] { new { attributes = new { objectid = 1, name = updatedName } } }
             }
         });
-        var syncPayload2 = JsonSerializer.Serialize(new
-        {
-            replicaID = replicaId,
-            syncDirection = "upload",
-            edits = editsJson,
-            f = "json"
-        });
 
-        using var requestContent2 = new StringContent(syncPayload2, Encoding.UTF8, "application/json");
-        var response2 = await _fixture.Client.PostAsync(
+        var uploadRoot = await SynchronizeReplicaAsync(replicaId, "upload", editsJson);
+        uploadRoot.GetProperty("success").GetBoolean().Should().BeTrue();
+        uploadRoot.GetProperty("appliedUpdates").GetInt32().Should().Be(1);
+
+        (await changeTracker.GetCurrentGenerationAsync()).Should().BeGreaterThan(gen1);
+        (await repo.GetAsync(replicaId))!.Value.UploadBaseGeneration.Should().BeGreaterThan(beforeUpload.UploadBaseGeneration);
+        (await QueryFeatureNameAsync(1)).Should().Be(updatedName);
+    }
+
+    private async Task<JsonElement> SynchronizeReplicaAsync(string replicaId, string syncDirection, string? editsJson = null)
+    {
+        var payload = editsJson is null
+            ? JsonSerializer.Serialize(new { replicaID = replicaId, syncDirection, f = "json" })
+            : JsonSerializer.Serialize(new { replicaID = replicaId, syncDirection, edits = editsJson, f = "json" });
+        using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+        var response = await _fixture.Client.PostAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/synchronizeReplica",
-            requestContent2);
-        response2.StatusCode.Should().Be(HttpStatusCode.OK);
+            content);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return doc.RootElement.Clone();
+    }
 
-        var content2 = await response2.Content.ReadAsStringAsync();
-        using var doc2 = JsonDocument.Parse(content2);
-        var root2 = doc2.RootElement;
-        root2.GetProperty("success").GetBoolean().Should().BeTrue();
-        root2.GetProperty("appliedUpdates").GetInt32().Should().Be(1);
+    private async Task UpdateFeatureNameAsync(long objectId, string name)
+    {
+        using var editContent = new FormUrlEncodedContent(
+        [
+            new KeyValuePair<string, string>("features", $$"""[{"attributes":{"objectid":{{objectId}},"name":"{{name}}"}}]"""),
+            new KeyValuePair<string, string>("f", "json")
+        ]);
+        var editResponse = await _fixture.Client.PostAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/updateFeatures",
+            editContent);
+        editResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        var editJson = await editResponse.ReadGeoServicesSuccessAsync();
+        editJson.GetProperty("updateResults")[0].GetProperty("success").GetBoolean().Should().BeTrue();
+    }
 
-        var currentGenAfter = await changeTracker.GetCurrentGenerationAsync();
-        currentGenAfter.Should().BeGreaterThan(gen1);
-
-        var afterUpload = (await repo.GetAsync(replicaId))!.Value;
-        afterUpload.UploadBaseGeneration.Should().BeGreaterThan(beforeUpload.UploadBaseGeneration);
-
-        var queryResponse = await _fixture.Client.GetAsync(
-            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/query?where=objectid%3D1&outFields=name&f=json");
-        var queryRoot = await queryResponse.ReadGeoServicesSuccessAsync();
-        queryRoot.GetProperty("features").EnumerateArray().Should().ContainSingle().Subject
-            .GetProperty("attributes").GetProperty("name").GetString().Should().Be(updatedName);
+    private async Task<string?> QueryFeatureNameAsync(long objectId)
+    {
+        var response = await _fixture.Client.GetAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/query?where=objectid%3D{objectId}&outFields=name&f=json");
+        var root = await response.ReadGeoServicesSuccessAsync();
+        return root.GetProperty("features").EnumerateArray().Should().ContainSingle().Subject
+            .GetProperty("attributes").GetProperty("name").GetString();
     }
 
     [IntegrationTest]

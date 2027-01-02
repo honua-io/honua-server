@@ -458,8 +458,7 @@ public sealed class FeatureServerTemporalTests : IClassFixture<WebAppFixture>
         var testDate = new DateTime(2024, 6, 15, 12, 0, 0, DateTimeKind.Utc);
         var unixTimestamp = ((DateTimeOffset)testDate).ToUnixTimeMilliseconds();
 
-        // Seeded feature 2 lies at (-122.7, 37.7) and spans 2024-06-15T12:00:00Z;
-        // feature 4 also spans that instant but is ~90 km away at (-121.9, 37.3).
+        // Center on seeded feature 2 so only that active feature is within 1 km.
         var point = "{'x':-122.7,'y':37.7,'spatialReference':{'wkid':4326}}";
         var encodedGeometry = Uri.EscapeDataString(point);
 
