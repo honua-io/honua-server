@@ -113,6 +113,32 @@ public sealed class PostgresJobStoreRetentionSweeperTests(DatabaseFixtureAdapter
     }
 
     [IntegrationTest]
+    public async Task RunTickAsync_SharedStateStoreFails_SweepsJobStoreAndRemainingStoresThenRethrows()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var expiredTerminal = await CreateJobAsync(harness, ExecutionJobStatus.Cancelled, expired: true);
+        var failing = new SharedStateRetentionSweeperTests.FailingExpiredRowSweep(
+            new InvalidOperationException("lock timeout"));
+        var healthy = new SharedStateRetentionSweeperTests.CountingExpiredRowSweep([1]);
+        using var logs = new ErrorLogCapture();
+        var sharedState = new SharedStateRetentionSweeper(
+            [failing, healthy],
+            Options.Create(new JobStoreOptions { RetentionSweepBatchSize = SmallBatchSize }),
+            logs.CreateLogger<SharedStateRetentionSweeper>());
+        var handler = new JobStoreRetentionScheduledTickHandler(
+            CreateSweeper(harness),
+            sharedState,
+            logs.CreateLogger<JobStoreRetentionScheduledTickHandler>());
+
+        var act = () => handler.RunTickAsync(CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("lock timeout");
+        (await harness.JobStore.GetAsync(expiredTerminal)).Should().BeNull();
+        healthy.Calls.Should().Be(1);
+        logs.Diagnostics.Should().Contain("Warning").And.Contain("FailingExpiredRowSweep");
+    }
+
+    [IntegrationTest]
     public async Task GetAsync_ResultPackagePastItsRetention_IsNotReturnedEvenBeforeTheSweepDeletesIt()
     {
         await using var harness = await CreateHarnessAsync();
@@ -258,7 +284,7 @@ public sealed class SharedStateRetentionSweeperTests
     }
 
     [UnitTest]
-    public async Task RunTickAsync_JobStoreSweepFails_LogsWarningAndStillSweepsSharedState()
+    public async Task RunTickAsync_JobStoreSweepFails_LogsWarningSweepsSharedStateAndRethrows()
     {
         var failingJobSweeper = await CreateDisposedJobStoreSweeperAsync();
         var healthy = new CountingExpiredRowSweep([1]);
@@ -271,10 +297,36 @@ public sealed class SharedStateRetentionSweeperTests
             sharedState,
             logs.CreateLogger<JobStoreRetentionScheduledTickHandler>());
 
-        await handler.RunTickAsync(CancellationToken.None);
+        var act = () => handler.RunTickAsync(CancellationToken.None);
 
+        await act.Should().ThrowAsync<ObjectDisposedException>();
         healthy.Calls.Should().Be(1);
         logs.Diagnostics.Should().Contain("Warning").And.Contain("Job store retention sweep failed");
+    }
+
+    [UnitTest]
+    public async Task RunTickAsync_JobStoreAndSharedStateStoreFail_SweepsRemainingStoresAndThrowsAggregateException()
+    {
+        var failingJobSweeper = await CreateDisposedJobStoreSweeperAsync();
+        var failingStore = new FailingExpiredRowSweep(new InvalidOperationException("lock timeout"));
+        var healthy = new CountingExpiredRowSweep([1]);
+        using var logs = new ErrorLogCapture();
+        var sharedState = new SharedStateRetentionSweeper(
+            [failingStore, healthy],
+            Options.Create(new JobStoreOptions { RetentionSweepBatchSize = 2 }),
+            logs.CreateLogger<SharedStateRetentionSweeper>());
+        var handler = new JobStoreRetentionScheduledTickHandler(
+            failingJobSweeper,
+            sharedState,
+            logs.CreateLogger<JobStoreRetentionScheduledTickHandler>());
+
+        var act = () => handler.RunTickAsync(CancellationToken.None);
+
+        var thrown = await act.Should().ThrowAsync<AggregateException>();
+        thrown.Which.InnerExceptions.Should().ContainSingle(ex => ex is ObjectDisposedException);
+        thrown.Which.InnerExceptions.Should().ContainSingle(ex => ex is InvalidOperationException);
+        healthy.Calls.Should().Be(1);
+        logs.Diagnostics.Should().Contain("Job store retention sweep failed").And.Contain(nameof(FailingExpiredRowSweep));
     }
 
     private static async Task<JobStoreRetentionSweeper> CreateDisposedJobStoreSweeperAsync()
@@ -286,13 +338,13 @@ public sealed class SharedStateRetentionSweeperTests
             Options.Create(new JobStoreOptions()));
     }
 
-    private sealed class FailingExpiredRowSweep(Exception exception) : IExpiredRowSweep
+    internal sealed class FailingExpiredRowSweep(Exception exception) : IExpiredRowSweep
     {
         public Task<int> DeleteExpiredAsync(int batchSize, CancellationToken cancellationToken)
             => Task.FromException<int>(exception);
     }
 
-    private sealed class CountingExpiredRowSweep(int[] batches) : IExpiredRowSweep
+    internal sealed class CountingExpiredRowSweep(int[] batches) : IExpiredRowSweep
     {
         private int _index;
 

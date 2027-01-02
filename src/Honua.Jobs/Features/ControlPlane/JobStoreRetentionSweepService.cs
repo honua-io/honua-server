@@ -1,10 +1,13 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Runtime.ExceptionServices;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.ControlPlane;
+
+internal readonly record struct SharedStateRetentionSweepResult(long Removed, IReadOnlyList<Exception> Failures);
 
 // Drives the sweep where no in-process timer runs, such as a serverless host.
 internal sealed class JobStoreRetentionScheduledTickHandler(
@@ -18,10 +21,37 @@ internal sealed class JobStoreRetentionScheduledTickHandler(
 
     public async Task RunTickAsync(CancellationToken cancellationToken = default)
     {
-        await JobStoreRetentionSweepService.RunJobStoreSweepAsync(sweeper, _logger, cancellationToken)
+        var jobStoreFailure = await JobStoreRetentionSweepService
+            .RunJobStoreSweepAsync(sweeper, _logger, cancellationToken)
             .ConfigureAwait(false);
-        await JobStoreRetentionSweepService.RunSharedStateSweepAsync(sharedState, _logger, cancellationToken)
+        var sharedStateFailures = await JobStoreRetentionSweepService
+            .RunSharedStateSweepAsync(sharedState, _logger, cancellationToken)
             .ConfigureAwait(false);
+
+        ThrowIfAnyFailed(jobStoreFailure, sharedStateFailures);
+    }
+
+    private static void ThrowIfAnyFailed(Exception? jobStoreFailure, IReadOnlyList<Exception> sharedStateFailures)
+    {
+        var totalFailures = (jobStoreFailure is null ? 0 : 1) + sharedStateFailures.Count;
+        if (totalFailures == 0)
+        {
+            return;
+        }
+
+        if (totalFailures == 1)
+        {
+            ExceptionDispatchInfo.Capture(jobStoreFailure ?? sharedStateFailures[0]).Throw();
+        }
+
+        var failures = new List<Exception>(totalFailures);
+        if (jobStoreFailure is not null)
+        {
+            failures.Add(jobStoreFailure);
+        }
+
+        failures.AddRange(sharedStateFailures);
+        throw new AggregateException("One or more retention sweeps failed.", failures);
     }
 }
 
@@ -35,17 +65,34 @@ internal sealed partial class SharedStateRetentionSweeper(
 
     public async Task<long> SweepAsync(CancellationToken cancellationToken)
     {
-        var batchSize = Math.Max(1, options.Value.RetentionSweepBatchSize);
-        long removed = 0;
-        foreach (var store in stores)
-        {
-            removed += await SweepStoreAsync(store, batchSize, cancellationToken).ConfigureAwait(false);
-        }
-
-        return removed;
+        var result = await SweepWithDiagnosticsAsync(cancellationToken).ConfigureAwait(false);
+        return result.Removed;
     }
 
-    private async Task<long> SweepStoreAsync(IExpiredRowSweep store, int batchSize, CancellationToken cancellationToken)
+    internal async Task<SharedStateRetentionSweepResult> SweepWithDiagnosticsAsync(CancellationToken cancellationToken)
+    {
+        var batchSize = Math.Max(1, options.Value.RetentionSweepBatchSize);
+        long removed = 0;
+        List<Exception>? failures = null;
+        foreach (var store in stores)
+        {
+            var (storeRemoved, failure) = await SweepStoreAsync(store, batchSize, cancellationToken)
+                .ConfigureAwait(false);
+            removed += storeRemoved;
+            if (failure is not null)
+            {
+                failures ??= [];
+                failures.Add(failure);
+            }
+        }
+
+        return new SharedStateRetentionSweepResult(removed, failures ?? (IReadOnlyList<Exception>)[]);
+    }
+
+    private async Task<(long Removed, Exception? Failure)> SweepStoreAsync(
+        IExpiredRowSweep store,
+        int batchSize,
+        CancellationToken cancellationToken)
     {
         long removed = 0;
         try
@@ -57,6 +104,7 @@ internal sealed partial class SharedStateRetentionSweeper(
                 removed += removedInBatch;
             }
             while (removedInBatch == batchSize);
+            return (removed, null);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -66,9 +114,8 @@ internal sealed partial class SharedStateRetentionSweeper(
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             LogStoreSweepFailed(_logger, store.GetType().Name, exception);
+            return (removed, exception);
         }
-
-        return removed;
     }
 
     [LoggerMessage(
@@ -102,11 +149,11 @@ internal sealed partial class JobStoreRetentionSweepService(
 
     internal async Task SweepOnceAsync(CancellationToken stoppingToken)
     {
-        await RunJobStoreSweepAsync(sweeper, logger, stoppingToken).ConfigureAwait(false);
-        await RunSharedStateSweepAsync(sharedState, logger, stoppingToken).ConfigureAwait(false);
+        _ = await RunJobStoreSweepAsync(sweeper, logger, stoppingToken).ConfigureAwait(false);
+        _ = await RunSharedStateSweepAsync(sharedState, logger, stoppingToken).ConfigureAwait(false);
     }
 
-    internal static async Task RunJobStoreSweepAsync(
+    internal static async Task<Exception?> RunJobStoreSweepAsync(
         JobStoreRetentionSweeper sweeper,
         ILogger logger,
         CancellationToken cancellationToken)
@@ -118,6 +165,8 @@ internal sealed partial class JobStoreRetentionSweepService(
             {
                 LogSweepRemoved(logger, removed.Jobs, removed.LogStreams, removed.ResultPackages, removed.Leases);
             }
+
+            return null;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -127,21 +176,24 @@ internal sealed partial class JobStoreRetentionSweepService(
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             LogSweepFailed(logger, exception);
+            return exception;
         }
     }
 
-    internal static async Task RunSharedStateSweepAsync(
+    internal static async Task<IReadOnlyList<Exception>> RunSharedStateSweepAsync(
         SharedStateRetentionSweeper sharedState,
         ILogger logger,
         CancellationToken cancellationToken)
     {
         try
         {
-            var sharedStateRows = await sharedState.SweepAsync(cancellationToken).ConfigureAwait(false);
-            if (sharedStateRows > 0)
+            var result = await sharedState.SweepWithDiagnosticsAsync(cancellationToken).ConfigureAwait(false);
+            if (result.Removed > 0)
             {
-                LogSharedStateRemoved(logger, sharedStateRows);
+                LogSharedStateRemoved(logger, result.Removed);
             }
+
+            return result.Failures;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -151,6 +203,7 @@ internal sealed partial class JobStoreRetentionSweepService(
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             LogSharedStateSweepFailed(logger, exception);
+            return [exception];
         }
     }
 
