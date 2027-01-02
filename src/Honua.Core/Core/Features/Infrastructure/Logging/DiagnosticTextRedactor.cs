@@ -41,22 +41,15 @@ public static partial class DiagnosticTextRedactor
             return text;
         }
 
-        try
-        {
-            var scrubbed = CredentialPathRedaction.Redact(text);
-            scrubbed = QueryParameter().Replace(scrubbed, match =>
-                isCredentialName(Uri.UnescapeDataString(match.Groups[2].Value))
-                    ? string.Concat(match.Groups[1].Value, match.Groups[2].Value, "=", Redacted)
-                    : match.Value);
-            scrubbed = AuthorizationScheme().Replace(scrubbed, "$1 " + Redacted);
-            scrubbed = RawJwt().Replace(scrubbed, Redacted);
-            scrubbed = ConnectionStringSecret().Replace(scrubbed, "$1" + Redacted);
-            return UriUserInfo().Replace(scrubbed, "$1" + Redacted + "@");
-        }
-        catch (RegexMatchTimeoutException)
-        {
-            return Redacted;
-        }
+        var scrubbed = CredentialPathRedaction.Redact(text);
+        scrubbed = QueryParameter().Replace(scrubbed, match =>
+            isCredentialName(Uri.UnescapeDataString(match.Groups[2].Value))
+                ? string.Concat(match.Groups[1].Value, match.Groups[2].Value, "=", Redacted)
+                : match.Value);
+        scrubbed = AuthorizationScheme().Replace(scrubbed, "$1 " + Redacted);
+        scrubbed = RawJwt().Replace(scrubbed, Redacted);
+        scrubbed = ConnectionStringSecret().Replace(scrubbed, "$1" + Redacted);
+        return UriUserInfo().Replace(scrubbed, "$1" + Redacted + "@");
     }
 
     public static bool IsCredentialName(string name) =>
@@ -72,19 +65,21 @@ public static partial class DiagnosticTextRedactor
         name.Equals("sig", StringComparison.OrdinalIgnoreCase) ||
         name.Equals("pwd", StringComparison.OrdinalIgnoreCase);
 
-    [GeneratedRegex(@"([?&])([^?&=\s]+)=([^&\s]*)", RegexOptions.CultureInvariant, 100)]
+    // Linear-time patterns: a regex timeout here could only be met by redacting the whole text, and a stalled thread,
+    // not the input, would decide when that happens.
+    [GeneratedRegex(@"([?&])([^?&=\s]+)=([^&\s]*)", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex QueryParameter();
 
-    [GeneratedRegex(@"\b(Bearer|Basic|SharedKey(?:Lite)?)\s+([A-Za-z0-9\-._~+/=:]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
+    [GeneratedRegex(@"\b(Bearer|Basic|SharedKey(?:Lite)?)\s+([A-Za-z0-9\-._~+/=:]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex AuthorizationScheme();
 
-    [GeneratedRegex(@"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}(?:\.[A-Za-z0-9_-]*){0,2}\b", RegexOptions.CultureInvariant, 100)]
+    [GeneratedRegex(@"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}(?:\.[A-Za-z0-9_-]*){0,2}\b", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex RawJwt();
 
-    [GeneratedRegex(@"((?:^|[;,\s'""(])(?:Password|Pwd|Passphrase|AccountKey|SharedAccessKey|ClientSecret)\s*=\s*)(?:""[^""]*""|'[^']*'|[^;,\s'"")]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
+    [GeneratedRegex(@"((?:^|[;,\s'""(])(?:Password|Pwd|Passphrase|AccountKey|SharedAccessKey|ClientSecret)\s*=\s*)(?:""[^""]*""|'[^']*'|[^;,\s'"")]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex ConnectionStringSecret();
 
-    [GeneratedRegex(@"([a-zA-Z][a-zA-Z0-9+.\-]*://)[^/\s@]+@", RegexOptions.CultureInvariant, 100)]
+    [GeneratedRegex(@"([a-zA-Z][a-zA-Z0-9+.\-]*://)[^/\s@]+@", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex UriUserInfo();
 
     private sealed class RedactedException(string message, string? stackTrace, string rendered)

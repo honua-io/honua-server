@@ -110,10 +110,10 @@ internal sealed class ListCapabilitiesTool : IMcpTool
             // Advertise the server-authored workflow discovery
             // views alongside the full catalog, projected from the same live
             // roster. This is the discovery half of the negotiation contract — the
-            // client learns the view names, revisions, and digests from the server
+            // client learns the view names, addresses, and tools from the server
             // instead of hard-coding them.
             output.WorkflowViews =
-                await BuildWorkflowViewSummariesAsync(surface, cancellationToken).ConfigureAwait(false);
+                await BuildWorkflowViewSummariesAsync(surface, httpContext.Request, cancellationToken).ConfigureAwait(false);
 
             if (includeResources || includeGroundingResources)
             {
@@ -165,6 +165,7 @@ internal sealed class ListCapabilitiesTool : IMcpTool
 
     private static async Task<List<Views.McpWorkflowViewSummary>> BuildWorkflowViewSummariesAsync(
         McpDataAccessSurface surface,
+        HttpRequest request,
         CancellationToken cancellationToken)
     {
         var entries = await surface.GetCatalogEntriesAsync(cancellationToken).ConfigureAwait(false);
@@ -173,7 +174,8 @@ internal sealed class ListCapabilitiesTool : IMcpTool
 
         return Views.McpWorkflowViewCatalog.Names
             .Select(name => Views.McpWorkflowViewWire.BuildSummary(
-                Views.McpWorkflowViewProjector.Project(Views.McpWorkflowViewCatalog.All[name], catalog)))
+                Views.McpWorkflowViewProjector.Project(Views.McpWorkflowViewCatalog.All[name], catalog),
+                Views.McpWorkflowViewGuide.Address(request, name)))
             .ToList();
     }
 

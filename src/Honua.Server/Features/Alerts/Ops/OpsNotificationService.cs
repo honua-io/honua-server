@@ -166,6 +166,7 @@ internal sealed partial class OpsNotificationService
             CorrelationId = notification.CorrelationId,
             AuditId = notification.AuditId,
             ProposalId = notification.ProposalId,
+            FindingId = notification.FindingId,
         };
 
         return new AlertEventEnvelope

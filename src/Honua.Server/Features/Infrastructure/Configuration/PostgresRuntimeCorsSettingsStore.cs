@@ -46,8 +46,7 @@ internal sealed partial class PostgresRuntimeCorsSettingsStore(
                 return current.Settings;
             }
 
-            var snapshot = await _store.ReadAsync(cancellationToken).ConfigureAwait(false);
-            var settings = snapshot.Documents.FirstOrDefault(document => document.Key == DocumentKey)?.Value;
+            var settings = await ReadSettingsAsync(cancellationToken).ConfigureAwait(false);
             Volatile.Write(ref _current, new Cached(generation, localWrites, settings));
             return settings;
         }
@@ -55,6 +54,15 @@ internal sealed partial class PostgresRuntimeCorsSettingsStore(
         {
             CorsSettingsReadFailed(_logger, current is not null, exception);
             return current is null ? RefuseAll : current.Settings;
+        }
+    }
+
+    private async Task<RuntimeCorsSettings?> ReadSettingsAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            var snapshot = await _store.ReadAsync(cancellationToken).ConfigureAwait(false);
+            return snapshot.Documents.FirstOrDefault(document => document.Key == DocumentKey)?.Value;
         }
         catch (Exception exception) when (exception is CryptographicException or JsonException)
         {

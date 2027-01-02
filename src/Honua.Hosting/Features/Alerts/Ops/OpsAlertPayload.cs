@@ -53,6 +53,9 @@ internal sealed record OpsAlertPayload
     [JsonPropertyName("auditId")]
     public string? AuditId { get; init; }
 
+    [JsonPropertyName("findingId")]
+    public string? FindingId { get; init; }
+
     [JsonPropertyName("proposalId")]
     public string? ProposalId { get; init; }
 }
