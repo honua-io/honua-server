@@ -137,12 +137,13 @@ public sealed partial class McpRequestCancellationTests
 
     private static void AssertSessionStoreUnavailableLogged(ILogger logger, Func<Exception?, bool> matchException)
     {
-        logger.ReceivedCalls().Should().Contain(call =>
+        logger.ReceivedCalls().Any(call =>
             call.GetMethodInfo().Name == nameof(ILogger.Log)
             && Equals(call.GetArguments()[0], LogLevel.Warning)
             && call.GetArguments()[1] is EventId eventId
             && eventId.Id == 8192
-            && matchException(call.GetArguments()[3] as Exception));
+            && matchException(call.GetArguments()[3] as Exception))
+            .Should().BeTrue();
     }
 
     private static async Task<string> CreateAuthenticatedSessionAsync(IServiceProvider services)

@@ -133,6 +133,11 @@ internal sealed class GeoprocessingStoreUnavailableException : Exception
 
     public GeoprocessingStoreUnavailableException(string message) : base(message) { }
 
+    public GeoprocessingStoreUnavailableException(string message, Exception? innerException)
+        : base(message, innerException)
+    {
+    }
+
     public static GeoprocessingStoreUnavailableException ForCause(DurableJobSubstrateCause cause)
         => cause switch
         {

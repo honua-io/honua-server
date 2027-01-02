@@ -51,13 +51,14 @@ public sealed partial class McpMapToolTests
         structured.TryGetProperty("rowCount", out var rowCount).Should().BeTrue();
         rowCount.ValueKind.Should().Be(JsonValueKind.Null);
 
-        logger.ReceivedCalls().Should().Contain(call =>
+        logger.ReceivedCalls().Any(call =>
             call.GetMethodInfo().Name == nameof(ILogger.Log)
             && Equals(call.GetArguments()[0], LogLevel.Warning)
             && ReferenceEquals(call.GetArguments()[3], failure)
             && (call.GetArguments()[2]?.ToString() ?? string.Empty).Contains(ServiceId, StringComparison.Ordinal)
             && (call.GetArguments()[2]?.ToString() ?? string.Empty).Contains(
-                LayerIndex.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal));
+                LayerIndex.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal))
+            .Should().BeTrue();
     }
 
     [UnitTest]
