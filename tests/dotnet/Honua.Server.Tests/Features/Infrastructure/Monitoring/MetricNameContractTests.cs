@@ -39,7 +39,7 @@ public sealed class MetricNameContractTests : IClassFixture<TestWebApplicationFa
         @"^""(?<value>(?:[^""\\]|\\.)*)""$", RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private static readonly Regex HonuaSeriesReference = new(
-        @"\b(?:honua|raster)_[a-z0-9_]+", RegexOptions.CultureInvariant | RegexOptions.Compiled);
+        @"\b(?:honua|raster|wfs20|execution)_[a-z0-9_]+", RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private static readonly Regex Grouping = new(
         @"\bby\s*\((?<labels>[^)]*)\)", RegexOptions.CultureInvariant | RegexOptions.Compiled);
@@ -299,10 +299,10 @@ public sealed class MetricNameContractTests : IClassFixture<TestWebApplicationFa
     {
         // The consumer half of the guard. Renaming a series is only half a break; the other half is
         // a dashboard or alert rule left pointing at the old name, which Prometheus answers with an
-        // empty vector and no error. Every `honua_` or `raster_` identifier used inside a committed
-        // PromQL expression must therefore resolve to a series this repository exports, to a label
-        // name, or to an explicitly recorded known gap. Only expressions are scanned: prose in a
-        // panel description may name a metric freely.
+        // empty vector and no error. Every `honua_`, `raster_`, `wfs20_`, or `execution_` identifier
+        // used inside a committed PromQL expression must therefore resolve to a series this repository
+        // exports, to a label name, or to an explicitly recorded known gap. Only expressions are scanned:
+        // prose in a panel description may name a metric freely.
         var contract = LoadContract();
         var known = contract.SelectMany(entry => entry.Series).ToHashSet(StringComparer.Ordinal);
         known.UnionWith(ContractStringArray("label_names", "names"));

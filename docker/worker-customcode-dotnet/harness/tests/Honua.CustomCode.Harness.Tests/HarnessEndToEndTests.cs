@@ -23,6 +23,14 @@ public sealed class ProbeTool : IGeoprocessingTool
     public static bool? TokenPresentAtExecute;
     public static string? ArtifactToWrite;
 
+    public static void Reset(IDictionary<string, string?>? env = null, string? artifactToWrite = null)
+    {
+        ObservedEnv = env;
+        ObservedClient = null;
+        TokenPresentAtExecute = null;
+        ArtifactToWrite = artifactToWrite;
+    }
+
     public Task<GpResult> ExecuteAsync(GpContext context, CancellationToken cancellationToken)
     {
         RecordExecution(context);
@@ -66,6 +74,7 @@ public sealed class CancellingTool : IGeoprocessingTool
         => throw new OperationCanceledException();
 }
 
+[Collection("ProbeTool")]
 public sealed class HarnessEndToEndTests
 {
     private const string ValidSha = "0123456789abcdef0123456789abcdef01234567";
@@ -112,6 +121,7 @@ public sealed class HarnessEndToEndTests
     public async Task Run_MissingFinalJournalCannotReportSuccess()
     {
         var env = JobEnv();
+        ProbeTool.Reset(env);
         var options = BuildOptions(env, out _);
         env["CUSTOMCODE_ENTRYPOINT"] = $"TestAsm::{typeof(ProbeTool).FullName}";
         options.UploaderFactory = prefix => new ArtifactUploader(prefix, (_, key, _) =>
@@ -145,8 +155,7 @@ public sealed class HarnessEndToEndTests
         env["HONUA_JOB_ID"] = "job-1";
         env["HONUA_JOB_ATTEMPT"] = "1";
         env["CUSTOMCODE_ENTRYPOINT"] = $"TestAsm::{typeof(ProbeTool).FullName}";
-        ProbeTool.ObservedEnv = env;
-        ProbeTool.ArtifactToWrite = null;
+        ProbeTool.Reset(env);
         var options = BuildOptions(env, out _);
         var redemptions = new List<(RedemptionTarget Target, string Code)>();
         options.CapabilityRedeemer = (target, code) =>
@@ -199,10 +208,7 @@ public sealed class HarnessEndToEndTests
     public async Task Run_HappyPath_StripsCredsBeforeTool_BuildsClient_UploadsArtifact_ReturnsOk()
     {
         var env = JobEnv();
-        ProbeTool.ObservedEnv = env;
-        ProbeTool.TokenPresentAtExecute = null;
-        ProbeTool.ObservedClient = null;
-        ProbeTool.ArtifactToWrite = "out.geojson";
+        ProbeTool.Reset(env, "out.geojson");
 
         var options = BuildOptions(env, out var uploads);
         // Point the entrypoint at the probe tool living in this test assembly.
@@ -243,8 +249,7 @@ public sealed class HarnessEndToEndTests
     public async Task Run_EventsPathAndAttempt_ComeFromEnvironment()
     {
         var env = JobEnv();
-        ProbeTool.ObservedEnv = env;
-        ProbeTool.ArtifactToWrite = null;
+        ProbeTool.Reset(env);
         var options = BuildOptions(env, out _);
         var eventsPath = Path.Join(Path.GetDirectoryName(options.WorkDir)!, "evidence", "ev.jsonl");
         env["CUSTOMCODE_EVENTS_PATH"] = eventsPath;

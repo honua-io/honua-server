@@ -28,6 +28,7 @@ public sealed class SymlinkSwapTool : IGeoprocessingTool
     }
 }
 
+[Collection("ProbeTool")]
 public sealed class SandboxHardeningTests
 {
     private const string ValidSha = "0123456789abcdef0123456789abcdef01234567";
@@ -54,8 +55,7 @@ public sealed class SandboxHardeningTests
                 return new ProcessResult(0, "ok", "");
             });
 
-            ProbeTool.ObservedEnv = env;
-            ProbeTool.ArtifactToWrite = null;
+            ProbeTool.Reset(env);
             env["CUSTOMCODE_ENTRYPOINT"] = $"TestAsm::{typeof(ProbeTool).FullName}";
 
             var exit = await new Harness(options).RunAsync(env);
@@ -305,6 +305,25 @@ public sealed class SandboxHardeningTests
             root.Delete(recursive: true);
         }
     }
+
+    [Fact]
+    [Trait("Tier", "Fast")]
+    public void ProbeToolConsumers_ShareSingleXunitCollection()
+    {
+        var e2eCollection = ReadXunitCollectionName(typeof(HarnessEndToEndTests));
+        var hardeningCollection = ReadXunitCollectionName(typeof(SandboxHardeningTests));
+
+        e2eCollection.Should().NotBeNullOrWhiteSpace();
+        hardeningCollection.Should().Be(e2eCollection);
+    }
+
+    private static string? ReadXunitCollectionName(Type testClass)
+        => testClass
+            .GetCustomAttributesData()
+            .FirstOrDefault(attr => attr.AttributeType == typeof(CollectionAttribute))
+            ?.ConstructorArguments
+            .FirstOrDefault()
+            .Value as string;
 
     private static bool HasSensitiveEnv(Dictionary<string, string?> env)
         => env.ContainsKey("HONUA_JOB_TOKEN") || env.ContainsKey("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI");

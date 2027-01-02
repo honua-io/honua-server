@@ -233,7 +233,8 @@ public sealed class Harness
             try
             {
                 log.Info($"cloning {spec.RepoUrl} @ {spec.GitRef}");
-                _options.SourceFetch.ClonePinned(spec.RepoUrl, spec.GitRef, _options.SourceRoot);
+                var target = new PinnedSourceTarget(spec.RepoUrl, spec.GitRef, _options.SourceRoot);
+                _options.SourceFetch.ClonePinned(target, cancellationToken);
             }
             catch (SourceFetchException ex)
             {
@@ -248,7 +249,8 @@ public sealed class Harness
             try
             {
                 log.Info($"building {spec.DepsManifest}");
-                build = _options.ProjectBuilder.Build(_options.SourceRoot, spec.DepsManifest, _options.BuildOutput);
+                var buildTarget = new UserBuildTarget(_options.SourceRoot, spec.DepsManifest, _options.BuildOutput);
+                build = _options.ProjectBuilder.Build(buildTarget, cancellationToken);
             }
             catch (UserBuildException ex)
             {

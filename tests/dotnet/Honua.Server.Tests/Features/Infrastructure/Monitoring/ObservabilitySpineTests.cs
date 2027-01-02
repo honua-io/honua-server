@@ -181,6 +181,85 @@ public sealed class ObservabilitySpineTests
         }
     }
 
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void AlertsOverviewDashboard_DispatchRatePanel_SeparatesSucceededAndFailedTargetsByChannel()
+    {
+        var path = Path.Join(FindMonitoringDashboardsDirectory(), "honua-ops-alerts-overview.json");
+        using var document = JsonDocument.Parse(File.ReadAllText(path));
+
+        var panel = document.RootElement
+            .GetProperty("panels")
+            .EnumerateArray()
+            .Single(p => p.GetProperty("id").GetInt32() == 4);
+
+        var targets = panel.GetProperty("targets").EnumerateArray().ToArray();
+        Assert.Equal(2, targets.Length);
+
+        var succeeded = targets.Single(t =>
+            t.GetProperty("expr").GetString()!.Contains("honua_alerts_deliveries_succeeded_total", StringComparison.Ordinal));
+        var failed = targets.Single(t =>
+            t.GetProperty("expr").GetString()!.Contains("honua_alerts_deliveries_failed_total", StringComparison.Ordinal));
+
+        Assert.NotEqual(succeeded.GetProperty("refId").GetString(), failed.GetProperty("refId").GetString());
+
+        foreach (var target in targets)
+        {
+            var expr = target.GetProperty("expr").GetString()!;
+            var legend = target.GetProperty("legendFormat").GetString()!;
+            Assert.DoesNotContain(" or ", expr, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("{{outcome}}", legend, StringComparison.Ordinal);
+            Assert.Contains("{{channel}}", legend, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("succeeded", succeeded.GetProperty("legendFormat").GetString()!, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("failed", failed.GetProperty("legendFormat").GetString()!, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void FeatureEditsAndSlowTracesDashboards_UseOnlyProductionEmittedWfsMetrics()
+    {
+        var activeEditsTargets = ReadPanelTargetExpressions(
+            "honua-feature-edits.json",
+            panel => panel.GetProperty("id").GetInt32() != 7);
+        Assert.NotEmpty(activeEditsTargets);
+        foreach (var expr in activeEditsTargets)
+        {
+            Assert.DoesNotContain("wfs20_", expr, StringComparison.Ordinal);
+            Assert.DoesNotContain("honua_transaction_", expr, StringComparison.Ordinal);
+            Assert.DoesNotContain("honua_operation_duration_ms", expr, StringComparison.Ordinal);
+            Assert.True(
+                expr.Contains("honua_serving_request_duration_ms", StringComparison.Ordinal)
+                || expr.Contains("honua_http_active_requests", StringComparison.Ordinal),
+                $"Unexpected metric in honua-feature-edits.json: {expr}");
+        }
+
+        var wfsPanelTargets = ReadPanelTargetExpressions(
+            "honua-slow-traces.json",
+            panel => panel.GetProperty("id").GetInt32() == 3);
+        Assert.NotEmpty(wfsPanelTargets);
+        foreach (var expr in wfsPanelTargets)
+        {
+            Assert.DoesNotContain("wfs20_", expr, StringComparison.Ordinal);
+            Assert.DoesNotContain("honua_transaction_", expr, StringComparison.Ordinal);
+            Assert.Contains("honua_serving_request_duration_ms_bucket", expr, StringComparison.Ordinal);
+        }
+    }
+
+    private static string[] ReadPanelTargetExpressions(string dashboardFile, Func<JsonElement, bool> panelFilter)
+    {
+        var path = Path.Join(FindMonitoringDashboardsDirectory(), dashboardFile);
+        using var document = JsonDocument.Parse(File.ReadAllText(path));
+        return document.RootElement
+            .GetProperty("panels")
+            .EnumerateArray()
+            .Where(panelFilter)
+            .SelectMany(panel => panel.GetProperty("targets").EnumerateArray())
+            .Select(target => target.GetProperty("expr").GetString()!)
+            .ToArray();
+    }
+
     private static int EntryCount(IReadOnlyList<ExecutionQueueDepthEntry> snapshot, string status, string backend)
     {
         foreach (var entry in snapshot.Where(e => e.Status == status && e.Backend == backend))

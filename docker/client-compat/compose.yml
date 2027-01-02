@@ -305,6 +305,9 @@ services:
       HONUA_BASE_URL: http://honua:5000
       HONUA_PYQGIS_SERVICE_ID: test_service
       HONUA_PYQGIS_COLLECTION_ID: "0"
+      # Control-plane key for the server-version probe on the evidence receipt;
+      # matches HONUA_ADMIN_PASSWORD above.
+      HONUA_ADMIN_API_KEY: ClientCompatAdmin123!
     depends_on:
       honua:
         condition: service_healthy
