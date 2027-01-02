@@ -221,12 +221,7 @@ internal sealed partial class TileOperationExecutionCore
             cancellationToken).ConfigureAwait(false);
 
         using var layerScope = LayerDefinitionFilterScope.Push(source.Published.Publication);
-        if (inputs.Requester is not null)
-        {
-            await ExportRequester.RequireLayerAccessAsync(inputs.Requester, source.Published, services, cancellationToken).ConfigureAwait(false);
-        }
-
-        var scope = await ExportReadScope.CaptureAsync(services, source.Resource, inputs.Requester, cancellationToken).ConfigureAwait(false);
+        var scope = await RequireReadScopeAsync(inputs, source, cancellationToken).ConfigureAwait(false);
         await RequireWholeVersionIsNotReplacedAsync(store, (scope, pointerETag), cancellationToken).ConfigureAwait(false);
         return new ExportPublishContext
         {
@@ -242,6 +237,20 @@ internal sealed partial class TileOperationExecutionCore
             PublicPromoter = services.GetService<PublicExportPromoter>(),
             PublicRevocation = services.GetService<PublicExportRevocationService>()
         };
+    }
+
+    [RequiresPublishedLayerScope]
+    private static async Task<ExportReadScope> RequireReadScopeAsync(
+        ExportRunInputs inputs, ExportLayerSource source, CancellationToken cancellationToken)
+    {
+        if (inputs.Requester is not null)
+        {
+            await ExportRequester.RequireLayerAccessAsync(
+                (inputs.Requester, source.Published), inputs.Services, cancellationToken).ConfigureAwait(false);
+        }
+
+        return await ExportReadScope.CaptureAsync(
+            inputs.Services, (source.Resource, inputs.Requester), cancellationToken).ConfigureAwait(false);
     }
 
     // Readers of a Version that holds the whole Layer would lose it to one that only its requester may read.
@@ -391,25 +400,23 @@ internal sealed partial class TileOperationExecutionCore
         var unchanged = await context.Source.IsUnchangedAsync(
             services.GetRequiredService<IMetadataV2GraphProvider>(), cancellationToken).ConfigureAwait(false);
         var scopeNow = await ExportReadScope.CaptureAsync(
-            services, context.Source.Resource, context.Requester, cancellationToken).ConfigureAwait(false);
+            services, (context.Source.Resource, context.Requester), cancellationToken).ConfigureAwait(false);
         return
         [
             await StoredCopyCheckAsync(context.Store, (pmtilesKey, artifacts.ArchiveSha256), "pmtiles-stored", cancellationToken).ConfigureAwait(false),
             await StoredCopyCheckAsync(context.Store, (parquetKey, artifacts.ParquetSha256), "geoparquet-stored", cancellationToken).ConfigureAwait(false),
-            unchanged
-                ? new ExportValidationCheck("source-unchanged", ExportValidation.Passed)
-                : new ExportValidationCheck("source-unchanged", ExportValidation.Failed)
-                {
-                    Detail = "The layer or its metadata changed during capture; retry the publish."
-                },
-            scopeNow.Requester.Rules == context.Scope.Requester.Rules
-                ? new ExportValidationCheck("read-rules-unchanged", ExportValidation.Passed)
-                : new ExportValidationCheck("read-rules-unchanged", ExportValidation.Failed)
-                {
-                    Detail = "A row rule or a hidden field of the layer changed during capture; start the Export again."
-                }
+            UnchangedCheck("source-unchanged", unchanged, "The layer or its metadata changed during capture; retry the publish."),
+            UnchangedCheck(
+                "read-rules-unchanged",
+                scopeNow.Requester.Rules == context.Scope.Requester.Rules,
+                "A row rule or a hidden field of the layer changed during capture; start the Export again.")
         ];
     }
+
+    private static ExportValidationCheck UnchangedCheck(string name, bool isUnchanged, string changedDetail)
+        => isUnchanged
+            ? new ExportValidationCheck(name, ExportValidation.Passed)
+            : new ExportValidationCheck(name, ExportValidation.Failed) { Detail = changedDetail };
 
     private static StoredPair Describe(ExportPublishContext context, ExportArtifactFiles artifacts, PMTilesBuildResult build)
     {
@@ -562,10 +569,7 @@ internal sealed partial class TileOperationExecutionCore
 
         if (descriptor.IsPartOfLayer)
         {
-            return new PublicExportDeliveryStatus(PublicExportDeliveryStatus.StaysSignedIn)
-            {
-                Reason = "stays on signed-in routes: this Version holds only a part of the Layer"
-            };
+            return StaysSignedIn("stays on signed-in routes: this Version holds only a part of the Layer");
         }
 
         var input = new PublicExportPromotionInput
@@ -587,14 +591,14 @@ internal sealed partial class TileOperationExecutionCore
         catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
         {
             TileOperationLog.ExportPublicPromotionFailed(_logger, VersionLabel(context.Run), ex);
-            return new PublicExportDeliveryStatus(PublicExportDeliveryStatus.StaysSignedIn)
-            {
-                Reason = "Public promotion failed; Export remains on signed-in routes."
-            };
+            return StaysSignedIn("Public promotion failed; Export remains on signed-in routes.");
         }
 
         return await FencePromotedAsync(context, result, cancellationToken).ConfigureAwait(false);
     }
+
+    private static PublicExportDeliveryStatus StaysSignedIn(string reason)
+        => new(PublicExportDeliveryStatus.StaysSignedIn) { Reason = reason };
 
     private async Task<PublicExportDeliveryStatus> FencePromotedAsync(
         ExportPublishContext context,

@@ -18,22 +18,15 @@ public sealed class LayerStyleProposalPlanTests
     private const string ApprovedSld = "<StyledLayerDescriptor/>";
 
     [UnitTheory]
-    [InlineData("""{ "layers": [], "version": 8 }""", "Recolored", true)]
-    [InlineData("""{"version":8,"layers":[{}]}""", "Recolored", false)]
-    [InlineData("""{"version":8,"layers":[]}""", "Another summary", false)]
-    [InlineData(null, "Recolored", false)]
-    public void MatchesStylePlan_ReceivedStyle_MustBeTheApprovedOne(string? style, string changeSummary, bool matches)
-    {
-        var received = new LayerStyleUpdateRequest { MapLibreStyle = ReadJson(style), ChangeSummary = changeSummary };
+    [InlineData("""{"version":8,"layers":[{}]}""", "Recolored")]
+    [InlineData("""{"version":8,"layers":[]}""", "Another summary")]
+    [InlineData(null, "Recolored")]
+    public void MatchesStylePlan_StyleThatWasNotApproved_IsRefused(string? style, string changeSummary)
+        => MatchesRecoloredPlan(style, changeSummary).Should().BeFalse();
 
-        LayerStyleProposalAuthorization.MatchesStylePlan(Invocation(received), Plan(new()
-        {
-            ["storageLayerId"] = "1",
-            ["mapLibreStyle"] = ApprovedStyle,
-            ["drawingInfo"] = "null",
-            ["changeSummary"] = "Recolored",
-        })).Should().Be(matches);
-    }
+    [UnitTest]
+    public void MatchesStylePlan_ApprovedStyleInAnotherLayout_IsAccepted()
+        => MatchesRecoloredPlan("""{ "layers": [], "version": 8 }""", "Recolored").Should().BeTrue();
 
     [UnitTest]
     public void MatchesStylePlan_DrawingInfoThatWasNotApproved_IsRefused()
@@ -42,12 +35,29 @@ public sealed class LayerStyleProposalPlanTests
             Plan(new() { ["mapLibreStyle"] = ApprovedStyle })).Should().BeFalse();
 
     [UnitTheory]
-    [InlineData(ApprovedSld, true)]
-    [InlineData("<Another/>", false)]
-    [InlineData(null, false)]
-    public void MatchesSldPlan_ReceivedDocument_MustBeTheApprovedOne(string? received, bool matches)
+    [InlineData("<Another/>")]
+    [InlineData(null)]
+    public void MatchesSldPlan_DocumentThatWasNotApproved_IsRefused(string? received)
+        => MatchesApprovedSld(received).Should().BeFalse();
+
+    [UnitTest]
+    public void MatchesSldPlan_ApprovedDocument_IsAccepted()
+        => MatchesApprovedSld(ApprovedSld).Should().BeTrue();
+
+    private static bool MatchesRecoloredPlan(string? style, string changeSummary)
+        => LayerStyleProposalAuthorization.MatchesStylePlan(
+            Invocation(new LayerStyleUpdateRequest { MapLibreStyle = ReadJson(style), ChangeSummary = changeSummary }),
+            Plan(new()
+            {
+                ["storageLayerId"] = "1",
+                ["mapLibreStyle"] = ApprovedStyle,
+                ["drawingInfo"] = "null",
+                ["changeSummary"] = "Recolored",
+            }));
+
+    private static bool MatchesApprovedSld(string? received)
         => LayerStyleProposalAuthorization.MatchesSldPlan(
-            Invocation(new SldImportBody(received)), Plan(new() { ["body"] = $"\uFEFF{ApprovedSld}" })).Should().Be(matches);
+            Invocation(new SldImportBody(received)), Plan(new() { ["body"] = $"\uFEFF{ApprovedSld}" }));
 
     private static JsonElement? ReadJson(string? json) => json is null ? null : JsonSerializer.Deserialize<JsonElement>(json);
 

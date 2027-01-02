@@ -20,7 +20,7 @@ namespace Honua.Server.Features.Admin.Exports;
 internal static class ExportRequester
 {
     internal const string NotConfirmed =
-        "The sign-in or API key that asked for this Export is no longer active, or its rights could not be confirmed. Start the Export again.";
+        "The sign-in or API key that asked for this Export is no longer active, lost a role, or its rights could not be confirmed. Start the Export again.";
 
     internal const string AccessLost = "The requester of this Export may no longer export this Layer.";
 
@@ -53,13 +53,14 @@ internal static class ExportRequester
     }
 
     internal static async Task RequireLayerAccessAsync(
-        JobSecurityContext requester, PMTilesPublishedSource source, IServiceProvider services, CancellationToken cancellationToken)
+        (JobSecurityContext Requester, PMTilesPublishedSource Source) export, IServiceProvider services, CancellationToken cancellationToken)
     {
         if (services.GetService<IAccessPolicyEvaluator>() is null)
         {
             return;
         }
 
+        var (requester, source) = export;
         var principal = JobSecurityContextCapture.Restore(requester);
         var decision = await AccessPolicyHelpers.EvaluateResourceAccessCoreAsync(
             services,

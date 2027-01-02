@@ -19,8 +19,9 @@ internal sealed record ExportReadScope(ArchiveBuildScope WholeLayer, ArchiveBuil
     // Runs inside the job scope of the requester. Without one, a Layer that has read rules cannot be exported.
     [RequiresPublishedLayerScope]
     internal static async Task<ExportReadScope> CaptureAsync(
-        IServiceProvider services, MetadataV2Object resource, JobSecurityContext? requester, CancellationToken cancellationToken)
+        IServiceProvider services, (MetadataV2Object Resource, JobSecurityContext? Requester) export, CancellationToken cancellationToken)
     {
+        var (resource, requester) = export;
         var wholeLayer = await ImmutableArchiveReadPolicy.CaptureBuildScopeAsync(services, resource, cancellationToken).ConfigureAwait(false);
         if (requester is not null)
         {

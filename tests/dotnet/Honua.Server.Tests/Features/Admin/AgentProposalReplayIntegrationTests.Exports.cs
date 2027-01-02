@@ -274,7 +274,7 @@ public sealed partial class AgentProposalReplayIntegrationTests
         try
         {
             using var publisher = await CreateCallerAsync("operator-bearer-mcp");
-            await ApproveAndAssertSucceededAsync(await SubmitLayerPublishAsync(publisher, connectionId, table, "survey_mark"));
+            await ApproveAndAssertSucceededAsync(await SubmitLayerPublishAsync(publisher, connectionId, (table, "survey_mark")));
             await _fixture.Postgres.ExecuteDdlUnderLockAsync($"ALTER TABLE public.{table} RENAME COLUMN survey_mark TO former_mark;");
 
             using var admin = ApiKeyClient(WebAppFixture.SharedAdminPassword);
@@ -351,58 +351,6 @@ public sealed partial class AgentProposalReplayIntegrationTests
         json.RootElement.TryGetProperty("token", out var token).Should().BeTrue(body);
         return token.GetString()!;
     }
-
-    private async Task ApproveAndAssertAcceptedAsync(string proposalId)
-    {
-        using var response = await _approver.ApproveAsync(proposalId);
-        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
-        var proposal = (await _proposals.GetAsync(proposalId, CancellationToken.None))!;
-        proposal.Status.Should().NotBe(OperationProposalStatus.Failed, proposal.ResolutionReason);
-    }
-
-    private async Task RevokeRequesterKeyAsync(string proposalId)
-    {
-        var requester = (await _proposals.GetAsync(proposalId, CancellationToken.None))!.RequestedBy!;
-        using var scope = _fixture.Services.CreateScope();
-        (await scope.ServiceProvider.GetRequiredService<IAdminApiKeyStore>().RevokeAsync(Guid.Parse(requester[^36..]), CancellationToken.None))
-            .Should().NotBeNull();
-    }
-
-    private async Task<Guid> RestrictAgentsAsync(IServiceProvider services, string restriction)
-    {
-        var layer = _fixture.GetCurrentV2GraphSnapshot().Index.ResourcesByStorageLayerId[WebAppFixture.TestLayerId].Metadata.Name;
-        var policyId = Guid.NewGuid();
-        if (restriction == "rows")
-        {
-            await services.GetRequiredService<IRlsPolicyStore>().CreatePolicyAsync(new RlsPolicy
-            {
-                PolicyId = policyId,
-                Role = ApiKeyRole.For(ReaderAgent),
-                Service = "*",
-                Layer = layer,
-                Attribute = ExportIdentityField,
-                ClaimType = "export-test-missing-claim",
-            });
-        }
-        else
-        {
-            await services.GetRequiredService<IFieldMaskPolicyStore>().CreatePolicyAsync(new FieldMaskPolicy
-            {
-                PolicyId = policyId,
-                Role = ApiKeyRole.For(ReaderAgent),
-                Service = "*",
-                Layer = layer,
-                Attribute = ExportIdentityField,
-            });
-        }
-
-        return policyId;
-    }
-
-    private static Task<bool> RemoveRestrictionAsync(IServiceProvider services, (string Restriction, Guid PolicyId) policy)
-        => policy.Restriction == "rows"
-            ? services.GetRequiredService<IRlsPolicyStore>().DeletePolicyAsync(policy.PolicyId)
-            : services.GetRequiredService<IFieldMaskPolicyStore>().DeletePolicyAsync(policy.PolicyId);
 
     private static async Task<HttpStatusCode> StatusOfAsync(HttpClient client, string route)
     {

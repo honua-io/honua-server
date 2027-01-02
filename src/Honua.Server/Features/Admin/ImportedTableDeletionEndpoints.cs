@@ -102,15 +102,9 @@ internal static partial class ImportedTableDeletionEndpoints
             return null;
         }
 
-        var route = new ImportedTableRoute
-        {
-            ConnectionId = parameters.GetValueOrDefault("id") ?? string.Empty,
-            Schema = parameters.GetValueOrDefault("schema") ?? string.Empty,
-            Table = parameters.GetValueOrDefault("table") ?? string.Empty
-        };
         try
         {
-            var request = await CreateRequestAsync(route, context).ConfigureAwait(false);
+            var request = await CreateRequestAsync(RouteOf(parameters), context).ConfigureAwait(false);
             var refusal = await context.RequestServices.GetRequiredService<IImportedTableDeletionService>()
                 .FindRefusalAsync(request, cancellationToken).ConfigureAwait(false);
             return refusal is null ? null : MessageFor(refusal);
@@ -133,6 +127,13 @@ internal static partial class ImportedTableDeletionEndpoints
             return null;
         }
     }
+
+    private static ImportedTableRoute RouteOf(Dictionary<string, string?> parameters) => new()
+    {
+        ConnectionId = parameters.GetValueOrDefault("id") ?? string.Empty,
+        Schema = parameters.GetValueOrDefault("schema") ?? string.Empty,
+        Table = parameters.GetValueOrDefault("table") ?? string.Empty
+    };
 
     private static async Task<ImportedTableDeletionRequest> CreateRequestAsync(ImportedTableRoute route, HttpContext context)
     {

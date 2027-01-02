@@ -61,9 +61,9 @@ internal static class AdminSldStyleEndpoints
         HttpContext context,
         [FromServices] ILayerStyleService styleService,
         [FromServices] OutputCacheInvalidationService cacheInvalidator,
-        [FromServices] ILogger<SldImportLogCategory> logger,
-        CancellationToken cancellationToken)
+        [FromServices] ILogger<SldImportLogCategory> logger)
     {
+        var cancellationToken = context.RequestAborted;
         if (storageLayerId < 0)
         {
             return ProblemDetailsHelpers.CreateAdminProblem(
