@@ -293,7 +293,7 @@
         "description": "Stylesheet encoding override; takes precedence over the Accept header",
         "schema": {
           "type": "string",
-          "enum": ["mapbox", "maplibre", "sld10", "sld11", "drawinginfo"]
+          "enum": ["mapbox", "maplibre", "glstyle", "sld10", "sld11", "drawinginfo"]
         }
       },
       "stored": {

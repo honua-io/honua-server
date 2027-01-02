@@ -372,15 +372,15 @@ public static partial class OgcStylesEndpoints
         var normalized = values[0]!.Trim();
         return MapStylesheetFormat(normalized) is { } encoding
             ? (encoding, null)
-            : (null, $"Unsupported stylesheet format '{normalized}'. Supported values are mapbox, maplibre, sld10, sld11, and drawinginfo.");
+            : (null, $"Unsupported stylesheet format '{normalized}'. Supported values are 'mapbox', 'maplibre', 'glstyle', 'sld10', 'sld11', and 'drawinginfo'.");
     }
 
     private static OgcStyleEncoding? MapStylesheetFormat(string format) => format.ToLowerInvariant() switch
     {
-        "mapbox" or "maplibre" or "glstyle" or "json" or "application/vnd.mapbox.style+json" => OgcStyleEncoding.GlStyle,
-        "sld" or "sld10" or "sld1.0" or "application/vnd.ogc.sld+xml;version=1.0" => OgcStyleEncoding.Sld10,
-        "sld11" or "sld1.1" or "application/vnd.ogc.sld+xml;version=1.1" => OgcStyleEncoding.Sld11,
-        "drawinginfo" or "esri-drawing-info" or "application/vnd.esri.drawinginfo+json" => OgcStyleEncoding.GeoServicesDrawingInfo,
+        "mapbox" or "maplibre" or "glstyle" or "json" or MediaTypes.GlStyle => OgcStyleEncoding.GlStyle,
+        "sld" or "sld10" or "sld1.0" or MediaTypes.Sld10 => OgcStyleEncoding.Sld10,
+        "sld11" or "sld1.1" or MediaTypes.Sld11 => OgcStyleEncoding.Sld11,
+        "drawinginfo" or MediaTypes.GeoServicesDrawingInfo => OgcStyleEncoding.GeoServicesDrawingInfo,
         _ => null
     };
 
@@ -1133,8 +1133,8 @@ public static partial class OgcStylesEndpoints
         }
 
         var mediaType = media.MediaType.Value ?? string.Empty;
-        return string.Equals(mediaType, "application/vnd.mapbox.style+json", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(mediaType, "application/json", StringComparison.OrdinalIgnoreCase);
+        return string.Equals(mediaType, MediaTypes.GlStyle, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(mediaType, MediaTypes.Json, StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsEsriDrawingInfoContentType(string? contentType)
