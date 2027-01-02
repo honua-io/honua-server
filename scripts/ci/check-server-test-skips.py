@@ -2,8 +2,9 @@
 """Refuse a workflow that can end green although every job that tests the server was skipped.
 
 For each scheduled or pushed workflow, the jobs that address a server are read from their text, and each job's own
-condition is evaluated for the event on trunk with no inputs and no repository variables set. A condition that
-depends on anything else, for example on an earlier job, counts as "may run".
+condition is evaluated for the event on trunk with no inputs and no repository variables set. A job that needs a
+skipped job is skipped too, unless its condition calls always(), cancelled() or failure(). A condition that depends
+on anything else, for example on an output of an earlier job, counts as "may run".
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ ADDRESSES_A_SERVER = re.compile(
     r"HONUA_\w*URL\b|SERVER_IMAGE|\bserver_image\b|\bbase_url\b|docker compose|http://(?:localhost|127\.0\.0\.1):\d+")
 TOKENS = re.compile(r"\s*(?:('(?:[^']|'')*')|(\d+(?:\.\d+)?)|(&&|\|\||==|!=|<=|>=|[!<>(),])|([A-Za-z_][\w-]*(?:\.[\w*-]+|\[[^\]]+\])*)|((?:\.[\w*-]+|\[[^\]]+\])+))")
 LOCAL_WORKFLOW = re.compile(r"\./(\.github/workflows/[\w.-]+)")
+RUNS_AFTER_A_SKIPPED_JOB = re.compile(r"\b(?:always|cancelled|failure)\(\)")
 UNKNOWN = object()
 
 
@@ -156,6 +158,22 @@ def _addresses_a_server(root: Path, job: dict) -> bool:
     return bool(ADDRESSES_A_SERVER.search(text))
 
 
+def _jobs_that_may_run(jobs: dict, event: str) -> set[str]:
+    may_run = {name for name, job in jobs.items() if Condition(job.get("if") or "true", event).can_be_true()}
+    while True:
+        skipped = {name for name in may_run
+                   if not set(_needs(jobs[name])) <= may_run
+                   and not RUNS_AFTER_A_SKIPPED_JOB.search(jobs[name].get("if") or "")}
+        if not skipped:
+            return may_run
+        may_run -= skipped
+
+
+def _needs(job: dict) -> list[str]:
+    needs = job.get("needs", [])
+    return [needs] if isinstance(needs, str) else needs
+
+
 def violations(root: Path) -> list[str]:
     found = []
     for path in sorted((root / ".github/workflows").glob("*.y*ml")):
@@ -164,8 +182,7 @@ def violations(root: Path) -> list[str]:
         for event in UNATTENDED_EVENTS:
             if event not in _events(workflow) or not server_jobs:
                 continue
-            may_run = {name for name, job in workflow["jobs"].items()
-                       if Condition(job.get("if") or "true", event).can_be_true()}
+            may_run = _jobs_that_may_run(workflow["jobs"], event)
             if may_run and not may_run & server_jobs:
                 found.append(f"{path.name}: a {event} run can end green without its server test "
                              f"({', '.join(sorted(server_jobs))}); only {', '.join(sorted(may_run))} can run")

@@ -74,9 +74,3 @@ jobs:
           path: artifacts/gp-canary-rehearsal/
           if-no-files-found: error
           retention-days: 30
-  # GP is Preview for 2026.1 and no candidate GP deployment is configured yet.
-  # Scheduled intervals only run once an operator sets GP_CANARY_URL (see
-  # docs/internal/ci/gp-canary-evidence.md); until then the schedule records an
-  # explicit not-configured notice instead of a failure receipt that cannot
-  # count toward any streak. A manual dispatch still runs the canary and fails
-  # closed on missing configuration.

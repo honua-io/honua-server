@@ -716,8 +716,7 @@ class CanonicalArtifactEvidenceTests(unittest.TestCase):
         self.assertNotIn("retry npm install -g 3d-tiles-validator@latest", workflow)
 
     def test_a_change_to_the_validator_cannot_cancel_or_stand_in_for_the_lane(self):
-        """A push that ran only the self-tests cancelled a running lane, or ended green
-        without having tested a server."""
+        """The self-tests run in a workflow of their own, so their run is never a run of the lane."""
         workflows = SCRIPT.parents[3] / ".github" / "workflows"
         lane = (workflows / "cng-conformance.yml").read_text(encoding="utf-8")
         selftest = (workflows / "cng-validator-selftest.yml").read_text(encoding="utf-8")

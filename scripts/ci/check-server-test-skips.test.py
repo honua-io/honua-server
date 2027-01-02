@@ -44,6 +44,14 @@ class ServerTestSkipTests(unittest.TestCase):
     def test_server_test_skipped_for_a_missing_input_is_refused(self):
         self.assertEqual(len(found(["push"], tool=TOOL_CHECK, server={**SERVER_TEST, "if": "inputs.server_image != ''"})), 1)
 
+    def test_server_test_that_needs_a_skipped_job_is_refused(self):
+        gate = {**TOOL_CHECK, "if": "github.event_name == 'workflow_dispatch'"}
+        server = {**SERVER_TEST, "needs": "build"}
+        build = {**TOOL_CHECK, "needs": ["gate"]}
+        self.assertEqual(len(found(["push"], tool=TOOL_CHECK, gate=gate, build=build, server=server)), 1)
+        self.assertEqual(found(["push"], tool=TOOL_CHECK, gate=gate, build=build,
+                               server={**server, "if": "${{ !cancelled() }}"}), [])
+
     def test_server_test_that_can_run_is_accepted(self):
         for condition in ("github.event_name != 'pull_request' || !github.event.pull_request.draft",
                           "${{ !cancelled() && needs.plan.outputs.count != '0' }}",
