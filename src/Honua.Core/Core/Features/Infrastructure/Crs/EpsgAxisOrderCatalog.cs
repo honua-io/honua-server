@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Frozen;
-using System.Globalization;
 using Honua.Core.Features.Shared.Models;
 
 namespace Honua.Core.Features.Infrastructure.Crs;
@@ -50,15 +49,9 @@ public static class EpsgAxisOrderCatalog
                 NorthingFirst => NorthingFirst,
                 var unknown => throw new InvalidOperationException($"Unknown EPSG axis order '{unknown}'.")
             };
-            foreach (var range in line[(separator + 1)..].Split(','))
+            foreach (var code in CrsCodeRanges.Expand(line[(separator + 1)..]))
             {
-                var bounds = range.Split('-');
-                var first = int.Parse(bounds[0], CultureInfo.InvariantCulture);
-                var last = int.Parse(bounds[^1], CultureInfo.InvariantCulture);
-                for (var code = first; code <= last; code++)
-                {
-                    axes[code] = order;
-                }
+                axes[code] = order;
             }
         }
 

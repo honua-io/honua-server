@@ -38,8 +38,8 @@ internal static class ShapefileFeatureReader
         using var reader = Shapefile.OpenRead(shpPath, options);
         var dbfPath = Path.ChangeExtension(shpPath, ".dbf");
         using var commaValues = new DbfDecimalCommaValues(dbfPath, structure.Dbf, cancellationToken);
-        using var cutUtf8Values = new DbfCutUtf8Values(dbfPath, structure.Dbf, encoding);
-        var recordSource = new RecordSource(structure, commaValues, source) { CutUtf8Values = cutUtf8Values };
+        using var cutMultibyteValues = new DbfCutMultibyteValues(dbfPath, structure.Dbf, encoding);
+        var recordSource = new RecordSource(structure, commaValues, source) { CutMultibyteValues = cutMultibyteValues };
         for (var recordIndex = 0; ReadRecord(reader, recordIndex) is { } record; recordIndex++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -58,7 +58,7 @@ internal static class ShapefileFeatureReader
 
     private readonly record struct RecordSource(ShapefileStructure Structure, DbfDecimalCommaValues CommaValues, ShapefileSource File)
     {
-        public required DbfCutUtf8Values CutUtf8Values { get; init; }
+        public required DbfCutMultibyteValues CutMultibyteValues { get; init; }
     }
 
     // A geometry over the size limits is passed on as read, for the import to reject.
@@ -72,7 +72,7 @@ internal static class ShapefileFeatureReader
             return new UnreadableSourceFeature(recordIndex, unreadableValue);
         }
 
-        source.CutUtf8Values.Apply(recordIndex, feature.Attributes);
+        source.CutMultibyteValues.Apply(recordIndex, feature.Attributes);
 
         if (feature.Geometry is null or { IsEmpty: true } && source.Structure.RecordHasCoordinates(recordIndex))
         {

@@ -65,19 +65,19 @@ internal sealed partial class StreamingFileImportService
             return Refused(request, issue.Message, issue.Code);
         }
 
-        return await HasReadableFeatureAsync(request, format, cancellationToken)
+        return await HasReadableFeatureAsync(new(request.FileStream!, format, request.LoadMode)
+        {
+            Request = request with { CsvOptions = WithoutGeocoding(request.CsvOptions) },
+            CsvDiagnostics = format == SupportedFileFormat.Csv ? new CsvGeometryDiagnostics() : null,
+            SourceSrid = sourceSrid,
+        }, cancellationToken)
             ? null
             : Refused(request, "No readable features found in the data", ImportValidationErrorCodes.EmptyDataset);
     }
 
     // Reads every row, because a later row can still make the whole file unreadable.
-    private async Task<bool> HasReadableFeatureAsync(ImportRequest request, SupportedFileFormat format, CancellationToken cancellationToken)
+    private async Task<bool> HasReadableFeatureAsync(FeatureReadContext context, CancellationToken cancellationToken)
     {
-        var context = new FeatureReadContext(request.FileStream!, format, request.LoadMode)
-        {
-            Request = request with { CsvOptions = WithoutGeocoding(request.CsvOptions) },
-            CsvDiagnostics = format == SupportedFileFormat.Csv ? new CsvGeometryDiagnostics() : null,
-        };
         var found = false;
         await foreach (var _ in new UnreadableSourceFeatures(_limits)
             .Readable(ReadImportFeatures(context, cancellationToken), cancellationToken).WithCancellation(cancellationToken))

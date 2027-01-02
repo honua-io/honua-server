@@ -19,6 +19,7 @@ using Honua.Core.Features.Migration.Services;
 using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.FileImport.Services;
+using Honua.Core.Features.Infrastructure.Crs;
 using Honua.Core.Features.Shared.Services;
 
 namespace Honua.Core.Features.FileImport.Services;
@@ -39,24 +40,34 @@ internal static partial class CsvFormatReader
         }
         .ToFrozenSet(StringComparer.Ordinal);
 
-    private static readonly FrozenSet<string> _longitudeColumnNames = new[]
+    private static readonly FrozenSet<string> _geographicLongitudeColumnNames = new[]
         {
             "lon",
             "lng",
             "long",
             "longitude",
-            "londd",
+            "londd"
+        }
+        .ToFrozenSet(StringComparer.Ordinal);
+
+    private static readonly FrozenSet<string> _geographicLatitudeColumnNames = new[]
+        {
+            "lat",
+            "latitude",
+            "latdd"
+        }
+        .ToFrozenSet(StringComparer.Ordinal);
+
+    private static readonly FrozenSet<string> _cartesianLongitudeColumnNames = new[]
+        {
             "x",
             "xcoord",
             "pointx"
         }
         .ToFrozenSet(StringComparer.Ordinal);
 
-    private static readonly FrozenSet<string> _latitudeColumnNames = new[]
+    private static readonly FrozenSet<string> _cartesianLatitudeColumnNames = new[]
         {
-            "lat",
-            "latitude",
-            "latdd",
             "y",
             "ycoord",
             "pointy"
@@ -114,7 +125,7 @@ internal static partial class CsvFormatReader
 
             headers = NormalizeHeaders(ParseHeaderRecord(sampleRecords[0], delimiter));
         }
-        catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException)
+        catch (InvalidDataException)
         {
             return null;
         }
@@ -358,8 +369,10 @@ internal static partial class CsvFormatReader
         }
 
         int? wktIndex = null;
-        int? longitudeIndex = null;
-        int? latitudeIndex = null;
+        int? geoLonIndex = null;
+        int? geoLatIndex = null;
+        int? xyLonIndex = null;
+        int? xyLatIndex = null;
 
         for (var i = 0; i < headers.Length; i++)
         {
@@ -372,31 +385,47 @@ internal static partial class CsvFormatReader
             if (!wktIndex.HasValue && _wktColumnNames.Contains(normalized))
             {
                 wktIndex = i;
-                continue;
             }
-
-            if (!longitudeIndex.HasValue && _longitudeColumnNames.Contains(normalized))
+            else if (!geoLonIndex.HasValue && _geographicLongitudeColumnNames.Contains(normalized))
             {
-                longitudeIndex = i;
-                continue;
+                geoLonIndex = i;
             }
-
-            if (!latitudeIndex.HasValue && _latitudeColumnNames.Contains(normalized))
+            else if (!geoLatIndex.HasValue && _geographicLatitudeColumnNames.Contains(normalized))
             {
-                latitudeIndex = i;
+                geoLatIndex = i;
+            }
+            else if (!xyLonIndex.HasValue && _cartesianLongitudeColumnNames.Contains(normalized))
+            {
+                xyLonIndex = i;
+            }
+            else if (!xyLatIndex.HasValue && _cartesianLatitudeColumnNames.Contains(normalized))
+            {
+                xyLatIndex = i;
             }
         }
 
-        // A point needs both axes. One coordinate-like header (an "x" score, a "long"
-        // description, a lat column with no longitude) is an ordinary attribute.
-        if (longitudeIndex.HasValue != latitudeIndex.HasValue)
-        {
-            longitudeIndex = null;
-            latitudeIndex = null;
-        }
-
+        var geographic = (geoLonIndex, geoLatIndex);
+        var cartesian = (xyLonIndex, xyLatIndex);
+        var (longitudeIndex, latitudeIndex) = ReadsGeographicColumns(options)
+            ? SelectCoordinatePair(geographic, cartesian)
+            : SelectCoordinatePair(cartesian, geographic);
         return new CsvColumnMapping(wktIndex, longitudeIndex, latitudeIndex);
     }
+
+    private static bool ReadsGeographicColumns(CsvImportOptions? options)
+        => options is null || EpsgAxisOrderCatalog.IsGeographic(options.CoordinateColumnSrid);
+
+    // A complete lon/lat or x/y pair wins over a mixed one, so an unrelated "x" column is not coupled with "lat".
+    private static (int? LongitudeIndex, int? LatitudeIndex) SelectCoordinatePair(
+        (int? Lon, int? Lat) preferred,
+        (int? Lon, int? Lat) other)
+        => (preferred, other) switch
+        {
+            ((int lon, int lat), _) => (lon, lat),
+            (_, (int lon, int lat)) => (lon, lat),
+            _ when (preferred.Lon ?? other.Lon) is { } lon && (preferred.Lat ?? other.Lat) is { } lat => (lon, lat),
+            _ => (null, null)
+        };
 
     private static CsvColumnMapping BuildExplicitMapping(string[] headers, CsvImportOptions options)
     {

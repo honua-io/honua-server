@@ -138,6 +138,38 @@ public sealed class FlatGeobufImportRoundTripTests
         await act.Should().ThrowAsync<InvalidDataException>().WithMessage("*not a FlatGeobuf file*");
     }
 
+    [Fact]
+    public async Task ReadStreamingAsync_InvalidGeometryUnclosedRing_ReportsUnreadableSourceFeature()
+    {
+        var payload = Encode(new FlatGeobuf.GeometryT
+        {
+            Type = FlatGeobuf.GeometryType.Polygon,
+            Xy = [0, 0, 1, 0, 1, 1, 0, 1]
+        });
+
+        var features = await ReadAsync(payload);
+
+        var unreadable = features.Should().ContainSingle().Which.Should().BeOfType<UnreadableSourceFeature>().Subject;
+        unreadable.FeatureIndex.Should().Be(0);
+        unreadable.Reason.Should().NotBeNullOrWhiteSpace();
+    }
+
+    [Fact]
+    public async Task ReadStreamingAsync_InvalidGeometrySingleVertexLine_ReportsUnreadableSourceFeature()
+    {
+        var payload = Encode(new FlatGeobuf.GeometryT
+        {
+            Type = FlatGeobuf.GeometryType.LineString,
+            Xy = [1, 2]
+        });
+
+        var features = await ReadAsync(payload);
+
+        var unreadable = features.Should().ContainSingle().Which.Should().BeOfType<UnreadableSourceFeature>().Subject;
+        unreadable.FeatureIndex.Should().Be(0);
+        unreadable.Reason.Should().NotBeNullOrWhiteSpace();
+    }
+
     private static bool IsPointAt(IFeature feature, double x, double y)
         => feature.Geometry is Point { IsEmpty: false } point && (point.X, point.Y) == (x, y);
 

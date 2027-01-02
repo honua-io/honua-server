@@ -214,6 +214,99 @@ public sealed class WktFormatReaderTests
         features.Should().ContainSingle().Which.Geometry.Coordinate.X.Should().Be(5);
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadStreamingAsync_UnclosedPolygonFollowedByValidPoints_ReportsOnlyBrokenRecordAndImportsLaterFeatures()
+    {
+        var diagnostics = new WktGeometryDiagnostics();
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes("""
+            POLYGON((0 0, 1 0, 1 1, 0 0)
+            POINT(1 2)
+            SRID=4326;POINT(3 4)
+            """));
+
+        var features = new List<IFeature>();
+        await foreach (var feature in WktFormatReader.ReadStreamingAsync(stream, diagnostics, CancellationToken.None))
+        {
+            features.Add(feature);
+        }
+
+        features.Should().HaveCount(2);
+        features[0].Geometry.Should().BeOfType<Point>().Which.X.Should().Be(1);
+        features[1].Geometry.Should().BeOfType<Point>().Which.X.Should().Be(3);
+        features[1].Geometry!.SRID.Should().Be(4326);
+        diagnostics.UnparseableRecords.Should().Be(1);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadStreamingAsync_MultiLineGeometryCollection_PreservesAllMemberGeometries()
+    {
+        var diagnostics = new WktGeometryDiagnostics();
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes("""
+            GEOMETRYCOLLECTION(
+              POINT(1 2),
+              LINESTRING(0 0, 1 1)
+            )
+            """));
+
+        var features = new List<IFeature>();
+        await foreach (var feature in WktFormatReader.ReadStreamingAsync(stream, diagnostics, CancellationToken.None))
+        {
+            features.Add(feature);
+        }
+
+        var collection = features.Should().ContainSingle().Which.Geometry.Should().BeOfType<GeometryCollection>().Subject;
+        collection.NumGeometries.Should().Be(2);
+        diagnostics.UnparseableRecords.Should().Be(0);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadStreamingAsync_LineWithOneVertexPerLine_DoesNotCopyTheRecordForEveryLine()
+    {
+        const int vertices = 60_000;
+        var ring = string.Join(",\n", Enumerable.Range(0, vertices).Select(static i => $"{i} {i % 7}"));
+        var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
+
+        var features = await ReadAllAsync($"LINESTRING(\n{ring}\n)");
+
+        features.Should().ContainSingle().Which.Geometry.NumPoints.Should().Be(vertices);
+        (GC.GetAllocatedBytesForCurrentThread() - allocatedBefore).Should().BeLessThan(500_000_000);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadStreamingAsync_MultiLineCurveWithTaggedMembers_StaysOneRecord()
+    {
+        var diagnostics = new WktGeometryDiagnostics();
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes("""
+            CURVEPOLYGON(
+            COMPOUNDCURVE((0 0, 2 0),
+            CIRCULARSTRING(2 0, 1 1, 0 0)))
+            POINT(1 2)
+            """));
+
+        var features = new List<IFeature>();
+        await foreach (var feature in WktFormatReader.ReadStreamingAsync(stream, diagnostics, CancellationToken.None))
+        {
+            features.Add(feature);
+        }
+
+        features[^1].Geometry.Should().BeOfType<Point>().Which.X.Should().Be(1);
+        (features.Count + diagnostics.UnparseableRecords).Should().Be(2);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadStreamingAsync_UnclosedRecordBeforeJoinedDimensionKeywords_KeepsTheLaterRecords()
+    {
+        var features = await ReadAllAsync("POLYGONZ((0 0 1, 1 0 1\nPOINTZ(1 2 3)\nPOINTZ(4 5 6)");
+
+        features.Select(static feature => feature.Geometry).OfType<Point>()
+            .Select(static point => point.X).Should().Equal(1d, 4d);
+    }
+
     private static async Task<List<IFeature>> ReadAllAsync(string content)
     {
         await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(content));

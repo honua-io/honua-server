@@ -10,6 +10,8 @@ using NetTopologySuite.Geometries;
 
 namespace Honua.Core.Features.FileImport.Services;
 
+internal readonly record struct GmlReadOptions(ImportLimits Limits, int? StatedSrid);
+
 internal static partial class GmlFormatReader
 {
     internal const string GmlNs3 = "http://www.opengis.net/gml";
@@ -83,9 +85,13 @@ internal static partial class GmlFormatReader
     internal static IAsyncEnumerable<IFeature> ReadStreamingAsync(Stream stream, CancellationToken cancellationToken)
         => ReadStreamingAsync(stream, ImportLimits.Default, cancellationToken);
 
+    internal static IAsyncEnumerable<IFeature> ReadStreamingAsync(
+        Stream stream, ImportLimits limits, CancellationToken cancellationToken)
+        => ReadStreamingAsync(stream, new GmlReadOptions(limits, StatedSrid: null), cancellationToken);
+
     internal static async IAsyncEnumerable<IFeature> ReadStreamingAsync(
         Stream stream,
-        ImportLimits limits,
+        GmlReadOptions options,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var settings = BuildXmlReaderSettings();
@@ -94,7 +100,7 @@ internal static partial class GmlFormatReader
 
         // Detect the global srsName on the FeatureCollection element so features without an
         // explicit per-geometry srsName get the right default CRS and axis order.
-        var collectionSrs = GmlSrs.None;
+        var collectionSrs = new GmlSrs(null, false) { StatedSrid = options.StatedSrid };
         var collectionSrsResolved = false;
         var featureIndex = 0;
 
@@ -134,7 +140,7 @@ internal static partial class GmlFormatReader
             // Enter a featureMember / member / featureMembers wrapper
             if (localName is "featureMember" or "member" or "featureMembers")
             {
-                var source = new GmlFeatureSource(reader, geometryFactory, collectionSrs) { Limits = limits };
+                var source = new GmlFeatureSource(reader, geometryFactory, collectionSrs) { Limits = options.Limits };
                 await foreach (var feature in ReadFeatureMemberAsync(source, cancellationToken))
                 {
                     yield return UnreadableSourceFeature.AtIndex(feature, featureIndex++);
@@ -157,19 +163,19 @@ internal static partial class GmlFormatReader
         => reader.GetAttribute("nil", "http://www.w3.org/2001/XMLSchema-instance")?.Trim() is "true" or "1";
 
     // A repeated property keeps every value, as a list, instead of the last one silently replacing the others.
-    private static void AddAttribute(AttributesTable attributes, string name, string? value)
+    private static void AddAttribute(AttributesTable attributes, string name, object? value)
     {
         if (!attributes.Exists(name))
         {
             attributes.Add(name, value);
         }
-        else if (attributes[name] is List<string?> repeated)
+        else if (attributes[name] is List<object?> repeated)
         {
             repeated.Add(value);
         }
         else
         {
-            attributes[name] = new List<string?> { attributes[name] as string, value };
+            attributes[name] = new List<object?> { attributes[name], value };
         }
     }
 
@@ -177,9 +183,11 @@ internal static partial class GmlFormatReader
     {
         foreach (var name in attributes.GetNames())
         {
-            if (attributes[name] is List<string?> repeated)
+            if (attributes[name] is List<object?> repeated)
             {
-                attributes[name] = repeated.ToArray();
+                attributes[name] = repeated.All(static item => item is null or string)
+                    ? repeated.Cast<string?>().ToArray()
+                    : repeated.ToArray();
             }
         }
 

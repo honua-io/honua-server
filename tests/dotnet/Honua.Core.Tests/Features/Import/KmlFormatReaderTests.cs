@@ -9,7 +9,7 @@ using NetTopologySuite.Geometries;
 
 namespace Honua.Core.Tests.Features.Import;
 
-public sealed class KmlFormatReaderTests
+public sealed partial class KmlFormatReaderTests
 {
     [Trait("Tier", "Fast")]
     [Fact]

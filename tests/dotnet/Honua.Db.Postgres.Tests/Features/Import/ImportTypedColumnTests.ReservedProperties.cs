@@ -72,4 +72,22 @@ public sealed partial class ImportTypedColumnTests
         reader.GetString(1).Should().Be("A-1");
         reader.GetString(2).Should().Be("7");
     }
+
+    [IntegrationTest]
+    [Operation(Operations.Import)]
+    public async Task ImportFileAsync_KmlExtendedDataNamedLikeThePlacemarkName_ReportsTheRename()
+    {
+        const string kml = """
+            <kml xmlns="http://www.opengis.net/kml/2.2"><Placemark>
+              <name>Station 12</name>
+              <ExtendedData><Data name="name"><value>J. Alvarez</value></Data></ExtendedData>
+              <Point><coordinates>-157.8,21.3</coordinates></Point>
+            </Placemark></kml>
+            """;
+
+        var imported = await ImportAsync("kml_names", "names.kml", Encoding.UTF8.GetBytes(kml));
+
+        imported.Result.Warnings.Should().Contain(
+            "KML ExtendedData field 'name' has the same name as another field of its placemark and was preserved as 'extended_name'.");
+    }
 }

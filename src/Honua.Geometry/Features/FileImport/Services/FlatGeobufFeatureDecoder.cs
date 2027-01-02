@@ -18,10 +18,13 @@ namespace Honua.Core.Features.FileImport.Services;
 // own property decoding rejects Json and Binary columns, which Honua's FlatGeobuf export writes.
 internal static class FlatGeobufFeatureDecoder
 {
-    private readonly record struct GeometryDecoding(
+    private readonly record struct DecodingContext(
         GeometryFactory Factory,
         FlatGeobufCoordinateSequenceFactory SequenceFactory,
-        HeaderT Header);
+        HeaderT Header)
+    {
+        public required List<ColumnT> Columns { get; init; }
+    }
 
     internal static IEnumerable<IFeature> ReadFeatures(Stream stream, long featuresStart)
     {
@@ -29,33 +32,41 @@ internal static class FlatGeobufFeatureDecoder
         stream.Position = featuresStart;
 
         var sequenceFactory = new FlatGeobufCoordinateSequenceFactory();
-        var decoding = new GeometryDecoding(new GeometryFactory(sequenceFactory), sequenceFactory, header);
-        var columns = header.Columns ?? [];
+        var decoding = new DecodingContext(
+            new GeometryFactory(sequenceFactory),
+            sequenceFactory,
+            header)
+        {
+            Columns = header.Columns ?? []
+        };
         using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
+        var featureIndex = 0;
         while (stream.Position < stream.Length)
         {
             var feature = FlatGeobufFeature.GetRootAsFeature(new ByteBuffer(ReadLengthPrefixed(reader)));
-            yield return new NtsFeature(ReadGeometry(feature, decoding), ReadProperties(feature, columns));
+            yield return DecodeFeature(feature, featureIndex++, decoding);
         }
     }
 
-    // A geometry the library cannot convert is kept as a feature without geometry, as the library itself does.
-    private static NtsGeometry? ReadGeometry(FlatGeobufFeature feature, GeometryDecoding decoding)
+    private static IFeature DecodeFeature(FlatGeobufFeature feature, int featureIndex, DecodingContext decoding)
     {
-        if (feature.Geometry is not { } geometry)
-        {
-            return null;
-        }
-
+        NtsGeometry? geometry;
         try
         {
-            return GeometryConversions.FromFlatbuf(decoding.Factory, decoding.SequenceFactory, ref geometry, decoding.Header);
+            geometry = ReadGeometry(feature, decoding);
         }
-        catch (ArgumentException)
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
         {
-            return null;
+            return new UnreadableSourceFeature(featureIndex, "the FlatGeobuf geometry is invalid and could not be converted");
         }
+
+        return new NtsFeature(geometry, ReadProperties(feature, decoding.Columns));
     }
+
+    private static NtsGeometry? ReadGeometry(FlatGeobufFeature feature, DecodingContext decoding)
+        => feature.Geometry is { } geometry
+            ? GeometryConversions.FromFlatbuf(decoding.Factory, decoding.SequenceFactory, ref geometry, decoding.Header)
+            : null;
 
     private static AttributesTable? ReadProperties(FlatGeobufFeature feature, List<ColumnT> columns)
     {

@@ -102,7 +102,7 @@ internal static partial class GmlFormatReader
             }
             else
             {
-                _coordinates.AddRange(ParsePosList(text, dimension));
+                _coordinates.AddRange(ParsePosList(text, dimension, srs));
             }
 
             context.Budget.EnsureRoomForVertices(_coordinates.Count);
@@ -169,4 +169,112 @@ internal static partial class GmlFormatReader
         surface.SRID = srs.Srid ?? surface.SRID;
         return surface;
     }
+
+    private static async Task<NtsGeometry> ParseOrientableSurfaceAsync(
+        GmlGeometryContext context,
+        CancellationToken cancellationToken)
+    {
+        var reader = context.Reader;
+        if (reader.IsEmptyElement)
+        {
+            throw new UnreadableGeometryException("the OrientableSurface element is empty");
+        }
+
+        var depth = reader.Depth;
+        var srs = ResolveElementSrs(reader, context.InheritedSrs);
+        var memberContext = context with { InheritedSrs = srs };
+        var polygons = new List<Polygon>();
+
+        while (await reader.ReadAsync())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            EnsureXmlDepth(reader);
+
+            if (IsEndOfElement(reader, "OrientableSurface", depth))
+            {
+                break;
+            }
+
+            if (reader.NodeType == XmlNodeType.Element)
+            {
+                await AddMultiPolygonMemberAsync(memberContext, polygons, cancellationToken);
+            }
+        }
+
+        NtsGeometry result = polygons.Count switch
+        {
+            0 => throw new UnreadableGeometryException("the OrientableSurface has no base surface"),
+            1 => polygons[0],
+            _ => context.Factory.CreateMultiPolygon(polygons.ToArray())
+        };
+        result.SRID = srs.Srid ?? result.SRID;
+        return result;
+    }
+
+    private static async Task<NtsGeometry> ParseOrientableCurveAsync(
+        GmlGeometryContext context,
+        CancellationToken cancellationToken)
+    {
+        var reader = context.Reader;
+        if (reader.IsEmptyElement)
+        {
+            throw new UnreadableGeometryException("the OrientableCurve element is empty");
+        }
+
+        var depth = reader.Depth;
+        var reverse = string.Equals(reader.GetAttribute("orientation")?.Trim(), "-", StringComparison.Ordinal);
+        var srs = ResolveElementSrs(reader, context.InheritedSrs);
+        var memberContext = context with { InheritedSrs = srs };
+        var lines = new List<LineString>();
+        while (await reader.ReadAsync())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            EnsureXmlDepth(reader);
+            if (IsEndOfElement(reader, "OrientableCurve", depth))
+            {
+                break;
+            }
+
+            if (reader.NodeType == XmlNodeType.Element)
+            {
+                await AddMultiLineMemberAsync(memberContext, lines, cancellationToken);
+            }
+        }
+
+        var result = BuildOrientableCurve(lines, srs, context.Factory);
+        return reverse ? ReverseCurve(result, context.Factory) : result;
+    }
+
+    private static NtsGeometry BuildOrientableCurve(List<LineString> lines, GmlSrs srs, GeometryFactory factory)
+    {
+        NtsGeometry result = lines.Count switch
+        {
+            0 => throw new UnreadableGeometryException("the OrientableCurve has no base curve"),
+            1 => lines[0],
+            _ => factory.CreateMultiLineString(lines.ToArray())
+        };
+        result.SRID = srs.Srid ?? result.SRID;
+        return result;
+    }
+
+    private static NtsGeometry ReverseCurve(NtsGeometry curve, GeometryFactory factory)
+    {
+        if (curve is MultiLineString multi)
+        {
+            var reversed = LineStringsOf(multi)
+                .Reverse()
+                .Select(static line => (LineString)line.Reverse())
+                .ToArray();
+            var result = factory.CreateMultiLineString(reversed);
+            result.SRID = multi.SRID;
+            return result;
+        }
+
+        var single = curve.Reverse();
+        single.SRID = curve.SRID;
+        return single;
+    }
+
+    private static IEnumerable<LineString> LineStringsOf(NtsGeometry linear)
+        => Enumerable.Range(0, linear.NumGeometries).Select(index => (LineString)linear.GetGeometryN(index));
 }

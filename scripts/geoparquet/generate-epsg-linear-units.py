@@ -11,17 +11,9 @@ from collections import defaultdict
 import sqlite3
 import sys
 
+from epsg_code_ranges import as_ranges
+
 OUTPUT = "src/Honua.Core/Core/Features/Infrastructure/Crs/Resources/epsg-linear-units.txt"
-
-
-def as_ranges(codes: set[int]) -> str:
-    ranges: list[list[int]] = []
-    for code in sorted(codes):
-        if ranges and code == ranges[-1][1] + 1:
-            ranges[-1][1] = code
-        else:
-            ranges.append([code, code])
-    return ",".join(str(first) if first == last else f"{first}-{last}" for first, last in ranges)
 
 
 def read_linear_units(db_path: str) -> dict[tuple[int, float], set[int]]:

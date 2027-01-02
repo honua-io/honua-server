@@ -388,12 +388,12 @@ internal static class CsvRecordSampler
             + unclosedPenalty;
     }
 
-    internal static InvalidOperationException CreateRecordSizeLimitException(long maxRecordSizeBytes)
+    internal static InvalidDataException CreateRecordSizeLimitException(long maxRecordSizeBytes)
         => new(
             $"CSV record exceeds maximum size limit of {maxRecordSizeBytes:N0} bytes. "
             + "This may indicate malformed CSV with unbalanced quotes or an exceptionally large record.");
 
-    internal static InvalidOperationException CreatePrefetchSizeLimitException(long maxPrefetchedBytes)
+    internal static InvalidDataException CreatePrefetchSizeLimitException(long maxPrefetchedBytes)
         => new(
             $"CSV sample prefetch exceeds maximum aggregate size limit of {maxPrefetchedBytes:N0} bytes. "
             + "This may indicate malformed CSV with unbalanced quotes or excessively large header/sample lines.");

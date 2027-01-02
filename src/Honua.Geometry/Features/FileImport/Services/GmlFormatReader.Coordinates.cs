@@ -13,7 +13,14 @@ internal static partial class GmlFormatReader
 {
     private readonly record struct GmlSrs(int? Srid, bool SwapAxes, int? SrsDimension = null)
     {
-        public static readonly GmlSrs None = new(null, false, null);
+        // The CRS the caller states for the file. It decides only how many values a position has.
+        public int? StatedSrid { get; init; }
+
+        public int? PositionDimension
+            => SrsDimension ?? DimensionOf(Srid) ?? DimensionOf(StatedSrid);
+
+        private static int? DimensionOf(int? srid)
+            => srid is { } code ? CrsDimensionCatalog.GetDimension(code) : null;
     }
 
     private static GmlSrs ResolveElementSrs(XmlReader reader, GmlSrs inherited)
@@ -39,7 +46,7 @@ internal static partial class GmlFormatReader
             return inherited with { SrsDimension = dimension };
         }
 
-        return new GmlSrs(srid, RequiresAxisSwap(srsName, srid.Value), dimension);
+        return new GmlSrs(srid, RequiresAxisSwap(srsName, srid.Value), dimension) { StatedSrid = inherited.StatedSrid };
     }
 
     private static int? ParseSrsDimension(string? srsDimensionText)
@@ -126,7 +133,7 @@ internal static partial class GmlFormatReader
     private static void EnsureRoomForPositions(XmlFeatureBudget budget, string text)
         => budget.EnsureRoomForVertices(BoundedXmlCoordinateTextReader.CountTokens(text) / MaxPositionOrdinates);
 
-    private static Coordinate[] ParsePosList(string text, int? srsDimension = null)
+    private static Coordinate[] ParsePosList(string text, int? srsDimension, GmlSrs srs)
     {
         var trimmed = text.Trim();
         if (string.IsNullOrEmpty(trimmed))
@@ -141,7 +148,7 @@ internal static partial class GmlFormatReader
         }
 
         // GML 3 posList: flat space-separated ordinates
-        return ParseGml3PosList(trimmed, srsDimension);
+        return ParseGml3PosList(trimmed, srsDimension, srs);
     }
 
     private static Coordinate[] EnsureClosedRing(Coordinate[] coordinates)
@@ -202,17 +209,10 @@ internal static partial class GmlFormatReader
             ? value
             : throw new UnreadableGeometryException("the posList holds a value that is not a finite number");
 
-    private static Coordinate[] ParseGml3PosList(string text, int? srsDimension = null)
+    private static Coordinate[] ParseGml3PosList(string text, int? srsDimension, GmlSrs srs)
     {
         var parts = text.Split(_coordinateSeparators, StringSplitOptions.RemoveEmptyEntries);
-        var is3D = srsDimension switch
-        {
-            3 => parts.Length >= 3,
-            2 => false,
-            _ => parts.Length >= 3 && parts.Length % 3 == 0 && parts.Length % 2 != 0
-        };
-
-        var stride = is3D ? 3 : 2;
+        var stride = ResolvePosListStride(parts.Length, srsDimension, srs);
         if (parts.Length % stride != 0)
         {
             throw new UnreadableGeometryException($"the posList has {parts.Length} values, not a whole number of {stride}-value positions");
@@ -222,10 +222,27 @@ internal static partial class GmlFormatReader
         for (var i = 0; i < parts.Length; i += stride)
         {
             var ordinates = parts.AsSpan(i, stride).ToArray().Select(ParseOrdinate).ToArray();
-            coords.Add(is3D ? new CoordinateZ(ordinates[0], ordinates[1], ordinates[2]) : new Coordinate(ordinates[0], ordinates[1]));
+            coords.Add(stride == 3 ? new CoordinateZ(ordinates[0], ordinates[1], ordinates[2]) : new Coordinate(ordinates[0], ordinates[1]));
         }
 
         return coords.ToArray();
+    }
+
+    private static int ResolvePosListStride(int ordinateCount, int? srsDimension, GmlSrs srs)
+    {
+        if (srsDimension is 2 or 3)
+        {
+            return srsDimension.Value;
+        }
+
+        if (ordinateCount >= 6 && ordinateCount % 6 == 0)
+        {
+            return srs.PositionDimension
+                ?? throw new UnreadableGeometryException(
+                    $"the posList has {ordinateCount} values without srsDimension or a CRS whose dimension is known");
+        }
+
+        return ordinateCount >= 3 && ordinateCount % 3 == 0 && ordinateCount % 2 != 0 ? 3 : 2;
     }
 
     // -----------------------------------------------------------------------

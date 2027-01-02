@@ -63,15 +63,9 @@ public static class EpsgLinearUnitCatalog
             _ => double.Parse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture)
         };
 
-        foreach (var range in parts[2].Split(','))
+        foreach (var code in CrsCodeRanges.Expand(parts[2]))
         {
-            var bounds = range.Split('-');
-            var first = int.Parse(bounds[0], CultureInfo.InvariantCulture);
-            var last = int.Parse(bounds[^1], CultureInfo.InvariantCulture);
-            for (var code = first; code <= last; code++)
-            {
-                factors[code] = factor;
-            }
+            factors[code] = factor;
         }
     }
 }
