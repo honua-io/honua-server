@@ -143,7 +143,7 @@ public sealed class ODataAtomicBatchHardeningTests
     public async Task AtomicBatch_FailedCreateWithContentIdFollowUp_Returns424ForFollowUp()
     {
         var writer = new RecordingFeatureWriter(
-            FeatureEditResult.Rollback(createResults: [EditOperationResult.Failure("insert failed")]));
+            FeatureEditResult.Rollback(createResults: [EditOperationResult.Failure(EditOperationFailureStatus.InvalidDataMessage)]));
         const string batchJson = """
         {"requests":[
           {"id":"c1","atomicityGroup":"g1","method":"POST","url":"Layers(1)/Features","headers":{"content-type":"application/json"},"body":{"Attributes":{"name":"ok"}}},
