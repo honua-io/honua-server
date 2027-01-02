@@ -357,6 +357,51 @@ public sealed partial class TemporalHistorySliceEndpointsTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/temporal/services/{serviceId}/layers/{layerId}/rollback")]
+    public async Task Rollback_ApprovedWhenGenerationAdvancedSincePlan_ReturnsConflictWithoutSubmitting()
+    {
+        _changeTracker.CurrentGeneration = 20;
+        _store.RollbackScope = new TemporalRollbackScope { DifferingFeatures = 3 };
+
+        var planResponse = await _client.PostAsJsonAsync(
+            $"/api/v1/temporal/services/{ServiceId}/layers/{TemporalLayerId}/rollback/plan",
+            new { checkpoint = new { kind = "generation", generation = 5 } });
+        planResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        var reviewedGeneration = (await ReadJsonAsync(planResponse)).RootElement.GetProperty("currentGeneration").GetInt64();
+        reviewedGeneration.Should().Be(20);
+
+        _changeTracker.CurrentGeneration = 220;
+
+        var executeResponse = await _client.PostAsJsonAsync(
+            $"/api/v1/temporal/services/{ServiceId}/layers/{TemporalLayerId}/rollback",
+            new
+            {
+                checkpoint = new { kind = "generation", generation = 5 },
+                approved = true,
+                expectedGeneration = reviewedGeneration,
+                reason = "stale review"
+            });
+
+        executeResponse.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        _rollbackRunner.SubmittedTargetGeneration.Should().Be(0);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/temporal/services/{serviceId}/layers/{layerId}/rollback")]
+    public async Task Rollback_ApprovedWithoutExpectedGeneration_ReturnsBadRequestWithoutSubmitting()
+    {
+        _changeTracker.CurrentGeneration = 20;
+        _store.RollbackScope = new TemporalRollbackScope { DifferingFeatures = 3 };
+
+        var executeResponse = await _client.PostAsJsonAsync(
+            $"/api/v1/temporal/services/{ServiceId}/layers/{TemporalLayerId}/rollback",
+            new { checkpoint = new { kind = "generation", generation = 5 }, approved = true, reason = "missing generation" });
+
+        executeResponse.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        _rollbackRunner.SubmittedTargetGeneration.Should().Be(0);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/temporal/services/{serviceId}/layers/{layerId}/rollback")]
     public Task Rollback_WhenAFeatureHasNoStoredImage_IsBlockedAndNotSubmitted()
         => AssertRollbackIsBlockedAsync(
             TemporalLayerId,
