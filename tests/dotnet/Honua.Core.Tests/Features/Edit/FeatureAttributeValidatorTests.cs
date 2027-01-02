@@ -405,10 +405,122 @@ public sealed class FeatureAttributeValidatorTests
         result.IsValid.Should().BeFalse();
     }
 
-    private static MetadataV2Object DecimalResource(int precision, int scale) => new()
+    private static MetadataV2Object DecimalResource(int? precision, int? scale) => new()
     {
         SchemaFields = [new() { Name = "amount", Type = MetadataV2FieldType.Decimal, Precision = precision, Scale = scale, Editable = true, Nullable = true }],
     };
+
+    [UnitTheory]
+    [InlineData("0")]
+    [InlineData("1.5")]
+    [InlineData("12345678.5")]
+    [InlineData("-12345678.12345678901234567890")]
+    public void DecimalPrecisionAndScale_ScaleAbove28WithPrecision_AcceptsInRangeValues(string raw)
+    {
+        var result = FeatureAttributeValidator.Validate(DecimalResource(38, 30), new Dictionary<string, object?> { ["amount"] = raw });
+
+        result.IsValid.Should().BeTrue(result.ErrorMessage);
+    }
+
+    [UnitTheory]
+    [InlineData("123456789")]
+    [InlineData("123456789.5")]
+    public void DecimalPrecisionAndScale_ScaleAbove28WithPrecision_RejectsIntegerDigitOverflow(string raw)
+    {
+        var result = FeatureAttributeValidator.Validate(DecimalResource(38, 30), new Dictionary<string, object?> { ["amount"] = raw });
+
+        result.IsValid.Should().BeFalse();
+        result.ErrorMessage.Should().Contain("exceeds the declared decimal precision or scale");
+    }
+
+    [UnitTheory]
+    [InlineData("0")]
+    [InlineData("1.5")]
+    [InlineData("12345678901234567890.12345678")]
+    public void DecimalPrecisionAndScale_ScaleAbove28WithoutPrecision_AcceptsValidValues(string raw)
+    {
+        var result = FeatureAttributeValidator.Validate(DecimalResource(null, 30), new Dictionary<string, object?> { ["amount"] = raw });
+
+        result.IsValid.Should().BeTrue(result.ErrorMessage);
+    }
+
+    [UnitTheory]
+    [InlineData(MetadataV2FieldType.DateTime, "1900-01-01T00:00:00Z", "1900-01-01T00:00:00Z")]
+    [InlineData(MetadataV2FieldType.DateTime, "2030-01-01T00:00:00Z", "2030-01-01T00:00:00Z")]
+    [InlineData(MetadataV2FieldType.Date, "1900-01-01", "1900-01-01")]
+    [InlineData(MetadataV2FieldType.Date, "2030-01-01", "2030-01-01")]
+    [InlineData(MetadataV2FieldType.TimestampOffset, "1900-01-01T00:00:00+02:00", "1899-12-31T22:00:00Z")]
+    [InlineData(MetadataV2FieldType.TimestampOffset, "2030-01-01T00:00:00-05:00", "2030-01-01T05:00:00Z")]
+    public void Validate_IsoTemporalStringOutsideDateRangeDomain_FailsWithFormattedBounds(
+        MetadataV2FieldType fieldType, string value, string expectedFormatted)
+    {
+        var result = FeatureAttributeValidator.Validate(
+            DateRangeResource(fieldType),
+            new Dictionary<string, object?> { ["recorded_at"] = value });
+
+        result.IsValid.Should().BeFalse();
+        result.ErrorMessage.Should().Contain(expectedFormatted);
+        result.ErrorMessage.Should().NotContain("1577836800000");
+    }
+
+    [UnitTheory]
+    [InlineData(MetadataV2FieldType.DateTime, "2020-01-01T00:00:00Z")]
+    [InlineData(MetadataV2FieldType.DateTime, "2022-06-15T12:00:00Z")]
+    [InlineData(MetadataV2FieldType.DateTime, "2024-12-31T00:00:00Z")]
+    [InlineData(MetadataV2FieldType.Date, "2020-01-01")]
+    [InlineData(MetadataV2FieldType.Date, "2022-06-15")]
+    [InlineData(MetadataV2FieldType.Date, "2024-12-31")]
+    [InlineData(MetadataV2FieldType.Date, "2024-12-31T12:00:00Z")]
+    [InlineData(MetadataV2FieldType.TimestampOffset, "2022-06-15T12:00:00+05:30")]
+    public void Validate_IsoTemporalStringInsideDateRangeDomain_Succeeds(MetadataV2FieldType fieldType, string value)
+    {
+        var result = FeatureAttributeValidator.Validate(
+            DateRangeResource(fieldType),
+            new Dictionary<string, object?> { ["recorded_at"] = value });
+
+        result.IsValid.Should().BeTrue(result.ErrorMessage);
+    }
+
+    [UnitTest]
+    public void Validate_ClrTemporalValuesAgainstDateRangeDomain_RespectBounds()
+    {
+        var dtOk = FeatureAttributeValidator.Validate(
+            DateRangeResource(MetadataV2FieldType.DateTime),
+            new Dictionary<string, object?> { ["recorded_at"] = new DateTime(2022, 6, 15, 0, 0, 0, DateTimeKind.Utc) });
+        var dtoFail = FeatureAttributeValidator.Validate(
+            DateRangeResource(MetadataV2FieldType.DateTime),
+            new Dictionary<string, object?> { ["recorded_at"] = new DateTimeOffset(1999, 12, 31, 23, 59, 59, TimeSpan.Zero) });
+        var dateOnlyOk = FeatureAttributeValidator.Validate(
+            DateRangeResource(MetadataV2FieldType.Date),
+            new Dictionary<string, object?> { ["recorded_at"] = new DateOnly(2024, 12, 31) });
+
+        dtOk.IsValid.Should().BeTrue(dtOk.ErrorMessage);
+        dtoFail.IsValid.Should().BeFalse();
+        dateOnlyOk.IsValid.Should().BeTrue(dateOnlyOk.ErrorMessage);
+    }
+
+    [UnitTheory]
+    [InlineData("12:30")]
+    [InlineData("12:30:00")]
+    public void Validate_TimeCodedValueDomain_AcceptsCanonicalSpellings(string submitted)
+    {
+        var result = FeatureAttributeValidator.Validate(
+            TimeCodedValueResource(),
+            new Dictionary<string, object?> { ["shift_start"] = submitted });
+
+        result.IsValid.Should().BeTrue(result.ErrorMessage);
+    }
+
+    [UnitTest]
+    public void Validate_TimeCodedValueDomain_RejectsOtherTime()
+    {
+        var result = FeatureAttributeValidator.Validate(
+            TimeCodedValueResource(),
+            new Dictionary<string, object?> { ["shift_start"] = "12:31:00" });
+
+        result.IsValid.Should().BeFalse();
+        result.ErrorMessage.Should().Contain("coded-value domain");
+    }
 
     [UnitTheory]
     [InlineData("12:30", "12:30:00")]
@@ -476,4 +588,179 @@ public sealed class FeatureAttributeValidatorTests
         canonicalInput.Value!["value"].Should().Be("12:30:00");
         invalidInput.IsValid.Should().BeFalse();
     }
+
+    private static MetadataV2Object TimeCodedValueResource() => new()
+    {
+        SchemaFields =
+        [
+            new()
+            {
+                Name = "shift_start",
+                Type = MetadataV2FieldType.Time,
+                Editable = true,
+                Nullable = true,
+                Domain = new MetadataV2FieldDomain
+                {
+                    Type = "codedValue",
+                    CodedValues = [new MetadataV2CodedValue { Code = JsonSerializer.SerializeToElement("12:30"), Name = "Noon-30" }]
+                }
+            }
+        ]
+    };
+
+    [UnitTest]
+    public void SubtypeOverride_CodedTimeAndDateRangeDomains_ValidateCanonicalizedValues()
+    {
+        var resource = SubtypeTemporalResource();
+
+        var valid = FeatureAttributeValidator.Validate(
+            resource,
+            new Dictionary<string, object?> { ["kind"] = 1, ["shift_start"] = "12:30", ["recorded_at"] = "2024-12-31T12:00:00Z" });
+        valid.IsValid.Should().BeTrue(valid.ErrorMessage);
+        SubtypeDomainValidator.Validate(resource, valid.Value!).Should().BeNull();
+
+        var wrongTime = FeatureAttributeValidator.Validate(
+            resource,
+            new Dictionary<string, object?> { ["kind"] = 1, ["shift_start"] = "12:31", ["recorded_at"] = "2024-12-31" });
+        SubtypeDomainValidator.Validate(resource, wrongTime.Value!).Should().Contain("coded-value domain");
+
+        var outOfRangeDate = FeatureAttributeValidator.Validate(
+            resource,
+            new Dictionary<string, object?> { ["kind"] = 1, ["shift_start"] = "12:30:00", ["recorded_at"] = "1900-01-01" });
+        SubtypeDomainValidator.Validate(resource, outOfRangeDate.Value!).Should().Contain("outside the allowed range");
+    }
+
+    private static MetadataV2Object SubtypeTemporalResource() => new()
+    {
+        SchemaFields =
+        [
+            new() { Name = "kind", Type = MetadataV2FieldType.Integer, Editable = true, Nullable = false },
+            new() { Name = "shift_start", Type = MetadataV2FieldType.Time, Editable = true, Nullable = true },
+            new() { Name = "recorded_at", Type = MetadataV2FieldType.Date, Editable = true, Nullable = true }
+        ],
+        Subtypes = new MetadataV2Subtypes
+        {
+            SubtypeField = "kind",
+            Subtypes =
+            [
+                new MetadataV2Subtype
+                {
+                    Code = JsonSerializer.SerializeToElement(1),
+                    Name = "Standard",
+                    FieldOverrides = new Dictionary<string, MetadataV2SubtypeFieldOverride>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["shift_start"] = new()
+                        {
+                            Domain = new()
+                            {
+                                Type = "codedValue",
+                                CodedValues = [new MetadataV2CodedValue { Code = JsonSerializer.SerializeToElement("12:30"), Name = "Noon-30" }]
+                            }
+                        },
+                        ["recorded_at"] = new() { Domain = DateRangeDomain() }
+                    }
+                }
+            ]
+        }
+    };
+
+    [UnitTheory]
+    [InlineData("6.12:14:45")]
+    [InlineData("-01:00:00")]
+    [InlineData("24:00:00")]
+    [InlineData("24:00")]
+    [InlineData("25:00:00")]
+    public void Validate_TimeFieldWithDurationOrNegativeString_Fails(string value)
+    {
+        var result = FeatureAttributeValidator.Validate(
+            Resource(MetadataV2FieldType.Time),
+            new Dictionary<string, object?> { ["value"] = value });
+
+        result.IsValid.Should().BeFalse();
+    }
+
+    [UnitTest]
+    public void Validate_TimeFieldWithOutOfDayTimeSpan_Fails()
+    {
+        var negative = FeatureAttributeValidator.Validate(
+            Resource(MetadataV2FieldType.Time),
+            new Dictionary<string, object?> { ["value"] = TimeSpan.FromHours(-1) });
+        var overDay = FeatureAttributeValidator.Validate(
+            Resource(MetadataV2FieldType.Time),
+            new Dictionary<string, object?> { ["value"] = TimeSpan.FromHours(24) });
+
+        negative.IsValid.Should().BeFalse();
+        overDay.IsValid.Should().BeFalse();
+    }
+
+    [UnitTheory]
+    [InlineData("12:30", "12:30:00")]
+    [InlineData("08:15:30.2500", "08:15:30.25")]
+    public void Validate_TimeFieldWithValidString_StoresCanonicalTime(string raw, string expected)
+    {
+        var result = FeatureAttributeValidator.Validate(
+            Resource(MetadataV2FieldType.Time),
+            new Dictionary<string, object?> { ["value"] = raw });
+
+        result.IsValid.Should().BeTrue();
+        result.Value!["value"].Should().Be(expected);
+    }
+
+    [UnitTest]
+    public void Validate_DateRangeDomainWithMidDayBounds_AcceptsBoundaryDaysAndRejectsOutside()
+    {
+        var resource = new MetadataV2Object
+        {
+            SchemaFields =
+            [
+                new()
+                {
+                    Name = "recorded_at",
+                    Type = MetadataV2FieldType.Date,
+                    Editable = true,
+                    Nullable = true,
+                    Domain = new()
+                    {
+                        Type = "range",
+                        Range =
+                        [
+                            JsonSerializer.SerializeToElement(1577880000000L), // 2020-01-01T12:00:00Z
+                            JsonSerializer.SerializeToElement(1735646400000L)  // 2024-12-31T12:00:00Z
+                        ]
+                    }
+                }
+            ]
+        };
+
+        FeatureAttributeValidator.Validate(resource, new Dictionary<string, object?> { ["recorded_at"] = "2020-01-01" }).IsValid.Should().BeTrue();
+        FeatureAttributeValidator.Validate(resource, new Dictionary<string, object?> { ["recorded_at"] = "2024-12-31" }).IsValid.Should().BeTrue();
+        var below = FeatureAttributeValidator.Validate(resource, new Dictionary<string, object?> { ["recorded_at"] = "2019-12-31" });
+        below.IsValid.Should().BeFalse();
+        below.ErrorMessage.Should().Contain("2019-12-31").And.Contain("[2020-01-01, 2024-12-31]");
+    }
+
+    private static MetadataV2Object DateRangeResource(MetadataV2FieldType fieldType) => new()
+    {
+        SchemaFields =
+        [
+            new()
+            {
+                Name = "recorded_at",
+                Type = fieldType,
+                Editable = true,
+                Nullable = true,
+                Domain = DateRangeDomain()
+            }
+        ]
+    };
+
+    private static MetadataV2FieldDomain DateRangeDomain() => new()
+    {
+        Type = "range",
+        Range =
+        [
+            JsonSerializer.SerializeToElement(1577836800000L),
+            JsonSerializer.SerializeToElement(1735603200000L)
+        ]
+    };
 }

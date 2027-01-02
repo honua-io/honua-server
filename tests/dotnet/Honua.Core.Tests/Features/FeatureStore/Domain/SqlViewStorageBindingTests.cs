@@ -25,7 +25,7 @@ public sealed class SqlViewStorageBindingTests
         mapping.GeometryColumn.Should().Be("geom");
         mapping.StorageSrid.Should().Be(4326);
         mapping.IsSourceBacked.Should().BeTrue();
-        mapping.SupportsManagedWrites.Should().BeFalse();
+        mapping.SupportsManagedWritesInSchema("honua").Should().BeFalse();
     }
 
     [UnitTest]
@@ -83,7 +83,7 @@ public sealed class SqlViewStorageBindingTests
 
         mapping.IsSqlQuery.Should().BeTrue();
         mapping.IsSourceBacked.Should().BeTrue();
-        mapping.SupportsManagedWrites.Should().BeFalse();
+        mapping.SupportsManagedWritesInSchema("honua").Should().BeFalse();
         mapping.PrimaryKeyColumn.Should().Be("id");
         mapping.GeometryColumn.Should().Be("geom");
         mapping.StorageSrid.Should().Be(4326);

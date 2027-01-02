@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Admin.Domain;
@@ -110,11 +112,15 @@ internal sealed partial class GeoservicesLayerPublicationService
                     cancellationToken)
                 .ConfigureAwait(false);
             await RemapReplacedAttachmentsAsync(
-                    published,
-                    replacingExistingTarget,
-                    replacedSourceObjectIds,
-                    importedAttachmentStore,
-                    warnings,
+                    new ReplacedAttachmentRemapContext
+                    {
+                        Published = published,
+                        Request = request,
+                        ReplacingExistingTarget = replacingExistingTarget,
+                        ReplacedSourceObjectIds = replacedSourceObjectIds,
+                        ImportedAttachmentStore = importedAttachmentStore,
+                        Warnings = warnings
+                    },
                     cancellationToken)
                 .ConfigureAwait(false);
 
@@ -133,7 +139,7 @@ internal sealed partial class GeoservicesLayerPublicationService
                         connectionString,
                         ex.LayerId.Value,
                         publishRequest,
-                        cancellationToken)
+                        CancellationToken.None)
                     .ConfigureAwait(false);
                 warnings.AddRange(rewritten?.Warnings ?? []);
             }
@@ -159,7 +165,7 @@ internal sealed partial class GeoservicesLayerPublicationService
                 // Field metadata is rewritten first: the snapshot only projects columns already
                 // recorded on the layer. Returning the summary also lets attachment copy and
                 // reconciliation continue.
-                await RefreshReplacedTableAsync(new(connectionString, targetSchema, request.TableName), cancellationToken)
+                await RefreshReplacedTableAsync(new(connectionString, targetSchema, request.TableName), CancellationToken.None)
                     .ConfigureAwait(false);
 
                 var existingLayer = rewritten;
@@ -183,12 +189,16 @@ internal sealed partial class GeoservicesLayerPublicationService
                             cancellationToken)
                         .ConfigureAwait(false);
                     await RemapReplacedAttachmentsAsync(
-                            existingLayer,
-                            replacingExistingTarget,
-                            replacedSourceObjectIds,
-                            importedAttachmentStore,
-                            warnings,
-                            cancellationToken)
+                            new ReplacedAttachmentRemapContext
+                            {
+                                Published = existingLayer,
+                                Request = request,
+                                ReplacingExistingTarget = replacingExistingTarget,
+                                ReplacedSourceObjectIds = replacedSourceObjectIds,
+                                ImportedAttachmentStore = importedAttachmentStore,
+                                Warnings = warnings
+                            },
+                            CancellationToken.None)
                         .ConfigureAwait(false);
                     return existingLayer;
                 }
@@ -206,6 +216,7 @@ internal sealed partial class GeoservicesLayerPublicationService
         }
         catch (LayerPublishingException ex)
         {
+            Log.AutoPublishFailed(_logger, request.TableName, request.ServiceName!, ex);
             warnings.Add(PublicationFailureReason(request, ex, "AutoPublish was requested, but publishing did not complete."));
             return null;
         }
@@ -261,11 +272,9 @@ internal sealed partial class GeoservicesLayerPublicationService
     {
         public IReadOnlyList<int> LayerIds { get; init; } = [];
 
-        public IReadOnlyDictionary<long, long>? ReplacedSourceObjectIds { get; init; }
-
-        public IImportedAttachmentStore? ImportedAttachmentStore { get; init; }
-
         public List<string>? Warnings { get; init; }
+
+        public AttachmentRemapContext? Attachments { get; init; }
     }
 
     // Every Layer whose rows were committed is purged, including those committed before a later Layer failed.
@@ -290,27 +299,26 @@ internal sealed partial class GeoservicesLayerPublicationService
             .ConfigureAwait(false);
     }
 
-    private readonly record struct AttachmentRemapContext(
+    internal sealed record AttachmentRemapContext(
+        string ImportSource,
         IReadOnlyDictionary<long, long> SourceObjectIds,
-        IImportedAttachmentStore Store,
-        List<string>? Warnings);
+        IImportedAttachmentStore Store)
+    {
+        public List<string>? Warnings { get; init; }
+    }
 
     // The replaced rows are committed, so the links of every layer change, also when its refresh fails: a later
     // refresh of that layer does not change them.
     private async Task RemapReplacedTableAttachmentsAsync(ReplacedTable replaced, CancellationToken cancellationToken)
     {
-        if (replaced.ImportedAttachmentStore is null || replaced.ReplacedSourceObjectIds is null)
+        if (replaced.Attachments is not { } attachments)
         {
             return;
         }
 
-        var context = new AttachmentRemapContext(
-            replaced.ReplacedSourceObjectIds,
-            replaced.ImportedAttachmentStore,
-            replaced.Warnings);
         foreach (var layerId in replaced.LayerIds)
         {
-            await RemapReplacedLayerAttachmentsAsync(layerId, context, cancellationToken)
+            await RemapReplacedLayerAttachmentsAsync(layerId, attachments, cancellationToken)
                 .ConfigureAwait(false);
         }
     }
@@ -321,22 +329,36 @@ internal sealed partial class GeoservicesLayerPublicationService
             ErrorKind: LayerPublishingErrorKind.Conflict or LayerPublishingErrorKind.Validation or LayerPublishingErrorKind.NotFound
         } ? exception.Message : fallback;
 
+    private sealed class ReplacedAttachmentRemapContext
+    {
+        public required PublishedLayerSummary Published { get; init; }
+        public required GeoservicesImportRequest Request { get; init; }
+        public required bool ReplacingExistingTarget { get; init; }
+        public required IReadOnlyDictionary<long, long>? ReplacedSourceObjectIds { get; init; }
+        public required IImportedAttachmentStore? ImportedAttachmentStore { get; init; }
+        public required List<string> Warnings { get; init; }
+    }
+
     private async Task RemapReplacedAttachmentsAsync(
-        PublishedLayerSummary published,
-        bool replacingExistingTarget,
-        IReadOnlyDictionary<long, long>? replacedSourceObjectIds,
-        IImportedAttachmentStore? importedAttachmentStore,
-        List<string> warnings,
+        ReplacedAttachmentRemapContext context,
         CancellationToken cancellationToken)
     {
-        if (!replacingExistingTarget || importedAttachmentStore is null || replacedSourceObjectIds is null)
+        if (!context.ReplacingExistingTarget
+            || context.ImportedAttachmentStore is null
+            || context.ReplacedSourceObjectIds is null)
         {
             return;
         }
 
         await RemapReplacedLayerAttachmentsAsync(
-            published.StorageLayerId,
-            new AttachmentRemapContext(replacedSourceObjectIds, importedAttachmentStore, warnings),
+            context.Published.StorageLayerId,
+            new AttachmentRemapContext(
+                ComputeAttachmentImportSource(context.Request),
+                context.ReplacedSourceObjectIds,
+                context.ImportedAttachmentStore)
+            {
+                Warnings = context.Warnings
+            },
             cancellationToken).ConfigureAwait(false);
     }
 
@@ -347,10 +369,8 @@ internal sealed partial class GeoservicesLayerPublicationService
     {
         try
         {
-            await context.Store.RemapImportedAttachmentsAsync(
-                    storageLayerId,
-                    context.SourceObjectIds,
-                    cancellationToken)
+            var remap = new ImportedAttachmentRemap(storageLayerId, context.ImportSource, context.SourceObjectIds);
+            await context.Store.RemapImportedAttachmentsAsync(remap, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
@@ -358,6 +378,20 @@ internal sealed partial class GeoservicesLayerPublicationService
             Log.AttachmentObjectIdRemapFailed(_logger, storageLayerId, exception);
             context.Warnings?.Add($"Existing attachments of layer {storageLayerId} could not be remapped onto the replaced object ids.");
         }
+    }
+
+    // Credentials are deliberately excluded; source identity survives token rotation.
+    internal static string ComputeAttachmentImportSource(GeoservicesImportRequest request)
+    {
+        var serviceUri = new UriBuilder(request.ServiceUrl)
+        {
+            UserName = string.Empty,
+            Password = string.Empty,
+            Query = string.Empty,
+            Fragment = string.Empty
+        }.Uri;
+        return Convert.ToHexStringLower(SHA256.HashData(
+            Encoding.UTF8.GetBytes($"{serviceUri.GetLeftPart(UriPartial.Path).TrimEnd('/')}:{request.LayerId}")));
     }
 
     private async Task TryAttachLayerStyleAsync(

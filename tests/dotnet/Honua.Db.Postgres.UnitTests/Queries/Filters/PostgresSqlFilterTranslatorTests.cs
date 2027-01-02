@@ -1125,7 +1125,7 @@ public partial class PostgresSqlFilterTranslatorTests
 
         var result = jsonTranslator.Translate(predicate, _resource);
 
-        result.Sql.Should().Be("\"attributes\" -> 'tags' @> @p0::jsonb");
+        result.Sql.Should().Be("(\"attributes\" -> 'tags') @> @p0::jsonb");
     }
 
     [Fact]

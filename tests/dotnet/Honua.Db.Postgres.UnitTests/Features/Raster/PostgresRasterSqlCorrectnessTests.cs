@@ -140,7 +140,7 @@ public sealed class PostgresRasterSqlCorrectnessTests
         sql.CommandText.Should().Contain("ST_SetBandNoDataValue(ST_Band(c.rast, n), 1, ST_BandNoDataValue(i.rast, n))");
         sql.CommandText.Should().Contain("ST_XMin(ST_Envelope(rast)) AS xmin");
         sql.CommandText.Should().Contain(PostgresRasterStore.SelectDisplayBands(
-            "rast", "SELECT COALESCE(bool_and(fourth_band_is_alpha), FALSE) FROM filtered WHERE TRUE"));
+            "rast", RecordedAlphaSql.For("filtered", "TRUE")));
         sql.Parameters.Should().Contain(p => p.Name == "@layerIds" && ((int[])p.Value).SequenceEqual(new[] { 20, 10 }));
     }
 
@@ -155,9 +155,10 @@ public sealed class PostgresRasterSqlCorrectnessTests
         var jpegSql = PostgresRasterStore.BuildTileDisplayRasterExpression("src.rast", "tile_ref.rast", RasterFormat.JPEG, fiveBandStretch);
         var tiffSql = PostgresRasterStore.BuildTileDisplayRasterExpression("src.rast", "tile_ref.rast", RasterFormat.TIFF, fiveBandStretch);
 
-        pngSql.Should().Contain(PostgresRasterStore.SelectDisplayBands("i.rast", "i.fourth_band_is_alpha"));
+        pngSql.Should().Contain(PostgresRasterStore.SelectDisplayBands(
+            "i.rast", new RecordedAlphaSql("i.second_band_is_alpha", "i.fourth_band_is_alpha")));
         pngSql.Should().NotContain("ST_MapAlgebra(stretch_input.rast, 4,");
-        jpegSql.Should().Contain(PostgresRasterStore.SelectDisplayBands("rast", "FALSE"));
+        jpegSql.Should().Contain(PostgresRasterStore.SelectDisplayBands("rast", RecordedAlphaSql.None));
         jpegSql.Should().NotContain("ST_MapAlgebra(stretch_input.rast, 4,");
         tiffSql.Should().NotContain("ARRAY[1,2,3]");
         tiffSql.Should().Contain("ST_MapAlgebra(stretch_input.rast, 5,");
@@ -166,15 +167,15 @@ public sealed class PostgresRasterSqlCorrectnessTests
     [UnitTest]
     public void PostgresRasterMapRenderer_BuildRenderSql_AppliesDisplayStretchForPngAndJpeg()
     {
-        var bounds = new[] { new Honua.Core.Features.Raster.Rendering.StretchBounds(100, 1000) };
+        var stretch = MapDisplayStretch.Stretched([new StretchBounds(100, 1000)]);
         var tables = new MapRenderTables("public.raster_data", new RasterBlockSql("public"));
 
         var pngSql = PostgresRasterMapRenderer.BuildRenderSql(
-            tables, [10], (new MapRenderRequest { BoundingBox = [0d, 0d, 2d, 1d], Width = 64, Height = 32, Format = RasterFormat.PNG }, bounds));
+            tables, [10], (new MapRenderRequest { BoundingBox = [0d, 0d, 2d, 1d], Width = 64, Height = 32, Format = RasterFormat.PNG }, stretch));
         var jpegSql = PostgresRasterMapRenderer.BuildRenderSql(
-            tables, [10], (new MapRenderRequest { BoundingBox = [0d, 0d, 2d, 1d], Width = 64, Height = 32, Format = RasterFormat.JPEG }, bounds));
+            tables, [10], (new MapRenderRequest { BoundingBox = [0d, 0d, 2d, 1d], Width = 64, Height = 32, Format = RasterFormat.JPEG }, stretch));
         var tiffSql = PostgresRasterMapRenderer.BuildRenderSql(
-            tables, [10], (new MapRenderRequest { BoundingBox = [0d, 0d, 2d, 1d], Width = 64, Height = 32, Format = RasterFormat.TIFF }, bounds));
+            tables, [10], (new MapRenderRequest { BoundingBox = [0d, 0d, 2d, 1d], Width = 64, Height = 32, Format = RasterFormat.TIFF }, stretch));
 
         pngSql.CommandText.Should().Contain("display_source AS MATERIALIZED");
         jpegSql.CommandText.Should().Contain("ST_MapAlgebra(");

@@ -369,6 +369,7 @@ internal static partial class ServiceCollectionExtensions
             {
                 ActorProvider = serviceProvider.GetService<IMetadataActorProvider>(),
                 GenerationRefresher = serviceProvider.GetService<IConfigurationGenerationRefresher>(),
+                ManagedFeatureSchema = ResolveManagedFeatureSchema(serviceProvider, configuration),
             });
 
         // A host that replaces or decorates IMetadataV2GraphStore has no activation journal: the watch
@@ -397,7 +398,8 @@ internal static partial class ServiceCollectionExtensions
                     LoadScopeFactory = serviceProvider.GetRequiredService<IServiceScopeFactory>(),
                     ResolveLoader = static loadScope => loadScope.GetRequiredService<IMetadataV2GraphStore>(),
                     GenerationSource = serviceProvider.GetService<IConfigurationGenerationSource>(),
-                    RevisionLagTracker = serviceProvider.GetService<Honua.Core.Features.Infrastructure.Monitoring.CatalogRevisionLagTracker>()
+                    RevisionLagTracker = serviceProvider.GetService<Honua.Core.Features.Infrastructure.Monitoring.CatalogRevisionLagTracker>(),
+                    ManagedFeatureSchema = ResolveManagedFeatureSchema(serviceProvider, configuration)
                 });
         });
         // Legacy V1 catalog -> Metadata v2 graph projector. Lets compat
@@ -411,7 +413,10 @@ internal static partial class ServiceCollectionExtensions
         services.AddScoped<IMetadataV2EnvironmentSnapshotReader>(serviceProvider =>
             new Features.Metadata.PostgresMetadataV2EnvironmentSnapshotReader(
                 serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
-                configuration["Database:Schema"]));
+                configuration["Database:Schema"])
+            {
+                ManagedFeatureSchema = ResolveManagedFeatureSchema(serviceProvider, configuration)
+            });
         services.AddScoped<IMetadataReleasePackageStore>(serviceProvider =>
             new Features.Metadata.PostgresMetadataReleasePackageStore(
                 serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
@@ -1143,6 +1148,10 @@ internal static partial class ServiceCollectionExtensions
 
         return services;
     }
+
+    private static string ResolveManagedFeatureSchema(IServiceProvider serviceProvider, IConfiguration configuration)
+        => PostgresSchemaConfiguration.ResolveFeatureStoreSchema(
+            serviceProvider.GetService<ISchemaContext>()?.CurrentSchema ?? configuration["Database:Schema"]);
 
     private static void AddCoreSchemaGuard(
         IServiceCollection services, IConfiguration configuration, PostgresCoreSchemaMigrationManifest coreSchemaMigrations)

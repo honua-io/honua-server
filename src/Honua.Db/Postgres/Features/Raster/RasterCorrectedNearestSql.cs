@@ -5,7 +5,7 @@ namespace Honua.Db.Postgres.Features.Raster;
 
 internal static class RasterCorrectedNearestSql
 {
-    internal const int RendererVersion = 4;
+    internal const int RendererVersion = 5;
     internal static string Sample(string rasterExpression, string gridExpression, bool preserveCoverageMask = false)
         => $"COALESCE({RasterNativeWindowSql.TryWarp(rasterExpression, gridExpression, preserveCoverageMask)}, " +
            $"{RasterSeparableNearestSql.TrySample(rasterExpression, gridExpression, preserveCoverageMask)}, " +

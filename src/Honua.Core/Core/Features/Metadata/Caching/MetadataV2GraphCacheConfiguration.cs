@@ -14,4 +14,5 @@ public sealed record MetadataV2GraphCacheConfiguration
     public required Func<IServiceProvider, IMetadataV2GraphProvider> ResolveLoader { get; init; }
     public IConfigurationGenerationSource? GenerationSource { get; init; }
     public CatalogRevisionLagTracker? RevisionLagTracker { get; init; }
+    public string? ManagedFeatureSchema { get; init; }
 }

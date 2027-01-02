@@ -153,6 +153,38 @@ internal sealed partial class GeoservicesLayerPublicationService
         }
     }
 
+    // The replacement rows are committed, so a publication that is cancelled or fails must still leave the layers
+    // that already read the table on those rows. No retry of the job repairs them later.
+    public async Task<PublishedLayerSummary?> PublishOrRefreshReplacedTableAsync(
+        ReplacedTable? replaced, Func<Task<PublishedLayerSummary?>> publish)
+    {
+        PublishedLayerSummary? published = null;
+        try
+        {
+            published = await publish().ConfigureAwait(false);
+            return published;
+        }
+        finally
+        {
+            if (published is null && replaced is not null)
+            {
+                await RefreshAfterFailedPublicationAsync(replaced).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private async Task RefreshAfterFailedPublicationAsync(ReplacedTable replaced)
+    {
+        try
+        {
+            await RefreshLayersOfReplacedTableAsync(replaced).ConfigureAwait(false);
+        }
+        catch (GeoservicesImportAbortedException ex)
+        {
+            replaced.Warnings?.Add(ex.Message);
+        }
+    }
+
     private static async Task RefuseUnpublishableAsync(IntendedLayer layer, Func<LayerPublishRequest, Task> admit)
     {
         if (!layer.Request.AutoPublish)

@@ -196,7 +196,7 @@ internal sealed partial class PostgresMetadataV2GraphStore : ICatalogActivationW
         await RefreshSidecarsAsync(connection, transaction, graph, clearStaleEnvironmentRows: current is null, cancellationToken).ConfigureAwait(false);
         await UpsertCurrentAsync(connection, transaction, graph.Revision, etag, cancellationToken).ConfigureAwait(false);
         await PruneSnapshotsAsync(connection, transaction, graph.Revision, cancellationToken).ConfigureAwait(false);
-        return new MetadataV2GraphSnapshot(graph, etag, DateTimeOffset.UtcNow);
+        return LoadedSnapshot(graph, etag);
     }
 
     private static MetadataV2Graph ReadRepairedGraph(string document, string missingMessage)

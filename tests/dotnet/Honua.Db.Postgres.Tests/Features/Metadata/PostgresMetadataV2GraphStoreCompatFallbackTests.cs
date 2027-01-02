@@ -14,7 +14,7 @@ using Npgsql;
 namespace Honua.Db.Postgres.Tests.Features.Metadata;
 
 [Collection("Database")]
-public sealed class PostgresMetadataV2GraphStoreCompatFallbackTests(PostgresFixture fixture)
+public sealed partial class PostgresMetadataV2GraphStoreCompatFallbackTests(PostgresFixture fixture)
 {
     [IntegrationTest]
     public async Task SaveAsync_RootBootstrapWithNullLegacyBounds_PersistsSnapshot()
@@ -237,6 +237,39 @@ public sealed class PostgresMetadataV2GraphStoreCompatFallbackTests(PostgresFixt
             snapshot.Graph.Publications.Should()
                 .ContainSingle(publication => publication.Metadata.Id == "pub-legacy-editable-feature-702").Which
                 .Capabilities.Should().Equal("Query", "Create", "Update", "Delete");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task GetCurrentAsync_NoV2Snapshot_IncludesTerrainAndElevationProtocolsOnFeatureAndImageServices()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresMetadataV2GraphStoreCompatFallbackTests));
+        try
+        {
+            await CoreMigrationTestFixture.ApplyMetadataV2Async(fixture, schema);
+            await SeedV1CatalogAsync(
+                fixture.DataSource,
+                schema,
+                serviceName: "terrain_svc",
+                layerId: 705,
+                layerName: "Elevation DEM");
+            var provider = new TestConnectionProvider(fixture.DataSource, schema);
+            var store = new PostgresMetadataV2GraphStore(
+                provider, "Test", FixtureBypassDatabaseSchemaGuard.Instance, schema);
+
+            var snapshot = await store.GetCurrentAsync();
+
+            foreach (var serviceId in new[] { "svc-terrain-svc-feature", "svc-terrain-svc-image" })
+            {
+                var service = snapshot.Graph.Services.Should()
+                    .ContainSingle(candidate => candidate.Metadata.Id == serviceId).Which;
+                service.Protocols.Should().Contain(["Terrain", "Elevation"]);
+                service.EnabledProtocols.Should().Contain(["Terrain", "Elevation"]);
+            }
         }
         finally
         {
@@ -645,6 +678,8 @@ public sealed class PostgresMetadataV2GraphStoreCompatFallbackTests(PostgresFixt
                 srid INT NOT NULL DEFAULT 4326,
                 extent GEOMETRY,
                 default_visibility BOOLEAN NOT NULL DEFAULT TRUE,
+                enabled BOOLEAN NOT NULL DEFAULT TRUE,
+                source_connection_id UUID,
                 metadata JSONB
             );
             """);
@@ -666,6 +701,7 @@ public sealed class PostgresMetadataV2GraphStoreCompatFallbackTests(PostgresFixt
                 field_order INT NOT NULL,
                 max_length INT,
                 nullable BOOLEAN NOT NULL DEFAULT TRUE,
+                hidden BOOLEAN NOT NULL DEFAULT FALSE,
                 default_value TEXT,
                 description TEXT,
                 PRIMARY KEY (layer_id, field_name)

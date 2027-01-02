@@ -56,7 +56,9 @@ public static class ManagedWriteStorage
 
             var isManagedConnection = string.IsNullOrWhiteSpace(binding.ConnectionId)
                 || string.Equals(binding.ConnectionId, "managed", StringComparison.OrdinalIgnoreCase);
-            return isManagedConnection && mapping.SupportsManagedWrites ? null : mapping.QualifiedName;
+            return isManagedConnection && mapping.SupportsManagedWritesInSchema(snapshot.ManagedFeatureSchema)
+                ? null
+                : mapping.QualifiedName;
         }
         catch (InvalidOperationException)
         {

@@ -35,6 +35,28 @@ public sealed class PostgresRasterMapRendererOptionsTests
         options.Should().Equal("COMPRESS=JPEG", "JPEG_QUALITY=10");
     }
 
+    [Fact]
+    public void BuildRenderSql_GtiffWithQuality_GuardsJpegCompressionToEightBitBands()
+    {
+        var tables = new MapRenderTables("raster_data", new RasterBlockSql(null));
+        var sql = PostgresRasterMapRenderer.BuildRenderSql(tables, [1], CreateRequest(RasterFormat.TIFF, 80));
+
+        sql.CommandText.Should().Contain("ST_BandPixelType(rast, n) <> '8BUI'");
+        sql.CommandText.Should().Contain("NULL::text[]");
+    }
+
+    [Fact]
+    public void BuildRenderSql_BboxInKnownCrs_LooksUpAreaOfUseOncePerRasterSrid()
+    {
+        var request = CreateRequest(RasterFormat.PNG, 80) with { BoundingBoxCrs = 4326, Crs = 4326 };
+        var tables = new MapRenderTables("raster_data", new RasterBlockSql(null));
+
+        var sql = PostgresRasterMapRenderer.BuildRenderSql(tables, [1], request).CommandText;
+
+        sql.Should().Contain("FROM (SELECT DISTINCT srid AS raster_srid FROM source)");
+        sql.Split("CROSS JOIN LATERAL postgis_srs(").Should().HaveCount(3, "only the raster selection and the frame look it up");
+    }
+
     private static MapRenderRequest CreateRequest(RasterFormat format, int quality)
         => new()
         {

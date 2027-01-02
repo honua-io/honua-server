@@ -73,5 +73,5 @@ internal static class TileGeneration
         => target.Snapshot.ResolveResource(target.Publication) is { } resource
            && target.Snapshot.ResolveStorageBinding(target.Publication) is { } binding
            && FeatureStorageMapping.IsServerManagedTable(resource, binding)
-           && FeatureStorageMapping.FromMetadata(resource, binding).IsManagedFeatureTable;
+           && FeatureStorageMapping.FromMetadata(resource, binding).IsManagedFeatureTableInSchema(target.Snapshot.ManagedFeatureSchema);
 }

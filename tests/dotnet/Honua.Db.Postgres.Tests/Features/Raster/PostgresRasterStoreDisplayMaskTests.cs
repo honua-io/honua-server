@@ -13,7 +13,7 @@ using NetTopologySuite.IO;
 namespace Honua.Db.Postgres.Tests.Features.Raster;
 
 [Collection("Database")]
-public sealed class PostgresRasterStoreDisplayMaskTests(PostgresFixture fixture)
+public sealed partial class PostgresRasterStoreDisplayMaskTests(PostgresFixture fixture)
 {
     private const int LayerId = 9016;
 
@@ -121,6 +121,34 @@ public sealed class PostgresRasterStoreDisplayMaskTests(PostgresFixture fixture)
         }
     }
 
+    [IntegrationTheory]
+    [InlineData("16BSI", 40d)]
+    [InlineData("32BF", 0d)]
+    public async Task ExportImageAsync_TwoBandSignedOrFloatInsideByteRangeWithNoData_DrawsGrayWithAlpha(
+        string pixelType, double expectedGray)
+    {
+        var schemaName = await CreateIsolatedRasterSchemaAsync();
+        try
+        {
+            var rasterId = await InsertGridRasterAsync(
+                schemaName,
+                $"two-band-signed-{pixelType}",
+                ($"ARRAY[ROW(1, '{pixelType}'::text, 0, -9999), ROW(2, '{pixelType}'::text, 50, -9999)]::addbandarg[]",
+                "ARRAY[ARRAY[40, -9999], ARRAY[128, 200]]::double precision[][]"));
+
+            var exported = await CreateStore(schemaName).ExportImageAsync(
+                LayerId, rasterId, new RasterQuery { OutputFormat = RasterFormat.PNG });
+
+            var bands = await ReadPngBandsAsync(schemaName, exported.Data, [(1, 1, 1), (2, 1, 1), (2, 2, 1)]);
+            bands.NumBands.Should().Be(2, "the second data band must not become a colour channel");
+            bands.Values.Should().Equal(expectedGray, 255d, 0d);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
     [IntegrationTest]
     public async Task BuildTileDisplayRasterExpression_Unstretched16BitRgb_EncodesEightBitRgbValues()
     {
@@ -138,6 +166,113 @@ public sealed class PostgresRasterStoreDisplayMaskTests(PostgresFixture fixture)
         {
             await fixture.DropSchemaAsync(schemaName);
         }
+    }
+
+    [IntegrationTest]
+    public async Task ExportImageAsync_StretchedThreeBandPngWithNoDataInBand2And3_DrawsNoDataTransparent()
+    {
+        var schemaName = await CreateIsolatedRasterSchemaAsync();
+        try
+        {
+            var rasterId = await InsertThreeBandNoDataRasterAsync(
+                schemaName,
+                new ThreeBandNoDataGrid
+                {
+                    Name = "stretched-rgb-band23-nodata",
+                    PixelType = "16BUI",
+                    Band23NoData = "0",
+                    Band1Sql = "ARRAY[ARRAY[100, 1000], ARRAY[2000, 3000]]::double precision[][]",
+                    Band2Sql = "ARRAY[ARRAY[100, 0], ARRAY[2000, 3000]]::double precision[][]",
+                    Band3Sql = "ARRAY[ARRAY[100, 1000], ARRAY[0, 3000]]::double precision[][]"
+                });
+
+            var exported = await CreateStore(schemaName).ExportImageAsync(
+                LayerId,
+                rasterId,
+                new RasterQuery { OutputFormat = RasterFormat.PNG });
+
+            var bands = await ReadPngBandsAsync(schemaName, exported.Data, [(4, 1, 1), (4, 2, 1), (4, 1, 2), (4, 2, 2)]);
+            bands.NumBands.Should().Be(4);
+            bands.Values.Should().Equal(255d, 0d, 0d, 255d);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task ExportImageAsync_UnstretchedThreeBandSignedPngWithNoDataOnlyInBand2_DrawsNoDataTransparent()
+    {
+        var schemaName = await CreateIsolatedRasterSchemaAsync();
+        try
+        {
+            var rasterId = await InsertThreeBandNoDataRasterAsync(
+                schemaName,
+                new ThreeBandNoDataGrid
+                {
+                    Name = "unstretched-rgb-band2-nodata",
+                    PixelType = "16BSI",
+                    Band23NoData = "-9999",
+                    Band1Sql = "ARRAY[ARRAY[10, 50], ARRAY[100, 200]]::double precision[][]",
+                    Band2Sql = "ARRAY[ARRAY[10, -9999], ARRAY[100, 200]]::double precision[][]",
+                    Band3Sql = "ARRAY[ARRAY[10, 50], ARRAY[100, 200]]::double precision[][]"
+                });
+
+            var exported = await CreateStore(schemaName).ExportImageAsync(
+                LayerId,
+                rasterId,
+                new RasterQuery { OutputFormat = RasterFormat.PNG });
+
+            var bands = await ReadPngBandsAsync(schemaName, exported.Data, [(4, 1, 1), (4, 2, 1), (4, 1, 2), (4, 2, 2)]);
+            bands.NumBands.Should().Be(4);
+            bands.Values.Should().Equal(255d, 0d, 255d, 255d);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    private sealed class ThreeBandNoDataGrid
+    {
+        public required string Name { get; init; }
+
+        public required string PixelType { get; init; }
+
+        public required string Band23NoData { get; init; }
+
+        public required string Band1Sql { get; init; }
+
+        public required string Band2Sql { get; init; }
+
+        public required string Band3Sql { get; init; }
+    }
+
+    private async Task<long> InsertThreeBandNoDataRasterAsync(string schemaName, ThreeBandNoDataGrid grid)
+    {
+        await using var connection = await fixture.GetConnectionAsync(schemaName);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            SELECT insert_raster_data(
+                @layerId,
+                @name,
+                ST_SetValues(
+                    ST_SetValues(
+                        ST_SetValues(
+                            ST_AddBand(
+                                ST_AddBand(
+                                    ST_AddBand(ST_MakeEmptyRaster(2, 2, 0, 2, 1, -1, 0, 0, 4326), '{grid.PixelType}'::text, 0, NULL),
+                                    '{grid.PixelType}'::text, 0, {grid.Band23NoData}),
+                                '{grid.PixelType}'::text, 0, {grid.Band23NoData}),
+                            1, 1, 1, {grid.Band1Sql}),
+                        2, 1, 1, {grid.Band2Sql}),
+                    3, 1, 1, {grid.Band3Sql}),
+                NULL, NOW(), FALSE, NOW());
+            """;
+        command.Parameters.AddWithValue("layerId", LayerId);
+        command.Parameters.AddWithValue("name", grid.Name);
+        return (long)(await command.ExecuteScalarAsync())!;
     }
 
     private async Task<(int NumBands, double[] Values)> ReadPngBandsAsync(

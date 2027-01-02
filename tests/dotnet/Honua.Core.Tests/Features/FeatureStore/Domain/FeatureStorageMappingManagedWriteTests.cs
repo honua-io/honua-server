@@ -18,7 +18,7 @@ public sealed class FeatureStorageMappingManagedWriteTests
         var mapping = new FeatureStorageMapping("parcels", SchemaName: "public");
 
         mapping.IsSourceBacked.Should().BeFalse();
-        mapping.SupportsManagedWrites.Should().BeTrue();
+        mapping.SupportsManagedWritesInSchema("honua").Should().BeTrue();
     }
 
     [UnitTest]
@@ -41,7 +41,7 @@ public sealed class FeatureStorageMappingManagedWriteTests
             });
 
         mapping.IsSourceBacked.Should().BeTrue();
-        mapping.SupportsManagedWrites.Should().BeTrue();
+        mapping.SupportsManagedWritesInSchema("honua").Should().BeTrue();
     }
 
     [UnitTest]
@@ -62,7 +62,7 @@ public sealed class FeatureStorageMappingManagedWriteTests
             });
 
         mapping.IsSourceBacked.Should().BeTrue();
-        mapping.SupportsManagedWrites.Should().BeFalse();
+        mapping.SupportsManagedWritesInSchema("honua").Should().BeFalse();
     }
 
     [UnitTest]
@@ -82,7 +82,7 @@ public sealed class FeatureStorageMappingManagedWriteTests
                 [FeatureStorageMapping.SourceBackedOption] = "true"
             });
 
-        mapping.SupportsManagedWrites.Should().BeTrue();
+        mapping.SupportsManagedWritesInSchema("Honua").Should().BeTrue();
     }
 
     [UnitTest]
@@ -102,7 +102,7 @@ public sealed class FeatureStorageMappingManagedWriteTests
                 [FeatureStorageMapping.SourceBackedOption] = "true"
             });
 
-        mapping.SupportsManagedWrites.Should().BeFalse();
+        mapping.SupportsManagedWritesInSchema("honua").Should().BeFalse();
     }
 
     [UnitTest]
@@ -118,7 +118,7 @@ public sealed class FeatureStorageMappingManagedWriteTests
                 [FeatureStorageMapping.SourceBackedOption] = "true"
             });
 
-        mapping.SupportsManagedWrites.Should().BeFalse();
+        mapping.SupportsManagedWritesInSchema("honua").Should().BeFalse();
     }
 
     [UnitTest]
@@ -136,6 +136,29 @@ public sealed class FeatureStorageMappingManagedWriteTests
             });
 
         mapping.IsSourceBacked.Should().BeFalse();
-        mapping.SupportsManagedWrites.Should().BeTrue();
+        mapping.SupportsManagedWritesInSchema("honua").Should().BeTrue();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Create)]
+    public void SupportsManagedWrites_SourceBackedFeaturesTableInExternalSchema_IsNotWritable()
+    {
+        var mapping = new FeatureStorageMapping(
+            TableName: "features",
+            SchemaName: "external_schema",
+            AttributesColumn: "attributes",
+            LayerDiscriminatorColumn: "layer_id",
+            LayerDiscriminatorValue: 7,
+            ProviderOptions: new Dictionary<string, string>
+            {
+                [FeatureStorageMapping.SourceBackedOption] = "true"
+            });
+
+        mapping.IsManagedFeatureTableInSchema("honua").Should().BeFalse();
+        mapping.SupportsManagedWritesInSchema("honua").Should().BeFalse();
+        mapping.IsManagedFeatureTableInSchema("external_schema").Should().BeTrue();
+        mapping.SupportsManagedWritesInSchema("external_schema").Should().BeTrue();
+        mapping.IsManagedFeatureTableInSchema("External_Schema").Should().BeFalse("quoted schema names are case-distinct");
+        mapping.IsManagedFeatureTableInSchema(null).Should().BeTrue("without a known schema the name and shape decide");
     }
 }

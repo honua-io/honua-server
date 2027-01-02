@@ -15,6 +15,8 @@ internal sealed class PostgresMetadataV2EnvironmentSnapshotReader : IMetadataV2E
     private readonly string _snapshotsTable;
     private readonly string _currentTable;
 
+    public string? ManagedFeatureSchema { get; init; }
+
     public PostgresMetadataV2EnvironmentSnapshotReader(
         IAdoNetDatabaseConnectionProvider connectionProvider,
         string? schemaName = null)
@@ -110,10 +112,11 @@ internal sealed class PostgresMetadataV2EnvironmentSnapshotReader : IMetadataV2E
             : null;
     }
 
-    private static MetadataV2GraphSnapshot MaterializeSnapshot(string json, string etag)
+    private MetadataV2GraphSnapshot MaterializeSnapshot(string json, string etag)
     {
         var graph = JsonSerializer.Deserialize(json, MetadataV2JsonContext.Default.MetadataV2Graph)
             ?? throw new InvalidDataException("Metadata v2 graph document was empty.");
-        return new MetadataV2GraphSnapshot(MetadataV2EditingConsistency.RepairCanModify(graph), etag, DateTimeOffset.UtcNow);
+        return new MetadataV2GraphSnapshot(MetadataV2EditingConsistency.RepairCanModify(graph), etag, DateTimeOffset.UtcNow)
+            .WithManagedFeatureSchema(ManagedFeatureSchema);
     }
 }

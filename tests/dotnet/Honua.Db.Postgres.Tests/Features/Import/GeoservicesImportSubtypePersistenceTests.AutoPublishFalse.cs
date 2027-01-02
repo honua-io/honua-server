@@ -7,6 +7,7 @@ using Honua.Core.Features.Attachments.Abstractions;
 using Honua.Core.Features.Migration.Domain;
 using Honua.Db.Postgres.Features.Attachments;
 using Honua.Db.Postgres.Features.FileImport;
+using Honua.Db.Postgres.Features.Migration;
 using Honua.TestKit.Attributes;
 using NSubstitute;
 
@@ -19,7 +20,7 @@ public sealed partial class GeoservicesImportSubtypePersistenceTests
     {
         await using var published = await PublishEditedParcelsAsync();
         var layerId = await ReadPublishedLayerIdAsync(published.Request);
-        var remaps = new List<(int LayerId, Dictionary<long, long> ObjectIds)>();
+        var remaps = new List<(int LayerId, string ImportSource, Dictionary<long, long> ObjectIds)>();
         var attachmentStore = CreateRecordingAttachmentStore(remaps);
         using var source = new EditedSourceHandler(ParcelsSource(), AddZoneShiftExtentAndRenumber);
 
@@ -39,14 +40,15 @@ public sealed partial class GeoservicesImportSubtypePersistenceTests
         var updatedGraph = await published.Store.GetCurrentAsync();
         updatedGraph.Graph.Resources.Single(r => r.SchemaFields.Any(f => f.Name == "buildingtype"))
             .SchemaFields.Should().Contain(f => f.Name == "zone");
-        remaps.Should().ContainSingle(remap => remap.LayerId == layerId && remap.ObjectIds.ContainsKey(101));
+        remaps.Should().ContainSingle(remap => remap.LayerId == layerId && remap.ObjectIds.ContainsKey(101))
+            .Which.ImportSource.Should().Be(GeoservicesLayerPublicationService.ComputeAttachmentImportSource(published.Request));
     }
 
     [IntegrationTest]
     public async Task ImportLayerAsync_ReplaceTableWithoutGeometryWithAutoPublishFalse_UpdatesPublishedFieldsAndAttachmentLinks()
     {
         await using var rows = await ImportAttributeRowsAsync();
-        var remaps = new List<(int LayerId, Dictionary<long, long> ObjectIds)>();
+        var remaps = new List<(int LayerId, string ImportSource, Dictionary<long, long> ObjectIds)>();
 
         await ReplaceAttributeRowsAsync(rows, AddZone, CreateRecordingAttachmentStore(remaps));
 
@@ -156,14 +158,15 @@ public sealed partial class GeoservicesImportSubtypePersistenceTests
         }
     }
 
-    private static IAttachmentStore CreateRecordingAttachmentStore(List<(int LayerId, Dictionary<long, long> ObjectIds)> remaps)
+    private static IAttachmentStore CreateRecordingAttachmentStore(List<(int LayerId, string ImportSource, Dictionary<long, long> ObjectIds)> remaps)
     {
         var store = Substitute.For<IAttachmentStore, IImportedAttachmentStore>();
         ((IImportedAttachmentStore)store)
-            .RemapImportedAttachmentsAsync(Arg.Any<int>(), Arg.Any<IReadOnlyDictionary<long, long>>(), Arg.Any<CancellationToken>())
+            .RemapImportedAttachmentsAsync(Arg.Any<ImportedAttachmentRemap>(), Arg.Any<CancellationToken>())
             .Returns(call =>
             {
-                remaps.Add((call.ArgAt<int>(0), new Dictionary<long, long>(call.ArgAt<IReadOnlyDictionary<long, long>>(1))));
+                var remap = call.ArgAt<ImportedAttachmentRemap>(0);
+                remaps.Add((remap.LayerId, remap.ImportSource, new Dictionary<long, long>(remap.SourceObjectIds)));
                 return Task.CompletedTask;
             });
         return store;

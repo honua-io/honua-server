@@ -56,7 +56,15 @@ DECLARE
 BEGIN
     FOREACH target_environment IN ARRAY ARRAY['default', 'Development', 'Test', 'Production']
     LOOP
+        -- BEGIN GENERATED FROM MetadataV2CompatSnapshotSql.BuildDocumentFromV1Catalog
         WITH
+        catalog_schema AS (
+            SELECT CASE
+                WHEN left('honua', 1) = '"'
+                    THEN replace(substring('honua' FROM 2 FOR length('honua') - 2), '""', '"')
+                ELSE 'honua'
+            END AS value
+        ),
         status_doc AS (
             SELECT jsonb_build_object('lifecycle', 'active', 'state', 'ready') AS value
         ),
@@ -81,52 +89,45 @@ BEGIN
                 'Elevation'
             ]::text[]) AS value
         ),
-        layer_rows AS (
+        legacy_layer_rows AS (
             SELECT
-                sl.service_name,
+                COALESCE(sl.service_name, l.layer_name) AS service_name,
                 COALESCE(s.description, '') AS service_description,
                 COALESCE(s.capabilities, ARRAY['Query']::text[]) AS service_capabilities,
                 l.layer_id,
                 l.layer_name,
                 COALESCE(l.description, '') AS layer_description,
-                COALESCE(NULLIF(l.table_schema, ''), 'public') AS table_schema,
+                COALESCE(
+                    NULLIF(l.table_schema, ''),
+                    CASE WHEN l.table_name = 'features' THEN (SELECT value FROM catalog_schema) ELSE 'public' END
+                ) AS table_schema,
                 l.table_name,
                 l.geometry_type,
-                -- Storage binding options. Layers published onto the shared 'features'
-                -- table store attributes in the JSONB 'attributes' column and share the
-                -- table across layers via the 'layer_id' discriminator. Mirror the
-                -- production BuildPublishedStorageBinding path
-                -- (PostgreSqlLayerPublishingService.MetadataV2Graph) so the storage-mapped
-                -- reader projects attributes/geometry and constrains reads to this layer's
-                -- rows (WHERE layer_id = StorageLayerId). Declare the full physical column
-                -- set (schema/table/primaryKey/geometry/attributes/discriminator) so
-                -- FeatureStorageMapping.FromMetadata does NOT fall back to the
-                -- `geometry.primary` schema field name (`shape`) or bare per-field column
-                -- projection — either fallback produces Postgres 42703
-                -- "column ... does not exist" at query time. (honua-server#1312, #1356.)
                 CASE
-                    WHEN l.table_name = 'features' THEN
-                        COALESCE(l.storage_options, '{}'::jsonb) || jsonb_build_object(
-                            'schemaName', COALESCE(NULLIF(l.table_schema, ''), 'honua'),
+                    WHEN l.table_name = 'features'
+                         AND (NULLIF(l.table_schema, '') IS NULL
+                              OR l.table_schema = (SELECT value FROM catalog_schema)) THEN
+                        COALESCE(l.storage_options, '{}'::jsonb) || jsonb_strip_nulls(jsonb_build_object(
+                            'schemaName', COALESCE(NULLIF(l.table_schema, ''), (SELECT value FROM catalog_schema)),
                             'tableName', l.table_name,
-                            'primaryKeyColumn', COALESCE(NULLIF(l.primary_key_column, ''), 'objectid'),
+                            'primaryKeyColumn', COALESCE(NULLIF(to_jsonb(l) ->> 'primary_key_column', ''), 'objectid'),
                             'attributesColumn', 'attributes',
-                            'geometryColumn', 'geometry',
-                            'layerDiscriminatorColumn', 'layer_id'
-                        )
-                    ELSE COALESCE(l.storage_options, '{}'::jsonb)
+                            'geometryColumn', COALESCE(NULLIF(to_jsonb(l) ->> 'geometry_column', ''), 'geometry'),
+                            'layerDiscriminatorColumn', 'layer_id',
+                            'storageSrid', COALESCE(NULLIF(NULLIF(to_jsonb(l) ->> 'storage_srid', '')::integer, 0), l.srid)
+                        ))
+                    ELSE
+                        jsonb_strip_nulls(jsonb_build_object(
+                            'sourceBacked', 'true',
+                            'schemaName', COALESCE(NULLIF(l.table_schema, ''), 'public'),
+                            'tableName', l.table_name,
+                            'primaryKeyColumn', COALESCE(NULLIF(to_jsonb(l) ->> 'primary_key_column', ''), 'objectid'),
+                            'geometryColumn', NULLIF(to_jsonb(l) ->> 'geometry_column', ''),
+                            'storageSrid', COALESCE(NULLIF(NULLIF(to_jsonb(l) ->> 'storage_srid', '')::integer, 0), l.srid)
+                        )) || COALESCE(l.storage_options, '{}'::jsonb)
                 END AS storage_options,
-                -- Access policy carried through from v1 service/layer metadata so a
-                -- service declared non-anonymous stays protected after compile. Defaults
-                -- to anonymous only when no policy was seeded. (honua-server#1345.)
                 COALESCE(s.metadata -> 'accessPolicy', jsonb_build_object('allowAnonymous', true)) AS service_access_policy,
                 COALESCE(l.metadata -> 'accessPolicy', jsonb_build_object('allowAnonymous', true)) AS layer_access_policy,
-                -- Temporal (time-aware) configuration carried through from v1 layer
-                -- metadata so a layer published with timeInfo compiles into the v2
-                -- resource's typed temporal slot. Without this the GeoServices
-                -- FeatureServer layer metadata omits timeInfo and the temporalExtent
-                -- resource cannot resolve the dimension. Only surfaced when a non-empty
-                -- startTimeField is present. (honua-server#1910.)
                 CASE
                     WHEN NULLIF(l.metadata #>> '{timeInfo,startTimeField}', '') IS NOT NULL THEN
                         jsonb_strip_nulls(jsonb_build_object(
@@ -136,16 +137,77 @@ BEGIN
                         ))
                     ELSE NULL
                 END AS layer_temporal,
+                (CASE WHEN jsonb_typeof(l.metadata -> 'wms') = 'object'
+                      THEN jsonb_build_object('wms', l.metadata -> 'wms')
+                      ELSE '{}'::jsonb END
+                 || CASE WHEN jsonb_typeof(l.metadata -> 'wmts') = 'object'
+                         THEN jsonb_build_object('wmts', l.metadata -> 'wmts')
+                         ELSE '{}'::jsonb END
+                 || CASE WHEN jsonb_typeof(l.metadata -> 'wfs') = 'object'
+                         THEN jsonb_build_object('wfs', l.metadata -> 'wfs')
+                         ELSE '{}'::jsonb END) AS layer_extensions,
                 l.srid,
-                ST_XMin(l.extent)::double precision AS west,
-                ST_YMin(l.extent)::double precision AS south,
-                ST_XMax(l.extent)::double precision AS east,
-                ST_YMax(l.extent)::double precision AS north,
-                trim(both '-' from regexp_replace(lower(sl.service_name), '[^a-z0-9]+', '-', 'g')) AS service_part,
+                CASE
+                    WHEN l.extent IS NULL THEN NULL
+                    WHEN l.srid IS NULL OR l.srid <= 0 OR ST_SRID(l.extent) = l.srid THEN l.extent
+                    WHEN l.srid IN (3857, 102100, 102113, 900913, 3785) AND ST_SRID(l.extent) IN (0, 4326) THEN
+                        ST_Transform(
+                            ST_Intersection(
+                                CASE WHEN ST_SRID(l.extent) = 0 THEN ST_SetSRID(l.extent, 4326) ELSE l.extent END,
+                                ST_MakeEnvelope(-180.0, -85.05112878, 180.0, 85.05112878, 4326)
+                            ),
+                            3857
+                        )
+                    WHEN ST_SRID(l.extent) = 0 AND l.srid = 4326 THEN l.extent
+                    ELSE NULL
+                END AS projected_extent,
+                COALESCE(
+                    NULLIF(trim(both '-' from regexp_replace(lower(sl.service_name), '[^a-z0-9]+', '-', 'g')), ''),
+                    'layer-' || l.layer_id::text
+                ) AS service_part,
                 l.layer_id::text AS layer_part
-            FROM honua.service_layers sl
-            JOIN honua.services s ON s.service_name = sl.service_name
-            JOIN honua.layers l ON l.layer_id = sl.layer_id
+            FROM honua.layers l
+            LEFT JOIN honua.service_layers sl ON sl.layer_id = l.layer_id
+            LEFT JOIN honua.services s ON s.service_name = sl.service_name
+            WHERE COALESCE((to_jsonb(l) ->> 'enabled')::boolean, true)
+              AND NULLIF(to_jsonb(l) ->> 'source_connection_id', '') IS NULL
+        ),
+        layer_rows AS (
+            SELECT
+                legacy_layer_rows.*,
+                jsonb_build_object(
+                    'spatialReference', jsonb_build_object(
+                        'srid', srid,
+                        'crs', 'EPSG:' || srid::text,
+                        'isGeographic', srid = 4326
+                    ),
+                    'geometryType', CASE regexp_replace(lower(COALESCE(geometry_type, '')), '[^a-z0-9]+', '', 'g')
+                        WHEN '' THEN 'none'
+                        WHEN 'none' THEN 'none'
+                        WHEN 'point' THEN 'point'
+                        WHEN 'multipoint' THEN 'multipoint'
+                        WHEN 'line' THEN 'linestring'
+                        WHEN 'linestring' THEN 'linestring'
+                        WHEN 'polyline' THEN 'linestring'
+                        WHEN 'multiline' THEN 'multilinestring'
+                        WHEN 'multilinestring' THEN 'multilinestring'
+                        WHEN 'polygon' THEN 'polygon'
+                        WHEN 'multipolygon' THEN 'multipolygon'
+                        WHEN 'geometrycollection' THEN 'geometrycollection'
+                        WHEN 'geometry' THEN 'mixed'
+                        WHEN 'mixed' THEN 'mixed'
+                        ELSE 'mixed'
+                    END,
+                    'bbox', CASE
+                        WHEN projected_extent IS NOT NULL AND NOT ST_IsEmpty(projected_extent) THEN jsonb_build_object(
+                            'west', ST_XMin(projected_extent)::double precision,
+                            'south', ST_YMin(projected_extent)::double precision,
+                            'east', ST_XMax(projected_extent)::double precision,
+                            'north', ST_YMax(projected_extent)::double precision
+                        )
+                    END
+                ) AS spatial
+            FROM legacy_layer_rows
         ),
         resource_rows AS (
             SELECT
@@ -181,10 +243,12 @@ BEGIN
                                     WHEN 'float64' THEN 'double'
                                     WHEN 'float' THEN 'float'
                                     WHEN 'single' THEN 'float'
+                                    WHEN 'decimal' THEN 'decimal'
                                     WHEN 'boolean' THEN 'boolean'
                                     WHEN 'bool' THEN 'boolean'
                                     WHEN 'datetime' THEN 'datetime'
                                     WHEN 'timestamp' THEN 'datetime'
+                                    WHEN 'timestampoffset' THEN 'timestamp-offset'
                                     WHEN 'date' THEN 'date'
                                     WHEN 'time' THEN 'time'
                                     WHEN 'json' THEN 'json'
@@ -199,11 +263,7 @@ BEGIN
                                 END,
                                 'description', lf.description,
                                 'nullable', lf.nullable,
-                                -- Mirror the production publish path
-                                -- (MapLayerFieldToMetadataV2: Length = MaxLength) so
-                                -- protocol field metadata keeps the declared string
-                                -- length (honua-server#5330).
-                                'length', lf.max_length,
+                                'hidden', COALESCE((to_jsonb(lf) ->> 'hidden')::boolean, false),
                                 'editable', CASE regexp_replace(lower(COALESCE(lf.field_type, '')), '[^a-z0-9]+', '', 'g')
                                     WHEN 'geometry' THEN false
                                     WHEN 'geography' THEN false
@@ -221,43 +281,11 @@ BEGIN
                     ), '[]'::jsonb),
                     'relationships', '[]'::jsonb,
                     'styleResourceIds', '[]'::jsonb,
-                    'spatial', jsonb_build_object(
-                        'spatialReference', jsonb_build_object(
-                            'srid', srid,
-                            'crs', 'EPSG:' || srid::text,
-                            'isGeographic', srid = 4326
-                        ),
-                        'geometryType', CASE regexp_replace(lower(COALESCE(geometry_type, '')), '[^a-z0-9]+', '', 'g')
-                            WHEN '' THEN 'none'
-                            WHEN 'none' THEN 'none'
-                            WHEN 'point' THEN 'point'
-                            WHEN 'multipoint' THEN 'multipoint'
-                            WHEN 'line' THEN 'linestring'
-                            WHEN 'linestring' THEN 'linestring'
-                            WHEN 'polyline' THEN 'linestring'
-                            WHEN 'multiline' THEN 'multilinestring'
-                            WHEN 'multilinestring' THEN 'multilinestring'
-                            WHEN 'polygon' THEN 'polygon'
-                            WHEN 'multipolygon' THEN 'multipolygon'
-                            WHEN 'geometrycollection' THEN 'geometrycollection'
-                            WHEN 'geometry' THEN 'mixed'
-                            WHEN 'mixed' THEN 'mixed'
-                            ELSE 'mixed'
-                        END,
-                        'bbox', jsonb_build_object(
-                            'west', west,
-                            'south', south,
-                            'east', east,
-                            'north', north
-                        )
-                    ),
+                    'spatial', spatial,
                     'accessPolicy', layer_access_policy,
                     'status', (SELECT value FROM status_doc),
-                    'extensions', '{}'::jsonb
+                    'extensions', layer_extensions
                 )
-                -- Attach the typed temporal slot only when the v1 layer declared a
-                -- start-time field, so non-time-aware layers stay free of a temporal
-                -- block (opt-in contract). (#1910.)
                 || CASE WHEN layer_temporal IS NOT NULL
                         THEN jsonb_build_object('temporal', layer_temporal)
                         ELSE '{}'::jsonb END
@@ -286,36 +314,7 @@ BEGIN
                     'schemaFields', '[]'::jsonb,
                     'relationships', '[]'::jsonb,
                     'styleResourceIds', '[]'::jsonb,
-                    'spatial', jsonb_build_object(
-                        'spatialReference', jsonb_build_object(
-                            'srid', srid,
-                            'crs', 'EPSG:' || srid::text,
-                            'isGeographic', srid = 4326
-                        ),
-                        'geometryType', CASE regexp_replace(lower(COALESCE(geometry_type, '')), '[^a-z0-9]+', '', 'g')
-                            WHEN '' THEN 'none'
-                            WHEN 'none' THEN 'none'
-                            WHEN 'point' THEN 'point'
-                            WHEN 'multipoint' THEN 'multipoint'
-                            WHEN 'line' THEN 'linestring'
-                            WHEN 'linestring' THEN 'linestring'
-                            WHEN 'polyline' THEN 'linestring'
-                            WHEN 'multiline' THEN 'multilinestring'
-                            WHEN 'multilinestring' THEN 'multilinestring'
-                            WHEN 'polygon' THEN 'polygon'
-                            WHEN 'multipolygon' THEN 'multipolygon'
-                            WHEN 'geometrycollection' THEN 'geometrycollection'
-                            WHEN 'geometry' THEN 'mixed'
-                            WHEN 'mixed' THEN 'mixed'
-                            ELSE 'mixed'
-                        END,
-                        'bbox', jsonb_build_object(
-                            'west', west,
-                            'south', south,
-                            'east', east,
-                            'north', north
-                        )
-                    ),
+                    'spatial', spatial,
                     'accessPolicy', layer_access_policy,
                     'status', (SELECT value FROM status_doc),
                     'extensions', '{}'::jsonb
@@ -348,7 +347,7 @@ BEGIN
                     'resourceId', 'res-image-layer-' || layer_part,
                     'connectionId', NULL,
                     'storageType', 'relational-table',
-                    'locator', 'honua.raster_data',
+                    'locator', (SELECT value FROM catalog_schema) || '.raster_data',
                     'storageLayerId', layer_id,
                     'capabilities', to_jsonb(ARRAY['query', 'filter', 'render', 'tile', 'download']::text[]),
                     'options', '{}'::jsonb,
@@ -368,14 +367,6 @@ BEGIN
                     'metadata', jsonb_build_object('id', 'svc-' || service_part || '-feature', 'name', service_name, 'title', service_name),
                     'serviceType', 'esri-feature-service',
                     'publicationIds', '[]'::jsonb,
-                    -- Name-based service routing (ServicesByName / FindService) is first-wins on
-                    -- the lowest service id 'svc-<part>-feature', so the feature service must carry
-                    -- the full protocol union (including Wcs / OGC API Coverages / ImageServer /
-                    -- GPServer) the way the production publish path does (which sets
-                    -- MetadataV2ServiceProtocols.All). Otherwise WCS GetCapabilities 404s with
-                    -- OperationNotSupported and GPServer service/task routes 404 with
-                    -- "GPServer is not enabled". Mirrors MetadataV2CompatSnapshotSql.
-                    -- (honua-server#1412.)
                     'protocols', to_jsonb(ARRAY['FeatureServer', 'MapServer', 'ImageServer', 'GPServer', 'OData', 'Grpc', 'OgcFeatures', 'Wfs20', 'Wms', 'Wmts', 'Wcs', 'OGC-API-Maps', 'OGC-API-Tiles', 'OGC-API-Coverages', 'Terrain', 'Elevation']::text[]),
                     'enabledProtocols', to_jsonb(ARRAY['FeatureServer', 'MapServer', 'ImageServer', 'GPServer', 'OData', 'Grpc', 'OgcFeatures', 'Wfs20', 'Wms', 'Wmts', 'Wcs', 'OGC-API-Maps', 'OGC-API-Tiles', 'OGC-API-Coverages', 'Terrain', 'Elevation']::text[]),
                     'options', jsonb_build_object('capabilities', to_jsonb(service_capabilities)),
@@ -602,6 +593,41 @@ BEGIN
             'policies', '[]'::jsonb,
             'roles', '[]'::jsonb,
             'extensionPoints', '[]'::jsonb
+        )
+        -- END GENERATED FROM MetadataV2CompatSnapshotSql.BuildDocumentFromV1Catalog
+        INTO snapshot_document;
+
+        -- Layer fixture-specific field max_length onto compiled feature-dataset schemaFields.
+        SELECT jsonb_set(
+            snapshot_document,
+            '{resources}',
+            COALESCE((
+                SELECT jsonb_agg(
+                    CASE
+                        WHEN resource ->> 'type' = 'feature-dataset'
+                             AND (resource #>> '{metadata,id}') LIKE 'res-layer-%' THEN
+                            jsonb_set(
+                                resource,
+                                '{schemaFields}',
+                                COALESCE((
+                                    SELECT jsonb_agg(
+                                        field_elem || jsonb_build_object('length', lf.max_length)
+                                        ORDER BY ord
+                                    )
+                                    FROM jsonb_array_elements(COALESCE(resource -> 'schemaFields', '[]'::jsonb))
+                                         WITH ORDINALITY AS sf(field_elem, ord)
+                                    LEFT JOIN honua.layer_fields lf
+                                      ON lf.layer_id = substring(resource #>> '{metadata,id}' FROM '^res-layer-([0-9]+)$')::integer
+                                     AND lf.field_name = field_elem ->> 'name'
+                                ), '[]'::jsonb)
+                            )
+                        ELSE resource
+                    END
+                    ORDER BY res_ord
+                )
+                FROM jsonb_array_elements(COALESCE(snapshot_document -> 'resources', '[]'::jsonb))
+                     WITH ORDINALITY AS r(resource, res_ord)
+            ), '[]'::jsonb)
         )
         INTO snapshot_document;
 

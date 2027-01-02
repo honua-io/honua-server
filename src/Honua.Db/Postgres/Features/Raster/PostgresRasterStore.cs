@@ -555,7 +555,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         else if (ShouldCapDisplayBands(query))
         {
             sourceExpr = BuildDisplayBandCapExpression(
-                sourceExpr, FourthBandAlphaSql(query.OutputFormat, "layer_id = @layerId AND id = @referenceRasterId"));
+                sourceExpr, AlphaSql(query.OutputFormat, "layer_id = @layerId AND id = @referenceRasterId"));
         }
 
         if (query.BandArithmetic is { } bandArithmetic)
@@ -815,7 +815,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         else if (!framedGray && ShouldCapDisplayBands(query))
         {
             rasterExpr = BuildDisplayBandCapExpression(
-                rasterExpr, FourthBandAlphaSql(query.OutputFormat, "layer_id = @layerId AND id = @rasterId"));
+                rasterExpr, AlphaSql(query.OutputFormat, "layer_id = @layerId AND id = @rasterId"));
         }
 
         // 1a-i. Apply band arithmetic (renderingRule BandArithmetic) BETWEEN the band
@@ -851,7 +851,8 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
 
         if (!framedGray)
         {
-            rasterExpr = BuildDefaultDisplayExpression(rasterExpr, displayStats, query.OutputFormat);
+            rasterExpr = BuildDefaultDisplayExpression(
+                rasterExpr, displayStats, new StretchedDisplayOptions { Format = query.OutputFormat, SelectedBands = query.Bands });
         }
 
         // 1c. Apply pseudocolour colormap (renderingRule Colormap) to band 1.
@@ -1027,8 +1028,17 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         }
 
         var quotedOptions = creationOptions.Select(static option => $"'{option}'");
-        return $", ARRAY[{string.Join(", ", quotedOptions)}]";
+        var arrayExpr = $"ARRAY[{string.Join(", ", quotedOptions)}]";
+        return creationOptions.Contains("COMPRESS=JPEG", StringComparer.Ordinal)
+            ? $", {GuardJpegTiffOptions(arrayExpr)}"
+            : $", {arrayExpr}";
     }
+
+    internal static string GuardJpegTiffOptions(string optionsArraySql)
+        => $"CASE WHEN NOT EXISTS (" +
+           $"SELECT 1 FROM generate_series(1, ST_NumBands(rast)) AS n " +
+           $"WHERE ST_BandPixelType(rast, n) <> '8BUI'" +
+           $") THEN {optionsArraySql} ELSE NULL::text[] END";
 
     // ----- Display stretch execution (renderingRule Stretch) -------------------
     // A stretch linearly rescales each band's pixel values onto the 8-bit display
@@ -1085,7 +1095,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         if (format != RasterFormat.PNG)
         {
             var preparedSource = format == RasterFormat.JPEG
-                ? BuildDisplayBandCapExpression(sourceExpression, RecordedAlphaSql.None.FourthBand)
+                ? BuildDisplayBandCapExpression(sourceExpression, RecordedAlphaSql.None)
                 : sourceExpression;
             var nonPngStretched = displayStretchBounds is { Count: > 0 }
                 ? BuildStretchedDisplayExpression(preparedSource, displayStretchBounds, format)
@@ -1093,7 +1103,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
             return RasterGridFrameSql.FrameAlignedRaster(nonPngStretched, gridExpression);
         }
 
-        var colorInput = SelectDisplayBands("i.rast", "i.fourth_band_is_alpha");
+        var colorInput = SelectDisplayBands("i.rast", new RecordedAlphaSql("i.second_band_is_alpha", "i.fourth_band_is_alpha"));
         var stretched = displayStretchBounds is { Count: > 0 }
             ? BuildStretchedDisplayExpression(colorInput, displayStretchBounds, format)
             : BuildByteDisplayExpression(colorInput, DefaultDisplayStretch.ColorBands, format);
@@ -1946,7 +1956,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         else if (!framedGray && ShouldCapDisplayBands(query))
         {
             sourceRasterExpr = BuildDisplayBandCapExpression(
-                sourceRasterExpr, FourthBandAlphaSql(query.OutputFormat, "layer_id = @layerId AND id = ANY(@rasterIds)"));
+                sourceRasterExpr, AlphaSql(query.OutputFormat, "layer_id = @layerId AND id = ANY(@rasterIds)"));
         }
 
         if (query.ClipRegion is { } clip)
@@ -1998,14 +2008,19 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
             if (stretchBounds is { Count: > 0 })
             {
                 postMergeRasterExpr = BuildStretchedDisplayExpression(postMergeRasterExpr, stretchBounds,
-                    new StretchedDisplayOptions { Format = query.OutputFormat, SourceNoDataCondition = MergedSourceHasNoDataColumn });
+                    new StretchedDisplayOptions { Format = query.OutputFormat, SourceNoDataBands = MergedSourceNoDataBandsColumn });
             }
         }
 
         if (displayPlan.IsUnrenderedPicture && !framedGray)
         {
             postMergeRasterExpr = BuildDefaultDisplayExpression(postMergeRasterExpr, displayPlan.DisplayStats,
-                new StretchedDisplayOptions { Format = query.OutputFormat, SourceNoDataCondition = MergedSourceHasNoDataColumn });
+                new StretchedDisplayOptions
+                {
+                    Format = query.OutputFormat,
+                    SourceNoDataBands = MergedSourceNoDataBandsColumn,
+                    SelectedBands = query.Bands
+                });
         }
 
         // Apply pseudocolour colormap (renderingRule Colormap) to band 1.
@@ -2059,7 +2074,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                 {mosaicSource}
             ),
             merged AS (
-                SELECT {mosaicAggregateExpr} AS rast, {SourceHasNoDataSql} AS {MergedSourceHasNoDataColumn}
+                SELECT {mosaicAggregateExpr} AS rast, {SourceNoDataBandsSql} AS {MergedSourceNoDataBandsColumn}
                 FROM source
                 WHERE rast IS NOT NULL
             ),
@@ -2444,7 +2459,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         }
 
         var tileStats = await GetStatisticsOnConnectionAsync(connection, new SingleRasterStatsRead { LayerId = layerId, RasterId = rasterId }, cancellationToken).ConfigureAwait(false);
-        var tileStretchBounds = DefaultDisplayStretch.Resolve(tileStats);
+        var tileStretchBounds = ResolveTileStretch(tileStats, format);
 
         await using var dynCommand = connection.CreateCommand();
         dynCommand.CommandText = BuildImageTileCommandText(new ImageTileCommand(WebMercatorTileCtes, format, tileStretchBounds)
@@ -2513,7 +2528,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
             TileFormat = tileFormat,
             TileCreationOptions = tileCreationOptions,
             TileExpression = RasterCorrectedNearestSql.RestoreAfterMosaic("rast", "(SELECT rast FROM tile_metadata)"),
-            StretchBounds = DefaultDisplayStretch.Resolve(stats),
+            StretchBounds = ResolveTileStretch(stats, format),
         };
     }
 
@@ -2634,7 +2649,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         }
 
         var tileStats = await GetStatisticsOnConnectionAsync(connection, new SingleRasterStatsRead { LayerId = layerId, RasterId = rasterId }, cancellationToken).ConfigureAwait(false);
-        var tileStretchBounds = DefaultDisplayStretch.Resolve(tileStats);
+        var tileStretchBounds = ResolveTileStretch(tileStats, format);
 
         // The tile reference raster is aligned to the gridset window bounds in the gridset SRID, so
         // ST_Transform uses that reference directly to reproject into the gridset CRS and register the
@@ -2928,7 +2943,8 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                 command.CommandText = $"""
                     INSERT INTO {_rasterStatisticsTable}
                         (raster_data_id, band_number, min_value, max_value, mean_value, std_dev, valid_pixel_count, nodata_pixel_count)
-                    SELECT @rasterId, sub.*
+                    SELECT @rasterId, sub.band_num, sub.min_value, sub.max_value, sub.mean_value,
+                           sub.std_dev, sub.valid_pixel_count, sub.nodata_pixel_count
                     FROM ({SingleRasterStatisticsSql()}) AS sub
                     ON CONFLICT (raster_data_id, band_number) DO NOTHING
                     """;
@@ -3056,7 +3072,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
 
     private string ReadPersistedRasterStatisticsSql() => $"""
         SELECT rs.band_number, rs.min_value, rs.max_value, rs.mean_value, rs.std_dev,
-               rs.valid_pixel_count, rs.nodata_pixel_count
+               rs.valid_pixel_count, rs.nodata_pixel_count, rd.pixel_type
         FROM {_rasterStatisticsTable} rs
         INNER JOIN {_rasterDataTable} rd ON rd.id = rs.raster_data_id
         WHERE rs.raster_data_id = @rasterId
@@ -3119,13 +3135,15 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
     private string SingleRasterStatisticsSql() => $"""
         WITH per_band AS MATERIALIZED (
             SELECT g.band_num, {_blocks.NativeBandStatistics("rd", "g.band_num")} AS stats,
-                   rd.width::bigint * rd.height::bigint AS total_pixels
+                   rd.width::bigint * rd.height::bigint AS total_pixels,
+                   rd.pixel_type
             FROM {_rasterDataTable} rd
             CROSS JOIN generate_series(1, rd.band_count) AS g(band_num)
             WHERE rd.layer_id = @layerId AND rd.id = @rasterId
         )
-        SELECT band_num, (stats).min, (stats).max, (stats).mean, (stats).stddev,
-               (stats).count, GREATEST(total_pixels - (stats).count, 0)
+        SELECT band_num, (stats).min AS min_value, (stats).max AS max_value, (stats).mean AS mean_value,
+               (stats).stddev AS std_dev, (stats).count AS valid_pixel_count,
+               GREATEST(total_pixels - (stats).count, 0) AS nodata_pixel_count, pixel_type
         FROM per_band
         WHERE (stats).count IS NOT NULL
         """;
@@ -3267,7 +3285,8 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                 MeanValue = reader.IsDBNull(3) ? null : reader.GetDouble(3),
                 StandardDeviation = reader.IsDBNull(4) ? null : reader.GetDouble(4),
                 ValidPixelCount = reader.IsDBNull(5) ? 0 : reader.GetInt64(5),
-                NoDataPixelCount = !reader.IsDBNull(6) ? reader.GetInt64(6) : 0
+                NoDataPixelCount = !reader.IsDBNull(6) ? reader.GetInt64(6) : 0,
+                PixelType = reader.FieldCount > 7 && !reader.IsDBNull(7) ? reader.GetString(7) : null
             });
         }
 

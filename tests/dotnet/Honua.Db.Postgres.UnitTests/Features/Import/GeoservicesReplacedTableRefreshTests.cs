@@ -32,14 +32,16 @@ public sealed class GeoservicesReplacedTableRefreshTests
         var refresh = () => publication.RefreshLayersOfReplacedTableAsync(new("Host=unused", "honua_data", "parcels")
         {
             LayerIds = [committedLayerId, failedLayerId],
-            ReplacedSourceObjectIds = objectIds,
-            ImportedAttachmentStore = attachments,
-            Warnings = [],
+            Attachments = new("source-hash", objectIds, attachments) { Warnings = [] },
         });
 
         await refresh.Should().ThrowAsync<GeoservicesImportAbortedException>();
-        await attachments.Received(1).RemapImportedAttachmentsAsync(committedLayerId, objectIds, Arg.Any<CancellationToken>());
-        await attachments.Received(1).RemapImportedAttachmentsAsync(failedLayerId, objectIds, Arg.Any<CancellationToken>());
+        await attachments.Received(1).RemapImportedAttachmentsAsync(
+            Arg.Is<ImportedAttachmentRemap>(r => r.LayerId == committedLayerId && r.ImportSource == "source-hash" && ReferenceEquals(r.SourceObjectIds, objectIds)),
+            Arg.Any<CancellationToken>());
+        await attachments.Received(1).RemapImportedAttachmentsAsync(
+            Arg.Is<ImportedAttachmentRemap>(r => r.LayerId == failedLayerId && r.ImportSource == "source-hash" && ReferenceEquals(r.SourceObjectIds, objectIds)),
+            Arg.Any<CancellationToken>());
     }
 
     private static MaterializedFeatureRefreshResult Refreshed(int layerId) => new()
