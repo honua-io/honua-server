@@ -47,6 +47,7 @@ internal static class CoreSchemaMigrationManifests
         ConfiguredRegistryAdoptionMigration = "Honua.Server.Migrations.227_AdoptConfiguredRegistrySchema.sql",
         ConfiguredFeatureStoreAdoptionMigration = "Honua.Server.Migrations.231_AdoptConfiguredFeatureStoreSchema.sql",
         ConfiguredFeatureStoreMetadataAdoptionMigration = "Honua.Server.Migrations.242_AdoptConfiguredFeatureStoreMetadataSnapshots.sql",
+        ConfiguredFeatureStoreGlobalIdSyncAdoptionMigration = "Honua.Server.Migrations.311_RebindGlobalIdSyncFeatureTable.sql",
         Attachments = new(
             "Honua.Server.Migrations.002_CreateAttachmentsTable.sql",
             "Honua.Server.Migrations.125_AddImportedAttachmentIdentity.sql",

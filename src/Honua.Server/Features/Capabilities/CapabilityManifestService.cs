@@ -634,15 +634,6 @@ internal sealed class CapabilityManifestService(
                 requiresDurableJobStore: spec.RequiresDurableJobStore));
         }
 
-        // codeql[cs/linq/missed-where]: adds a capability only when that id is not already present
-        foreach (var capability in BuildOperationCapabilities(context, operationCapabilities))
-        {
-            if (capabilities.All(existing => !string.Equals(existing.Id, capability.Id, StringComparison.Ordinal)))
-            {
-                capabilities.Add(capability);
-            }
-        }
-
         return capabilities.ToArray();
     }
 
@@ -666,10 +657,7 @@ internal sealed class CapabilityManifestService(
             Capability("deploy.rollback", "deploy", context,
                 configured: operationCapabilities.HasDurableOperationStore
                     && operationCapabilities.AnyExecutableRollbackTarget,
-                unavailableReasonOverride: operationCapabilities.HasDurableOperationStore
-                    && !operationCapabilities.AnyExecutableRollbackTarget
-                    ? RollbackNoExecutableTarget
-                    : null,
+                unavailableReasonOverride: RollbackUnavailableReason(operationCapabilities),
                 requiresAuthentication: true),
         ];
 
@@ -785,10 +773,16 @@ internal sealed class CapabilityManifestService(
             {
                 Configured = operationCapabilities.HasDurableOperationStore
                     && operationCapabilities.AnyExecutableRollbackTarget,
+                UnavailableReason = RollbackUnavailableReason(operationCapabilities),
                 RequiresAuthentication = true,
             },
         };
     }
+
+    private static string? RollbackUnavailableReason(OperationCapabilitySummary operationCapabilities)
+        => operationCapabilities.HasDurableOperationStore && !operationCapabilities.AnyExecutableRollbackTarget
+            ? RollbackNoExecutableTarget
+            : null;
 
     private ManifestCapabilitySpec ProposalStoreSpec()
         => new()

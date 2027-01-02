@@ -127,6 +127,24 @@
       "disposition": "mapped",
       "capability": "admin.control-plane",
       "note": "The feature catalog attributes GET /api/v1/operate/status to admin.control-plane, so the crosswalk follows it rather than naming a second key for the same route. Previously mapped to ops.health, which left two published artifacts disagreeing about one surface."
+    },
+    {
+      "manifestId": "ops.findings",
+      "disposition": "mapped",
+      "capability": "admin.control-plane",
+      "note": "The feature catalog attributes the /api/v1/admin/observability/findings routes to admin.control-plane, so the crosswalk follows it, as for operate.status."
+    },
+    {
+      "manifestId": "ops.autonomy",
+      "disposition": "mapped",
+      "capability": "admin.control-plane",
+      "note": "The feature catalog attributes the /api/v1/admin/observability/autonomy routes to admin.control-plane. Availability follows the durable autonomy policy store."
+    },
+    {
+      "manifestId": "deploy.rollback",
+      "disposition": "mapped",
+      "capability": "admin.control-plane",
+      "note": "The feature catalog attributes POST /api/v1/admin/deploy/operations/{operationId}/rollback to admin.control-plane. Availability requires a durable operation store and a deploy target whose backend can roll back."
     }
   ]
 }

@@ -963,15 +963,17 @@ public sealed partial class CapabilityManifestEndpointTests
             }
         }
 
-        [IntegrationTest]
+        [IntegrationTheory]
+        [InlineData("false")]
+        [InlineData("true")]
         [Endpoint("GET /api/v1/capabilities/manifest")]
-        public async Task GetManifest_RollbackWithoutPriorRevision_IsNotAvailable()
+        public async Task GetManifest_RollbackWithoutPriorRevision_IsNotAvailable(string fromRegistry)
         {
             var automatic = RollbackBackend("rollback-auto", supportsRollback: true);
             var store = Substitute.For<IWorkflowOperationStore>();
             store.GetMostRecentSucceededDeployByTargetAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
                 .Returns((WorkflowOperationRecord?)null);
-            var fixture = CreateManifestFixture()
+            var fixture = CreateManifestFixture(manifestFromRegistry: bool.Parse(fromRegistry))
                 .ConfigureServices(services =>
                 {
                     services.RemoveAll<IDeployBackend>();
@@ -992,6 +994,8 @@ public sealed partial class CapabilityManifestEndpointTests
                 rollback.GetProperty("available").GetBoolean().Should().BeFalse(
                     "SupportsRollback without a restorable prior revision is not an executable rollback");
                 rollback.GetProperty("reasonCode").GetString().Should().Be("rollback.no-executable-target");
+                rollback.GetProperty("messageKey").GetString().Should().Be(
+                    "capabilities.deploy.rollback.rollback.no-executable-target");
                 var claim = rollback.GetProperty("rollbackTargets").EnumerateArray().Single();
                 claim.GetProperty("targetId").GetString().Should().Be("auto-none");
                 claim.GetProperty("executable").GetBoolean().Should().BeFalse();

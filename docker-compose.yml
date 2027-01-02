@@ -79,6 +79,15 @@ services:
       HostValidation__AllowedHosts__1: "${HONUA_ALLOWED_HOST_1:-127.0.0.1}"
       HostValidation__AllowedHosts__2: "${HONUA_ALLOWED_HOST_2:-honua}"
       Database__MigrationSafety__ContractApplyPolicy: "${HONUA_CONTRACT_APPLY_POLICY:-Gate}"
+      Observability__Prometheus__Path: "${Observability__Prometheus__Path:-/metrics}"
+      HONUA_SKIP_MIGRATIONS: "${HONUA_SKIP_MIGRATIONS:-false}"
+      Cache__Enabled: "${Cache__Enabled:-true}"
+      Cache__DefaultTtlSeconds: "${Cache__DefaultTtlSeconds:-300}"
+      Limits__Query__MaxRecordCount: "${Limits__Query__MaxRecordCount:-2000}"
+      Limits__Query__QueryTimeout: "${Limits__Query__QueryTimeout:-00:00:30}"
+      Limits__Tiles__MaxFeaturesPerTile: "${Limits__Tiles__MaxFeaturesPerTile:-50000}"
+      Limits__Tiles__TileTimeout: "${Limits__Tiles__TileTimeout:-00:00:30}"
+      TileOptions__CacheMaxAge: "${TileOptions__CacheMaxAge:-3600}"
       Licensing__DevGrantEdition: "${HONUA_DEV_GRANT_EDITION:-}"
       HONUA_ENABLE_OBSERVABILITY_TEST_SEED: "${HONUA_ENABLE_OBSERVABILITY_TEST_SEED:-false}"
       OperateObservabilityFixture__SeedOnStartup: "${HONUA_OPERATE_FIXTURE_SEED_ON_STARTUP:-false}"
@@ -111,10 +120,11 @@ services:
       storage-init:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "/app/honua-healthcheck"]
+      test: ["CMD", "/app/honua-healthcheck", "--ready"]
       interval: 30s
       timeout: 10s
       retries: 3
+      start_period: 30s
     restart: unless-stopped
     # Security hardening
     read_only: true

@@ -61,5 +61,9 @@ public static class ManifestCapabilityRoster
         "operate.status",
         "identity.portal-sharing",
         "process.ogc-api-processes",
+        "ops.findings",
+        "operations.proposals",
+        "ops.autonomy",
+        "deploy.rollback",
     ];
 }

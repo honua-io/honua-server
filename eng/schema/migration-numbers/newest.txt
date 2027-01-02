@@ -1,1 +1,1 @@
-src/Honua.Server/Migrations/309_CreateMcpProvenanceReceipts.sql
+src/Honua.Server/Migrations/312_PreserveOutOfRangeObservationResults.sql

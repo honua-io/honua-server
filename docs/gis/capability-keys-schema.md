@@ -117,7 +117,9 @@ could miss.
   every canonical capability key with zero `feature-catalog.json` entries
   (a config flag, a background job, or an SDK/MCP-only surface) and the
   reviewed reason why, so "no route" is an explicit statement rather than a
-  silent gap.
+  silent gap. A GA or live key also lists the `provingTests` that prove it,
+  as fully qualified test names. `infra-owned` keys need none, because the server
+  does not perform that function.
 - [`capability-no-go-allowlist.v1.json`](data/capability-no-go-allowlist.v1.json) —
   the explicit not-supported markers described above.
 - [`capability-maturity-overrides.v1.json`](data/capability-maturity-overrides.v1.json) —
@@ -221,7 +223,9 @@ gate exists to catch.
 1. Every `feature-catalog.json` entry's `capability` resolves to exactly one
    key in `CapabilityKeyCatalog.All`.
 2. Every canonical capability key has ≥1 `feature-catalog.json` entry **or**
-   an entry in `capability-no-surface-allowlist.v1.json`.
+   an entry in `capability-no-surface-allowlist.v1.json`. A GA or live key listed
+   there, unless `infra-owned`, names at least one proving test, and every named
+   test exists.
 3. `capability-keys.v1.json`'s `capabilities` list matches
    `CapabilityKeyCatalog.All` key-for-key (displayName, category, edition,
    description, status).
@@ -251,7 +255,7 @@ capability key:
    route, to `DescriptiveKeys`.
 2. Add a rule to `capability-route-mapping.v1.json` for every route family it
    should claim, or add it to `capability-no-surface-allowlist.v1.json` with a
-   reason if it has no distinct route.
+   reason, and its `provingTests` if it is GA or live, if it has no distinct route.
 3. Add its row to `capability-keys.v1.json`'s `capabilities` array (and any
    relevant crosswalk row).
 4. Regenerate `feature-catalog.json` (`scripts/ci/generate-feature-catalog.sh`)

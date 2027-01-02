@@ -159,6 +159,68 @@ public sealed class ImportTableOwnershipTests(PostgresFixture fixture)
         }
     }
 
+    [Theory]
+    [InlineData(49)]
+    [InlineData(50)]
+    [InlineData(54)]
+    public async Task SwapImportTable_LegacyCollisionLengthTarget_RetainsDistinctGeometryAndPropertiesIndexes(int targetLength)
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync("ownership_legacy_len");
+        var target = new string('t', targetLength);
+        try
+        {
+            await using var connection = await fixture.DataSource.OpenConnectionAsync();
+            await InstallHelpersAsync(connection, schema);
+            await ExecuteAsync(connection, $"CREATE TABLE \"{schema}\".\"{target}\" (old_value text); " + ImportTableOwnership.MarkSql(schema, target));
+
+            await using var stageCommand = new NpgsqlCommand($"SELECT \"{schema}\".create_import_staging_table('{schema}', '{target}')", connection);
+            var staging = Assert.IsType<string>(await stageCommand.ExecuteScalarAsync());
+            await ExecuteAsync(connection, $"INSERT INTO \"{schema}\".\"{staging}\" (properties) VALUES ('{{\"ok\":true}}'); SELECT \"{schema}\".swap_import_table('{schema}', '{target}')");
+
+            await AssertCanonicalImportIndexesAsync(connection, schema, target);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [Fact]
+    public async Task CreateAndEnsureImportTable_LongTarget_RetainDistinctGeometryAndPropertiesIndexes()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync("ownership_create_len");
+        var createdTarget = new string('c', 60);
+        var ensuredTarget = new string('e', 60);
+        try
+        {
+            await using var connection = await fixture.DataSource.OpenConnectionAsync();
+            await InstallHelpersAsync(connection, schema);
+
+            await ExecuteAsync(connection, $"SELECT \"{schema}\".create_import_table('{schema}', '{createdTarget}')");
+            await AssertCanonicalImportIndexesAsync(connection, schema, createdTarget);
+
+            await ExecuteAsync(connection, $"SELECT \"{schema}\".ensure_import_table('{schema}', '{ensuredTarget}')");
+            await AssertCanonicalImportIndexesAsync(connection, schema, ensuredTarget);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    private static async Task AssertCanonicalImportIndexesAsync(NpgsqlConnection connection, string schema, string target)
+    {
+        await using var verifyIndexes = new NpgsqlCommand($"""
+            SELECT count(*) FROM pg_indexes
+            WHERE schemaname = @schema AND tablename = @target
+              AND ((indexname = "{schema}".import_index_name(@target, 'geometry') AND indexdef LIKE '%USING gist (geometry)%')
+                OR (indexname = "{schema}".import_index_name(@target, 'properties') AND indexdef LIKE '%USING gin (properties)%'))
+            """, connection);
+        verifyIndexes.Parameters.AddWithValue("schema", schema);
+        verifyIndexes.Parameters.AddWithValue("target", target);
+        Assert.Equal(2L, await verifyIndexes.ExecuteScalarAsync());
+    }
+
     [Fact]
     public async Task EnsureImportTable_ExistingUnownedTable_DoesNotAdoptIt()
     {
@@ -260,7 +322,7 @@ public sealed class ImportTableOwnershipTests(PostgresFixture fixture)
             root = root.Parent;
         }
         Assert.NotNull(root);
-        foreach (var file in new[] { "070_AddImportLoadModes.sql", "071_FixImportStagingTableNameLength.sql", "108_FixLongImportIndexNames.sql", "129_ProtectImportTableOwnership.sql", "145_ProtectImportDependencies.sql" })
+        foreach (var file in new[] { "070_AddImportLoadModes.sql", "071_FixImportStagingTableNameLength.sql", "108_FixLongImportIndexNames.sql", "129_ProtectImportTableOwnership.sql", "145_ProtectImportDependencies.sql", "310_FixImportStagingIndexNames.sql" })
         {
             var sql = (await File.ReadAllTextAsync(Path.Join(root.FullName, "src", "Honua.Server", "Migrations", file)))
                 .Replace("honua.", $"\"{schema}\".", StringComparison.Ordinal)

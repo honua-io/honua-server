@@ -28,7 +28,8 @@ public sealed partial class DatabaseMigrationTests
         ServerCoreSchemaMigrations.Manifest.ConfiguredSchemaAdoptionMigration,
         ServerCoreSchemaMigrations.Manifest.ConfiguredRegistryAdoptionMigration!,
         ServerCoreSchemaMigrations.Manifest.ConfiguredFeatureStoreAdoptionMigration!,
-        ServerCoreSchemaMigrations.Manifest.ConfiguredFeatureStoreMetadataAdoptionMigration!
+        ServerCoreSchemaMigrations.Manifest.ConfiguredFeatureStoreMetadataAdoptionMigration!,
+        ServerCoreSchemaMigrations.Manifest.ConfiguredFeatureStoreGlobalIdSyncAdoptionMigration!
     ];
 
     private static PostgresSchemaUpgradeFloor UpgradeFloor => ServerCoreSchemaMigrations.Manifest.UpgradeFloor!;

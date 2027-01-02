@@ -2635,7 +2635,8 @@
       ],
       "endpointExactMatches": [
         "/openapi.json",
-        "/ogc/features/api"
+        "/ogc/features/api",
+        "/tiles/{layerId}/h3/{z}/{x}/{y}.mvt"
       ],
       "endpointContains": [
         "/h3"

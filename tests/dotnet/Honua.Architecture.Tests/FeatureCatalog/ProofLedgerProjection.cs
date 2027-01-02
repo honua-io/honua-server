@@ -10,7 +10,7 @@ internal sealed class ProofLedgerProjection
 {
     private readonly IReadOnlyList<ProofLedgerSurface> _surfaces;
 
-    private ProofLedgerProjection(IReadOnlyList<ProofLedgerSurface> surfaces) => _surfaces = surfaces;
+    internal ProofLedgerProjection(IReadOnlyList<ProofLedgerSurface> surfaces) => _surfaces = surfaces;
 
     public static ProofLedgerProjection Load()
     {
@@ -26,7 +26,9 @@ internal sealed class ProofLedgerProjection
 
     public ResolvedSurface? ResolveSurface(string path)
     {
-        var surface = _surfaces.FirstOrDefault(candidate => Matches(candidate, path));
+        var surface = _surfaces.FirstOrDefault(candidate => candidate.EndpointExactMatches.Contains(path, StringComparer.OrdinalIgnoreCase))
+            ?? FindLongestMatch(candidate => candidate.EndpointPrefixes, prefix => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            ?? FindLongestMatch(candidate => candidate.EndpointContains, value => path.Contains(value, StringComparison.OrdinalIgnoreCase));
         if (surface is null)
         {
             return null;
@@ -42,10 +44,14 @@ internal sealed class ProofLedgerProjection
         return new ResolvedSurface(surface.SurfaceId, surface.Protocol, surface.SurfaceKind, codeLocation);
     }
 
-    private static bool Matches(ProofLedgerSurface surface, string path)
-        => surface.EndpointExactMatches.Contains(path, StringComparer.OrdinalIgnoreCase)
-        || surface.EndpointPrefixes.Any(prefix => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-        || surface.EndpointContains.Any(value => path.Contains(value, StringComparison.OrdinalIgnoreCase));
+    private ProofLedgerSurface? FindLongestMatch(
+        Func<ProofLedgerSurface, IEnumerable<string>> selectPatterns,
+        Func<string, bool> matches)
+        => _surfaces
+            .SelectMany(surface => selectPatterns(surface).Where(matches).Select(pattern => (Surface: surface, pattern.Length)))
+            .OrderByDescending(candidate => candidate.Length)
+            .Select(candidate => candidate.Surface)
+            .FirstOrDefault();
 
     private static bool IsExternal(string location)
         => Uri.TryCreate(location, UriKind.Absolute, out var uri)

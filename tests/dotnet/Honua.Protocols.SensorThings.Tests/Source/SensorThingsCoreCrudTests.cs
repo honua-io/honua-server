@@ -14,7 +14,7 @@ namespace Honua.Server.Tests.Features.Protocols.SensorThings;
 
 [Collection("Database")]
 [Protocol(TestProtocols.SensorThings)]
-public sealed class SensorThingsCoreCrudTests : IAsyncLifetime
+public sealed partial class SensorThingsCoreCrudTests : IAsyncLifetime
 {
     private static readonly string[] RequiredTables = ["sta_thing", "sta_location", "sta_historical_location", "sta_datastream", "sta_sensor", "sta_observed_property", "sta_observation", "sta_feature_of_interest"];
     private readonly WebAppFixture _fixture = SensorThingsTestData.InstalledHost().ConfigureWebHost(builder =>

@@ -28,7 +28,7 @@ internal sealed partial class StreamingFileImportService
         public ImportedDatasetSpatialMetadata.Identity? LiveIdentity { get; init; }
         public required int StorageSrid { get; init; }
         public DatumTransformationSelection? RequestedDatumSelection { get; init; }
-        public required ImportTargetChange Change { get; init; }
+        public required ImportTargetChange? Change { get; init; }
         public ImportKeyField? KeyField { get; init; }
     }
 
@@ -134,7 +134,7 @@ internal sealed partial class StreamingFileImportService
         }
 
         var requestedDatumSelection = ResolveRequestedDatumSelection(options.Request, options.SourceSrid, storageSrid);
-        var existingRows = existed ? await CountTargetRowsAsync(connection, (options.Schema, options.Table), cancellationToken) : (long?)null;
+        var changeBeforeLoad = await TargetBeforeLoadAsync(transaction, (options, existed), cancellationToken);
         var stagedAppend = mode == ImportLoadMode.Append &&
             (!existed || await TargetIsImporterOwnedAsync(connection, options.Schema, options.Table, cancellationToken, transaction));
         if (options.Request.CommitParticipant is not null && !mode.SwapsInWholeTable() && !stagedAppend)
@@ -161,7 +161,7 @@ internal sealed partial class StreamingFileImportService
             LiveIdentity = identity,
             StorageSrid = storageSrid,
             RequestedDatumSelection = requestedDatumSelection,
-            Change = TargetBeforeLoad(mode, existingRows),
+            Change = changeBeforeLoad,
             KeyField = keyField
         };
     }

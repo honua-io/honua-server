@@ -11,7 +11,7 @@ using Xunit;
 namespace Honua.Architecture.Tests.FeatureCatalog;
 
 [Trait("Category", "Architecture")]
-public sealed class CapabilityKeyDriftTests
+public sealed partial class CapabilityKeyDriftTests
 {
     [ArchitectureTest]
     public void EveryCatalogEntry_HasANonEmptyCapability()
@@ -460,6 +460,8 @@ internal sealed class NoSurfaceCapabilityEntry
     public string ReasonCode { get; init; } = string.Empty;
 
     public string Reason { get; init; } = string.Empty;
+
+    public string[] ProvingTests { get; init; } = [];
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
