@@ -24,12 +24,13 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from .redeem import RETRYABLE_STATUS as _RETRYABLE_STATUSES
+
 DEFAULT_MODELS_DIR = Path("/work/models")
 DEFAULT_BAKED_MODELS_DIR = Path("/opt/honua-models")
 MAX_WEIGHTS_BYTES = 8 * 1024 * 1024 * 1024  # 8 GiB hard stream ceiling
 CHUNK_SIZE = 1024 * 1024  # 1 MiB streaming chunks
 DEFAULT_RETRY_DELAYS: tuple[float, ...] = (0.25, 0.5, 1.0, 2.0, 4.0)
-_RETRYABLE_STATUSES = frozenset({HTTPStatus.CONFLICT, HTTPStatus.SERVICE_UNAVAILABLE, HTTPStatus.TOO_MANY_REQUESTS})
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _SHA256_RE = re.compile(r"\Asha256:([0-9a-f]{64})\Z")
 _SAFE_SEGMENT_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")

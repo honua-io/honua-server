@@ -4,6 +4,7 @@
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Geometry.Abstractions;
 using Honua.Core.Features.Migration.Domain;
+using Microsoft.Extensions.Logging;
 
 namespace Honua.Core.Features.Migration.Services;
 
@@ -13,11 +14,13 @@ public sealed partial class LayerReconciliationService
     {
         Unknown,
         Valid,
-        Invalid
+        Invalid,
+        Failed
     }
 
     private sealed class TopologyBatchCall
     {
+        public required string SourceLayerId { get; init; }
         public required IBatchGeometryTopologyValidator Validator { get; init; }
         public required List<int> Indexes { get; init; }
         public required List<byte[]> Wkbs { get; init; }
@@ -42,7 +45,7 @@ public sealed partial class LayerReconciliationService
         }
 
         var (batchValidity, failed) = await EvaluateBatchTopologyAsync(
-            summary.Census, features, cancellationToken).ConfigureAwait(false);
+            summary, features, cancellationToken).ConfigureAwait(false);
         if (failed)
         {
             summary.TopologyCheckFailed = true;
@@ -55,11 +58,16 @@ public sealed partial class LayerReconciliationService
             await ClassifyFeatureAgainstCensusAsync(
                 new FeatureClassificationInput(summary, features[featureIndex], batchValidity[featureIndex]),
                 cancellationToken).ConfigureAwait(false);
+            if (summary.TopologyCheckFailed)
+            {
+                summary.Sampled += features.Count - featureIndex - 1;
+                return;
+            }
         }
     }
 
     private async Task<(TopologyVerdict[] Verdicts, bool Failed)> EvaluateBatchTopologyAsync(
-        SourceGeometryCensus census,
+        PopulationComparisonSummary summary,
         List<Feature> features,
         CancellationToken cancellationToken)
     {
@@ -69,7 +77,7 @@ public sealed partial class LayerReconciliationService
             return (verdicts, false);
         }
 
-        var (indexes, wkbs) = CollectTopologyBatchInputs(census, features);
+        var (indexes, wkbs) = CollectTopologyBatchInputs(summary.Census, features);
         if (wkbs.Count == 0)
         {
             return (verdicts, false);
@@ -78,6 +86,7 @@ public sealed partial class LayerReconciliationService
         return await ExecuteTopologyBatchAsync(
             new TopologyBatchCall
             {
+                SourceLayerId = summary.SourceLayerId,
                 Validator = batchValidator,
                 Indexes = indexes,
                 Wkbs = wkbs,
@@ -110,7 +119,7 @@ public sealed partial class LayerReconciliationService
             && !census.AbsentTargetFeatureIds.Contains(featureId)
             && !census.UnconvertedTargetFeatureIds.Contains(featureId);
 
-    private static async Task<(TopologyVerdict[] Verdicts, bool Failed)> ExecuteTopologyBatchAsync(
+    private async Task<(TopologyVerdict[] Verdicts, bool Failed)> ExecuteTopologyBatchAsync(
         TopologyBatchCall call,
         CancellationToken cancellationToken)
     {
@@ -120,6 +129,7 @@ public sealed partial class LayerReconciliationService
                 .ConfigureAwait(false);
             if (topology.Count != call.Indexes.Count)
             {
+                Log.BatchTopologyCountMismatch(_logger, call.SourceLayerId, topology.Count, call.Indexes.Count);
                 return (call.Verdicts, true);
             }
 
@@ -134,7 +144,30 @@ public sealed partial class LayerReconciliationService
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
+            Log.ProbeFailed(_logger, call.SourceLayerId, "topology", exception);
             return (call.Verdicts, true);
+        }
+    }
+
+    private async Task<TopologyVerdict> ValidateSingleTopologyAsync(
+        string sourceLayerId,
+        byte[]? wkb,
+        CancellationToken cancellationToken)
+    {
+        if (_topologyValidator is null || wkb is not { Length: > 0 })
+        {
+            return TopologyVerdict.Invalid;
+        }
+
+        try
+        {
+            var result = await _topologyValidator.ValidateTopologyAsync(wkb, cancellationToken).ConfigureAwait(false);
+            return result.IsValid ? TopologyVerdict.Valid : TopologyVerdict.Invalid;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Log.ProbeFailed(_logger, sourceLayerId, "topology", ex);
+            return TopologyVerdict.Failed;
         }
     }
 
@@ -142,7 +175,7 @@ public sealed partial class LayerReconciliationService
         FeatureClassificationInput input,
         CancellationToken cancellationToken)
     {
-        var (summary, feature, verdict) = input;
+        var (summary, feature, _) = input;
         var census = summary.Census;
         summary.Sampled++;
         var wellFormed = RecordWellFormedGeometry(summary, feature);
@@ -154,13 +187,7 @@ public sealed partial class LayerReconciliationService
 
         if (RequiresTopologyValidation(census, feature.Id))
         {
-            var validTopology = verdict switch
-            {
-                TopologyVerdict.Valid => true,
-                TopologyVerdict.Invalid => false,
-                _ => await IsTopologicallyValidAsync(feature.Geometry, cancellationToken).ConfigureAwait(false)
-            };
-            if (validTopology) { summary.Rewrites++; } else { summary.InheritedInvalid++; }
+            await RecordTopologyClassificationAsync(input, cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -175,6 +202,23 @@ public sealed partial class LayerReconciliationService
         {
             summary.SampledLosses++;
         }
+    }
+
+    private async Task RecordTopologyClassificationAsync(
+        FeatureClassificationInput input,
+        CancellationToken cancellationToken)
+    {
+        var (summary, feature, verdict) = input;
+        var resolved = verdict == TopologyVerdict.Unknown
+            ? await ValidateSingleTopologyAsync(summary.SourceLayerId, feature.Geometry, cancellationToken).ConfigureAwait(false)
+            : verdict;
+        if (resolved == TopologyVerdict.Failed)
+        {
+            summary.TopologyCheckFailed = true;
+            return;
+        }
+
+        if (resolved == TopologyVerdict.Valid) { summary.Rewrites++; } else { summary.InheritedInvalid++; }
     }
 
     private static bool RecordWellFormedGeometry(PopulationComparisonSummary summary, Feature feature)
@@ -209,13 +253,11 @@ public sealed partial class LayerReconciliationService
             return FailedGeometryProbe(summary.Sampled, "Target topology could not be verified against the source census.");
         }
 
-        var unconvertedLosses = census.UnconvertedTargetFeatureIds.Count(
-            targetId => !summary.WellFormedUnconvertedIds.Contains(targetId));
-        var migrationLosses = unconvertedLosses + summary.SampledLosses;
+        var migrationLosses = CountUnconvertedLosses(census, summary) + summary.SampledLosses;
         var ratio = summary.SampledPresent == 0 ? 1d : (double)summary.SampledPresentValid / summary.SampledPresent;
-        var classification = migrationLosses > 0
-            ? MigrationReconciliationClassifications.Fail
-            : summary.Rewrites > 0 ? MigrationReconciliationClassifications.Warn : MigrationReconciliationClassifications.Pass;
+        var reason = AppendCappedScanReason(
+            DescribeCensusGeometry(migrationLosses, summary.InheritedNull, summary.InheritedInvalid, summary.Rewrites),
+            summary);
 
         return new MigrationReconciliationGeometryProbe
         {
@@ -225,9 +267,33 @@ public sealed partial class LayerReconciliationService
             InheritedSourceDefects = summary.InheritedNull + summary.InheritedInvalid,
             MigrationLosses = migrationLosses,
             SourceDefectRewrites = summary.Rewrites,
-            Classification = classification,
-            Reason = DescribeCensusGeometry(migrationLosses, summary.InheritedNull, summary.InheritedInvalid, summary.Rewrites)
+            ScanCapped = summary.ScanCapped,
+            Classification = ClassifyStreamedGeometry(migrationLosses, summary),
+            Reason = reason
         };
+    }
+
+    private static int CountUnconvertedLosses(SourceGeometryCensus census, PopulationComparisonSummary summary)
+        => census.UnconvertedTargetFeatureIds.Count(
+            targetId => !summary.WellFormedUnconvertedIds.Contains(targetId));
+
+    private static string ClassifyStreamedGeometry(int migrationLosses, PopulationComparisonSummary summary)
+        => migrationLosses > 0
+            ? MigrationReconciliationClassifications.Fail
+            : summary.Rewrites > 0 || summary.ScanCapped
+                ? MigrationReconciliationClassifications.Warn
+                : MigrationReconciliationClassifications.Pass;
+
+    private static string? AppendCappedScanReason(string? reason, PopulationComparisonSummary summary)
+    {
+        if (!summary.ScanCapped)
+        {
+            return reason;
+        }
+
+        var capReason =
+            $"Target geometry comparison stopped after {MaxComparisonPages} pages ({summary.Sampled} features inspected); remaining features were not verified.";
+        return reason is null ? capReason : reason + " " + capReason;
     }
 
     private static MigrationReconciliationGeometryProbe FailedGeometryProbe(int sampled, string reason)
@@ -254,5 +320,16 @@ public sealed partial class LayerReconciliationService
                 targetFields.Add(key.Trim());
             }
         }
+    }
+
+    private static partial class Log
+    {
+        [LoggerMessage(8022, LogLevel.Warning,
+            "Layer reconciliation batch topology validator returned {ActualCount} result(s) for {ExpectedCount} geometries on source layer '{SourceLayerId}'")]
+        public static partial void BatchTopologyCountMismatch(
+            ILogger logger,
+            string sourceLayerId,
+            int actualCount,
+            int expectedCount);
     }
 }

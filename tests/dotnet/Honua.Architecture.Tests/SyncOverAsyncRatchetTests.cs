@@ -93,8 +93,28 @@ public sealed partial class SyncOverAsyncRatchetTests
             .ToArray();
     }
 
+    [Theory]
+    [InlineData("task.Wait();")]
+    [InlineData("_pending.Wait();")]
+    [InlineData("SaveAsync().Wait();")]
+    [InlineData("tasks[0].Wait();")]
+    public void BlockingCall_MatchesBlockingWaitCalls(string code)
+    {
+        MatchesBlockingCall(code).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("await task;")]
+    [InlineData("DontWait();")]
+    public void BlockingCall_IgnoresNonBlockingCalls(string code)
+    {
+        MatchesBlockingCall(code).Should().BeFalse();
+    }
+
+    internal static bool MatchesBlockingCall(string code) => BlockingCall().IsMatch(code);
+
     [GeneratedRegex(
-        """(?<![A-Za-z0-9_])(?:GetAwaiter\(\)\.GetResult\(\)|\.Wait\(\)|Task\.WaitAll\(|Task\.WaitAny\(|[A-Za-z_][A-Za-z0-9_]*Task\.Result\b|[A-Za-z_][A-Za-z0-9_]*Async\s*\([^;\n]*\)\s*\.Result\b)""",
+        """\.Wait\(\)|(?<![A-Za-z0-9_])(?:GetAwaiter\(\)\.GetResult\(\)|Task\.WaitAll\(|Task\.WaitAny\(|[A-Za-z_][A-Za-z0-9_]*Task\.Result\b|[A-Za-z_][A-Za-z0-9_]*Async\s*\([^;\n]*\)\s*\.Result\b)""",
         RegexOptions.CultureInvariant)]
     private static partial Regex BlockingCall();
 }

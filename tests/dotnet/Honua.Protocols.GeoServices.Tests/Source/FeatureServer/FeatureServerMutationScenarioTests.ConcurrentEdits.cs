@@ -49,6 +49,40 @@ public sealed partial class FeatureServerMutationScenarioTests
     }
 
     [IntegrationTest]
+    [Operation(Operations.ApplyEdits, Operations.Query)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
+    public async Task ApplyEdits_MultiRowUpdateWithSubtypeDomains_RejectsStaleSubtypeSnapshot()
+    {
+        ConfigureSubtypeDomainOverrides();
+        var (firstId, secondId) = await AddTwoSubtypeFeaturesAsync();
+
+        await using var connection = await _fixture.Postgres.DataSource.OpenConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await StageConcurrentAttributeUpdateAsync(transaction, firstId, """{"kind":2,"status":"archived"}""");
+
+        var pending = PostJsonAsync(ApplyEditsPath,
+            $$$"""{"rollbackOnFailure":false,"updates":[{"attributes":{"objectid":{{{firstId}}},"status":"closed"}},{"attributes":{"objectid":{{{secondId}}},"status":"closed"}}]}""");
+        var waiting = await WaitForBlockedWritersAsync(connection, transaction, expected: 1);
+        await transaction.CommitAsync();
+        waiting.Should().BeGreaterThanOrEqualTo(1, "the batch must pre-read before the concurrent subtype change commits");
+
+        using (var response = await pending)
+        {
+            var body = await response.Content.ReadAsStringAsync();
+            response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+            var result = JsonSerializer.Deserialize(body, FeatureServerJsonContext.Default.ApplyEditsResponse)!;
+            var updates = result.UpdateResults!.ToDictionary(edit => edit.ObjectId!.Value);
+            updates[firstId].Success.Should().BeFalse(body);
+            (updates[firstId].Error?.Code).Should().Be(GeoServicesEditErrorCodes.UpdateConflict, body);
+            updates[secondId].Success.Should().BeTrue(body);
+        }
+
+        (await ReadStringAttributeAsync(firstId, "status")).Should().Be("archived");
+        (await ReadStringAttributeAsync(secondId, "status")).Should().Be("closed");
+    }
+
+    [IntegrationTest]
     [Operation(Operations.Calculate, Operations.Query)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/calculate")]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
@@ -160,5 +194,60 @@ public sealed partial class FeatureServerMutationScenarioTests
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var attributes = document.RootElement.GetProperty("features").EnumerateArray().Single().GetProperty("attributes");
         return fields.Select(field => attributes.GetProperty(field).GetInt32()).ToArray();
+    }
+
+    private async Task<string?> ReadStringAttributeAsync(long objectId, string field)
+    {
+        var response = await _fixture.Client.GetAsync(
+            $"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/query?f=json&objectIds={objectId}&outFields=*");
+        response.Be200Ok();
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var attributes = document.RootElement.GetProperty("features").EnumerateArray().Single().GetProperty("attributes");
+        return attributes.GetProperty(field).GetString();
+    }
+
+    private void ConfigureSubtypeDomainOverrides()
+    {
+        _fixture.UpdateV2ResourceSchemaField(0, new MetadataV2Field { Name = "kind", Type = MetadataV2FieldType.Integer });
+        _fixture.UpdateV2ResourceSchemaField(0, new MetadataV2Field { Name = "status", Type = MetadataV2FieldType.String });
+        _fixture.UpdateV2ResourceSubtypes(0, new MetadataV2Subtypes
+        {
+            SubtypeField = "kind",
+            Subtypes =
+            [
+                CreateStatusSubtype(1, "Standard", ("open", "Open"), ("closed", "Closed")),
+                CreateStatusSubtype(2, "Restricted", ("archived", "Archived")),
+            ],
+        });
+    }
+
+    private static MetadataV2Subtype CreateStatusSubtype(int code, string name, params (string Code, string Label)[] values)
+        => new()
+        {
+            Code = JsonSerializer.SerializeToElement(code),
+            Name = name,
+            FieldOverrides = new Dictionary<string, MetadataV2SubtypeFieldOverride>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["status"] = new()
+                {
+                    Domain = new MetadataV2FieldDomain
+                    {
+                        Type = "codedValue",
+                        Name = $"status_{code}",
+                        CodedValues = values
+                            .Select(v => new MetadataV2CodedValue { Code = JsonSerializer.SerializeToElement(v.Code), Name = v.Label })
+                            .ToArray(),
+                    },
+                },
+            },
+        };
+
+    private async Task<(long FirstId, long SecondId)> AddTwoSubtypeFeaturesAsync()
+    {
+        using var add = await PostJsonAsync(ApplyEditsPath,
+            """{"adds":[{"attributes":{"name":"first","kind":1,"status":"open"},"geometry":{"x":-122.25,"y":37.75,"spatialReference":{"wkid":4326}}},{"attributes":{"name":"second","kind":1,"status":"open"},"geometry":{"x":-121.25,"y":38.75,"spatialReference":{"wkid":4326}}}]}""");
+        var added = await DeserializeEditsAsync(add);
+        added.AddResults.Should().HaveCount(2).And.OnlyContain(result => result.Success);
+        return (added.AddResults![0].ObjectId!.Value, added.AddResults[1].ObjectId!.Value);
     }
 }

@@ -214,6 +214,11 @@ internal sealed partial class ODataBatchHandler
                 request.Id, 400, "InvalidRequest", "Conditional 'if' members in batch requests are not supported."));
         }
 
+        if (request.Url is null)
+        {
+            return (true, CreateErrorResponse(request.Id, 400, "InvalidRequest", "The batch request has no URL."));
+        }
+
         if (request.Url.TrimStart().StartsWith('$'))
         {
             return (true, await ApplyAtomicContentIdReferenceAsync(ctx, request, cancellationToken).ConfigureAwait(false));

@@ -9,7 +9,7 @@ using Honua.Core.Features.Migration.Services;
 
 namespace Honua.Core.Tests.Features.Import;
 
-public sealed class MigrationManifestTranslatorTests
+public sealed partial class MigrationManifestTranslatorTests
 {
     [Trait("Tier", "Fast")]
     [Fact]
@@ -501,54 +501,26 @@ public sealed class MigrationManifestTranslatorTests
     [Fact]
     public void Translate_OmitsPreservedIdentitiesFromIdentityRemapping()
     {
-        // Translator deterministically slugifies resource names into the target service. Since the
-        // resource pipeline always emits "target:resource:..." prefixed target ids, we cannot
-        // reasonably construct an end-to-end "preserved" remap via the public Translate path. Verify
-        // the filter directly: only remapped/synthesized entries appear in IdentityRemapping, so any
-        // remap entry whose stability is Preserved must be absent from the dictionary.
-        var inventory = CreateGeoServicesInventory(
-            serviceUrl: "https://example.com/arcgis/rest/services/Mixed/FeatureServer",
-            containers:
-            [
-                new MigrationInventoryContainer
-                {
-                    Id = "service:Mixed",
-                    Kind = "feature-service",
-                    Name = "Mixed",
-                    Compatibility = Compatible("Service can be represented.")
-                }
-            ],
-            resources:
-            [
-                new MigrationInventoryResource
-                {
-                    Id = "resource:Mixed:layer:0",
-                    ContainerId = "service:Mixed",
-                    Kind = "layer",
-                    Name = "Hydrants",
-                    GeometryType = "Point",
-                    Capabilities = ["Query"],
-                    Fields = [],
-                    Compatibility = Compatible("Layer can be represented.")
-                }
-            ]);
+        var manifest = MigrationManifestTranslator.Translate(
+            CreateMixedPreservedIdentityInventory(),
+            new MigrationManifestTranslationOptions
+            {
+                TargetServiceName = "mixed"
+            });
 
-        var manifest = MigrationManifestTranslator.Translate(inventory);
+        var preservedRemaps = manifest.IdentityRemaps
+            .Where(remap => string.Equals(remap.IdentityStability, MigrationManifestIdentityStabilities.Preserved, StringComparison.Ordinal))
+            .ToArray();
+        preservedRemaps.Select(remap => remap.SourceId)
+            .Should().BeEquivalentTo(["resource:Mixed:layer:0", "target:style:mixed:preserved-style"]);
 
-        manifest.IdentityRemaps.Should().NotBeEmpty();
-        foreach (var remap in manifest.IdentityRemaps)
+        foreach (var remap in preservedRemaps)
         {
-            if (string.Equals(remap.IdentityStability, MigrationManifestIdentityStabilities.Preserved, StringComparison.Ordinal))
-            {
-                manifest.IdentityRemapping.Should().NotContainKey(remap.SourceId,
-                    "preserved-identity entries are intentionally excluded so consumers can short-circuit");
-            }
-            else
-            {
-                manifest.IdentityRemapping.Should().ContainKey(remap.SourceId)
-                    .WhoseValue.Should().Be(remap.TargetId);
-            }
+            manifest.IdentityRemapping.Should().NotContainKey(remap.SourceId);
         }
+
+        manifest.IdentityRemapping.Should().ContainKey("resource:Mixed:layer:1")
+            .WhoseValue.Should().Be("target:resource:mixed:hydrants");
     }
 
     [Trait("Tier", "Fast")]
@@ -693,25 +665,21 @@ public sealed class MigrationManifestTranslatorTests
     [Fact]
     public void Translate_WithGeoServicesAttachmentOverAssistedLane_ClassifiesAsManualReview()
     {
-        // 200 MiB exceeds the 100 MiB assisted ceiling and must be planned out of band.
         var inventory = CreateGeoServicesAttachmentInventory(
             attachmentMetadata: new Dictionary<string, string>(StringComparer.Ordinal)
             {
                 ["attachmentId"] = "9001",
-                ["name"] = "drone-survey.tiff",
-                ["contentType"] = "image/tiff",
+                ["name"] = "drone-survey.pdf",
+                ["contentType"] = "application/pdf",
                 ["size"] = (200L * 1024L * 1024L).ToString(System.Globalization.CultureInfo.InvariantCulture)
             });
 
         var manifest = MigrationManifestTranslator.Translate(inventory);
         var record = manifest.TargetResources.Should().ContainSingle().Subject
             .Attachments.Should().ContainSingle().Subject;
-        // Disallowed content type already pushes the classification to manual-review; the size threshold
-        // would have the same effect, so the classification stays manual-review regardless of which check
-        // is reached first. Reason text reflects whichever guard fires first (content type).
         record.Classification.Should().Be(MigrationManifestAttachmentClassifications.ManualReview);
         record.TargetAttachmentRef.Should().BeNull();
-        record.Reason.Should().NotBeNullOrEmpty();
+        record.Reason.Should().Contain("100 MiB assisted lane");
     }
 
     [Trait("Tier", "Fast")]

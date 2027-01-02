@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Reflection;
 using System.Text.Json;
 using Honua.Infrastructure.Monitoring;
 using Honua.TestKit.Attributes;
@@ -400,5 +401,48 @@ public sealed class EvidencePostureTests
 
         // generatedAt stays response/evaluation time and is serialized separately.
         Assert.Equal(now, document.RootElement.GetProperty("generatedAt").GetDateTimeOffset());
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void EvidencePostureVocabulary_SourceIds_AreDocumentedInClosedVocabularyGuide()
+    {
+        var docPath = Path.Join(FindRepositoryRoot(), "docs", "guides", "operate", "evidence-posture.md");
+        var guide = File.ReadAllText(docPath);
+        const string sectionHeading = "## Closed vocabularies";
+        var sectionStart = guide.IndexOf(sectionHeading, StringComparison.Ordinal);
+        Assert.True(sectionStart >= 0, $"Missing '{sectionHeading}' section in {docPath}.");
+        var nextSectionStart = guide.IndexOf("\n## ", sectionStart + sectionHeading.Length, StringComparison.Ordinal);
+        var closedVocabularySection = nextSectionStart >= 0
+            ? guide[sectionStart..nextSectionStart]
+            : guide[sectionStart..];
+
+        var sourceIds = typeof(EvidencePostureVocabulary.SourceIds)
+            .GetFields(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly)
+            .Where(field => field.IsLiteral && !field.IsInitOnly && field.FieldType == typeof(string))
+            .Select(field => (string)field.GetRawConstantValue()!)
+            .ToArray();
+
+        Assert.NotEmpty(sourceIds);
+        foreach (var sourceId in sourceIds)
+        {
+            Assert.Contains($"`{sourceId}`", closedVocabularySection, StringComparison.Ordinal);
+        }
+    }
+
+    private static string FindRepositoryRoot()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null)
+        {
+            if (File.Exists(Path.Join(directory.FullName, "Honua.sln")))
+            {
+                return directory.FullName;
+            }
+
+            directory = directory.Parent;
+        }
+
+        throw new InvalidOperationException("Could not locate repository root from test output directory.");
     }
 }

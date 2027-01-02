@@ -155,7 +155,7 @@ paging. Child grouping observes request cancellation.
 | Category | Supported |
 | --- | --- |
 | Logical | `and`, `or`, `not` |
-| Comparison | `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `in` (including `eq null` / `ne null`) |
+| Comparison | `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `in` (including `eq null` / `ne null`; an `in` list that contains `null` also matches null values) |
 | Arithmetic | `add`, `sub`, `mul`, `div`, `mod` |
 | String functions | `contains`, `startswith`, `endswith`, `substring`, `tolower`, `toupper`, `length`, `trim`, `indexof`, `replace`, `concat` |
 | Numeric functions | `round`, `floor`, `ceiling`, `abs` |
@@ -165,7 +165,7 @@ paging. Child grouping observes request cancellation.
 
 Not supported (rejected with 400): `has`, `any`, `all` operators; `cast`/`isof`; any `geo.*` function beyond `geo.distance`, `geo.intersects`, and `geo.length`; `$levels`.
 
-An `in` list in `$filter` accepts at most **2,000** values (shared across all `in` lists in a single filter expression). Exceeding that limit returns HTTP 400 with an error message reporting the maximum of 2,000 values.
+An `in` list in `$filter` accepts at most **2,000** values (shared across all `in` lists in a single filter expression). Exceeding that limit returns HTTP 400 with an error message reporting the maximum of 2,000 values. Each property or function call in a list expands to a null-safe comparison, so a long list of them can reach the filter's expression size limit first, which also returns HTTP 400.
 
 ## $apply aggregation
 

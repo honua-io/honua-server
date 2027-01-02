@@ -3,6 +3,7 @@
 
 using System.Text.Json;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Infrastructure.Rendering;
 
 namespace Honua.Ai.Protocols.Mcp.MapTools;
 
@@ -103,32 +104,186 @@ internal static class AppliedStyleRenderSupport
     private static void AddIgnoredProperties(JsonElement layer, string type, string label, List<string> unsupported)
     {
         var hasPaint = layer.TryGetProperty("paint", out var paint) && paint.ValueKind == JsonValueKind.Object;
-        if (string.Equals(type, "symbol", StringComparison.Ordinal))
+        if (hasPaint && (string.Equals(type, "symbol", StringComparison.Ordinal) || paint.EnumerateObject().Any()))
         {
-            if (hasPaint)
-            {
-                unsupported.AddRange(paint.EnumerateObject()
-                    .Where(property => !HonouredPaint[type].Contains(property.Name))
-                    .Select(property => $"{label} paint property '{property.Name}' is not rendered by the server renderer"));
-            }
+            InspectProperties(paint, HonouredPaint[type], new ExpressionScope(label, "paint", unsupported));
         }
-        else if (!hasPaint || !paint.EnumerateObject().Any())
+        else if (!string.Equals(type, "symbol", StringComparison.Ordinal))
         {
             // StyleTranslator substitutes its own default symbology for a layer without paint.
             unsupported.Add($"{label} has no paint properties; the server substitutes its default symbology");
         }
-        else
-        {
-            unsupported.AddRange(paint.EnumerateObject()
-                .Where(property => !HonouredPaint[type].Contains(property.Name))
-                .Select(property => $"{label} paint property '{property.Name}' is not rendered by the server renderer"));
-        }
 
         if (layer.TryGetProperty("layout", out var layout) && layout.ValueKind == JsonValueKind.Object)
         {
-            unsupported.AddRange(layout.EnumerateObject()
-                .Where(property => !HonouredLayout[type].Contains(property.Name))
-                .Select(property => $"{label} layout property '{property.Name}' is not rendered by the server renderer"));
+            InspectProperties(layout, HonouredLayout[type], new ExpressionScope(label, "layout", unsupported));
+        }
+
+        if (layer.TryGetProperty("filter", out var filter))
+        {
+            var context = new ExpressionWalkContext($"{label} filter", unsupported, new HashSet<string>(StringComparer.Ordinal));
+            WalkExpression(filter, context);
+        }
+    }
+
+    private readonly record struct ExpressionScope(string LayerLabel, string Kind, List<string> Unsupported);
+
+    private readonly record struct ExpressionWalkContext(
+        string PropertyLabel,
+        List<string> Unsupported,
+        HashSet<string> Reported);
+
+    private static void InspectProperties(JsonElement properties, HashSet<string> honoured, ExpressionScope scope)
+    {
+        foreach (var property in properties.EnumerateObject())
+        {
+            if (!honoured.Contains(property.Name))
+            {
+                scope.Unsupported.Add($"{scope.LayerLabel} {scope.Kind} property '{property.Name}' is not rendered by the server renderer");
+                continue;
+            }
+
+            var context = new ExpressionWalkContext(
+                $"{scope.LayerLabel} {scope.Kind} property '{property.Name}'",
+                scope.Unsupported,
+                new HashSet<string>(StringComparer.Ordinal));
+            if (string.Equals(property.Name, "line-dasharray", StringComparison.Ordinal))
+            {
+                InspectDashArrayProperty(property.Value, context);
+            }
+            else
+            {
+                WalkExpression(property.Value, context);
+            }
+        }
+    }
+
+    private static void InspectDashArrayProperty(JsonElement value, ExpressionWalkContext context)
+    {
+        if (value.ValueKind != JsonValueKind.Array || value.GetArrayLength() == 0)
+        {
+            return;
+        }
+
+        var first = value[0];
+        if (first.ValueKind != JsonValueKind.String)
+        {
+            return;
+        }
+
+        var op = first.GetString() ?? string.Empty;
+        if (!string.Equals(op, "literal", StringComparison.Ordinal) && context.Reported.Add($"op:{op}"))
+        {
+            context.Unsupported.Add($"{context.PropertyLabel} uses unsupported expression operator '{op}'");
+        }
+    }
+
+    private static void WalkExpression(JsonElement value, ExpressionWalkContext context)
+    {
+        if (value.ValueKind != JsonValueKind.Array || value.GetArrayLength() == 0)
+        {
+            return;
+        }
+
+        var first = value[0];
+        if (first.ValueKind != JsonValueKind.String)
+        {
+            return;
+        }
+
+        var op = first.GetString() ?? string.Empty;
+        if (!ExpressionEvaluator.SupportedOperators.Contains(op))
+        {
+            if (context.Reported.Add($"op:{op}"))
+            {
+                context.Unsupported.Add($"{context.PropertyLabel} uses unsupported expression operator '{op}'");
+            }
+
+            WalkChildren(value, 1, context);
+            return;
+        }
+
+        WalkSupportedOperands(op, value, context);
+    }
+
+    private static void WalkSupportedOperands(string op, JsonElement array, ExpressionWalkContext context)
+    {
+        if (string.Equals(op, "literal", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (string.Equals(op, "match", StringComparison.Ordinal))
+        {
+            WalkMatchOperands(array, context);
+            return;
+        }
+
+        if (string.Equals(op, "interpolate", StringComparison.Ordinal))
+        {
+            WalkInterpolateOperands(array, context);
+            return;
+        }
+
+        WalkChildren(array, 1, context);
+    }
+
+    private static void WalkMatchOperands(JsonElement array, ExpressionWalkContext context)
+    {
+        var length = array.GetArrayLength();
+        if (length > 1)
+        {
+            WalkExpression(array[1], context);
+        }
+
+        for (var i = 2; i < length - 1; i += 2)
+        {
+            WalkExpression(array[i + 1], context);
+        }
+
+        if (length >= 4)
+        {
+            WalkExpression(array[length - 1], context);
+        }
+    }
+
+    private static void WalkInterpolateOperands(JsonElement array, ExpressionWalkContext context)
+    {
+        var length = array.GetArrayLength();
+        if (length > 1)
+        {
+            CheckInterpolationCurve(array[1], context);
+        }
+
+        WalkChildren(array, 2, context);
+    }
+
+    private static void CheckInterpolationCurve(JsonElement curveElement, ExpressionWalkContext context)
+    {
+        if (curveElement.ValueKind != JsonValueKind.Array || curveElement.GetArrayLength() == 0)
+        {
+            return;
+        }
+
+        var head = curveElement[0];
+        if (head.ValueKind != JsonValueKind.String)
+        {
+            return;
+        }
+
+        var curve = head.GetString() ?? string.Empty;
+        if (!ExpressionEvaluator.SupportedInterpolationTypes.Contains(curve) && context.Reported.Add($"curve:{curve}"))
+        {
+            context.Unsupported.Add($"{context.PropertyLabel} uses unsupported interpolation type '{curve}'");
+        }
+    }
+
+    private static void WalkChildren(JsonElement array, int startIndex, ExpressionWalkContext context)
+    {
+        var length = array.GetArrayLength();
+        for (var i = startIndex; i < length; i++)
+        {
+            WalkExpression(array[i], context);
         }
     }
 

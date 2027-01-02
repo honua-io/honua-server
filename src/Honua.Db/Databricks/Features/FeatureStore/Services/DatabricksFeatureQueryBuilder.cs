@@ -454,6 +454,8 @@ internal static class DatabricksFeatureQueryBuilder
                 StatisticType.Count or StatisticType.Sum => $"SUM(a.{alias})",
                 StatisticType.Min => $"MIN(a.{alias})",
                 StatisticType.Max => $"MAX(a.{alias})",
+                StatisticType.Stddev or StatisticType.Var => throw new NotSupportedException(
+                    $"Databricks H3 k-ring re-aggregation does not support '{stat.StatisticType}' statistics."),
                 _ => $"AVG(a.{alias})",
             };
             sql.Append(", ").Append(agg).Append(" AS ").Append(alias);
@@ -476,7 +478,7 @@ internal static class DatabricksFeatureQueryBuilder
             var scope = CreateFieldScope(mapping);
             foreach (var field in groupBy)
             {
-                DatabricksIdentifier.ValidateIdentifier(field);
+                DatabricksIdentifier.ValidateAttributeName(field);
                 columns.Add(RelationalFeatureStoreHelpers.ResolveDeclaredField(scope, field, "GROUP BY"));
             }
         }
@@ -519,7 +521,7 @@ internal static class DatabricksFeatureQueryBuilder
         var columns = new List<string>(statistics.Length);
         foreach (var stat in statistics)
         {
-            DatabricksIdentifier.ValidateIdentifier(stat.OnStatisticField);
+            DatabricksIdentifier.ValidateAttributeName(stat.OnStatisticField);
             DatabricksIdentifier.ValidateIdentifier(stat.OutStatisticFieldName);
             var resolved = RelationalFeatureStoreHelpers.ResolveDeclaredField(scope, stat.OnStatisticField, "OutStatistics");
             var fieldExpr = Dialect.QuoteIdentifier(resolved);
@@ -670,10 +672,10 @@ internal static class DatabricksFeatureQueryBuilder
         double d => (d.ToString("R", CultureInfo.InvariantCulture), "DOUBLE"),
         float f => (f.ToString("R", CultureInfo.InvariantCulture), "DOUBLE"),
         decimal m => (m.ToString(CultureInfo.InvariantCulture), "DECIMAL(38,18)"),
-        DateTimeOffset dto => (dto.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), "TIMESTAMP"),
-        DateTime dt => (dt.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), "TIMESTAMP"),
+        DateTimeOffset dto => (dto.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss.FFFFFF", CultureInfo.InvariantCulture), "TIMESTAMP"),
+        DateTime dt => (dt.ToString("yyyy-MM-dd HH:mm:ss.FFFFFF", CultureInfo.InvariantCulture), "TIMESTAMP"),
         DateOnly date => (date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), "DATE"),
-        TimeOnly time => (time.ToString("HH:mm:ss", CultureInfo.InvariantCulture), "STRING"),
+        TimeOnly time => (time.ToString("HH:mm:ss.FFFFFF", CultureInfo.InvariantCulture), "STRING"),
         IFormattable formattable => (formattable.ToString(null, CultureInfo.InvariantCulture), "STRING"),
         _ => (value.ToString(), "STRING"),
     };

@@ -114,7 +114,8 @@ internal sealed partial class ExecutionJobReconciler
                 CancellationRequestedAt = current.CancellationRequestedAt ?? now,
                 ArtifactReferences = [],
                 PercentComplete = null,
-                NextRetryAt = null
+                NextRetryAt = null,
+                RasterExecutionJson = RasterBatchSummaryMerger.Merge(current.RasterExecutionJson, ExecutionJobStatus.Failed, null)
             };
             if (await jobStore.TrySetAsync(failed, cancellationToken: CancellationToken.None).ConfigureAwait(false))
             {

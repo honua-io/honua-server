@@ -285,7 +285,9 @@ internal sealed partial class ODataAggregationHandler
                 // Pattern: field with function as alias
                 // Example: population with sum as TotalPop
                 var withAsMatch = AggregateWithAsRegex().Match(trimmed);
-                if (withAsMatch.Success)
+                if (withAsMatch.Success
+                    && HasOnlyIdentifierCharacters(withAsMatch.Groups[1].Value)
+                    && HasOnlyIdentifierCharacters(withAsMatch.Groups[3].Value))
                 {
                     aggregates.Add(new AggregateExpression
                     {
@@ -299,7 +301,7 @@ internal sealed partial class ODataAggregationHandler
                 // Pattern: $count as alias
                 // Example: $count as TotalCount
                 var countMatch = AggregateCountAsRegex().Match(trimmed);
-                if (countMatch.Success)
+                if (countMatch.Success && HasOnlyIdentifierCharacters(countMatch.Groups[1].Value))
                 {
                     aggregates.Add(new AggregateExpression
                     {

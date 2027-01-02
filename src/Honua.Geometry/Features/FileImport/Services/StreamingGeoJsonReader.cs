@@ -48,6 +48,11 @@ internal sealed partial class StreamingGeoJsonReader
     private readonly ImportLimits _limits;
     private readonly GeometryFactory _geometryFactory;
     private const int MaxValidationIssues = 100;
+    private static readonly JsonDocumentOptions _lenientJsonDocumentOptions = new()
+    {
+        AllowTrailingCommas = true,
+        CommentHandling = JsonCommentHandling.Skip
+    };
     private static readonly HashSet<string> _knownGeometryTypes = new(StringComparer.Ordinal)
     {
         "Point",
@@ -77,11 +82,7 @@ internal sealed partial class StreamingGeoJsonReader
         var leftoverLength = 0;
         try
         {
-            var jsonReaderState = new JsonReaderState(new JsonReaderOptions
-            {
-                AllowTrailingCommas = true,
-                CommentHandling = JsonCommentHandling.Skip
-            });
+            var jsonReaderState = new JsonReaderState(_lenientJson);
 
             var featureCount = 0;
             var processingState = new JsonProcessingState();
@@ -279,11 +280,7 @@ internal sealed partial class StreamingGeoJsonReader
             buffer = MemoryPool.RentByteArray(capacity);
             var buffered = 0;
             var firstChunk = true;
-            var state = new JsonReaderState(new JsonReaderOptions
-            {
-                AllowTrailingCommas = true,
-                CommentHandling = JsonCommentHandling.Skip
-            });
+            var state = new JsonReaderState(_lenientJson);
             while (true)
             {
                 if (buffered == capacity)
@@ -675,7 +672,7 @@ internal sealed partial class StreamingGeoJsonReader
                 return UnreadableSourceFeature.Unplaced(reason);
             }
 
-            using var document = JsonDocument.Parse(featureJson);
+            using var document = JsonDocument.Parse(featureJson, _lenientJsonDocumentOptions);
             return ToFeature(document.RootElement);
         }
         catch (JsonException)

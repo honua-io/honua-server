@@ -670,9 +670,8 @@ public sealed class Fes20ParserTests
     }
 
     [UnitTest]
-    public void ParseFilter_UnparseableTypedLiteral_HasNoClientReason()
+    public void ParseFilter_UnparseableTypedLiteral_ClientReasonDoesNotQuoteTheValue()
     {
-        // Literal conversion failures quote the value, so they stay in diagnostics only.
         const string filterXml = """
             <fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0">
               <fes:PropertyIsEqualTo>
@@ -684,7 +683,10 @@ public sealed class Fes20ParserTests
 
         var act = () => Fes20Parser.ParseFilter(filterXml);
 
-        act.Should().Throw<Fes20ParseException>().Which.ClientReason.Should().BeNull();
+        var exception = act.Should().Throw<Fes20ParseException>().Which;
+        exception.ClientReason.Should().NotBeNull();
+        exception.ClientReason.Should().Contain("xs:int");
+        exception.ClientReason.Should().NotContain("value-not-reported");
     }
 
     [UnitTest]
