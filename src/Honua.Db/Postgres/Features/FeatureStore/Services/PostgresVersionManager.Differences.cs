@@ -52,6 +52,7 @@ internal sealed partial class PostgresVersionManager
         ValidateDifferencesRequest(request);
 
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        _ = await FeatureChangePrefix.CatchUpAsync(connection, cancellationToken).ConfigureAwait(false);
         await using var transaction = await BeginReadOnlySnapshotAsync(connection, cancellationToken).ConfigureAwait(false);
 
         var scope = new VersionCommandScope(connection, transaction);
@@ -84,6 +85,8 @@ internal sealed partial class PostgresVersionManager
         return (result, "ok");
     }
 
+    // Edits can commit out of generation order. A moment past the read horizon could cover an edit
+    // that is still open, and a client that continues from that moment would never receive it.
     private static async Task<long> ResolveEffectiveBranchGenerationAsync(
         VersionCommandScope scope,
         (Guid VersionId, long StoredBranchGeneration) version,
@@ -92,8 +95,11 @@ internal sealed partial class PostgresVersionManager
         await using var command = new NpgsqlCommand("""
             SELECT GREATEST(
                 @branch_gen,
-                COALESCE((SELECT MAX(branch_gen) FROM honua.version_edits WHERE version_id = @version), 0),
-                COALESCE((SELECT MAX(generation) FROM honua.feature_changes WHERE version_id = @version), 0))
+                LEAST(
+                    honua.feature_change_read_horizon(),
+                    GREATEST(
+                        COALESCE((SELECT MAX(branch_gen) FROM honua.version_edits WHERE version_id = @version), 0),
+                        COALESCE((SELECT MAX(generation) FROM honua.feature_changes WHERE version_id = @version), 0))))
             """, scope.Connection, scope.Transaction);
         command.Parameters.AddWithValue("branch_gen", version.StoredBranchGeneration);
         command.Parameters.AddWithValue("version", version.VersionId);

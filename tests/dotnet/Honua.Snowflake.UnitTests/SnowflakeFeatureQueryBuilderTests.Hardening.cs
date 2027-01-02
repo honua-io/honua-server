@@ -86,6 +86,24 @@ public partial class SnowflakeFeatureQueryBuilderTests
         Assert.DoesNotContain("ORDER BY \"REGION\"", result.Sql, StringComparison.Ordinal);
     }
 
+    [UnitTest]
+    public void BuildStatistics_PagedAndOrderedByAStatistic_BreaksTiesByTheMissingGroupFields()
+    {
+        string[] declared = ["Region", "Kind", "AREA"];
+        var query = new FeatureQuery
+        {
+            GroupByFields = ["Region", "Kind"],
+            OutStatistics = [new StatisticDefinition { StatisticType = StatisticType.Count, OnStatisticField = "AREA", OutStatisticFieldName = "CNT" }],
+            OrderBy = [OrderByClause.Desc("CNT"), OrderByClause.Desc("Kind")],
+            Limit = 2,
+            Offset = 2
+        };
+
+        var result = SnowflakeFeatureQueryBuilder.BuildStatistics(BuildMapping(), query, declared);
+
+        Assert.Contains("ORDER BY \"CNT\" DESC, \"Kind\" DESC, \"Region\" ASC", result.Sql, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void BuildQueries_NegativeLimit_ClampsLimitToZero()
     {

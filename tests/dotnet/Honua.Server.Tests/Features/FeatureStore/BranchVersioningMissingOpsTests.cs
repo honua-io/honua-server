@@ -120,6 +120,43 @@ public sealed partial class BranchVersioningMissingOpsTests : IClassFixture<Priv
         editSession.Moment.Should().BeGreaterThanOrEqualTo(maxEditGen);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.VersionManagement)]
+    public async Task GetDifferencesAsync_EditsCommitOutOfGenerationOrder_ContinuationReturnsTheLateEdit()
+    {
+        const long lateObjectId = 990001;
+        var store = CreateFeatureStore();
+        var manager = CreateVersionManager();
+        var (version, _, _) = await SeedDifferenceScenarioAsync(store, manager);
+
+        await using var lateWriter = await OpenSchemaConnectionAsync();
+        await using var lateTransaction = await lateWriter.BeginTransactionAsync();
+        await using (var insert = new NpgsqlCommand("""
+            INSERT INTO honua.version_edits (version_id, layer_id, objectid, operation, attributes)
+            VALUES ($1, $2, $3, 1, '{"name":"Late"}'::jsonb)
+            """, lateWriter, lateTransaction))
+        {
+            insert.Parameters.AddWithValue(version.VersionId);
+            insert.Parameters.AddWithValue(PointsLayerId);
+            insert.Parameters.AddWithValue(lateObjectId);
+            await insert.ExecuteNonQueryAsync();
+        }
+
+        await store.ApplyEditsAsync(PointsLayerId, FeatureEditBatch.Create(
+            creates: [BuildFeature("CommittedFirst", (5, 5))],
+            versionContext: VersionContext.ForVersion(version)), CancellationToken.None);
+
+        var beforeLateCommit = await manager.GetDifferencesAsync(
+            new VersionDifferencesRequest { VersionId = version.VersionId }, CancellationToken.None);
+        await lateTransaction.CommitAsync();
+        var continuation = await manager.GetDifferencesAsync(
+            new VersionDifferencesRequest { VersionId = version.VersionId, FromMoment = beforeLateCommit.ToMoment },
+            CancellationToken.None);
+
+        beforeLateCommit.Differences.Should().HaveCount(5);
+        continuation.Differences.Should().Contain(difference => difference.ObjectId == lateObjectId);
+    }
+
     private static async Task<(GdbVersion Version, Feature BaseA, Feature BaseB)> SeedDifferenceScenarioAsync(
         PostgresFeatureStoreRefactored store,
         PostgresVersionManager manager)

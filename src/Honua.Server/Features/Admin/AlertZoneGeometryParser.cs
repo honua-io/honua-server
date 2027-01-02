@@ -56,6 +56,13 @@ internal static class AlertZoneGeometryParser
                 return false;
             }
 
+            if (geometry.IsEmpty)
+            {
+                wkb = null;
+                error = "Zone geometry must not be empty.";
+                return false;
+            }
+
             wkb = _wkbWriter.Write(geometry);
             error = string.Empty;
             return true;

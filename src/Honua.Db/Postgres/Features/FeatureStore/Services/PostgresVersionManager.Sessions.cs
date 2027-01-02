@@ -84,6 +84,7 @@ internal sealed partial class PostgresVersionManager
     {
         var owner = NormalizeOwner(request.Owner);
         var lease = ResolveSessionLease(request.LeaseDuration);
+        await CatchUpPrefixAsync(cancellationToken).ConfigureAwait(false);
 
         var (txConnection, dbTransaction) = await _connectionProvider
             .OpenTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken)
@@ -116,6 +117,12 @@ internal sealed partial class PostgresVersionManager
 
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         return session;
+    }
+
+    private async Task CatchUpPrefixAsync(CancellationToken cancellationToken)
+    {
+        await using var publisher = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        _ = await FeatureChangePrefix.CatchUpAsync(publisher, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<bool> StopSessionAsync(
@@ -392,15 +399,23 @@ internal sealed partial class PostgresVersionManager
         SessionTx ctx,
         CancellationToken cancellationToken)
     {
+        var (state, storedGeneration) = await LockVersionRowAsync(ctx, cancellationToken).ConfigureAwait(false);
+        var branchGeneration = await ResolveEffectiveBranchGenerationAsync(
+            new VersionCommandScope(ctx.Connection, ctx.Transaction),
+            (ctx.VersionId, storedGeneration),
+            cancellationToken).ConfigureAwait(false);
+        return (state, branchGeneration);
+    }
+
+    private static async Task<(VersionState State, long StoredBranchGeneration)> LockVersionRowAsync(
+        SessionTx ctx,
+        CancellationToken cancellationToken)
+    {
         await using var command = new NpgsqlCommand("""
-            SELECT v.state,
-                   GREATEST(
-                       v.branch_gen,
-                       COALESCE((SELECT MAX(branch_gen) FROM honua.version_edits WHERE version_id = v.version_id), 0),
-                       COALESCE((SELECT MAX(generation) FROM honua.feature_changes WHERE version_id = v.version_id), 0))
-            FROM honua.gdb_versions v
-            WHERE v.version_id = @id AND v.state <> 3
-            FOR UPDATE OF v
+            SELECT state, branch_gen
+            FROM honua.gdb_versions
+            WHERE version_id = @id AND state <> 3
+            FOR UPDATE
             """, ctx.Connection, ctx.Transaction);
         command.Parameters.AddWithValue("id", ctx.VersionId);
 

@@ -55,6 +55,16 @@ public sealed partial class AlertAdminEndpointsTests
         });
         createWithoutWkt.StatusCode.Should().Be(HttpStatusCode.BadRequest);
 
+        var createWithEmptyGeometry = await _client.PostAsJsonAsync("/api/v1/admin/alerts/zones", new
+        {
+            serviceId,
+            zoneName = "Empty Geometry Zone",
+            wkt = "POLYGON EMPTY",
+            srid = 4326,
+            isActive = true
+        });
+        createWithEmptyGeometry.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
         var zoneId = await CreateZoneAsync(serviceId);
         var updateWithoutWkt = await _client.PutAsJsonAsync($"/api/v1/admin/alerts/zones/{zoneId}", new
         {
