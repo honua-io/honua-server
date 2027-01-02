@@ -32,6 +32,9 @@ internal sealed partial class FeatureDataAccess
     {
         var commitOutcomeUnknown = failure is FeatureEditCommitOutcomeUnknownException;
         var errorCode = FailureCodeOf(failure);
+        EditOperationResult Failed(long? objectId)
+            => CreateFailedOperationResult(errorMessage, objectId, commitOutcomeUnknown) with { ErrorCode = errorCode };
+
         if (!editBatch.Operations.IsDefaultOrEmpty)
         {
             var createResults = ImmutableArray.CreateBuilder<EditOperationResult>();
@@ -43,22 +46,13 @@ internal sealed partial class FeatureDataAccess
                 switch (operation.Kind)
                 {
                     case FeatureEditOperationKind.Create:
-                        createResults.Add(CreateFailedOperationResult(
-                            errorMessage,
-                            objectId: null,
-                            commitOutcomeUnknown) with { ErrorCode = errorCode });
+                        createResults.Add(Failed(null));
                         break;
                     case FeatureEditOperationKind.Update:
-                        updateResults.Add(CreateFailedOperationResult(
-                            errorMessage,
-                            operation.Feature?.Id,
-                            commitOutcomeUnknown) with { ErrorCode = errorCode });
+                        updateResults.Add(Failed(operation.Feature?.Id));
                         break;
                     case FeatureEditOperationKind.Delete:
-                        deleteResults.Add(CreateFailedOperationResult(
-                            errorMessage,
-                            operation.ObjectId,
-                            commitOutcomeUnknown) with { ErrorCode = errorCode });
+                        deleteResults.Add(Failed(operation.ObjectId));
                         break;
                 }
             }
@@ -70,12 +64,9 @@ internal sealed partial class FeatureDataAccess
         }
 
         return (
-            System.Linq.Enumerable.Select(editBatch.Creates, _ => CreateFailedOperationResult(
-                errorMessage,
-                objectId: null,
-                commitOutcomeUnknown) with { ErrorCode = errorCode }).ToImmutableArray(),
-            System.Linq.Enumerable.Select(editBatch.Updates, feature => CreateFailedOperationResult(errorMessage, feature.Id, commitOutcomeUnknown) with { ErrorCode = errorCode }).ToImmutableArray(),
-            System.Linq.Enumerable.Select(editBatch.Deletes, id => CreateFailedOperationResult(errorMessage, id, commitOutcomeUnknown) with { ErrorCode = errorCode }).ToImmutableArray());
+            System.Linq.Enumerable.Select(editBatch.Creates, _ => Failed(null)).ToImmutableArray(),
+            System.Linq.Enumerable.Select(editBatch.Updates, feature => Failed(feature.Id)).ToImmutableArray(),
+            System.Linq.Enumerable.Select(editBatch.Deletes, id => Failed(id)).ToImmutableArray());
     }
 
     private const int GenericFailureCode = 1000;
