@@ -308,7 +308,8 @@ public sealed class SharedStateRetentionSweeperTests
     public async Task RunTickAsync_JobStoreAndSharedStateStoreFail_SweepsRemainingStoresAndThrowsAggregateException()
     {
         var failingJobSweeper = await CreateDisposedJobStoreSweeperAsync();
-        var failingStore = new FailingExpiredRowSweep(new InvalidOperationException("lock timeout"));
+        var lockTimeout = new InvalidOperationException("lock timeout");
+        var failingStore = new FailingExpiredRowSweep(lockTimeout);
         var healthy = new CountingExpiredRowSweep([1]);
         using var logs = new ErrorLogCapture();
         var sharedState = new SharedStateRetentionSweeper(
@@ -324,7 +325,7 @@ public sealed class SharedStateRetentionSweeperTests
 
         var thrown = await act.Should().ThrowAsync<AggregateException>();
         thrown.Which.InnerExceptions.Should().ContainSingle(ex => ex is ObjectDisposedException);
-        thrown.Which.InnerExceptions.Should().ContainSingle(ex => ex is InvalidOperationException);
+        thrown.Which.InnerExceptions.Should().ContainSingle(ex => ReferenceEquals(ex, lockTimeout));
         healthy.Calls.Should().Be(1);
         logs.Diagnostics.Should().Contain("Job store retention sweep failed").And.Contain(nameof(FailingExpiredRowSweep));
     }
