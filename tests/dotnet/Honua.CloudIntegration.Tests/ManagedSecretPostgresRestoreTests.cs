@@ -75,7 +75,7 @@ public sealed class ManagedSecretPostgresRestoreTests(LocalSubstratePostgresFixt
         using var custody = new ManagedSecretRestoreCustody();
         var database = await postgres.CreateMigratedServerDatabaseAsync();
         await WriteProtectedRecordsAsync(database, custody);
-        await ExecuteAsync(database, $"UPDATE honua.{table} SET payload = '\x00'");
+        await ExecuteAsync(database, $"UPDATE honua.{table} SET payload = '\\x00'");
 
         await using (var services = CreateServices(database, custody.Open()))
         {
@@ -94,7 +94,7 @@ public sealed class ManagedSecretPostgresRestoreTests(LocalSubstratePostgresFixt
         using var custody = new ManagedSecretRestoreCustody();
         var database = await postgres.CreateMigratedServerDatabaseAsync();
         await WriteProtectedRecordsAsync(database, custody);
-        await ExecuteAsync(database, "UPDATE honua.security_tokens SET payload = '\x00' WHERE payload IS NOT NULL");
+        await ExecuteAsync(database, "UPDATE honua.security_tokens SET payload = '\\x00' WHERE payload IS NOT NULL");
 
         await AssertRefusedAsync(database, custody.Open(), "the persisted key ring");
     }

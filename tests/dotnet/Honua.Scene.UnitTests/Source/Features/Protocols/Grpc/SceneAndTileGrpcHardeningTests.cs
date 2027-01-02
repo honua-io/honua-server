@@ -326,15 +326,15 @@ public sealed class SceneAndTileGrpcHardeningTests
     private static async Task WriteTransformFixtureAsync(string tempRoot, Func<string, string> transformOf)
     {
         string Tile(string nodeId, string uri)
-            => $$"""{"boundingVolume":{"box":[0,0,0,1,0,0,0,1,0,0,0,1]},"geometricError":1,"transform":[{{transformOf(nodeId)}}],"content":{"uri":"{{uri}}"}}""";
+            => $$$"""{"boundingVolume":{"box":[0,0,0,1,0,0,0,1,0,0,0,1]},"geometricError":1,"transform":[{{{transformOf(nodeId)}}}],"content":{"uri":"{{{uri}}}"}}""";
 
         await File.WriteAllBytesAsync(Path.Join(tempRoot, "tile.glb"), [0x01]);
         await File.WriteAllTextAsync(
             Path.Join(tempRoot, "tileset.json"),
-            $$"""{"asset":{"version":"1.1"},"geometricError":10,"root":{"boundingVolume":{"box":[0,0,0,1,0,0,0,1,0,0,0,1]},"geometricError":5,"children":[{{Tile("0-0", "tile.glb")}},{{Tile("0-1", "child.json")}}]}}""");
+            $$$"""{"asset":{"version":"1.1"},"geometricError":10,"root":{"boundingVolume":{"box":[0,0,0,1,0,0,0,1,0,0,0,1]},"geometricError":5,"children":[{{{Tile("0-0", "tile.glb")}}},{{{Tile("0-1", "child.json")}}}]}}""");
         await File.WriteAllTextAsync(
             Path.Join(tempRoot, "child.json"),
-            $$"""{"asset":{"version":"1.1"},"geometricError":5,"root":{{Tile("0-1-ext", "tile.glb")}}}""");
+            $$$"""{"asset":{"version":"1.1"},"geometricError":5,"root":{{{Tile("0-1-ext", "tile.glb")}}}}""");
     }
 
     private static string CreateTempDirectory(string prefix)
