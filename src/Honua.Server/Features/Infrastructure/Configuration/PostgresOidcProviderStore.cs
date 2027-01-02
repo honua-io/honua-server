@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Concurrent;
 using Honua.Core.Features.Identity.Abstractions;
 using Honua.Core.Features.Identity.Domain;
 
@@ -13,9 +14,12 @@ internal sealed class PostgresOidcProviderStore(PostgresConfigurationDocuments d
     private static readonly ConfigurationCollection<OidcProviderConfiguration> Collection =
         new(DocumentKind, SharedConfigurationJsonContext.Default.OidcProviderConfiguration);
     private readonly ConfigurationCollectionStore<OidcProviderConfiguration> _store = new(documents, Collection);
+    private readonly ConcurrentDictionary<Guid, OidcProviderTestResult> _lastTestResults = new();
 
     public async Task<IReadOnlyList<OidcProviderConfiguration>> ListProvidersAsync(CancellationToken cancellationToken = default)
-        => (await _store.ReadAsync(cancellationToken).ConfigureAwait(false)).Documents.Select(document => document.Value).ToArray();
+        => (await _store.ReadAsync(cancellationToken).ConfigureAwait(false)).Documents
+            .Select(document => ApplyLastTestResult(document.Value))
+            .ToArray();
 
     internal Task<int> CountConfiguredProvidersAsync(CancellationToken cancellationToken = default)
         => documents.CountAsync(DocumentKind, cancellationToken);
@@ -47,19 +51,38 @@ internal sealed class PostgresOidcProviderStore(PostgresConfigurationDocuments d
         throw new ConfigurationWriteConflictException();
     }
 
-    public Task<OidcProviderConfiguration?> UpdateProviderAsync(Guid providerId, Func<OidcProviderConfiguration, OidcProviderConfiguration> update, CancellationToken cancellationToken = default)
-        => _store.MutateAsync(providerId.ToString("D"), current => current is null ? null : update(current), cancellationToken);
+    public async Task<OidcProviderConfiguration?> UpdateProviderAsync(Guid providerId, Func<OidcProviderConfiguration, OidcProviderConfiguration> update, CancellationToken cancellationToken = default)
+    {
+        var updated = await _store.MutateAsync(providerId.ToString("D"), current => current is null ? null : update(current), cancellationToken).ConfigureAwait(false);
+        if (updated is not null)
+        {
+            _lastTestResults.TryRemove(providerId, out _);
+        }
 
-    public Task<bool> DeleteProviderAsync(Guid providerId, CancellationToken cancellationToken = default)
-        => _store.DeleteAsync(providerId.ToString("D"), cancellationToken);
+        return updated;
+    }
+
+    public async Task<bool> DeleteProviderAsync(Guid providerId, CancellationToken cancellationToken = default)
+    {
+        var deleted = await _store.DeleteAsync(providerId.ToString("D"), cancellationToken).ConfigureAwait(false);
+        _lastTestResults.TryRemove(providerId, out _);
+        return deleted;
+    }
 
     public async Task<OidcProviderTestResult> TestProviderAsync(Guid providerId, CancellationToken cancellationToken = default)
     {
         var result = await OidcProviderDiscoveryProbe.TestAsync(await GetProviderAsync(providerId, cancellationToken).ConfigureAwait(false),
             httpClientFactory, cancellationToken).ConfigureAwait(false);
-        await UpdateProviderAsync(providerId, current => WithTestResult(current, result), cancellationToken).ConfigureAwait(false);
+        // Keep probe outcomes outside configuration_documents so testing neither adds a revision
+        // (which would block Undo on the previous edit) nor bumps configuration_generation.
+        _lastTestResults[providerId] = result;
         return result;
     }
+
+    private OidcProviderConfiguration ApplyLastTestResult(OidcProviderConfiguration provider)
+        => _lastTestResults.TryGetValue(provider.ProviderId, out var result)
+            ? WithTestResult(provider, result)
+            : provider;
 
     internal static OidcProviderConfiguration WithTestResult(OidcProviderConfiguration current, OidcProviderTestResult result) => new()
     {
