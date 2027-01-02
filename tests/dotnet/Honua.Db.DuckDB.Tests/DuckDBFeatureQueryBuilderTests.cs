@@ -305,6 +305,29 @@ public class DuckDBFeatureQueryBuilderTests
     }
 
     [Fact]
+    public void BuildStatisticsQuery_PagedWithOrderByStatisticAlias_BreaksTiesByGroupByField()
+    {
+        var query = new FeatureQuery
+        {
+            OutStatistics = ImmutableArray.Create(
+                new StatisticDefinition
+                {
+                    StatisticType = StatisticType.Count,
+                    OnStatisticField = "name",
+                    OutStatisticFieldName = "count_name"
+                }),
+            GroupByFields = ImmutableArray.Create("type"),
+            OrderBy = ImmutableArray.Create(new OrderByClause("count_name", ascending: false)),
+            Limit = 2,
+            Offset = 2
+        };
+
+        var result = _builder.BuildStatisticsQuery(TestLayerId, query);
+
+        Assert.Contains("ORDER BY \"count_name\" DESC, \"type\" ASC LIMIT", result.Sql);
+    }
+
+    [Fact]
     public void BuildStatisticsQuery_WithNonAsciiAlias_QuotesAliasInOrderBy()
     {
         var query = new FeatureQuery

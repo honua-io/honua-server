@@ -1378,6 +1378,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         var statistics = query.OutStatistics.GetValueOrDefault();
         var groupByFields = query.GroupByFields.GetValueOrDefault();
         var expressions = new List<string>(orderBy.Length);
+        var unorderedGroupPositions = Enumerable.Range(1, groupByFields.IsDefault ? 0 : groupByFields.Length).ToList();
         foreach (var clause in orderBy)
         {
             string expression;
@@ -1404,10 +1405,18 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
                 // JSONB key reuses the exact grouped expression: resolving it again binds
                 // a new parameter, which PostgreSQL treats as a different expression and
                 // rejects with 42803 even when both parameter values name the same key.
-                expression = (groupByFields.IndexOf(groupField) + 1).ToString(CultureInfo.InvariantCulture);
+                var groupPosition = groupByFields.IndexOf(groupField) + 1;
+                unorderedGroupPositions.Remove(groupPosition);
+                expression = groupPosition.ToString(CultureInfo.InvariantCulture);
             }
 
             expressions.Add($"{expression} {(clause.Ascending ? "ASC" : "DESC")}{FeatureQueryBuilder.GetNullOrderingSuffix(clause.NullOrdering)}");
+        }
+
+        if (RelationalFeatureStoreHelpers.IsPaged(query))
+        {
+            expressions.AddRange(unorderedGroupPositions
+                .Select(static position => $"{position.ToString(CultureInfo.InvariantCulture)} ASC"));
         }
 
         sql.Append(CultureInfo.InvariantCulture, $" ORDER BY {string.Join(", ", expressions)}");

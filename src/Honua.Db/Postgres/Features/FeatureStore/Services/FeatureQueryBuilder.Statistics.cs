@@ -253,7 +253,7 @@ internal sealed partial class FeatureQueryBuilder
             first = false;
         }
 
-        if (RelationalFeatureStoreHelpers.RequiresPrimaryKeyPageOrder(query)
+        if (RelationalFeatureStoreHelpers.IsPaged(query)
             && groupByFields is { IsDefaultOrEmpty: false } groups)
         {
             AppendMissingGroupByTieBreakers(sql, orderedExpressions, groups);
