@@ -61,6 +61,7 @@ public static partial class AttributeRuleExpression
     {
         var parsed = value switch
         {
+            ExactRuleNumber exact => exact.ToDouble(),
             double d => d,
             float f => f,
             decimal m => (double)m,

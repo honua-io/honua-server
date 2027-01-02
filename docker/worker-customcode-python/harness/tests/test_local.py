@@ -198,3 +198,22 @@ def test_local_restores_signal_handlers(tmp_path):
     source = tool(tmp_path, "    return GpResult.succeeded()\n")
     assert run_local(source=source, entrypoint="local_tool:execute", params={}, inputs={}, output=tmp_path / "runs") == 0
     assert {signum: signal.getsignal(signum) for signum in previous} == previous
+
+
+@pytest.mark.parametrize("exit_code", [0, 1])
+def test_local_sys_exit_records_failure_terminal_and_receipt(tmp_path, exit_code):
+    source = tool(tmp_path, f"    import sys\n    sys.exit({exit_code})\n")
+    output = tmp_path / "runs"
+
+    assert run_local(source=source, entrypoint="local_tool:execute", params={}, inputs={}, output=output) == 1
+
+    result = receipt(output)
+    assert result["status"] == "failed"
+    assert result["failedPhase"] == "execute"
+    assert result["exitCode"] == 1
+    assert result["error"]["type"] == "SystemExit"
+    assert str(exit_code) in result["error"]["message"]
+    events = [json.loads(line) for line in (output / result["runId"] / "events.jsonl").read_text().splitlines()]
+    assert events[-2]["kind"] == "failure" and events[-2]["error"]["type"] == "SystemExit"
+    assert events[-1]["kind"] == "terminal" and events[-1]["status"] == "failed" and events[-1]["exitCode"] == 1
+    assert events[-1]["phase"] == "execute"

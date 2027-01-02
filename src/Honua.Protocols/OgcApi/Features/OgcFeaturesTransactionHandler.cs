@@ -145,6 +145,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             List<BatchOperationResult> results;
             long?[]? objectIdsByOperationIndex = null;
             var hasErrors = false;
+            var mayHaveCommitted = false;
 
             if (preparedBatch.ShortCircuitResults is { Count: > 0 })
             {
@@ -203,6 +204,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                     cancellationToken,
                     perOperationRequestIds: batchPerOperationRequestIds,
                     perOperationGeometryChangedOverride: batchPerOperationGeometryChanged).ConfigureAwait(false);
+                mayHaveCommitted = editResult.MayHaveCommitted;
 
                 objectIdsByOperationIndex = MapBatchObjectIdsByOperationIndex(
                     batchRequest.Operations.Count,
@@ -292,7 +294,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             };
 
             var statusCode = hasErrors ? DetermineRolledBackBatchStatus(results) : StatusCodes.Status200OK;
-            if (results.Any(result => result.IsSuccess))
+            if (mayHaveCommitted || results.Any(result => result.IsSuccess))
             {
                 await _mutationEventService.InvalidatePublishedLayerAsync(publication, layerId);
             }
@@ -309,7 +311,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
         }
-        catch (Exception ex) when (ex is NotSupportedException || ExceptionMapper.IsLayerSourceRefusal(ex))
+        catch (Exception ex) when (HasClientFacingMapping(ex))
         {
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
@@ -323,6 +325,11 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while processing the batch operation.");
         }
     }
+
+    private static bool HasClientFacingMapping(Exception exception)
+        => exception is NotSupportedException
+            || ExceptionMapper.IsLayerSourceRefusal(exception)
+            || ExceptionMapper.IsRetryableServiceUnavailable(exception);
 
     private static async Task<IResult?> AuthorizeBatchOperationKindsAsync(
         HttpContext context,
@@ -633,6 +640,11 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 var updateResult = editResult.UpdateResults.FirstOrDefault();
                 if (!updateResult.IsSuccess)
                 {
+                    if (editResult.MayHaveCommitted)
+                    {
+                        await _mutationEventService.InvalidatePublishedLayerAsync(publication, layerId).ConfigureAwait(false);
+                    }
+
                     if (updateResult.IsPreconditionFailure)
                     {
                         return CreateConcurrentUpdateResult(updateResult.PreconditionFailureFeature, ifMatch, resource);
@@ -678,11 +690,6 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 HonuaTelemetry.RecordException(Activity.Current, ex);
                 return StandardErrorHelpers.CreateBadRequest(context, "Invalid feature payload.");
             }
-            catch (NotSupportedException ex)
-            {
-                HonuaTelemetry.RecordException(Activity.Current, ex);
-                return StandardErrorHelpers.CreateFromException(context, ex);
-            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -693,7 +700,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
         }
-        catch (Exception ex) when (ex is NotSupportedException || ExceptionMapper.IsLayerSourceRefusal(ex))
+        catch (Exception ex) when (HasClientFacingMapping(ex))
         {
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
@@ -962,6 +969,11 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 var updateResult = editResult.UpdateResults.FirstOrDefault();
                 if (!updateResult.IsSuccess)
                 {
+                    if (editResult.MayHaveCommitted)
+                    {
+                        await _mutationEventService.InvalidatePublishedLayerAsync(publication, layerId).ConfigureAwait(false);
+                    }
+
                     if (updateResult.IsPreconditionFailure)
                     {
                         return CreateConcurrentUpdateResult(updateResult.PreconditionFailureFeature, ifMatch, resource);
@@ -1007,11 +1019,6 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 HonuaTelemetry.RecordException(Activity.Current, ex);
                 return StandardErrorHelpers.CreateBadRequest(context, "Invalid feature payload.");
             }
-            catch (NotSupportedException ex)
-            {
-                HonuaTelemetry.RecordException(Activity.Current, ex);
-                return StandardErrorHelpers.CreateFromException(context, ex);
-            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -1022,7 +1029,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
         }
-        catch (Exception ex) when (ex is NotSupportedException || ExceptionMapper.IsLayerSourceRefusal(ex))
+        catch (Exception ex) when (HasClientFacingMapping(ex))
         {
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
@@ -1895,7 +1902,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             };
         }
 
-        return CreateBatchFailure(operation.Id, editResult.ErrorMessage ?? "Create operation failed.", DetermineBatchFailureStatus(editResult));
+        return CreateBatchEditFailure(operation.Id, editResult, "Create operation failed.");
     }
 
     private static BatchOperationResult MapUpdateEditResult(
@@ -1916,7 +1923,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             };
         }
 
-        return CreateBatchFailure(operation.Id, editResult.ErrorMessage ?? "Update operation failed.", DetermineBatchFailureStatus(editResult));
+        return CreateBatchEditFailure(operation.Id, editResult, "Update operation failed.");
     }
 
     private static BatchOperationResult MapDeleteEditResult(
@@ -1937,8 +1944,19 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             };
         }
 
-        return CreateBatchFailure(operation.Id, editResult.ErrorMessage ?? "Delete operation failed.", DetermineBatchFailureStatus(editResult));
+        return CreateBatchEditFailure(operation.Id, editResult, "Delete operation failed.");
     }
+
+    private static BatchOperationResult CreateBatchEditFailure(
+        string? operationId,
+        EditOperationResult editResult,
+        string fallbackMessage)
+        => CreateBatchFailure(
+            operationId,
+            editResult.IsCommitOutcomeUnknown
+                ? OgcFeatureEditFailureMapper.CommitOutcomeUnknownMessage
+                : editResult.ErrorMessage ?? fallbackMessage,
+            DetermineBatchFailureStatus(editResult));
 
     private static int DetermineBatchFailureStatus(EditOperationResult editResult)
         => OgcFeatureEditFailureMapper.DetermineStatus(editResult);

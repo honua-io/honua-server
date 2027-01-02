@@ -82,6 +82,7 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
 
         var metricsRecorder = new MigrationRunMetricsRecorder();
         metricsRecorder.SampleResources();
+        using var metricsScope = MigrationMetricsAmbient.PushRecorder(metricsRecorder);
 
         try
         {
@@ -90,7 +91,6 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
             using (metricsRecorder.BeginPhase(MigrationCostPerformancePhases.Scan))
             {
                 serviceInfo = await DiscoverServiceAsync(request, cancellationToken).ConfigureAwait(false);
-                metricsRecorder.RecordSourceRequest();
                 inventory = await BuildInventoryArtifactAsync(
                         serviceInfo,
                         request.Username,
@@ -171,6 +171,7 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
 
         var metricsRecorder = new MigrationRunMetricsRecorder();
         metricsRecorder.SampleResources();
+        using var metricsScope = MigrationMetricsAmbient.PushRecorder(metricsRecorder);
 
         // Initialize progress tracking
         var currentProgress = GeoServerImportProgress.CreateInitial(
@@ -206,7 +207,6 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
             using (metricsRecorder.BeginPhase(MigrationCostPerformancePhases.Scan))
             {
                 serviceInfo = await DiscoverServiceAsync(discoveryRequest, cancellationToken);
-                metricsRecorder.RecordSourceRequest();
                 metricsRecorder.SampleResources();
             }
 
@@ -216,11 +216,6 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
             {
                 SourceReview = await ReviewLayerSourcesAsync(serviceInfo, filteredResources.Layers, cancellationToken).ConfigureAwait(false)
             };
-            metricsRecorder.RecordResourceCount(
-                filteredResources.WorkspaceCount +
-                filteredResources.DataStoreCount +
-                filteredResources.LayerCount +
-                filteredResources.StyleCount);
 
             // Estimate total work
             var totalResources = filteredResources.WorkspaceCount + filteredResources.DataStoreCount +
@@ -297,11 +292,6 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
 
         var requestedWorkspaces = request.WorkspaceNames is { Length: > 0 } names ? names : null;
 
-        var dataStores = serviceInfo.DataStores
-            .Where(ds => IsOwnedByRequestedWorkspace(ds.WorkspaceName, requestedWorkspaces) &&
-                (request.DataStoreNames == null || IsResourceRequested(ds.WorkspaceName, ds.Name, request.DataStoreNames)))
-            .ToArray();
-
         var layers = serviceInfo.Layers
             .Where(l => IsOwnedByRequestedWorkspace(l.WorkspaceName, requestedWorkspaces) &&
                 (request.LayerNames == null || IsResourceRequested(l.WorkspaceName, l.Name, request.LayerNames)))
@@ -321,12 +311,6 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
                 .ToArray()
             : Array.Empty<GeoServerLayerGroupInfo>();
 
-        // Scope workspaces to the operator's request. When WorkspaceNames is set we honor
-        // it directly; otherwise, when LayerNames narrows the scope we derive the
-        // workspace set from the selected layers (and any layer groups) so the
-        // catalog-apply loop does not persist honua.services rows for workspaces the
-        // operator never asked to touch. When neither filter is set we
-        // preserve the historical "all workspaces" behavior.
         GeoServerWorkspaceInfo[] workspaces;
         if (requestedWorkspaces != null)
         {
@@ -356,6 +340,13 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
         scopedWorkspaceNameSet.UnionWith(workspaces
             .Where(w => !string.IsNullOrWhiteSpace(w.Name))
             .Select(w => w.Name));
+
+        var dataStores = serviceInfo.DataStores
+            .Where(ds => IsOwnedByRequestedWorkspace(ds.WorkspaceName, requestedWorkspaces) &&
+                (request.DataStoreNames != null
+                    ? IsResourceRequested(ds.WorkspaceName, ds.Name, request.DataStoreNames)
+                    : request.LayerNames == null || IsDataStoreNeededForLayers(ds, layers, scopedWorkspaceNameSet)))
+            .ToArray();
 
         return new FilteredResources
         {
@@ -504,9 +495,14 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
         }
     }
 
-    private GeoServerImportResult CreateDryRunResult(GeoServerServiceInfo serviceInfo, FilteredResources resources, GeoServerImportRequest request, TimeSpan duration)
+    private GeoServerImportResult CreateDryRunResult(ImportFlowContext flow, MigrationApplyPlanArtifact dryRunPlan)
     {
+        var serviceInfo = flow.ServiceInfo;
+        var resources = flow.FilteredResources;
+        var request = flow.Request;
+        var duration = flow.Stopwatch.Elapsed;
         var importedResources = new List<GeoServerImportedResource>();
+        var layerNotesContext = BuildDryRunLayerNotesContext(resources, dryRunPlan);
 
         // Add what would be imported
         foreach (var workspace in resources.Workspaces)
@@ -537,9 +533,7 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
                 ResourceType = "Layer",
                 Name = layer.Name,
                 WorkspaceName = layer.WorkspaceName,
-                Notes = string.Join(' ', resources.SourceReview[GetLayerId(layer)].Select(static item => item.Reason)) is { Length: > 0 } reasons
-                    ? $"Would need manual review. {reasons}"
-                    : "Would be created"
+                Notes = DescribeDryRunLayerNotes(layer, layerNotesContext)
             });
         }
 
@@ -643,6 +637,9 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
 
         [LoggerMessage(79947, LogLevel.Warning, "The failure of GeoServer import {JobId} could not be recorded on its migration run")]
         public static partial void MigrationRunFailureNotRecorded(ILogger logger, string jobId, Exception exception);
+
+        [LoggerMessage(79948, LogLevel.Warning, "The completion of GeoServer migration run {RunId} could not be recorded in the migration run catalog")]
+        public static partial void MigrationRunCompletionNotRecorded(ILogger logger, string runId, Exception exception);
 
         [LoggerMessage(7993, LogLevel.Warning, "GeoServer import was cancelled")]
         public static partial void ImportCancelled(ILogger logger);

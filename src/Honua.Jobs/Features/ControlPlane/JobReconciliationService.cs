@@ -338,14 +338,14 @@ internal sealed partial class JobReconciliationService(
 
             Log.HeartbeatExpiredFailed(logger, preFail.OperationId, preFail.AttemptCount);
 
-            var failed = preFail with
+            var failed = ExecutionJobCancellationHelper.SettleTerminal(preFail, preFail with
             {
                 Status = ExecutionJobStatus.Failed,
                 UpdatedAt = now,
                 CompletedAt = now,
                 ErrorMessage = $"Worker heartbeat expired after {preFail.AttemptCount} attempt(s).",
                 CurrentPhase = "Failed (heartbeat expired)"
-            };
+            });
             if (!await jobStore.TrySetAsync(failed, cancellationToken: cancellationToken).ConfigureAwait(false))
             {
                 return false;
@@ -436,7 +436,7 @@ internal sealed partial class JobReconciliationService(
             current = stopped;
         }
 
-        var failed = ExecutionJobCancellationHelper.KeepPolicyFailure(current, current with
+        var failed = ExecutionJobCancellationHelper.SettleTerminal(current, current with
         {
             Status = ExecutionJobStatus.Failed,
             UpdatedAt = now,
@@ -580,7 +580,7 @@ internal sealed partial class JobReconciliationService(
                 ? [.. job.Warnings, JobExecutionService.CommittedCancellationWarning] : job.Warnings,
             CurrentPhase = job.CommittedEffectReferences.Count > 0 ? "Cancelled after committed effects" : "Cancelled"
         };
-        cancelledJob = ExecutionJobCancellationHelper.KeepPolicyFailure(job, cancelledJob);
+        cancelledJob = ExecutionJobCancellationHelper.SettleTerminal(job, cancelledJob);
         if (!await jobStore.TrySetAsync(cancelledJob, cancellationToken: cancellationToken).ConfigureAwait(false))
         {
             return false;

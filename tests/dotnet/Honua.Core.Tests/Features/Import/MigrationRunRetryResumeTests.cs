@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Diagnostics;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Migration.Domain;
 using Honua.Core.Features.Migration.Services;
@@ -175,6 +176,53 @@ public sealed class MigrationRunRetryResumeTests
         totals.ResumeFromCheckpoint.Should().BeTrue();
         totals.IdempotentReplayCount.Should().Be(1);
         totals.CancellationCount.Should().Be(1);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void SampleResources_RecordsRunCpuDeltaRatherThanCumulativeProcessCpu()
+    {
+        using var process = Process.GetCurrentProcess();
+        while (process.TotalProcessorTime.TotalMilliseconds < 100)
+        {
+            _ = Math.Sqrt(12345.6789);
+        }
+
+        var baselineCpuMs = (long)process.TotalProcessorTime.TotalMilliseconds;
+        var recorder = new MigrationRunMetricsRecorder();
+        var sample = recorder.SampleResources();
+        var artifact = recorder.Build(
+            sourceKind: "geoserver-rest",
+            sourceFamily: MigrationCostPerformanceSourceFamilies.GeoServerRest,
+            source: TestSource(),
+            measurementScope: "cpu-delta");
+
+        sample.CpuMilliseconds.Should().NotBeNull();
+        sample.CpuMilliseconds!.Value.Should().BeGreaterThanOrEqualTo(0).And.BeLessThan(baselineCpuMs);
+        artifact.Totals.CpuMilliseconds.Should().Match(cpu => cpu == null || cpu.Value < baselineCpuMs);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void SampleResources_WithInjectableCpuReader_RecordsNonNegativeDeltaFromBaseline()
+    {
+        var currentCpu = TimeSpan.FromMinutes(10);
+        var recorder = new MigrationRunMetricsRecorder(DateTimeOffset.UtcNow, () => currentCpu);
+
+        currentCpu = TimeSpan.FromMinutes(10) - TimeSpan.FromMilliseconds(5);
+        var regressedSample = recorder.SampleResources();
+        regressedSample.CpuMilliseconds.Should().Be(0);
+
+        currentCpu = TimeSpan.FromMinutes(10) + TimeSpan.FromMilliseconds(250);
+        var sample = recorder.SampleResources();
+        var artifact = recorder.Build(
+            sourceKind: "geoserver-rest",
+            sourceFamily: MigrationCostPerformanceSourceFamilies.GeoServerRest,
+            source: TestSource(),
+            measurementScope: "cpu-delta-deterministic");
+
+        sample.CpuMilliseconds.Should().Be(250);
+        artifact.Totals.CpuMilliseconds.Should().Be(250);
     }
 
     private static MigrationSourceIdentity TestSource() => new()

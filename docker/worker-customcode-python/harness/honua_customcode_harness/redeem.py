@@ -17,7 +17,14 @@ from urllib.parse import quote, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 CODE_HEADER = "X-Honua-Redemption-Code"
-RETRYABLE_STATUS = frozenset({409, 429, 500, 502, 503, 504})
+RETRYABLE_STATUS = frozenset({
+    HTTPStatus.CONFLICT,
+    HTTPStatus.TOO_MANY_REQUESTS,
+    HTTPStatus.INTERNAL_SERVER_ERROR,
+    HTTPStatus.BAD_GATEWAY,
+    HTTPStatus.SERVICE_UNAVAILABLE,
+    HTTPStatus.GATEWAY_TIMEOUT,
+})
 RETRY_WINDOW_SECONDS = 120
 RETRY_PAUSE_SECONDS = 2
 MAX_CAPABILITY_BYTES = 256

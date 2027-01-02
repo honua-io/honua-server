@@ -258,6 +258,8 @@ public static class RasterExecutionTelemetry
         RasterTelemetryOutcome.TimedOut => "timed-out",
         RasterTelemetryOutcome.Promoted => "promoted",
         RasterTelemetryOutcome.Refused => "refused",
+        RasterTelemetryOutcome.InProgress => "in-progress",
+        RasterTelemetryOutcome.Unknown => "unknown",
         _ => throw new ArgumentOutOfRangeException(nameof(outcome), outcome, "Unknown raster outcome."),
     };
 

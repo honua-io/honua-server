@@ -214,7 +214,8 @@ internal static partial class FeatureServerEndpoints
             return authorizationError;
         }
 
-        var (request, bodyFilterValues, readError, errorResult) = await TryReadDeleteFeaturesRequestAsync(context.Request, cancellationToken);
+        var (request, bodyFilterValues, readError, errorResult) = await TryReadDeleteFeaturesRequestAsync(
+            context.Request, queryValidator, cancellationToken);
         if (request == null)
         {
             if (errorResult != null)
@@ -372,97 +373,40 @@ internal static partial class FeatureServerEndpoints
             receipt = EditReceipt.ForApplyEdits(idempotencyStore.ClaimReceipt(idempotencyScope, reservationToken));
         }
 
-        var mayHaveCommitted = false;
+        var reservationState = new FilteredDeleteReservationState();
         try
         {
-            var queryResult = await prepared!.FindMatchesAsync(cancellationToken).ConfigureAwait(false);
-            if (queryResult.HasMoreResults)
-            {
-                return StandardErrorHelpers.CreateBadRequest(
-                    context,
-                    "deleteFeatures filter matched more features than the configured query limit.",
-                    ["Narrow the where or geometry filter, or delete by explicit objectIds."]);
-            }
-
-            var ids = queryResult.Items
-                .Select(feature => (object)GeoServicesObjectIdFieldResolver.ResolveObjectIdValue(feature, prepared.ObjectIdFieldName))
-                .ToArray();
-
-            if (ids.Length == 0)
-            {
-                var emptyResponse = new ApplyEditsResponse
-                {
-                    AddResults = [],
-                    UpdateResults = [],
-                    DeleteResults = [],
-                    Success = true,
-                    EditMoment = ResolveEditMoment(context)
-                };
-                if (idempotencyStore is not null && heldReservation is { } emptyScope && heldReservationToken is { } emptyToken)
-                {
-                    mayHaveCommitted = true;
-                    await idempotencyStore.SetAsync(emptyScope, emptyToken, emptyResponse, CancellationToken.None).ConfigureAwait(false);
-                }
-
-                return StampEditMoment(
-                    context,
-                    request,
-                    Results.Json(emptyResponse, FeatureServerJsonContext.Default.ApplyEditsResponse, contentType: "application/json"));
-            }
-
-            request.Deletes = ids;
-            ApplyStandaloneEditDefaults(request);
-
-            if (ids.Length > DeleteBatchSize(editLimits))
-            {
-                var call = new DeleteFeaturesCall
+            var run = await RunFilteredDeleteWithRetriesAsync(
+                context,
+                new FilteredDeleteRun
                 {
                     ServiceId = serviceId,
                     LayerId = layerId,
                     Request = request,
+                    Prepared = prepared!,
                     EditLimits = editLimits,
-                    IdsFromFilter = true,
-                };
-                return StampEditMoment(context, request, await DeleteInSharedBatchesAsync(context, call, cancellationToken).ConfigureAwait(false));
-            }
+                    Receipt = receipt,
+                    ReservationState = reservationState,
+                },
+                cancellationToken).ConfigureAwait(false);
 
-            var editsHandler = ResolveEditsHandler(context);
-            mayHaveCommitted = true;
-            var result = await editsHandler.HandleApplyEditsAsync(
-                serviceId,
-                layerId,
-                request,
-                editLimits,
-                new ApplyEditsIdempotencyChoice(null) { WriteOutcome = new EditWriteOutcome { Receipt = receipt } },
-                cancellationToken: cancellationToken).ConfigureAwait(false);
-
-            if (idempotencyStore is not null && heldReservation is { } recordScope && heldReservationToken is { } recordToken)
+            if (idempotencyStore is not null &&
+                heldReservation is { } recordScope &&
+                heldReservationToken is { } recordToken &&
+                run.CommittedResponse is { } committedResponse)
             {
-                if (result is Microsoft.AspNetCore.Http.HttpResults.JsonHttpResult<ApplyEditsResponse> { Value: { } response })
-                {
-                    if (HasCommittedEditResult(response))
-                    {
-                        await idempotencyStore.SetAsync(recordScope, recordToken, response, CancellationToken.None).ConfigureAwait(false);
-                    }
-                    else if (!HasCommitOutcomeUnknown(response))
-                    {
-                        mayHaveCommitted = false;
-                    }
-                }
-                else if (ResolveLayerResultStatusCode(result) is >= 400 and < 500)
-                {
-                    mayHaveCommitted = false;
-                }
+                reservationState.MayHaveCommitted = true;
+                await idempotencyStore.SetAsync(recordScope, recordToken, committedResponse, CancellationToken.None).ConfigureAwait(false);
             }
 
-            return StampEditMoment(context, request, result);
+            return StampEditMoment(context, request, run.Result);
         }
         finally
         {
             if (idempotencyStore is not null &&
                 heldReservation is { } releaseScope &&
                 heldReservationToken is { } releaseToken &&
-                !mayHaveCommitted)
+                !reservationState.MayHaveCommitted)
             {
                 await idempotencyStore.ReleaseAsync(releaseScope, releaseToken).ConfigureAwait(false);
             }
@@ -500,6 +444,8 @@ internal static partial class FeatureServerEndpoints
         string ObjectIdFieldName)
     {
         internal required MetadataV2Layer Publication { get; init; }
+
+        internal DeleteRowGuard RowGuard { get; init; }
 
         internal async Task<QueryResult<Feature>> FindMatchesAsync(CancellationToken cancellationToken)
         {
@@ -585,14 +531,16 @@ internal static partial class FeatureServerEndpoints
             return (null, sourceError);
         }
 
+        var versioned = versionContext is { IsDefault: false };
         var objectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
         var query = new FeatureQuery
         {
             Where = whereClause,
             Limit = limits.Query.MaxRecordCount,
             SpatialReferenceSrid = resource.ReadSrid(),
-            OutFields = [objectIdFieldName],
-            VersionContext = versionContext is { IsDefault: false } ? versionContext : null
+            OutFields = versioned ? [objectIdFieldName] : null,
+            VersionContext = versioned ? versionContext : null,
+            IncludeReadStateToken = !versioned
         };
 
         if (!string.IsNullOrWhiteSpace(geometry))
@@ -649,7 +597,12 @@ internal static partial class FeatureServerEndpoints
             ? narrowed.Query with { Where = null, SqlFilter = null, EnforcedSqlFilter = narrowed.Query.SqlFilter }
             : narrowed.Query;
 
-        return (new PreparedFilteredDeleteQuery(featureReader!, storageLayerId.Value, queryToRun, objectIdFieldName) { Publication = publication }, null);
+        var rowGuard = versioned ? DeleteRowGuard.VersionManaged : DeleteRowGuard.StateToken;
+        return (new PreparedFilteredDeleteQuery(featureReader!, storageLayerId.Value, queryToRun, objectIdFieldName)
+        {
+            Publication = publication,
+            RowGuard = rowGuard,
+        }, null);
     }
 
     private static async Task<(IFeatureReader? Reader, bool IsExternalSource, IResult? Error)> ResolveDeleteReaderAsync(
@@ -1683,7 +1636,7 @@ internal static partial class FeatureServerEndpoints
             request.AssetMaps = [assetMaps];
         }
 
-        if (GetValueString(values, "datumTransformation") is { } datumTransformation && !string.IsNullOrWhiteSpace(datumTransformation))
+        if (GetValueString(values, "datumTransformation") is { } datumTransformation && !IsEmptyEditPayload(datumTransformation))
         {
             request.DatumTransformation = datumTransformation;
         }
@@ -1704,6 +1657,7 @@ internal static partial class FeatureServerEndpoints
             return document.RootElement.ValueKind switch
             {
                 JsonValueKind.Null => true,
+                JsonValueKind.String => string.IsNullOrWhiteSpace(document.RootElement.GetString()),
                 JsonValueKind.Array => document.RootElement.GetArrayLength() == 0,
                 _ => false,
             };
@@ -1787,6 +1741,11 @@ internal static partial class FeatureServerEndpoints
                 return (null, "Invalid JSON payload.", null);
             }
 
+            if (parsed.DatumTransformation is JsonElement datumElement && IsEmptyEditPayload(datumElement.GetRawText()))
+            {
+                parsed.DatumTransformation = null;
+            }
+
             ReadJsonInputSpatialReference(document.RootElement, parsed);
             return (parsed, null, null);
         }
@@ -1858,22 +1817,15 @@ internal static partial class FeatureServerEndpoints
 
     private static async Task<(ApplyEditsRequest? Request, IReadOnlyDictionary<string, StringValues>? BodyValues, string? Error, IResult? ErrorResult)> TryReadDeleteFeaturesRequestAsync(
         HttpRequest request,
+        ICommonQueryValidator queryValidator,
         CancellationToken cancellationToken)
     {
         if (request.HasFormContentType)
         {
-            var form = await request.ReadFormAsync(cancellationToken);
-            var values = form.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase);
-            var parsed = TryParseDeleteFeaturesRequestFromValues(values);
-            return (parsed.Request, ExtractDeleteFilterParameters(values), parsed.Error, null);
+            return await TryReadDeleteFeaturesFormAsync(request, queryValidator, cancellationToken);
         }
 
-        // A deleteFeatures request may carry no body at all when every selection
-        // parameter (objectIds/where/geometry) is supplied in the query string. GSR
-        // clients commonly POST these as a bodyless request, which arrives with no
-        // Content-Length (null) and no Content-Type. Treat an absent/empty body as an
-        // empty request so the query-string filter can drive row selection, rather than
-        // rejecting it as an unsupported media type.
+        // Clients that put every selection parameter in the query string post no body and no Content-Type.
         if (request.ContentLength is null or 0 && string.IsNullOrEmpty(request.ContentType))
         {
             return (new ApplyEditsRequest(), null, null, null);
@@ -1881,33 +1833,10 @@ internal static partial class FeatureServerEndpoints
 
         if (!TryValidateRequestContentType(request, out var receivedContentType))
         {
-            return (null, null, null, ValidationErrorHelpers.CreateUnsupportedMediaType(
-                request.HttpContext,
-                receivedContentType ?? "(missing)",
-                new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-                {
-                    "application/json",
-                    "application/*+json",
-                    "application/x-www-form-urlencoded",
-                    "multipart/form-data"
-                }));
+            return (null, null, null, CreateDeleteUnsupportedMediaTypeResult(request, receivedContentType));
         }
 
-        try
-        {
-            using var document = await JsonDocument.ParseAsync(request.Body, cancellationToken: cancellationToken);
-            if (document.RootElement.ValueKind != JsonValueKind.Object)
-            {
-                return (null, null, "Invalid JSON payload.", null);
-            }
-
-            var parsed = TryParseDeleteFeaturesRequestFromJson(document.RootElement);
-            return (parsed.Request, ExtractDeleteFilterParametersFromJson(document.RootElement), parsed.Error, null);
-        }
-        catch (JsonException)
-        {
-            return (null, null, "Invalid JSON payload.", null);
-        }
+        return await TryReadDeleteFeaturesJsonAsync(request, queryValidator, cancellationToken);
     }
 
     private static Dictionary<string, StringValues>? ExtractDeleteFilterParameters(
@@ -1936,7 +1865,7 @@ internal static partial class FeatureServerEndpoints
         Dictionary<string, StringValues>? filter = null;
         foreach (var key in DeleteFilterParameterKeys)
         {
-            if (!root.TryGetProperty(key, out var element))
+            if (FeatureServerJsonMembers.FindIgnoringCase(root, key) is not { } element)
             {
                 continue;
             }
@@ -2152,17 +2081,17 @@ internal static partial class FeatureServerEndpoints
 
     private static void ReadJsonTextOptions(JsonElement root, ApplyEditsRequest request)
     {
-        if (root.TryGetProperty("f", out var formatElement) && formatElement.ValueKind == JsonValueKind.String)
+        if (FeatureServerJsonMembers.FindIgnoringCase(root, "f") is { } formatElement && formatElement.ValueKind == JsonValueKind.String)
         {
             request.F = formatElement.GetString();
         }
 
-        if (root.TryGetProperty("gdbVersion", out var gdbVersionElement) && gdbVersionElement.ValueKind == JsonValueKind.String)
+        if (FeatureServerJsonMembers.FindIgnoringCase(root, "gdbVersion") is { } gdbVersionElement && gdbVersionElement.ValueKind == JsonValueKind.String)
         {
             request.GdbVersion = gdbVersionElement.GetString();
         }
 
-        if (root.TryGetProperty("attachments", out var attachmentsElement) && !IsEmptyEditPayload(attachmentsElement.GetRawText()))
+        if (FeatureServerJsonMembers.FindIgnoringCase(root, "attachments") is { } attachmentsElement && !IsEmptyEditPayload(attachmentsElement.GetRawText()))
         {
             request.Attachments = [attachmentsElement.GetRawText()];
         }
@@ -2172,7 +2101,7 @@ internal static partial class FeatureServerEndpoints
 
     private static void ReadJsonInputSpatialReference(JsonElement root, ApplyEditsRequest request)
     {
-        if (root.TryGetProperty("inSR", out var inSrElement) && inSrElement.ValueKind != JsonValueKind.Null)
+        if (FeatureServerJsonMembers.FindIgnoringCase(root, "inSR") is { } inSrElement && inSrElement.ValueKind != JsonValueKind.Null)
         {
             request.InSr = inSrElement.ValueKind == JsonValueKind.String ? inSrElement.GetString() : inSrElement.GetRawText();
         }
@@ -2185,7 +2114,7 @@ internal static partial class FeatureServerEndpoints
     {
         error = null;
 
-        if (root.TryGetProperty("rollbackOnFailure", out var rollbackElement))
+        if (FeatureServerJsonMembers.FindIgnoringCase(root, "rollbackOnFailure") is { } rollbackElement)
         {
             request.RollbackOnFailureExplicitlySet = true;
             if (!TryParseBooleanElement(rollbackElement, out var rollbackOnFailure))
@@ -2197,7 +2126,7 @@ internal static partial class FeatureServerEndpoints
             request.RollbackOnFailure = rollbackOnFailure;
         }
 
-        if (root.TryGetProperty("useGlobalIds", out var globalIdsElement))
+        if (FeatureServerJsonMembers.FindIgnoringCase(root, "useGlobalIds") is { } globalIdsElement)
         {
             if (!TryParseBooleanElement(globalIdsElement, out var useGlobalIds))
             {
@@ -2208,7 +2137,7 @@ internal static partial class FeatureServerEndpoints
             request.UseGlobalIds = useGlobalIds;
         }
 
-        if (root.TryGetProperty("returnEditMoment", out var editMomentElement))
+        if (FeatureServerJsonMembers.FindIgnoringCase(root, "returnEditMoment") is { } editMomentElement)
         {
             if (!TryParseBooleanElement(editMomentElement, out var returnEditMoment))
             {
@@ -2222,7 +2151,7 @@ internal static partial class FeatureServerEndpoints
         ReadJsonTextOptions(root, request);
 
         // Unsupported GSR controls: read them so a non-default value is rejected, not dropped.
-        if (root.TryGetProperty("async", out var asyncElement))
+        if (FeatureServerJsonMembers.FindIgnoringCase(root, "async") is { } asyncElement)
         {
             if (!TryParseBooleanElement(asyncElement, out var isAsync))
             {
@@ -2233,7 +2162,7 @@ internal static partial class FeatureServerEndpoints
             request.Async = isAsync;
         }
 
-        if (root.TryGetProperty("useUniqueIds", out var uniqueIdsElement))
+        if (FeatureServerJsonMembers.FindIgnoringCase(root, "useUniqueIds") is { } uniqueIdsElement)
         {
             if (!TryParseBooleanElement(uniqueIdsElement, out var useUniqueIds))
             {
@@ -2244,22 +2173,22 @@ internal static partial class FeatureServerEndpoints
             request.UseUniqueIds = useUniqueIds;
         }
 
-        if (root.TryGetProperty("editsUploadId", out var uploadIdElement) && uploadIdElement.ValueKind != JsonValueKind.Null)
+        if (FeatureServerJsonMembers.FindIgnoringCase(root, "editsUploadId") is { } uploadIdElement && uploadIdElement.ValueKind != JsonValueKind.Null)
         {
             request.EditsUploadId = uploadIdElement.ToString();
         }
 
-        if (root.TryGetProperty("editsUploadFormat", out var uploadFormatElement) && uploadFormatElement.ValueKind != JsonValueKind.Null)
+        if (FeatureServerJsonMembers.FindIgnoringCase(root, "editsUploadFormat") is { } uploadFormatElement && uploadFormatElement.ValueKind != JsonValueKind.Null)
         {
             request.EditsUploadFormat = uploadFormatElement.ToString();
         }
 
-        if (root.TryGetProperty("assetMaps", out var assetMapsElement) && !IsEmptyEditPayload(assetMapsElement.GetRawText()))
+        if (FeatureServerJsonMembers.FindIgnoringCase(root, "assetMaps") is { } assetMapsElement && !IsEmptyEditPayload(assetMapsElement.GetRawText()))
         {
             request.AssetMaps = [assetMapsElement.GetRawText()];
         }
 
-        if (root.TryGetProperty("datumTransformation", out var datumElement) && datumElement.ValueKind != JsonValueKind.Null)
+        if (FeatureServerJsonMembers.FindIgnoringCase(root, "datumTransformation") is { } datumElement && !IsEmptyEditPayload(datumElement.GetRawText()))
         {
             request.DatumTransformation = datumElement.GetRawText();
         }
@@ -2308,7 +2237,7 @@ internal static partial class FeatureServerEndpoints
         features = null;
         error = null;
 
-        if (!root.TryGetProperty(key, out var element))
+        if (FeatureServerJsonMembers.FindIgnoringCase(root, key) is not { } element)
         {
             return true;
         }
@@ -2423,7 +2352,7 @@ internal static partial class FeatureServerEndpoints
         deletes = null;
         error = null;
 
-        if (!root.TryGetProperty(key, out var element) || element.ValueKind == JsonValueKind.Null)
+        if (FeatureServerJsonMembers.FindIgnoringCase(root, key) is not { } element || element.ValueKind == JsonValueKind.Null)
         {
             return true;
         }

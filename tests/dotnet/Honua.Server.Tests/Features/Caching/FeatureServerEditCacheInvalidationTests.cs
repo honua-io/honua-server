@@ -5,15 +5,27 @@ using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Caching.Abstractions;
+using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Infrastructure.Events.Outbox;
 using Honua.Core.Features.Licensing.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Caching;
+using Honua.Infrastructure.Events;
 using Honua.Infrastructure.Middleware;
+using Honua.Plugins.Abstractions;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
 using Honua.TestKit.Helpers;
+using Honua.TestKit.Infrastructure;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.OutputCaching;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Caching;
 
@@ -171,5 +183,215 @@ public sealed class FeatureServerEditCacheInvalidationTests : IAsyncLifetime
         using var content = new StringContent(json, Encoding.UTF8, "application/json");
         return await _fixture.Client.PostAsync(
             $"/rest/services/{ServiceId}/FeatureServer/{LayerId}/applyEdits", content);
+    }
+}
+
+[Collection("Database")]
+[Protocol(TestProtocols.FeatureServer)]
+[Operation(Operations.ApplyEdits)]
+public sealed class FeatureServerEditResilienceTests
+{
+    private const string ServiceId = "test";
+    private const int LayerId = 0;
+    private const string CachedQueryKey = "query:featureserver:service:test:layer:0:resilience-query";
+    private const string SingleAddPayload =
+        """{"adds":[{"attributes":{"name":"resilience-add"},"geometry":{"x":-122.4194,"y":37.7749,"spatialReference":{"wkid":4326}}}]}""";
+
+    [IntegrationTest]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
+    public async Task ApplyEdits_WhenCommitOutcomeIsUnknown_InvalidatesLayerCache()
+    {
+        var writer = Substitute.For<IFeatureWriter>();
+        writer.ApplyEditsAsync(default, default, default).ReturnsForAnyArgs(
+            FeatureEditResult.FailureWithUnknownCommitOutcome(
+                createResults: [EditOperationResult.FailureWithUnknownCommitOutcome("commit ack lost")]));
+
+        await RunWithFixtureAsync(CreateCachedFixture().ReplaceService<IFeatureWriter>(writer), async fixture =>
+        {
+            _ = new SchemaContext { CurrentSchema = fixture.CurrentSchema };
+            var replica = await SeedWarmReplicaAsync(fixture);
+            using var content = new StringContent(SingleAddPayload, Encoding.UTF8, "application/json");
+            var response = await fixture.Client.PostAsync($"/rest/services/{ServiceId}/FeatureServer/{LayerId}/applyEdits", content);
+            response.Be200Ok();
+
+            (await replica.GetAsync<string>(CachedQueryKey)).Should().BeNull();
+        });
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/applyEdits")]
+    public async Task ServiceApplyEdits_WhenSharedTransactionCommitOutcomeIsUnknown_InvalidatesLayerCache()
+    {
+        var transaction = Substitute.For<IFeatureWriterTransaction>();
+        transaction.ApplyEditsAsync(default, default, default).ReturnsForAnyArgs(
+            FeatureEditResult.Success(1, 0, 0, createdIds: [1], createResults: [EditOperationResult.Success(1)]));
+        transaction.CommitAsync(default).ReturnsForAnyArgs(FeatureWriterTransactionCommitOutcome.Unknown);
+
+        var writer = Substitute.For<IFeatureWriter>();
+        writer.BeginTransactionAsync(default, default).ReturnsForAnyArgs(transaction);
+
+        await RunWithFixtureAsync(CreateCachedFixture().ReplaceService<IFeatureWriter>(writer), async fixture =>
+        {
+            AddSecondEditableLayer(fixture);
+            _ = new SchemaContext { CurrentSchema = fixture.CurrentSchema };
+            var replica = await SeedWarmReplicaAsync(fixture);
+            const string servicePayload =
+                """[{"id":0,"adds":[{"attributes":{"name":"svc-unknown-0"},"geometry":{"x":-122.4194,"y":37.7749,"spatialReference":{"wkid":4326}}}]},{"id":1,"adds":[{"attributes":{"name":"svc-unknown-1"},"geometry":{"x":-122.4194,"y":37.7749,"spatialReference":{"wkid":4326}}}]}]""";
+            using var content = new StringContent(servicePayload, Encoding.UTF8, "application/json");
+            var response = await fixture.Client.PostAsync($"/rest/services/{ServiceId}/FeatureServer/applyEdits?rollbackOnFailure=true", content);
+            response.Be200Ok();
+
+            (await replica.GetAsync<string>(CachedQueryKey)).Should().BeNull();
+        });
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
+    public async Task ApplyEdits_WhenWriterThrowsTransientDatabaseException_Returns503WithRetryAfter()
+    {
+        var writer = Substitute.For<IFeatureWriter>();
+        writer.ApplyEditsAsync(default, default, default).ReturnsForAnyArgs(
+            Task.FromException<FeatureEditResult>(new PostgresException("connection failure", "FATAL", "FATAL", "08006")));
+
+        var fixture = new WebAppFixture().WithTestLicense(HonuaEdition.Pro).ReplaceService<IFeatureWriter>(writer);
+        await RunWithFixtureAsync(fixture, async app =>
+        {
+            using var content = new StringContent(SingleAddPayload, Encoding.UTF8, "application/json");
+            var response = await app.Client.PostAsync($"/rest/services/{ServiceId}/FeatureServer/{LayerId}/applyEdits", content);
+            var body = await response.Content.ReadAsStringAsync();
+
+            response.Headers.RetryAfter.Should().NotBeNull(body);
+            using var document = JsonDocument.Parse(body);
+            document.RootElement.GetProperty("error").GetProperty("code").GetInt32().Should().Be(503, body);
+            document.RootElement.GetProperty("error").GetProperty("retryable").GetBoolean().Should().BeTrue(body);
+        });
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
+    public async Task ApplyEdits_WhenRequestCancelsDuringPostCommitInvalidation_StillPublishesEventsAndRunsAfterHooks()
+    {
+        using var requestAbortedCts = new CancellationTokenSource();
+        var featureStore = new TestFeatureStore();
+        var events = new List<FeatureChangeEventRequest>();
+        var afterHooksCalled = 0;
+
+        var publisher = Substitute.For<IFeatureChangeEventPublisher>();
+        publisher.PublishAsync(Arg.Any<FeatureChangeEventRequest>(), Arg.Any<CancellationToken>())
+            .Returns(call => { events.Add(call.Arg<FeatureChangeEventRequest>()); return Task.CompletedTask; });
+
+        var fixture = CreateCachedFixture()
+            .ConfigureWebHost(builder => builder.ConfigureServices(services =>
+                services.AddSingleton<IStartupFilter>(new RequestAbortedOverrideFilter(requestAbortedCts.Token))))
+            .ReplaceService<IFeatureReader>(featureStore)
+            .ReplaceService<IFeatureWriter>(featureStore)
+            .ReplaceService<IOutputCacheStore>(new CancellingOutputCacheStore(requestAbortedCts))
+            .ReplaceService<IOutboxCapabilityProvider>(Substitute.For<IOutboxCapabilityProvider>())
+            .ReplaceService<IFeatureChangeEventPublisher>(publisher)
+            .ReplaceService<IPluginEditPipeline>(new RecordingPluginEditPipeline(() => afterHooksCalled++));
+        fixture.UseInMemoryFeatureProvider(featureStore);
+
+        await RunWithFixtureAsync(fixture, async app =>
+        {
+            using var content = new StringContent(SingleAddPayload, Encoding.UTF8, "application/json");
+            var response = await app.Client.PostAsync($"/rest/services/{ServiceId}/FeatureServer/{LayerId}/applyEdits", content);
+            response.Be200Ok();
+
+            requestAbortedCts.IsCancellationRequested.Should().BeTrue("invalidation must have triggered client disconnect");
+            events.Should().ContainSingle(e => e.Operation == "create");
+            afterHooksCalled.Should().Be(1);
+        });
+    }
+
+    private sealed class CancellingOutputCacheStore(CancellationTokenSource requestAbortedCts) : IOutputCacheStore
+    {
+        public ValueTask EvictByTagAsync(string tag, CancellationToken cancellationToken)
+        {
+            requestAbortedCts.Cancel();
+            cancellationToken.ThrowIfCancellationRequested();
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask<byte[]?> GetAsync(string key, CancellationToken cancellationToken)
+            => ValueTask.FromResult<byte[]?>(null);
+
+        ValueTask IOutputCacheStore.SetAsync(string key, byte[] value, string[]? tags, TimeSpan validFor, CancellationToken cancellationToken)
+            => ValueTask.CompletedTask;
+    }
+
+    private sealed class RecordingPluginEditPipeline(Action onAfterHook) : IPluginEditPipeline
+    {
+        public bool HasPlugins => true;
+
+        public ValueTask<PluginEditOutcome> ValidateAndRunBeforeHooksAsync(
+            EditHookContext context,
+            CancellationToken cancellationToken)
+            => ValueTask.FromResult(PluginEditOutcome.Allowed);
+
+        public ValueTask RunAfterHooksAsync(EditHookContext context, CancellationToken cancellationToken)
+        {
+            onAfterHook();
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private static void AddSecondEditableLayer(WebAppFixture fixture)
+    {
+        fixture.MutateV2Graph(graph =>
+        {
+            var layer0 = graph.Publications.First(static p => p.LayerIndex == LayerId);
+            var layer1 = layer0 with
+            {
+                Metadata = layer0.Metadata with { Id = $"{layer0.Metadata.Id}-second" },
+                LayerIndex = 1,
+                ServiceLocalId = "1",
+                IsPrimary = false
+            };
+            return graph with { Publications = [.. graph.Publications, layer1] };
+        });
+    }
+
+    private static async Task RunWithFixtureAsync(WebAppFixture fixture, Func<WebAppFixture, Task> test)
+    {
+        await fixture.InitializeAsync();
+        try
+        {
+            fixture.EnableV2ServiceEditingCapabilities(ServiceId, ["Create", "Update", "Delete"]);
+            await test(fixture);
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    private static WebAppFixture CreateCachedFixture()
+        => new WebAppFixture()
+            .WithTestLicense(HonuaEdition.Pro)
+            .ConfigureWebHost(builder =>
+            {
+                builder.UseSetting("Cache:Enabled", "true");
+                builder.UseSetting("Cache:ResponseCachingEnabled", "true");
+            });
+
+    private static async Task<CacheServiceResponseCache> SeedWarmReplicaAsync(WebAppFixture fixture)
+    {
+        var replica = new CacheServiceResponseCache(fixture.Services.GetRequiredService<ICacheService>());
+        await replica.SetAsync(CachedQueryKey, "before-edit", TimeSpan.FromMinutes(5));
+        (await replica.GetAsync<string>(CachedQueryKey)).Should().Be("before-edit");
+        return replica;
+    }
+
+    private sealed class RequestAbortedOverrideFilter(CancellationToken token) : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use((context, pipeline) =>
+            {
+                context.RequestAborted = token;
+                return pipeline();
+            });
+            next(app);
+        };
     }
 }

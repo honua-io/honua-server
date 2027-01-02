@@ -811,4 +811,35 @@ public class DatabricksFeatureQueryBuilderTests
         var withPkResult = DatabricksFeatureQueryBuilder.BuildSelect(mapping, withPk);
         Assert.Contains("ORDER BY `name` ASC, `id` DESC LIMIT", withPkResult.Sql, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void BuildStatistics_AndH3_ExtendedAttributeNames_AreAccepted()
+    {
+        var mapping = Mapping("eo:cloud_cover", "owner.name");
+        var stat = new StatisticDefinition { StatisticType = StatisticType.Avg, OnStatisticField = "eo:cloud_cover", OutStatisticFieldName = "avg_cloud" };
+        var statsSql = DatabricksFeatureQueryBuilder.BuildStatistics(mapping, new FeatureQuery { GroupByFields = ["owner.name"], OutStatistics = [stat] }).Sql;
+        var h3Sql = DatabricksFeatureQueryBuilder.BuildH3Aggregation(mapping, new FeatureQuery(), new H3AggregationQuery { Resolution = 6, OutStatistics = [stat] }).Sql;
+
+        Assert.Contains("GROUP BY `owner.name`", statsSql, StringComparison.Ordinal);
+        Assert.Contains("AVG(`eo:cloud_cover`) AS `avg_cloud`", statsSql, StringComparison.Ordinal);
+        Assert.Contains("AVG(`eo:cloud_cover`) AS `avg_cloud`", h3Sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BuildSelect_FractionalTimestampAndTimeLiterals_PreserveFractionalSeconds()
+    {
+        var mapping = Mapping("ts", "observed_time");
+        var tsStatement = DatabricksFeatureQueryBuilder.BuildSelect(mapping, new FeatureQuery { Where = "ts = TIMESTAMP '2024-01-01 12:00:00.500'" });
+        var timeLiteral = new TimeOnly(12, 34, 56, 500);
+        var timeFilter = new SqlFragment("observed_time = $1", [timeLiteral])
+        {
+            SourceExpression = new BinaryExpression(new PropertyReference("observed_time"), BinaryOperator.Equal, new Literal(timeLiteral, LiteralType.DateTime)),
+        };
+        var timeStatement = DatabricksFeatureQueryBuilder.BuildSelect(mapping, new FeatureQuery { SqlFilter = timeFilter });
+
+        Assert.Equal("2024-01-01 12:00:00.5", Assert.Single(tsStatement.Parameters).Value);
+        Assert.Equal("12:34:56.5", Assert.Single(timeStatement.Parameters).Value);
+        Assert.Equal("2024-01-01 12:00:00.25", DatabricksFeatureQueryBuilder.RenderParameter(new DateTime(2024, 1, 1, 12, 0, 0, 250, DateTimeKind.Utc)).Value);
+        Assert.Equal("2024-01-01 12:00:00", DatabricksFeatureQueryBuilder.RenderParameter(new DateTime(2024, 1, 1, 12, 0, 0, DateTimeKind.Utc)).Value);
+    }
 }

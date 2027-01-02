@@ -23,161 +23,127 @@ public static class SpecJsonReader
         return ReadDocument(doc.RootElement);
     }
 
-
     private static SpecDocument ReadDocument(JsonElement root)
     {
-        var grammar = TryGetString(root, "grammar");
-        var kind = TryGetString(root, "kind");
-        var title = TryGetString(root, "title");
-
-        var sources = ImmutableArray.CreateBuilder<SourceBinding>();
-        if (root.TryGetProperty("sources", out var sourcesEl) && sourcesEl.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var source in sourcesEl.EnumerateArray())
-            {
-                EnsureObject(source, "sources element");
-                var id = TryGetString(source, "id") ?? string.Empty;
-                var props = ImmutableArray.CreateBuilder<ObjectField>();
-                foreach (var prop in source.EnumerateObject())
-                {
-                    if (prop.NameEquals("id"))
-                    {
-                        continue;
-                    }
-
-                    props.Add(new ObjectField(
-                        SourceSpan.Synthetic,
-                        SourceSpan.Synthetic,
-                        prop.Name,
-                        ReadExpression(prop.Value)));
-                }
-
-                sources.Add(new SourceBinding(
-                    SourceSpan.Synthetic,
-                    id,
-                    new ObjectExpression(SourceSpan.Synthetic, props.ToImmutable())));
-            }
-        }
-
-        var scopes = ImmutableArray.CreateBuilder<ScopeClause>();
-        if (root.TryGetProperty("scope", out var scopeEl) && scopeEl.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var clause in scopeEl.EnumerateArray())
-            {
-                EnsureObject(clause, "scope element");
-                ReferenceNode? target = null;
-                SpecExpression? where = null;
-                if (clause.TryGetProperty("target", out var targetEl) && ReadExpression(targetEl) is ReferenceNode r)
-                {
-                    target = r;
-                }
-
-                if (clause.TryGetProperty("where", out var whereEl))
-                {
-                    where = ReadExpression(whereEl);
-                }
-
-                if (target is not null)
-                {
-                    scopes.Add(new ScopeClause(SourceSpan.Synthetic, target, where));
-                }
-            }
-        }
-
-        var compute = ImmutableArray.CreateBuilder<ComputeStep>();
-        if (root.TryGetProperty("compute", out var computeEl) && computeEl.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var step in computeEl.EnumerateArray())
-            {
-                EnsureObject(step, "compute element");
-                var id = TryGetString(step, "id") ?? string.Empty;
-                var op = TryGetString(step, "op") ?? string.Empty;
-
-                ObjectExpression? inputs = null;
-                if (step.TryGetProperty("inputs", out var inputsEl))
-                {
-                    inputs = ReadExpression(inputsEl) as ObjectExpression;
-                }
-
-                ObjectExpression? parameters = null;
-                if (step.TryGetProperty("params", out var paramsEl))
-                {
-                    parameters = ReadExpression(paramsEl) as ObjectExpression;
-                }
-
-                compute.Add(new ComputeStep(
-                    SourceSpan.Synthetic,
-                    id,
-                    op,
-                    SourceSpan.Synthetic,
-                    inputs,
-                    parameters));
-            }
-        }
-
-        MapSpec? map = null;
-        if (root.TryGetProperty("map", out var mapEl) && mapEl.ValueKind == JsonValueKind.Object)
-        {
-            ArrayLiteral? layers = null;
-            if (mapEl.TryGetProperty("layers", out var layersEl))
-            {
-                layers = ReadExpression(layersEl) as ArrayLiteral;
-            }
-
-            ObjectExpression? viewport = null;
-            if (mapEl.TryGetProperty("viewport", out var viewportEl))
-            {
-                viewport = ReadExpression(viewportEl) as ObjectExpression;
-            }
-
-            ObjectExpression? legend = null;
-            if (mapEl.TryGetProperty("legend", out var legendEl))
-            {
-                legend = ReadExpression(legendEl) as ObjectExpression;
-            }
-
-            map = new MapSpec(SourceSpan.Synthetic, layers, viewport, legend);
-        }
-
-        var outputs = ImmutableArray.CreateBuilder<OutputBinding>();
-        if (root.TryGetProperty("outputs", out var outputsEl) && outputsEl.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var output in outputsEl.EnumerateArray())
-            {
-                EnsureObject(output, "outputs element");
-                var id = TryGetString(output, "id") ?? string.Empty;
-                SpecExpression expression = output.TryGetProperty("expr", out var exprEl)
-                    ? ReadExpression(exprEl)
-                    : new LiteralNode(SourceSpan.Synthetic, SpecTypeKind.Unknown);
-
-                outputs.Add(new OutputBinding(SourceSpan.Synthetic, id, expression));
-            }
-        }
-
-        var comments = ImmutableDictionary.CreateBuilder<string, string>(StringComparer.Ordinal);
-        if (root.TryGetProperty("meta", out var metaEl) &&
-            metaEl.ValueKind == JsonValueKind.Object &&
-            metaEl.TryGetProperty("comments", out var commentsEl) &&
-            commentsEl.ValueKind == JsonValueKind.Object)
-        {
-            foreach (var entry in commentsEl.EnumerateObject().Where(e => e.Value.ValueKind == JsonValueKind.String))
-            {
-                comments[entry.Name] = entry.Value.GetString() ?? string.Empty;
-            }
-        }
-
+        EnsureObject(root, "document");
         return new SpecDocument(
             SourceSpan.Synthetic,
-            grammar,
+            GetOptionalString(root, "grammar"),
             SourceSpan.Synthetic,
-            kind,
-            title,
-            sources.ToImmutable(),
-            scopes.ToImmutable(),
-            compute.ToImmutable(),
-            map,
-            outputs.ToImmutable(),
-            comments.ToImmutable());
+            GetOptionalString(root, "kind"),
+            GetOptionalString(root, "title"),
+            ReadSectionArray(root, "sources", ReadSource),
+            ReadSectionArray(root, "scope", ReadScope),
+            ReadSectionArray(root, "compute", ReadComputeStep),
+            ReadMap(root),
+            ReadSectionArray(root, "outputs", ReadOutput),
+            ReadComments(root));
+    }
+
+    private static ImmutableArray<T> ReadSectionArray<T>(
+        JsonElement root,
+        string propertyName,
+        Func<JsonElement, T> readElement)
+    {
+        if (!root.TryGetProperty(propertyName, out var arrayEl))
+        {
+            return ImmutableArray<T>.Empty;
+        }
+
+        EnsureKind(arrayEl, JsonValueKind.Array, $"'{propertyName}'");
+        var builder = ImmutableArray.CreateBuilder<T>();
+        foreach (var item in arrayEl.EnumerateArray())
+        {
+            EnsureObject(item, $"{propertyName} element");
+            builder.Add(readElement(item));
+        }
+
+        return builder.ToImmutable();
+    }
+
+    private static SourceBinding ReadSource(JsonElement source)
+    {
+        var id = GetOptionalString(source, "id") ?? string.Empty;
+        var props = ImmutableArray.CreateBuilder<ObjectField>();
+        foreach (var prop in source.EnumerateObject())
+        {
+            if (!prop.NameEquals("id"))
+            {
+                props.Add(new ObjectField(SourceSpan.Synthetic, SourceSpan.Synthetic, prop.Name, ReadExpression(prop.Value)));
+            }
+        }
+
+        return new SourceBinding(SourceSpan.Synthetic, id, new ObjectExpression(SourceSpan.Synthetic, props.ToImmutable()));
+    }
+
+    private static ScopeClause ReadScope(JsonElement clause)
+    {
+        if (!clause.TryGetProperty("target", out var targetEl)
+            || ReadExpression(targetEl) is not ReferenceNode { Root.Length: > 0 } target)
+        {
+            throw new FormatException("Canonical spec scope 'target' must be a '@' reference string.");
+        }
+
+        var where = clause.TryGetProperty("where", out var whereEl) ? ReadExpression(whereEl) : null;
+        return new ScopeClause(SourceSpan.Synthetic, target, where);
+    }
+
+    private static ComputeStep ReadComputeStep(JsonElement step)
+        => new(
+            SourceSpan.Synthetic,
+            GetOptionalString(step, "id") ?? string.Empty,
+            GetOptionalString(step, "op") ?? string.Empty,
+            SourceSpan.Synthetic,
+            ReadOptionalObjectExpression(step, "inputs", "compute 'inputs'"),
+            ReadOptionalObjectExpression(step, "params", "compute 'params'"));
+
+    private static MapSpec? ReadMap(JsonElement root)
+    {
+        if (!root.TryGetProperty("map", out var mapEl))
+        {
+            return null;
+        }
+
+        EnsureObject(mapEl, "'map'");
+        return new MapSpec(
+            SourceSpan.Synthetic,
+            ReadOptionalArrayLiteral(mapEl, "layers", "map 'layers'"),
+            ReadOptionalObjectExpression(mapEl, "viewport", "map 'viewport'"),
+            ReadOptionalObjectExpression(mapEl, "legend", "map 'legend'"));
+    }
+
+    private static OutputBinding ReadOutput(JsonElement output)
+    {
+        if (!output.TryGetProperty("expr", out var exprEl))
+        {
+            throw new FormatException("Canonical spec output requires an 'expr' property.");
+        }
+
+        return new OutputBinding(SourceSpan.Synthetic, GetOptionalString(output, "id") ?? string.Empty, ReadExpression(exprEl));
+    }
+
+    private static ImmutableDictionary<string, string> ReadComments(JsonElement root)
+    {
+        if (!root.TryGetProperty("meta", out var metaEl))
+        {
+            return ImmutableDictionary<string, string>.Empty;
+        }
+
+        EnsureObject(metaEl, "'meta'");
+        if (!metaEl.TryGetProperty("comments", out var commentsEl))
+        {
+            return ImmutableDictionary<string, string>.Empty;
+        }
+
+        EnsureObject(commentsEl, "'meta.comments'");
+        var comments = ImmutableDictionary.CreateBuilder<string, string>(StringComparer.Ordinal);
+        foreach (var entry in commentsEl.EnumerateObject())
+        {
+            EnsureKind(entry.Value, JsonValueKind.String, $"'meta.comments.{entry.Name}'");
+            comments[entry.Name] = entry.Value.GetString() ?? string.Empty;
+        }
+
+        return comments.ToImmutable();
     }
 
     private static SpecExpression ReadExpression(JsonElement element)
@@ -327,9 +293,7 @@ public static class SpecJsonReader
                     SourceSpan.Synthetic,
                     geometry,
                     wkt,
-                    element.TryGetProperty("crs", out var crsEl) && crsEl.ValueKind == JsonValueKind.String
-                        ? crsEl.GetString()
-                        : null);
+                    GetOptionalString(element, "crs"));
                 return true;
             }
             catch (ParseException)
@@ -388,15 +352,47 @@ public static class SpecJsonReader
     }
 
     private static void EnsureObject(JsonElement element, string description)
+        => EnsureKind(element, JsonValueKind.Object, description);
+
+    private static void EnsureKind(JsonElement element, JsonValueKind expectedKind, string description)
     {
-        if (element.ValueKind != JsonValueKind.Object)
+        if (element.ValueKind != expectedKind)
         {
-            throw new FormatException($"Canonical spec {description} must be a JSON object.");
+            throw new FormatException($"Canonical spec {description} must be a JSON {expectedKind.ToString().ToLowerInvariant()}.");
         }
     }
 
-    private static string? TryGetString(JsonElement element, string name)
-        => element.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.String
-            ? prop.GetString()
-            : null;
+    private static ObjectExpression? ReadOptionalObjectExpression(JsonElement parent, string propertyName, string description)
+    {
+        if (!parent.TryGetProperty(propertyName, out var element))
+        {
+            return null;
+        }
+
+        EnsureObject(element, description);
+        return ReadExpression(element) as ObjectExpression
+            ?? throw new FormatException($"Canonical spec {description} must be a JSON object.");
+    }
+
+    private static ArrayLiteral? ReadOptionalArrayLiteral(JsonElement parent, string propertyName, string description)
+    {
+        if (!parent.TryGetProperty(propertyName, out var element))
+        {
+            return null;
+        }
+
+        EnsureKind(element, JsonValueKind.Array, description);
+        return (ArrayLiteral)ReadExpression(element);
+    }
+
+    private static string? GetOptionalString(JsonElement element, string name)
+    {
+        if (!element.TryGetProperty(name, out var prop))
+        {
+            return null;
+        }
+
+        EnsureKind(prop, JsonValueKind.String, $"'{name}'");
+        return prop.GetString();
+    }
 }
