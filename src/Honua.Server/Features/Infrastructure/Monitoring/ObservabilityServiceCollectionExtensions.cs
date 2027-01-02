@@ -107,6 +107,7 @@ internal static class ObservabilityServiceCollectionExtensions
                 ? new LayerValidationSourceDriftProbe(graph, validation, sp.GetRequiredService<LayerSourceDriftSweep>())
                 {
                     SourceChangeLog = sp.GetService<Honua.Core.Features.Admin.Abstractions.ILayerSourceChangeLog>(),
+                    Logger = sp.GetService<ILogger<LayerValidationSourceDriftProbe>>(),
                 }
                 : null,
             JobProgress = sp.GetService<Honua.Core.Features.Infrastructure.Abstractions.IUniversalProgressStore>(),

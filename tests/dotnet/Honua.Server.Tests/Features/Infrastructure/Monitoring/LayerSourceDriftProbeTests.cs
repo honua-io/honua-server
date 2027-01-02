@@ -23,6 +23,7 @@ using Honua.TestKit.Constants;
 using Honua.TestKit.Infrastructure;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NSubstitute;
 
@@ -323,6 +324,7 @@ public sealed partial class LayerSourceDriftProbeTests
         using var provider = BuildDriftServiceProvider(graph, changeLog);
         using var scope = provider.CreateScope();
         var probe = scope.ServiceProvider.GetRequiredService<OpsFindingsExtendedSignals>().LayerSourceDriftProbe!;
+        Assert.NotNull(Assert.IsType<LayerValidationSourceDriftProbe>(probe).Logger);
 
         var scan = await probe.ScanAsync(CancellationToken.None);
 
@@ -360,6 +362,74 @@ public sealed partial class LayerSourceDriftProbeTests
         public Func<DbConnection, SqlQueryIntrospectionRequest, CancellationToken, Task<SqlQueryIntrospectionResult>>? SqlQueryIntrospector { get; init; }
 
         public ILayerSourceChangeLog? ChangeLog { get; init; }
+
+        public ILogger<LayerValidationSourceDriftProbe>? Logger { get; init; }
+    }
+
+    [UnitTest]
+    public async Task ScanAsync_WhenValidationThrowsUnexpectedException_LogsWarningWithLayerIdAndException()
+    {
+        var logger = new MockLogger<LayerValidationSourceDriftProbe>();
+        var thrown = new InvalidOperationException("unexpected discovery failure");
+        _discovery.DiscoverTableAsync(Arg.Any<DbConnection>(), Arg.Any<TableDiscoveryLookup>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromException<TableInfo?>(thrown));
+        var probe = CreateProbe([new(42)], new ProbeOverrides { Logger = logger });
+
+        var scan = await probe.ScanAsync(CancellationToken.None);
+
+        Assert.Equal([42], scan.UncheckedLayerIds);
+        Assert.Equal(1, scan.FailedLayerChecks);
+        var entry = Assert.Single(logger.LogCalls, call => call.LogLevel == LogLevel.Warning);
+        Assert.Same(thrown, entry.Exception);
+        Assert.Contains("42", entry.Message, StringComparison.Ordinal);
+    }
+
+    [UnitTest]
+    public async Task ScanAsync_WhenPassTimeLimitCancelsLayerCheck_LogsDebugInsteadOfWarning()
+    {
+        var logger = new MockLogger<LayerValidationSourceDriftProbe>();
+        async Task<TableInfo?> WaitUntilPassLimitAsync(CancellationToken cancellationToken)
+        {
+            var neverFinishes = Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            _clock.ElapseTimersOf(LayerValidationSourceDriftProbe.PassTimeLimit);
+            await neverFinishes;
+            return SourceTable();
+        }
+
+        _discovery.DiscoverTableAsync(
+                Arg.Any<DbConnection>(), Arg.Is<TableDiscoveryLookup>(lookup => lookup.Table == "layer_2"), Arg.Any<CancellationToken>())
+            .Returns(call => WaitUntilPassLimitAsync(call.Arg<CancellationToken>()));
+        var probe = CreateProbe([new(1), new(2)], new ProbeOverrides { Logger = logger });
+
+        var scan = await probe.ScanAsync(CancellationToken.None);
+
+        Assert.Equal([2], scan.UncheckedLayerIds);
+        Assert.DoesNotContain(logger.LogCalls, call => call.LogLevel == LogLevel.Warning);
+        var debug = Assert.Single(logger.LogCalls, call => call.LogLevel == LogLevel.Debug);
+        Assert.IsAssignableFrom<OperationCanceledException>(debug.Exception);
+        Assert.Contains("2", debug.Message, StringComparison.Ordinal);
+    }
+
+    [UnitTest]
+    public async Task ScanAsync_WhenLayerTimeLimitCancelsLayerCheck_LogsWarningWithLayerId()
+    {
+        var logger = new MockLogger<LayerValidationSourceDriftProbe>();
+        var unreachable = Guid.NewGuid();
+        _connections.ResolveConnectionStringAsync(unreachable, Arg.Any<CancellationToken>()).Returns(async call =>
+        {
+            var neverConnects = Task.Delay(Timeout.InfiniteTimeSpan, call.Arg<CancellationToken>());
+            _clock.ElapseTimersUpTo(LayerValidationSourceDriftProbe.LayerTimeLimit);
+            await neverConnects;
+            return string.Empty;
+        });
+        var probe = CreateProbe([new(7, unreachable)], new ProbeOverrides { Logger = logger });
+
+        var scan = await probe.ScanAsync(CancellationToken.None);
+
+        Assert.Equal([7], scan.UncheckedLayerIds);
+        var entry = Assert.Single(logger.LogCalls, call => call.LogLevel == LogLevel.Warning);
+        Assert.IsAssignableFrom<OperationCanceledException>(entry.Exception);
+        Assert.Contains("7", entry.Message, StringComparison.Ordinal);
     }
 
     private LayerValidationSourceDriftProbe CreateProbe(
@@ -381,6 +451,7 @@ public sealed partial class LayerSourceDriftProbeTests
         return new LayerValidationSourceDriftProbe(graph, validation, overrides?.Sweep ?? new LayerSourceDriftSweep(_clock))
         {
             SourceChangeLog = overrides?.ChangeLog,
+            Logger = overrides?.Logger,
         };
     }
 
@@ -508,9 +579,13 @@ public sealed partial class LayerSourceDriftProbeTests
             return timer;
         }
 
-        public void ElapseTimersUpTo(TimeSpan dueTime)
+        public void ElapseTimersUpTo(TimeSpan dueTime) => Elapse(timer => timer.DueTime <= dueTime);
+
+        public void ElapseTimersOf(TimeSpan dueTime) => Elapse(timer => timer.DueTime == dueTime);
+
+        private void Elapse(Func<ManualTimer, bool> isDue)
         {
-            foreach (var timer in _timers.Where(timer => timer.DueTime <= dueTime).ToArray())
+            foreach (var timer in _timers.Where(isDue).ToArray())
             {
                 timer.Fire();
             }

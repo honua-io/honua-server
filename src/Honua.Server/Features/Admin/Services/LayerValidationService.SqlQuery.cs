@@ -60,6 +60,7 @@ internal sealed partial class LayerValidationService
         }
         catch (Exception ex) when (IsExternalDatabaseFailure(ex) && !string.IsNullOrWhiteSpace(storageMapping.ConnectionId))
         {
+            LogExternalTableReadFailed(storageMapping.StorageLayerId, storageMapping.ConnectionId!, ex);
             return (null, Error(TableDiscoveryCheckCode, "Tables on the mapped external storage connection could not be read.", storageMapping.ConnectionId, null));
         }
     }
@@ -108,10 +109,10 @@ internal sealed partial class LayerValidationService
         };
 
     private static StorageValidationMapping? ResolveSqlQueryStorageMapping(
-        MetadataV2Object resource,
-        MetadataV2StorageBinding storageBinding,
+        LayerStorageSource source,
         List<LayerValidationCheck> checks)
     {
+        var (storageLayerId, resource, storageBinding) = source;
         var sqlQuery = storageBinding.SqlQuery;
         if (sqlQuery is null || !IsSqlQueryDefinitionValid(sqlQuery))
         {
@@ -121,7 +122,7 @@ internal sealed partial class LayerValidationService
 
         try
         {
-            return BuildStorageValidationMapping(storageBinding, FeatureStorageMapping.FromMetadata(resource, storageBinding));
+            return BuildStorageValidationMapping(storageLayerId, storageBinding, FeatureStorageMapping.FromMetadata(resource, storageBinding));
         }
         catch (InvalidOperationException)
         {

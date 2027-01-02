@@ -4,8 +4,11 @@
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Validation.Abstractions;
 using Honua.Server.Features.Admin.Models;
 using Honua.Server.Features.Admin.Services;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Infrastructure.Monitoring;
 
@@ -34,11 +37,13 @@ internal interface ILayerSourceDriftProbe
     Task<LayerSourceDriftScanResult> ScanAsync(CancellationToken cancellationToken);
 }
 
-internal sealed class LayerValidationSourceDriftProbe(
+internal sealed partial class LayerValidationSourceDriftProbe(
     IMetadataV2GraphProvider graphProvider,
     LayerValidationService validationService,
     LayerSourceDriftSweep sweep) : ILayerSourceDriftProbe
 {
+    public ILogger<LayerValidationSourceDriftProbe>? Logger { get; init; }
+
     internal const int MaxLayersPerPass = 200;
     private const int MaxConcurrentConnections = 4;
 
@@ -256,34 +261,61 @@ internal sealed class LayerValidationSourceDriftProbe(
         {
             var validation = await validationService.ValidateLayerAsync(storageLayerId, layer.Token)
                 .ConfigureAwait(false);
-            if (!validation.IsValid || validation.Resource is null)
-            {
-                return LayerSourceDriftCheck.Inconclusive;
-            }
-
-            if (HasError(validation.Resource, LayerValidationService.ConnectionCheckCode))
-            {
-                sweep.PostponeConnection(connectionId);
-                return LayerSourceDriftCheck.Inconclusive;
-            }
-
-            if (HasError(validation.Resource, LayerValidationService.TableDiscoveryCheckCode))
-            {
-                return LayerSourceDriftCheck.Inconclusive;
-            }
-
-            return new LayerSourceDriftCheck(ToDriftEntry(validation.Resource));
+            return ClassifyValidationResult(validation, connectionId);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            var logger = Logger ?? NullLogger<LayerValidationSourceDriftProbe>.Instance;
             if (layerLimit.IsCancellationRequested)
             {
                 sweep.PostponeConnection(connectionId);
+                LogLayerCheckFailed(logger, storageLayerId, ex);
+            }
+            else if (ex is OperationCanceledException && passToken.IsCancellationRequested)
+            {
+                LogLayerCheckCancelled(logger, storageLayerId, ex);
+            }
+            else
+            {
+                LogLayerCheckFailed(logger, storageLayerId, ex);
             }
 
             return LayerSourceDriftCheck.Inconclusive;
         }
     }
+
+    private LayerSourceDriftCheck ClassifyValidationResult(
+        ResourceValidationResult<LayerValidationResponse> validation,
+        string? connectionId)
+    {
+        if (!validation.IsValid || validation.Resource is null)
+        {
+            return LayerSourceDriftCheck.Inconclusive;
+        }
+
+        if (HasError(validation.Resource, LayerValidationService.ConnectionCheckCode))
+        {
+            sweep.PostponeConnection(connectionId);
+            return LayerSourceDriftCheck.Inconclusive;
+        }
+
+        if (HasError(validation.Resource, LayerValidationService.TableDiscoveryCheckCode))
+        {
+            return LayerSourceDriftCheck.Inconclusive;
+        }
+
+        return new LayerSourceDriftCheck(ToDriftEntry(validation.Resource));
+    }
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "Layer source drift check failed for storage layer {StorageLayerId}; marking check inconclusive.")]
+    private static partial void LogLayerCheckFailed(ILogger logger, int storageLayerId, Exception exception);
+
+    [LoggerMessage(
+        Level = LogLevel.Debug,
+        Message = "Layer source drift check cancelled for storage layer {StorageLayerId}; marking check inconclusive.")]
+    private static partial void LogLayerCheckCancelled(ILogger logger, int storageLayerId, Exception exception);
 
     private static bool HasError(LayerValidationResponse response, string code)
         => response.Checks.Any(check =>

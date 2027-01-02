@@ -16,6 +16,8 @@ using Honua.Core.Features.Validation.Abstractions;
 using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.Admin;
 using Honua.Server.Features.Admin.Models;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using PermanentFilterLanguages = Honua.Core.Features.Metadata.Domain.V2.MetadataV2PermanentFilterLanguages;
 
@@ -27,6 +29,7 @@ internal sealed record LayerValidationDependencies(
     ISecureConnectionResolver? ConnectionResolver = null)
 {
     internal Func<DbConnection, SqlQueryIntrospectionRequest, CancellationToken, Task<SqlQueryIntrospectionResult>>? SqlQueryIntrospector { get; init; }
+    public ILogger<LayerValidationService>? Logger { get; init; }
 }
 
 internal sealed partial class LayerValidationService(
@@ -41,6 +44,7 @@ internal sealed partial class LayerValidationService(
     private readonly IAdoNetDatabaseConnectionProvider connectionProvider = storage.ConnectionProvider;
     private readonly ISecureConnectionResolver? connectionResolver = storage.ConnectionResolver;
     private readonly Func<DbConnection, SqlQueryIntrospectionRequest, CancellationToken, Task<SqlQueryIntrospectionResult>>? sqlQueryIntrospector = storage.SqlQueryIntrospector;
+    private readonly ILogger<LayerValidationService> _logger = storage.Logger ?? NullLogger<LayerValidationService>.Instance;
     private const string SeverityPass = "pass";
     private const string SeverityWarning = "warning";
     private const string SeverityError = "error";
@@ -82,9 +86,10 @@ internal sealed partial class LayerValidationService(
             return ResourceValidationResult.Success(BuildResponse(storageLayerId, resource, null, checks));
         }
 
+        var source = new LayerStorageSource(storageLayerId, resource, storageBinding);
         var storageMapping = storageBinding.StorageType == MetadataV2StorageType.SqlQuery
-            ? ResolveSqlQueryStorageMapping(resource, storageBinding, checks)
-            : ResolveStorageMapping(resource, storageBinding, checks);
+            ? ResolveSqlQueryStorageMapping(source, checks)
+            : ResolveStorageMapping(source, checks);
         if (storageMapping == null)
         {
             return ResourceValidationResult.Success(BuildResponse(storageLayerId, resource, null, checks));
@@ -161,7 +166,7 @@ internal sealed partial class LayerValidationService(
         LayerValidationCheck ConnectionError(string message) => Error(ConnectionCheckCode, message, storageMapping.ConnectionId, null);
 
         var (connectionString, resolveError) = await ResolveExternalConnectionStringAsync(
-                storageMapping.ConnectionId!, cancellationToken)
+                storageMapping, cancellationToken)
             .ConfigureAwait(false);
         if (resolveError is not null)
         {
@@ -173,8 +178,9 @@ internal sealed partial class LayerValidationService(
         {
             externalConnection = new NpgsqlConnection(connectionString);
         }
-        catch (ArgumentException)
+        catch (ArgumentException ex)
         {
+            LogExternalConnectionUnsupported(storageMapping.StorageLayerId, storageMapping.ConnectionId!, ex.GetType().Name);
             return (null, ConnectionError("Mapped external storage connection is not a supported PostgreSQL connection."));
         }
 
@@ -186,6 +192,7 @@ internal sealed partial class LayerValidationService(
             }
             catch (Exception ex) when (IsExternalDatabaseFailure(ex))
             {
+                LogExternalConnectionOpenFailed(storageMapping.StorageLayerId, storageMapping.ConnectionId!, ex);
                 return (null, ConnectionError("Mapped external storage connection could not be opened."));
             }
 
@@ -209,6 +216,7 @@ internal sealed partial class LayerValidationService(
         }
         catch (Exception ex) when (IsExternalDatabaseFailure(ex))
         {
+            LogExternalTableReadFailed(storageMapping.StorageLayerId, storageMapping.ConnectionId!, ex);
             return (null, Error(TableDiscoveryCheckCode,
                 "Tables on the mapped external storage connection could not be read.", storageMapping.ConnectionId, null));
         }
@@ -219,7 +227,7 @@ internal sealed partial class LayerValidationService(
             or ServiceUnavailableException or DataConnectionUnusableException;
 
     private async Task<(string? ConnectionString, string? Error)> ResolveExternalConnectionStringAsync(
-        string rawConnectionId,
+        StorageValidationMapping storageMapping,
         CancellationToken cancellationToken)
     {
         if (connectionResolver is null)
@@ -227,6 +235,7 @@ internal sealed partial class LayerValidationService(
             return (null, "Secure connection resolver is unavailable for external storage binding.");
         }
 
+        var rawConnectionId = storageMapping.ConnectionId!;
         try
         {
             var connectionString = Guid.TryParse(rawConnectionId, out var connectionId)
@@ -236,6 +245,7 @@ internal sealed partial class LayerValidationService(
         }
         catch (Exception ex) when (ex is ArgumentException or ResourceNotFoundException or UnauthorizedAccessException or InvalidOperationException or ServiceUnavailableException or DataConnectionInactiveException)
         {
+            LogExternalConnectionResolutionFailed(storageMapping.StorageLayerId, rawConnectionId, ex);
             return (null, "Mapped external storage connection could not be resolved.");
         }
     }
@@ -594,10 +604,10 @@ internal sealed partial class LayerValidationService(
     }
 
     private static StorageValidationMapping? ResolveStorageMapping(
-        MetadataV2Object resource,
-        MetadataV2StorageBinding storageBinding,
+        LayerStorageSource source,
         List<LayerValidationCheck> checks)
     {
+        var (storageLayerId, resource, storageBinding) = source;
         if (storageBinding.StorageType is not (MetadataV2StorageType.RelationalTable or MetadataV2StorageType.SqlView))
         {
             checks.Add(Error(
@@ -628,10 +638,11 @@ internal sealed partial class LayerValidationService(
             return null;
         }
 
-        return BuildStorageValidationMapping(storageBinding, FeatureStorageMapping.FromMetadata(resource, storageBinding));
+        return BuildStorageValidationMapping(storageLayerId, storageBinding, FeatureStorageMapping.FromMetadata(resource, storageBinding));
     }
 
     private static StorageValidationMapping BuildStorageValidationMapping(
+        int storageLayerId,
         MetadataV2StorageBinding storageBinding,
         FeatureStorageMapping storage)
     {
@@ -641,6 +652,7 @@ internal sealed partial class LayerValidationService(
 
         return new StorageValidationMapping
         {
+            StorageLayerId = storageLayerId,
             TableName = storage.TableName,
             SchemaName = storage.SchemaName,
             PrimaryKeyColumn = storage.PrimaryKeyColumn,
@@ -753,8 +765,14 @@ internal sealed partial class LayerValidationService(
         ManagedFeatureStore
     }
 
+    private sealed record LayerStorageSource(
+        int StorageLayerId,
+        MetadataV2Object Resource,
+        MetadataV2StorageBinding StorageBinding);
+
     private sealed record StorageValidationMapping
     {
+        public required int StorageLayerId { get; init; }
         public required string TableName { get; init; }
         public string? SchemaName { get; init; }
         public required string PrimaryKeyColumn { get; init; }
