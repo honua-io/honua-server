@@ -17,7 +17,7 @@ using NSubstitute;
 
 namespace Honua.Server.Tests.Features.OperationsToolset;
 
-public sealed class AdminOperationChangeComparisonTests
+public sealed partial class AdminOperationChangeComparisonTests
 {
     [UnitTest]
     public void Update_ShowsCurrentBesideNewAndOmitsUnchangedSettings()

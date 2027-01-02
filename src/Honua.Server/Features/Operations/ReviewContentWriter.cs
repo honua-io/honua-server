@@ -80,8 +80,13 @@ internal sealed partial class ReviewContentWriter
             return ShowPlainText(line, field);
         }
 
-        _field = setting.Groups["name"].Value;
-        return string.Concat(line.AsSpan(0, setting.Length), ShowLineValue(line[setting.Length..], FieldOf(_field)));
+        return string.Concat(line.AsSpan(0, setting.Length), ShowSettingValue(setting.Groups["name"].Value, line[setting.Length..]));
+    }
+
+    public string ShowSettingValue(string name, string value)
+    {
+        _field = name;
+        return ShowLineValue(value, FieldOf(name));
     }
 
     private string ShowLineValue(string value, Field field)
