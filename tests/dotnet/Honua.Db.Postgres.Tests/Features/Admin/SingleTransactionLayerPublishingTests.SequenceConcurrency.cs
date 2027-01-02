@@ -3,6 +3,7 @@
 
 using FluentAssertions;
 using Honua.Core.Features.Admin.Domain;
+using Honua.Db.Postgres.Features.Admin;
 using Honua.TestKit.Attributes;
 using Npgsql;
 
@@ -13,7 +14,8 @@ public sealed partial class SingleTransactionLayerPublishingTests
     [IntegrationTest]
     public async Task PublishLayerAsync_ConcurrentPublishesWithLaggingSequence_AssignDistinctMonotonicLayerIds()
     {
-        const int tableCount = 6;
+        // Each conflict means another publish committed, so this many publishes never run out of attempts.
+        const int tableCount = PostgreSqlLayerPublishingService.MetadataGraphConflictAttempts;
         var seededId = await SeedLaggingSequenceScenarioAsync(tableCount);
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var tasks = Enumerable.Range(0, tableCount)
@@ -86,20 +88,21 @@ public sealed partial class SingleTransactionLayerPublishingTests
                 """);
         }
 
-        var currentMax = await ReadScalarLongAsync("SELECT COALESCE(MAX(layer_id), 0) FROM honua.layers", _ => { });
-        var seededId = (int)currentMax + 500;
+        // Above every id handed out so far: reusing one would pick up feature rows an earlier test left behind.
+        var highestUsedId = await ReadScalarLongAsync(
+            "SELECT GREATEST((SELECT COALESCE(MAX(layer_id), 0) FROM honua.layers), (SELECT last_value FROM honua.layers_layer_id_seq))",
+            _ => { });
+        var seededId = (int)highestUsedId + 500;
         _seededLayerIds.Add(seededId);
         await fixture.ApplyGlobalSeedSqlAsync("""
             INSERT INTO honua.layers (
                 layer_id, layer_name, table_schema, table_name, primary_key_column,
                 geometry_column, geometry_type, srid, storage_srid, enabled)
             VALUES (@layerId, 'Seeded Gap Row', @schema, 'seeded_gap_table', 'id', 'geom', 'Point', 4326, 4326, true);
-            SELECT setval('honua.layers_layer_id_seq', @rewindTo, true);
             """, command =>
         {
             command.Parameters.AddWithValue("layerId", seededId);
             command.Parameters.AddWithValue("schema", _schema);
-            command.Parameters.AddWithValue("rewindTo", Math.Max(1L, currentMax));
         });
         return seededId;
     }
