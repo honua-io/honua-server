@@ -1,9 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using Honua.Core.Features.Infrastructure.Coordination;
-using Honua.Core.Features.Orchestration.Abstractions;
-using Honua.Core.Features.Orchestration.Domain;
 using Honua.Core.Features.WorkflowPackages.Domain;
 using Honua.Server.Features.WorkflowPackages;
 using Honua.Server.Tests.Features.Orchestration;
@@ -120,7 +117,17 @@ public sealed partial class WorkflowPackageSchedulePublicationTests
         var innerDefinitions = new FakeWorkflowDefinitionStore();
         var firstArrived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var allowFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var definitions = new DelayedFirstHoldDefinitionStore(innerDefinitions, firstArrived, allowFirst);
+        var definitions = new HookedDefinitionStore(
+            innerDefinitions,
+            (_, _, _) => Task.CompletedTask,
+            async (call, _, ct) =>
+            {
+                if (call == 1)
+                {
+                    firstArrived.TrySetResult();
+                    await allowFirst.Task.WaitAsync(ct).ConfigureAwait(false);
+                }
+            });
         var service = CreateService(packages, definitions, clock);
         var version = await PublishableVersionAsync(service, packages);
 
@@ -159,75 +166,5 @@ public sealed partial class WorkflowPackageSchedulePublicationTests
         public override DateTimeOffset GetUtcNow() => _now;
 
         public void Advance(TimeSpan delta) => _now = _now.Add(delta);
-    }
-
-    private sealed class DelayedFirstHoldDefinitionStore(
-        FakeWorkflowDefinitionStore inner,
-        TaskCompletionSource firstArrived,
-        TaskCompletionSource allowFirst) : IWorkflowDefinitionStore
-    {
-        private int _holdCalls;
-
-        public async Task<ResourceHold?> TryHoldScheduleChangesAsync(string packageId, CancellationToken cancellationToken = default)
-        {
-            if (Interlocked.Increment(ref _holdCalls) == 1)
-            {
-                firstArrived.TrySetResult();
-                await allowFirst.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
-            }
-
-            return await inner.TryHoldScheduleChangesAsync(packageId, cancellationToken).ConfigureAwait(false);
-        }
-
-        public Task<WorkflowDefinition?> GetAsync(string workflowId, CancellationToken cancellationToken = default)
-            => inner.GetAsync(workflowId, cancellationToken);
-
-        public Task<bool> TryCreateAsync(WorkflowDefinition definition, CancellationToken cancellationToken = default)
-            => inner.TryCreateAsync(definition, cancellationToken);
-
-        public Task SetAsync(WorkflowDefinition definition, CancellationToken cancellationToken = default)
-            => inner.SetAsync(definition, cancellationToken);
-
-        public Task<bool> TryReplaceAsync(WorkflowDefinition expected, WorkflowDefinition? replacement, CancellationToken cancellationToken = default)
-            => inner.TryReplaceAsync(expected, replacement, cancellationToken);
-
-        public Task<IReadOnlyList<WorkflowDefinition>> ListAsync(CancellationToken cancellationToken = default)
-            => inner.ListAsync(cancellationToken);
-
-        public Task<IReadOnlyList<WorkflowDefinition>> ListScheduledAsync(CancellationToken cancellationToken = default)
-            => inner.ListScheduledAsync(cancellationToken);
-
-        public Task<bool> DeleteAsync(string workflowId, CancellationToken cancellationToken = default)
-            => inner.DeleteAsync(workflowId, cancellationToken);
-
-        public Task<bool> TryClaimScheduleFireAsync(string workflowId, DateTimeOffset fireTime, TimeSpan retention, CancellationToken cancellationToken = default)
-            => inner.TryClaimScheduleFireAsync(workflowId, fireTime, retention, cancellationToken);
-
-        public Task ReleaseScheduleClaimAsync(string workflowId, DateTimeOffset fireTime, CancellationToken cancellationToken = default)
-            => inner.ReleaseScheduleClaimAsync(workflowId, fireTime, cancellationToken);
-
-        public Task<DateTimeOffset?> GetScheduleCursorAsync(string workflowId, CancellationToken cancellationToken = default)
-            => inner.GetScheduleCursorAsync(workflowId, cancellationToken);
-
-        public Task AdvanceScheduleCursorAsync(string workflowId, DateTimeOffset fireTime, CancellationToken cancellationToken = default)
-            => inner.AdvanceScheduleCursorAsync(workflowId, fireTime, cancellationToken);
-
-        public Task SetPendingScheduleCursorAsync(string workflowId, DateTimeOffset fireTime, CancellationToken cancellationToken = default)
-            => inner.SetPendingScheduleCursorAsync(workflowId, fireTime, cancellationToken);
-
-        public Task<IReadOnlyList<WorkflowDefinition>> ListEventTriggeredAsync(CancellationToken cancellationToken = default)
-            => inner.ListEventTriggeredAsync(cancellationToken);
-
-        public Task<string?> GetTriggerCursorAsync(string workflowId, string cursorKind, CancellationToken cancellationToken = default)
-            => inner.GetTriggerCursorAsync(workflowId, cursorKind, cancellationToken);
-
-        public Task SetTriggerCursorAsync(string workflowId, string cursorKind, string marker, CancellationToken cancellationToken = default)
-            => inner.SetTriggerCursorAsync(workflowId, cursorKind, marker, cancellationToken);
-
-        public Task<bool> TryClaimTriggerFireAsync(string workflowId, string cursorKind, string marker, TimeSpan retention, CancellationToken cancellationToken = default)
-            => inner.TryClaimTriggerFireAsync(workflowId, cursorKind, marker, retention, cancellationToken);
-
-        public Task ReleaseTriggerClaimAsync(string workflowId, string cursorKind, string marker, CancellationToken cancellationToken = default)
-            => inner.ReleaseTriggerClaimAsync(workflowId, cursorKind, marker, cancellationToken);
     }
 }
