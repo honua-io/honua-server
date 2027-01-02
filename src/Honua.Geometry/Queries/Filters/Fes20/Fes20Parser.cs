@@ -611,8 +611,8 @@ public static class Fes20Parser
             throw Fes20ParseException.Reportable("Envelope must contain lowerCorner and upperCorner elements");
         }
 
-        var lowerParts = lowerCorner.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        var upperParts = upperCorner.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var lowerParts = lowerCorner.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var upperParts = upperCorner.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
 
         if (lowerParts.Length < 2 || upperParts.Length < 2)
         {
@@ -829,12 +829,17 @@ public static class Fes20Parser
 
     private static Literal ParseTemporalPosition(string value)
     {
-        if (DateOnly.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var dateOnly))
+        var trimmed = value.Trim();
+        if (DateOnly.TryParseExact(trimmed, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var dateOnly))
         {
             return new Literal(dateOnly, LiteralType.Date);
         }
 
-        if (DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var timestamp))
+        if (DateTimeOffset.TryParse(
+            value,
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+            out var timestamp))
         {
             return new Literal(timestamp, LiteralType.DateTime);
         }
@@ -889,6 +894,7 @@ public static class Fes20Parser
 
     private static Coordinate[] ParseCoordinateSequence(XElement element, AxisOrder axisOrder, ref int totalVertices)
     {
+        ValidateCurveSegments(element);
         var positions = new List<Coordinate>();
         foreach (var candidate in element.Descendants().Where(static candidate => candidate.Name.NamespaceUri() == GmlNamespace))
         {
@@ -912,6 +918,19 @@ public static class Fes20Parser
         }
 
         return positions.ToArray();
+    }
+
+    private static void ValidateCurveSegments(XElement element)
+    {
+        foreach (var segment in element.Descendants()
+            .Where(static node => node.Name.NamespaceUri() == GmlNamespace && node.Name.LocalName == "segments")
+            .SelectMany(static container => container.Elements()))
+        {
+            if (segment.Name.NamespaceUri() != GmlNamespace || segment.Name.LocalName != "LineStringSegment")
+            {
+                throw Fes20ParseException.Reportable($"Unsupported GML curve segment '{DescribeElementName(segment.Name)}'.");
+            }
+        }
     }
 
     private static Coordinate[] ParsePosList(XElement posListElement, AxisOrder axisOrder, ref int totalVertices)
@@ -1081,36 +1100,63 @@ public static class Fes20Parser
 
     private static Literal InferLiteralType(string value, string? typeHint)
     {
-        if (typeHint != null)
+        if (typeHint is null)
         {
-            try
-            {
-                return typeHint.ToLowerInvariant() switch
-                {
-                    "string" or "xs:string" => new Literal(value, LiteralType.Text),
-                    "int" or "integer" or "xs:int" or "xs:integer" => new Literal(int.Parse(value, CultureInfo.InvariantCulture), LiteralType.Number),
-                    "double" or "xs:double" or "decimal" or "xs:decimal" => new Literal(ParseFiniteDouble(value, typeHint), LiteralType.Number),
-                    "boolean" or "xs:boolean" => new Literal(bool.Parse(value), LiteralType.Boolean),
-                    "date" or "xs:date" or "datetime" or "xs:datetime" => new Literal(
-                        DateTimeOffset.Parse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
-                        LiteralType.DateTime),
-                    _ => new Literal(value, LiteralType.Text)
-                };
-            }
-            catch (FormatException ex)
-            {
-                throw new Fes20ParseException($"Cannot parse literal value '{value}' as {typeHint}: {ex.Message}", ex);
-            }
-            catch (OverflowException ex)
-            {
-                throw new Fes20ParseException($"Literal value '{value}' overflows type {typeHint}: {ex.Message}", ex);
-            }
+            // An untyped FES literal takes its type from the property schema during
+            // normalization. Preserve its lexical form here (including leading zeroes).
+            return new Literal(value, LiteralType.Text);
         }
 
-        // An untyped FES literal takes its type from the property schema during
-        // normalization. Preserve its lexical form here (including leading zeroes).
-        return new Literal(value, LiteralType.Text);
+        try
+        {
+            return ParseTypedLiteralValue(value, typeHint);
+        }
+        catch (FormatException ex)
+        {
+            throw new Fes20ParseException(
+                $"Cannot parse literal value '{value}' as {typeHint}: {ex.Message}",
+                $"Invalid literal value for type '{DescribeName(typeHint)}'.",
+                ex);
+        }
+        catch (OverflowException ex)
+        {
+            throw new Fes20ParseException(
+                $"Literal value '{value}' overflows type {typeHint}: {ex.Message}",
+                $"Literal value overflows type '{DescribeName(typeHint)}'.",
+                ex);
+        }
     }
+
+    private static Literal ParseTypedLiteralValue(string value, string typeHint) => typeHint.ToLowerInvariant() switch
+    {
+        "string" or "xs:string" => new Literal(value, LiteralType.Text),
+        "int" or "xs:int" => new Literal(int.Parse(value, CultureInfo.InvariantCulture), LiteralType.Number),
+        "integer" or "xs:integer" => new Literal(ParseTypedInteger(value), LiteralType.Number),
+        "double" or "xs:double" or "decimal" or "xs:decimal" => new Literal(ParseFiniteDouble(value, typeHint), LiteralType.Number),
+        "boolean" or "xs:boolean" => new Literal(ParseTypedBoolean(value), LiteralType.Boolean),
+        "date" or "xs:date" or "datetime" or "xs:datetime" => new Literal(
+            DateTimeOffset.Parse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal),
+            LiteralType.DateTime),
+        _ => new Literal(value, LiteralType.Text)
+    };
+
+    private static object ParseTypedInteger(string value)
+    {
+        if (long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var longValue))
+        {
+            return longValue;
+        }
+
+        if (decimal.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var decimalValue))
+        {
+            return decimalValue;
+        }
+
+        throw new FormatException("Invalid integer literal.");
+    }
+
+    private static bool ParseTypedBoolean(string value)
+        => XsdBoolean.ParseOrNull(value) ?? throw new FormatException("Invalid boolean literal.");
 
     private static double ParseFiniteDouble(string value, string typeHint)
     {
