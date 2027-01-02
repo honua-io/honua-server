@@ -102,13 +102,46 @@ internal sealed partial class ODataBatchHandler
             && payload.GeometrySpecified;
     }
 
-    private async Task<Feature> CreateFeatureFromBodyAsync(
-        Dictionary<string, object?> body,
+    private readonly record struct BatchFeatureBodyInput(
+        Dictionary<string, object?> Body,
+        ODataBatchLayerContext Layer)
+    {
+        public long? ObjectId { get; init; }
+        public Feature? Existing { get; init; }
+        public ODataNumberEncoding NumberEncoding { get; init; }
+    }
+
+    private static ODataNumberEncoding ResolveRequestNumberEncoding(Dictionary<string, string>? headers)
+        => EncodingOf(GetHeaderValue(headers, ContentTypeHeader));
+
+    private Task<Feature> CreateFeatureFromRequestAsync(
+        ODataBatchRequestItem request,
         ODataBatchLayerContext layer,
-        long? objectId = null,
-        Feature? existing = null,
+        CancellationToken cancellationToken)
+        => CreateFeatureFromBodyAsync(
+            new BatchFeatureBodyInput(request.Body!, layer) { NumberEncoding = ResolveRequestNumberEncoding(request.Headers) },
+            cancellationToken);
+
+    private Task<Feature> UpdateFeatureFromRequestAsync(
+        ODataBatchRequestItem request,
+        (ODataBatchLayerContext Layer, long ObjectId, Feature? Existing) target,
+        CancellationToken cancellationToken)
+        => CreateFeatureFromBodyAsync(
+            new BatchFeatureBodyInput(request.Body!, target.Layer)
+            {
+                ObjectId = target.ObjectId,
+                Existing = target.Existing,
+                NumberEncoding = ResolveRequestNumberEncoding(request.Headers)
+            },
+            cancellationToken);
+
+    private async Task<Feature> CreateFeatureFromBodyAsync(
+        BatchFeatureBodyInput input,
         CancellationToken cancellationToken = default)
     {
+        var (body, layer) = input;
+        var objectId = input.ObjectId;
+        var existing = input.Existing;
         if (!ODataFeaturePayloadParser.TryParse(body, out var payload, out var payloadError))
         {
             throw new ArgumentException(payloadError ?? "Invalid request body.");
@@ -162,7 +195,7 @@ internal sealed partial class ODataBatchHandler
         // so untouched stored values (including numbers outside Int64/double) stay verbatim.
         var attributes = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
 
-        var exactAttributes = ODataExactNumbers.Read(payload.Attributes, layer.Resource);
+        var exactAttributes = ODataExactNumbers.Read(payload.Attributes, layer.Resource, input.NumberEncoding);
         EnsureNoMaskedAttributesSubmitted(layer, exactAttributes);
         var submittedAttributes = existing.HasValue
             ? UpdateEchoes.Omit(layer.Resource, exactAttributes, existing.Value.Attributes)

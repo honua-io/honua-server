@@ -7,10 +7,10 @@ internal sealed partial class ODataSearchService
 {
     internal static List<List<(string term, bool isNegated, bool isPhrase)>> ParseSearchExpression(string search)
     {
-        var tokens = SearchTokenRegex().Matches(search).Select(static match => match.Value).ToArray();
+        var tokens = TokenizeSearchExpression(search);
         if (tokens.Length == 0)
         {
-            return [];
+            throw new ArgumentException("Invalid $search expression: search query cannot be empty.");
         }
 
         const int maxDepth = 32;
@@ -22,6 +22,73 @@ internal sealed partial class ODataSearchService
         }
 
         return ExpandSearchDnf(expression, maxDepth);
+    }
+
+    private static string[] TokenizeSearchExpression(string search)
+    {
+        var tokens = new List<string>();
+        var index = 0;
+        while (index < search.Length)
+        {
+            if (char.IsWhiteSpace(search[index]))
+            {
+                index++;
+                continue;
+            }
+
+            if (search[index] is '(' or ')')
+            {
+                tokens.Add(search[index].ToString());
+                index++;
+                continue;
+            }
+
+            if (search[index] == '"')
+            {
+                var (phrase, nextIndex) = ReadQuotedSearchToken(search, index);
+                tokens.Add(phrase);
+                index = nextIndex;
+                continue;
+            }
+
+            var (word, wordEnd) = ReadUnquotedSearchToken(search, index);
+            tokens.Add(word);
+            index = wordEnd;
+        }
+
+        return tokens.ToArray();
+    }
+
+    private static (string Token, int NextIndex) ReadQuotedSearchToken(string search, int start)
+    {
+        var end = search.IndexOf('"', start + 1);
+        if (end < 0)
+        {
+            throw new ArgumentException("Invalid $search expression: unterminated quoted phrase.");
+        }
+
+        if (string.IsNullOrWhiteSpace(search[(start + 1)..end]))
+        {
+            throw new ArgumentException("Invalid $search expression: empty quoted phrase is not allowed.");
+        }
+
+        return (search[start..(end + 1)], end + 1);
+    }
+
+    private static (string Token, int NextIndex) ReadUnquotedSearchToken(string search, int start)
+    {
+        var end = start;
+        while (end < search.Length && !char.IsWhiteSpace(search[end]) && search[end] is not ('(' or ')'))
+        {
+            if (search[end] == '"')
+            {
+                throw new ArgumentException("Invalid $search expression: unexpected quote character.");
+            }
+
+            end++;
+        }
+
+        return (search[start..end], end);
     }
 
     private abstract record SearchNode;

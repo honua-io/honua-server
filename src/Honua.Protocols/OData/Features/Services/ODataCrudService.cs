@@ -128,9 +128,7 @@ internal sealed partial class ODataCrudService
                 featureValue.Geometry,
                 srid,
                 axisOrder);
-            var attributes = ODataAttributeSerializer.Serialize(featureValue.Attributes);
-            var hiddenFields = resource.HiddenSchemaFieldNames();
-            var payloadRequest = CreatePayloadRequest(layerId, featureValue, (geometry, attributes, hiddenFields));
+            var payloadRequest = CreatePayloadRequest(layerId, featureValue, (geometry, resource));
             var response = ODataUtilityService.BuildFeaturePayload(payloadRequest);
             var etag = FeatureVersionToken.Compute(featureValue, resource);
 
@@ -291,7 +289,6 @@ internal sealed partial class ODataCrudService
                 existingFeatureValue.Geometry,
                 srid,
                 axisOrder);
-            var hiddenFields = readbackResource.HiddenSchemaFieldNames();
             var currentAttributes = ODataAttributeSerializer.Serialize(existingFeatureValue.Attributes);
             var currentEtag = FeatureVersionToken.Compute(existingFeatureValue, readbackResource);
 
@@ -431,8 +428,7 @@ internal sealed partial class ODataCrudService
                 result.Value.Geometry,
                 srid,
                 axisOrder);
-            var serializedAttributes = ODataAttributeSerializer.Serialize(result.Value.Attributes);
-            var payloadRequest = CreatePayloadRequest(layerId, result.Value, (responseGeometry, serializedAttributes, hiddenFields));
+            var payloadRequest = CreatePayloadRequest(layerId, result.Value, (responseGeometry, readbackResource));
             var response = ODataUtilityService.BuildFeaturePayload(payloadRequest);
             var etag = FeatureVersionToken.Compute(result.Value, readbackResource);
 
@@ -723,8 +719,16 @@ internal sealed partial class ODataCrudService
     private static ODataUtilityService.ODataFeaturePayloadRequest CreatePayloadRequest(
         int layerId,
         Feature feature,
-        (ODataSpatialGeometry? Geometry, IReadOnlyDictionary<string, object?> Attributes, IReadOnlySet<string>? HiddenFields) data)
-        => new() { LayerId = layerId, Feature = feature, Geometry = data.Geometry, Attributes = data.Attributes, HiddenFields = data.HiddenFields };
+        (ODataSpatialGeometry? Geometry, MetadataV2Object Resource) data)
+        => new()
+        {
+            LayerId = layerId,
+            Feature = feature,
+            Geometry = data.Geometry,
+            Attributes = feature.Attributes,
+            HiddenFields = data.Resource.HiddenSchemaFieldNames(),
+            PropertyTypes = ODataDynamicPropertyTypes.WithoutAnnotations(data.Resource)
+        };
 
     private static partial class Log
     {

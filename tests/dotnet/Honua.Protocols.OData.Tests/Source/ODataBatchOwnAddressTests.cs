@@ -79,13 +79,15 @@ public sealed class ODataBatchOwnAddressTests(ODataProHost host, ITestOutputHelp
         (await response.Content.ReadAsStringAsync()).Should().Contain("\"status\":201");
     }
 
-    [IntegrationTest]
+    [IntegrationTheory]
+    [InlineData("null")]
+    [InlineData("\"group\"")]
     [Operation(Operations.ODataBatch)]
     [Endpoint("POST /odata/$batch")]
-    public async Task JsonBatch_PartWithoutAUrlInAGroup_IsRefusedAndTheOthersRun()
+    public async Task JsonBatch_PartWithoutAUrl_IsRefusedAndTheOthersRun(string atomicityGroup)
     {
-        const string batch = """
-            {"requests":[{"id":"1","atomicityGroup":"group","method":"POST","url":null,"body":{"LayerId":0}},{"id":"2","method":"GET","url":"/odata/Features(0,1)"}]}
+        var batch = $$$"""
+            {"requests":[{"id":"1","atomicityGroup":{{{atomicityGroup}}},"method":"POST","url":null,"body":{"LayerId":0}},{"id":"2","method":"GET","url":"/odata/Features(0,1)"}]}
             """;
         using var content = new StringContent(batch, Encoding.UTF8, "application/json");
 
@@ -95,6 +97,27 @@ public sealed class ODataBatchOwnAddressTests(ODataProHost host, ITestOutputHelp
         using var reply = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         reply.RootElement.GetProperty("responses").EnumerateArray().Select(static part => part.GetProperty("status").GetInt32())
             .Should().Equal(400, 200);
+    }
+
+    [IntegrationTheory]
+    [InlineData("null")]
+    [InlineData("\"\"")]
+    [InlineData("\" \"")]
+    [Operation(Operations.ODataBatch)]
+    [Endpoint("POST /odata/$batch")]
+    public async Task JsonBatch_PartWithoutAUrlAfterAWrite_KeepsTheAnswerOfTheWrite(string missingUrl)
+    {
+        var batch = $$$"""
+            {"requests":[{"id":"1","atomicityGroup":"group","method":"POST","url":"/odata/Features","body":{"LayerId":0,"Attributes":{"name":"Before a missing URL"} } },{"id":"2","method":"GET","url":{{{missingUrl}}} }]}
+            """;
+        using var content = new StringContent(batch, Encoding.UTF8, "application/json");
+
+        using var response = await _client.PostAsync("/odata/$batch", content);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var reply = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        reply.RootElement.GetProperty("responses").EnumerateArray().Select(static part => part.GetProperty("status").GetInt32())
+            .Should().Equal(201, 400);
     }
 
     [IntegrationTest]

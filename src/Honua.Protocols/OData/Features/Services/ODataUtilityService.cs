@@ -30,23 +30,49 @@ internal static class ODataUtilityService
 
     public const string ParquetContentType = "application/vnd.apache.parquet";
 
-    private static readonly FrozenSet<string> _allowedFormats = new[]
+    private static readonly FrozenSet<string> _allowedFormats = BuildAllowedFormats();
+
+    private static FrozenSet<string> BuildAllowedFormats()
+    {
+        string[] mediaTypes = ["json", "application/json"];
+        string[] metadataParams = ["metadata=minimal", "metadata=none", "odata.metadata=minimal", "odata.metadata=none"];
+        string[] ieeeParams = ["IEEE754Compatible=true", "IEEE754Compatible=false"];
+        var allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "json",
-            "application/json",
-            "json;metadata=minimal",
-            "json;metadata=none",
-            "json;odata.metadata=minimal",
-            "json;odata.metadata=none",
-            "application/json;metadata=minimal",
-            "application/json;metadata=none",
-            "application/json;odata.metadata=minimal",
-            "application/json;odata.metadata=none",
             "parquet",
             "geoparquet",
             ParquetContentType
+        };
+
+        foreach (var mediaType in mediaTypes)
+        {
+            allowed.Add(mediaType);
+            AddFormatCombinations(allowed, mediaType, (metadataParams, ieeeParams));
         }
-        .ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
+        return allowed.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static void AddFormatCombinations(
+        HashSet<string> allowed,
+        string mediaType,
+        (string[] Metadata, string[] Ieee) parameters)
+    {
+        foreach (var meta in parameters.Metadata)
+        {
+            allowed.Add($"{mediaType};{meta}");
+        }
+
+        foreach (var ieee in parameters.Ieee)
+        {
+            allowed.Add($"{mediaType};{ieee}");
+            foreach (var meta in parameters.Metadata)
+            {
+                allowed.Add($"{mediaType};{meta};{ieee}");
+                allowed.Add($"{mediaType};{ieee};{meta}");
+            }
+        }
+    }
 
     private static readonly FrozenSet<string> _parquetFormats = new[]
         {
@@ -97,7 +123,7 @@ internal static class ODataUtilityService
         }
 
         var mapped = ExceptionMapper.Map(exception);
-        return CreateODataError(context, MapODataCode(mapped.StatusCode), mapped.Detail, mapped.StatusCode);
+        return CreateODataError(context, ProtocolRequestClassifier.MapODataCode(mapped.StatusCode), mapped.Detail, mapped.StatusCode);
     }
 
     public static IResult CreateODataError(
@@ -343,7 +369,7 @@ internal static class ODataUtilityService
     {
         var metadataLevel = ResolveMetadataLevel(request, format);
         var ieee754 = ODataProtocolHeaders.IsIeee754Compatible(request, format)
-            ? ";IEEE754Compatible=true"
+            ? ODataProtocolHeaders.Ieee754CompatibleParameter
             : string.Empty;
         return $"{ODataMediaType};odata.metadata={metadataLevel}{ieee754}";
     }
@@ -490,7 +516,7 @@ internal static class ODataUtilityService
     {
         if (!crudResult.IsSuccess)
         {
-            var code = MapODataCode(crudResult.StatusCode);
+            var code = ProtocolRequestClassifier.MapODataCode(crudResult.StatusCode);
             return CreateODataError(context, code, crudResult.ErrorMessage ?? "An error occurred", crudResult.StatusCode);
         }
 
@@ -511,11 +537,7 @@ internal static class ODataUtilityService
         var contentType = GetODataContentType(context.Request, format);
         if (crudResult.Data is Dictionary<string, object?> dictionary)
         {
-            return Results.Json(
-                dictionary,
-                ODataJsonContext.Default.DictionaryStringObject,
-                contentType: contentType,
-                statusCode: crudResult.StatusCode);
+            return ODataJsonResponseWriter.CreateEntityResult(context, new ODataEntityReply(dictionary, crudResult.StatusCode), format);
         }
 
         if (crudResult.Data is null)
@@ -564,7 +586,7 @@ internal static class ODataUtilityService
 
         if (request.Attributes is not null)
         {
-            CopyFeatureAttributes(payload, request.Attributes, request.HiddenFields);
+            CopyFeatureAttributes(payload, request);
             return payload;
         }
 
@@ -574,14 +596,13 @@ internal static class ODataUtilityService
 
     private static void CopyFeatureAttributes(
         Dictionary<string, object?> payload,
-        IReadOnlyDictionary<string, object?> attributes,
-        IReadOnlySet<string>? hiddenFields)
+        ODataFeaturePayloadRequest request)
     {
-        foreach (var (key, value) in attributes)
+        foreach (var (key, value) in request.Attributes!)
         {
-            if (!IsReservedFeatureProperty(key) && (hiddenFields is null || !hiddenFields.Contains(key)))
+            if (!IsReservedFeatureProperty(key) && request.HiddenFields?.Contains(key) != true)
             {
-                payload[key] = value;
+                payload[key] = request.PropertyTypes.Convert(key, value).Value;
             }
         }
     }
@@ -652,7 +673,7 @@ internal static class ODataUtilityService
                 continue;
             }
 
-            if (IsKeyProperty(key) || fields.Contains(key))
+            if (IsKeyProperty(key) || fields.Contains(key) || ODataDynamicPropertyTypes.IsAnnotationOf(key, fields))
             {
                 filtered[key] = value;
             }
@@ -718,21 +739,6 @@ internal static class ODataUtilityService
         var sanitizedId = SanitizeIdentifier(relationshipId);
         return $"{sanitizedName}_r{sanitizedId}";
     }
-
-    private static string MapODataCode(int statusCode) => statusCode switch
-    {
-        StatusCodes.Status400BadRequest => "BadRequest",
-        StatusCodes.Status401Unauthorized => "Unauthorized",
-        StatusCodes.Status403Forbidden => "Forbidden",
-        StatusCodes.Status404NotFound => "ResourceNotFound",
-        StatusCodes.Status408RequestTimeout => "RequestTimeout",
-        StatusCodes.Status413PayloadTooLarge => "PayloadTooLarge",
-        StatusCodes.Status429TooManyRequests => "TooManyRequests",
-        StatusCodes.Status412PreconditionFailed => "PreconditionFailed",
-        StatusCodes.Status500InternalServerError => "InternalServerError",
-        StatusCodes.Status503ServiceUnavailable => "ServiceUnavailable",
-        _ => "Error"
-    };
 
     public static bool MethodSupportsBody(string method)
     {

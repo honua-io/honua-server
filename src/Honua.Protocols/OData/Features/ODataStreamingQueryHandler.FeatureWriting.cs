@@ -190,24 +190,13 @@ internal sealed partial class ODataStreamingQueryHandler
         object? value)
     {
         var (propertyName, encoding) = target;
-        var ieee754Compatible = encoding == ODataNumberEncoding.Ieee754Compatible;
         switch (value)
         {
-            case null: writer.WriteNull(propertyName); break;
-            case string s: writer.WriteString(propertyName, s); break;
-            case int i: writer.WriteNumber(propertyName, i); break;
-            case long l when ieee754Compatible: writer.WriteString(propertyName, l.ToString(CultureInfo.InvariantCulture)); break;
-            case long l: writer.WriteNumber(propertyName, l); break;
-            case double d: writer.WriteNumber(propertyName, d); break;
-            case float f: writer.WriteNumber(propertyName, f); break;
-            case decimal dec when ieee754Compatible: writer.WriteString(propertyName, dec.ToString(CultureInfo.InvariantCulture)); break;
-            case decimal dec: writer.WriteNumber(propertyName, dec); break;
-            case bool b: writer.WriteBoolean(propertyName, b); break;
             case DateTime dt: WriteFormattedDateTime(writer, propertyName, dt); break;
             case DateTimeOffset dto: WriteFormattedDateTimeOffset(writer, propertyName, dto); break;
             default:
                 writer.WritePropertyName(propertyName);
-                JsonSerializer.Serialize(writer, value, ODataJsonContext.Default.Object);
+                new ODataJsonValueWriter(writer, encoding).WriteValue(value);
                 break;
         }
     }

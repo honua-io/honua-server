@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -184,5 +185,29 @@ internal sealed partial class ODataSearchService
         return groupContext.ExpandOptions.SelectFields is { Count: > 0 } selectedFields
             ? ODataUtilityService.ApplySelect(payload, string.Join(",", selectedFields))
             : payload;
+    }
+
+    // The context URL names each navigation that "*" stands for, except those the request lists itself.
+    internal static string? ResolveEffectiveExpandForContext(string? expand, MetadataV2Object resource)
+    {
+        if (string.IsNullOrWhiteSpace(expand))
+        {
+            return expand;
+        }
+
+        var segments = ODataContextSelection.SplitTopLevel(expand)
+            .Select(static segment => segment.Trim())
+            .Where(static segment => segment.Length > 0)
+            .ToLookup(static segment => segment.StartsWith('*'));
+        if (segments[true].LastOrDefault() is not { } wildcard)
+        {
+            return expand;
+        }
+
+        var listedOptions = ParseExpandRelationshipOptions(string.Join(',', segments[false]));
+        var wildcardNames = ODataNavigationNames.For(resource)
+            .Where(navigation => FindExpandRelationshipOptions(listedOptions, navigation) is null)
+            .Select(navigation => navigation.Name + wildcard[1..].Trim());
+        return string.Join(',', segments[false].Concat(wildcardNames));
     }
 }

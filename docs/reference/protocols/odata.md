@@ -26,6 +26,10 @@ Honua exposes layers and features as an OData v4 service at `/odata`, so BI tool
 
 A batch part may name its resource relative to the service root, by absolute path, or by an absolute address on this service.
 
+Each request in an atomicity group needs its own id. A group that repeats an id is refused with 400 before any of its writes run. In a multipart batch, the id is the part's `Content-ID`.
+
+A batch part that returns a binary format, such as `$format=parquet`, carries its `Content-Type` header. A multipart batch returns the raw bytes. A JSON batch returns `body` as a base64url string (RFC 4648 section 5, without padding).
+
 An ETag in the body of an OData 4.01 request (`@odata.etag`) is a condition like `If-Match`. A PUT that leaves out a required field is refused with 400. Other annotations in a request body are ignored.
 
 Connection-bound publications use their configured provider for reads, including $search, $apply, and entity-by-key lookups. OData writes to connection-bound or secondary providers return HTTP 501 ProviderWriteNotSupported, including batch changesets, until binding-aware writes are supported. Managed layers retain CRUD support.
@@ -46,9 +50,9 @@ On managed PostgreSQL layers, concurrent PATCH requests may return `409 Conflict
 | `$top` / `$skip` | Implemented | Normalized by server limits; `$top` is capped to the server page size (`OData:MaxPageSize`, see below). |
 | `$skiptoken` | Implemented | Opaque cursor paging; mutually exclusive with `$skip`. |
 | `$count` | Implemented | `@odata.count` in payload; `/$count` routes return text. |
-| `$expand` | Implemented | Relationship names on Features; nested expand paths not supported. `Layers` refuses `$expand`: its `Features` navigation is not expandable, so read `Layers({id})/Features`. |
-| `$compute` | Implemented | Arithmetic (`add`/`sub`/`mul`/`div`/`mod`) plus `floor`/`ceiling`/`round`; not combinable with `$apply` or `$search`. See [$compute and compute()](#compute-and-compute). |
-| `$search` | Implemented | Full-text across string fields; AND/OR/NOT and quoted phrases. |
+| `$expand` | Implemented | Relationship names on Features, as `$metadata` lists them; `*` expands every relationship of the layer. When a layer has two relationships with the same name, each is listed as `<name>_r<id>`. Nested expand paths are not supported. `Layers` refuses `$expand`: its `Features` navigation is not expandable, so read `Layers({id})/Features`. |
+| `$compute` | Implemented | Arithmetic (`add`/`sub`/`mul`/`div`/`mod`) plus `floor`/`ceiling`/`round`; not combinable with `$apply` or `$search`. An alias that matches a visible field, `ObjectId`, `LayerId` or `Geometry` (ignoring case) is refused with 400. See [$compute and compute()](#compute-and-compute). |
+| `$search` | Implemented | Full-text across string fields; AND/OR/NOT and quoted phrases. An empty phrase or an unmatched quote is refused with 400. |
 | `$apply` | Implemented | `aggregate`, `groupby`, `filter`, `compute` transformations, composable into a `/`-separated pipeline. See [$apply aggregation](#apply-aggregation). |
 | `$deltatoken` | Implemented | Durable authorized query snapshots via `@odata.deltaLink`; see change tracking below. |
 | `$format` | Partial | `json` / `application/json`, and `parquet` for Features. A GeoParquet response holds one page (`$top`, capped to the server page size); when more rows remain, its `Link` header carries the `rel="next"` URL. |
@@ -85,6 +89,11 @@ carry on its own are annotated, per OData JSON format §4.5.3: `date` fields wit
 stored without a zone is UTC and always carries an explicit offset), `numeric`/decimal fields
 with `"#Decimal"` (every digit kept) and big integers with `"#Int64"`. Responses requested with
 `odata.metadata=none` omit the annotations.
+
+A request with `IEEE754Compatible=true` in `Accept` or `$format` receives `Int64` and `Decimal`
+values and `@odata.count` as JSON strings. Integer and double fields stay JSON numbers. In a JSON
+`$batch`, that `Accept` header also applies to each request that sends none of its own, and a
+response whose encoding differs from the batch response carries its own `Content-Type` header.
 
 ## Server-driven paging
 
@@ -160,7 +169,7 @@ An `in` list in `$filter` accepts at most **2,000** values (shared across all `i
 
 ## $apply aggregation
 
-In-process transformations read at most OData:MaxApplyInputRows input rows (default 10,000; configurable from 1 to 100,000). A query exceeding that budget returns HTTP 400 with an OData error; it never returns a truncated aggregate. Narrow the input with $filter or a leading filter() transformation.
+In-process transformations read at most OData:MaxApplyInputRows input rows (default 10,000; configurable from 1 to 100,000). A query exceeding that budget returns HTTP 400 with an OData error; it never returns a truncated aggregate. Narrow the input with a leading `filter(...)` transformation; a `$filter` query option narrows it only on the collection route described below.
 
 `$apply` is a transformation pipeline. One or more transforms are chained with a top-level `/`
 and applied left to right; the **last** transform decides whether the response is an aggregation
@@ -168,11 +177,12 @@ result or a feature set. Slashes inside parentheses or quoted literals (for exam
 `geography'…'` value) are not treated as pipeline separators.
 
 `$apply` is available both as a query option on a feature query and on the dedicated route
-`GET /odata/Features({layerId})/$apply?$apply=…`. A `$filter` query option filters the rows
-`$apply` produces (use a leading `filter(...)` transform inside `$apply` to narrow input rows
-before aggregation).
+`GET /odata/Features({layerId})/$apply?$apply=…`. When the route names the layer, a
+`$filter` query option filters the rows `$apply` produces; use a leading `filter(...)` transform
+inside `$apply` to narrow input rows before aggregation. On `/odata/Features`, where `$filter`
+selects the layer with `LayerId eq {layerId}`, the whole `$filter` narrows the input rows instead.
 
-On a feature query, `$filter`, `$orderby`, `$skip`, `$top` and `$count` apply to the rows `$apply` produces,
+On a feature query, `$orderby`, `$skip`, `$top` and `$count` apply to the rows `$apply` produces,
 as OData Data Aggregation specifies: `$orderby` names a group-key field or an aggregate alias,
 and `@odata.count` is the number of result rows before `$skip` and `$top`. The result is not
 paged: `$top` is applied as given, and there is no `@odata.nextLink`.
@@ -197,8 +207,13 @@ paged: `$top` is applied as given, and there is no `@odata.nextLink`.
 | `countdistinct` | Count of distinct values. |
 
 `sum`, `avg`, `min` and `max` need a numeric field; naming a text or other non-numeric field is
-refused with HTTP 400 naming the field, as is an unknown field or function. `count` and
-`countdistinct` work on any field. Null values are skipped. An empty input yields `0` for
+refused with HTTP 400 naming the field, as is an unknown field or function. Aggregate aliases must
+be unique and must not match a `groupby` field (compared case-insensitively), or the request is
+refused with HTTP 400 naming the alias. `LayerId` resolves to the layer's public ID across
+`groupby`, `aggregate`, `filter`, and `compute`; `filter(...)` and `compute(...)` rows emit
+`ObjectId` and `LayerId` (without duplicating a stored lowercase `objectid` column) and resolve
+field references case-insensitively. `count` and
+`countdistinct` work on any visible attribute field, `ObjectId`, or `LayerId` (not `Geometry`). Null values are skipped. An empty input yields `0` for
 `count`/`countdistinct` and `null` for the other functions.
 
 ## $compute and compute()
@@ -217,7 +232,9 @@ derived column behaves identically in either place. Each comma-separated segment
   `ceiling`, or `round` (banker's rounding to the nearest integer).
 
 `div` or `mod` by zero, and any segment referencing a missing field, yields `null` for that
-column. Aliases must be unique within a single `$compute`/`compute(...)`.
+column. Aliases must be unique within a single `$compute`/`compute(...)` and must not match a
+visible schema field or reserved property (`ObjectId`, `LayerId`, `Geometry`, compared
+case-insensitively), or the request is refused with HTTP 400.
 
 ### Histogram binning with floor()
 

@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -161,5 +162,224 @@ public sealed class ODataApplyPipelineTests
         var row = Assert.IsType<Dictionary<string, object?>>(Assert.Single(result.Value));
         Assert.Equal("west", row["REGION"]);
         Assert.Equal(3.5m, Convert.ToDecimal(row["total"], System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    [Fact]
+    public async Task ProcessAggregationAsync_LayerIdPseudoField_ResolvesPublicLayerId()
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        var items = ImmutableArray.Create(
+            Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("name", "a")),
+            Feature.Create(2, null, ImmutableDictionary<string, object?>.Empty.Add("name", "b")));
+        reader.QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(QueryResult<Feature>.Create(2, items));
+        var handler = CreateHandler(reader);
+        var resource = new MetadataV2Object
+        {
+            SchemaFields = [new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String }]
+        };
+
+        var grouped = await handler.ProcessAggregationAsync(
+            new ODataAggregationRequest(99, resource, "groupby((layerid))") { BaseUrl = "https://example.test", PublicLayerId = 7 },
+            CancellationToken.None);
+        var summed = await handler.ProcessAggregationAsync(
+            new ODataAggregationRequest(99, resource, "aggregate(layerid with sum as total)") { BaseUrl = "https://example.test", PublicLayerId = 7 },
+            CancellationToken.None);
+
+        var groupRow = Assert.IsType<Dictionary<string, object?>>(Assert.Single(grouped.Value));
+        Assert.Equal(7, groupRow["layerid"]);
+        var sumRow = Assert.IsType<Dictionary<string, object?>>(Assert.Single(summed.Value));
+        Assert.Equal(14d, Convert.ToDouble(sumRow["total"], System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    [Fact]
+    public async Task ProcessAggregationAsync_LayerWithStoredLayerIdColumn_UsesPublicLayerIdConsistently()
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        var items = ImmutableArray.Create(
+            Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("layerid", 100)),
+            Feature.Create(2, null, ImmutableDictionary<string, object?>.Empty.Add("layerid", 200)));
+        reader.QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(QueryResult<Feature>.Create(2, items));
+        reader.QueryStatisticsAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(ImmutableArray.Create<IReadOnlyDictionary<string, object?>>(
+                new Dictionary<string, object?> { ["agg_0"] = 300d }));
+        var handler = CreateHandler(reader);
+        var resource = new MetadataV2Object
+        {
+            SchemaFields = [new MetadataV2Field { Name = "layerid", Type = MetadataV2FieldType.Integer }]
+        };
+
+        var summed = await handler.ProcessAggregationAsync(
+            new ODataAggregationRequest(99, resource, "aggregate(layerid with sum as total)") { BaseUrl = "https://example.test", PublicLayerId = 7 },
+            CancellationToken.None);
+        var distinct = await handler.ProcessAggregationAsync(
+            new ODataAggregationRequest(99, resource, "aggregate(layerid with countdistinct as n)") { BaseUrl = "https://example.test", PublicLayerId = 7 },
+            CancellationToken.None);
+        var grouped = await handler.ProcessAggregationAsync(
+            new ODataAggregationRequest(99, resource, "groupby((layerid))") { BaseUrl = "https://example.test", PublicLayerId = 7 },
+            CancellationToken.None);
+
+        var sumRow = Assert.IsType<Dictionary<string, object?>>(Assert.Single(summed.Value));
+        Assert.Equal(14d, Convert.ToDouble(sumRow["total"], System.Globalization.CultureInfo.InvariantCulture));
+        var distinctRow = Assert.IsType<Dictionary<string, object?>>(Assert.Single(distinct.Value));
+        Assert.Equal(1L, Convert.ToInt64(distinctRow["n"], System.Globalization.CultureInfo.InvariantCulture));
+        var groupRow = Assert.IsType<Dictionary<string, object?>>(Assert.Single(grouped.Value));
+        Assert.Equal(7, groupRow["layerid"]);
+        await reader.DidNotReceiveWithAnyArgs().QueryStatisticsAsync(default, default, default);
+    }
+
+    [Fact]
+    public async Task ProcessAggregationAsync_LayerIdPseudoField_StreamingResolvesPublicLayerId()
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        var items = ImmutableArray.Create(
+            Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("name", "a")),
+            Feature.Create(2, null, ImmutableDictionary<string, object?>.Empty.Add("name", "b")));
+        var streamingStore = Substitute.For<IStreamingFeatureStore>();
+        streamingStore.StreamFeaturesAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(_ => ToAsyncEnumerable(items));
+        var handler = CreateHandler(reader, streamingStore);
+        var resource = new MetadataV2Object
+        {
+            SchemaFields = [new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String }]
+        };
+
+        var grouped = await handler.ProcessAggregationAsync(
+            new ODataAggregationRequest(99, resource, "groupby((layerid))") { BaseUrl = "https://example.test", PublicLayerId = 7 },
+            CancellationToken.None);
+        var summed = await handler.ProcessAggregationAsync(
+            new ODataAggregationRequest(99, resource, "aggregate(layerid with sum as total)") { BaseUrl = "https://example.test", PublicLayerId = 7 },
+            CancellationToken.None);
+
+        var groupRow = Assert.IsType<Dictionary<string, object?>>(Assert.Single(grouped.Value));
+        Assert.Equal(7, groupRow["layerid"]);
+        var sumRow = Assert.IsType<Dictionary<string, object?>>(Assert.Single(summed.Value));
+        Assert.Equal(14d, Convert.ToDouble(sumRow["total"], System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    [Fact]
+    public async Task ProcessAggregationAsync_ComputeAndFilter_ResolveCaseInsensitiveObjectIdAndLayerId()
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        var items = ImmutableArray.Create(
+            Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("objectid", 1L).Add("layerid", 99).Add("name", "a")),
+            Feature.Create(2, null, ImmutableDictionary<string, object?>.Empty.Add("objectid", 2L).Add("layerid", 99).Add("name", "b")));
+        reader.QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(QueryResult<Feature>.Create(2, items));
+        var handler = CreateHandler(reader);
+        var resource = new MetadataV2Object
+        {
+            SchemaFields = [new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String }]
+        };
+
+        var computed = await handler.ProcessAggregationAsync(
+            new ODataAggregationRequest(99, resource, "compute(layerid add 1 as nextLayer,objectid add 10 as nextObj)") { BaseUrl = "https://example.test", PublicLayerId = 7 },
+            CancellationToken.None);
+        var filtered = await handler.ProcessAggregationAsync(
+            new ODataAggregationRequest(99, resource, "filter(name eq 'a')") { BaseUrl = "https://example.test", PublicLayerId = 7 },
+            CancellationToken.None);
+
+        var computedRow = Assert.IsType<Dictionary<string, object?>>(computed.Value[0]);
+        Assert.Equal(7, computedRow["LayerId"]);
+        Assert.Equal(8d, Convert.ToDouble(computedRow["nextLayer"], System.Globalization.CultureInfo.InvariantCulture));
+        Assert.Equal(11d, Convert.ToDouble(computedRow["nextObj"], System.Globalization.CultureInfo.InvariantCulture));
+        Assert.Single(computedRow.Keys, k => k.Equals("objectid", StringComparison.OrdinalIgnoreCase));
+        Assert.Single(computedRow.Keys, k => k.Equals("layerid", StringComparison.OrdinalIgnoreCase));
+
+        var filteredRows = filtered.Value.Cast<Dictionary<string, object?>>().ToList();
+        Assert.Single(CreateQueryService().ApplyBasicFilter(filteredRows, "objectid eq 1"));
+    }
+
+    [Fact]
+    public async Task ProcessAggregationAsync_InvalidComputeExpression_ThrowsValidationException()
+    {
+        var resource = new MetadataV2Object
+        {
+            SchemaFields = [new MetadataV2Field { Name = "population", Type = MetadataV2FieldType.Integer }]
+        };
+        var parsed = ODataAggregationHandler.ParseApplyExpression("compute(population plus 2 as x)");
+        var validateError = Assert.Throws<ValidationException>(() => ODataApplyFieldRules.Validate(parsed, resource));
+        Assert.Contains("population plus 2 as x", validateError.Message, StringComparison.Ordinal);
+
+        var reader = Substitute.For<IFeatureReader>();
+        var items = ImmutableArray.Create(
+            Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("population", 10)));
+        reader.QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(QueryResult<Feature>.Create(1, items));
+        var handler = CreateHandler(reader);
+
+        var processError = await Assert.ThrowsAsync<ValidationException>(() => handler.ProcessAggregationAsync(
+            new ODataAggregationRequest(1, resource, "compute(population plus 2 as x)") { BaseUrl = "https://example.test", PublicLayerId = 1 },
+            CancellationToken.None));
+        Assert.Contains("population plus 2 as x", processError.Message, StringComparison.Ordinal);
+
+        var collideError = await Assert.ThrowsAsync<ValidationException>(() => handler.ProcessAggregationAsync(
+            new ODataAggregationRequest(1, resource, "compute(population div 1000 as Population)") { BaseUrl = "https://example.test", PublicLayerId = 1 },
+            CancellationToken.None));
+        Assert.Contains("Population", collideError.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("aggregate(geometry with count as n)", "geometry")]
+    [InlineData("groupby((geometry))", "geometry")]
+    [InlineData("aggregate(Geometry with countdistinct as n)", "Geometry")]
+    public void Validate_GeometryPseudoField_ThrowsUnknownField(string apply, string field)
+    {
+        var resource = new MetadataV2Object
+        {
+            SchemaFields = [new MetadataV2Field { Name = "population", Type = MetadataV2FieldType.Integer }]
+        };
+        var parsed = ODataAggregationHandler.ParseApplyExpression(apply);
+
+        var error = Assert.Throws<ValidationException>(() => ODataApplyFieldRules.Validate(parsed, resource));
+        Assert.Contains($"Unknown field '{field}'", error.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("groupby((state),aggregate(population with sum as state))", "state")]
+    [InlineData("groupby((state),aggregate(population with sum as STATE))", "STATE")]
+    [InlineData("aggregate(population with sum as X,area with sum as X)", "X")]
+    [InlineData("compute(population add 1 as dup,population mul 2 as dup)", "dup")]
+    [InlineData("compute(population div 1000 as Population)", "Population")]
+    [InlineData("compute(population add 1 as objectid)", "objectid")]
+    [InlineData("compute(population add 1 as LayerId)", "LayerId")]
+    [InlineData("compute(population add 1 as geometry)", "geometry")]
+    public void Validate_DuplicateOrCollidingApplyAliases_ThrowsValidationException(string apply, string alias)
+    {
+        var resource = new MetadataV2Object
+        {
+            SchemaFields =
+            [
+                new MetadataV2Field { Name = "state", Type = MetadataV2FieldType.String },
+                new MetadataV2Field { Name = "population", Type = MetadataV2FieldType.Integer },
+                new MetadataV2Field { Name = "area", Type = MetadataV2FieldType.Double }
+            ]
+        };
+        var parsed = ODataAggregationHandler.ParseApplyExpression(apply);
+
+        var error = Assert.Throws<ValidationException>(() => ODataApplyFieldRules.Validate(parsed, resource));
+        Assert.Contains(alias, error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static ODataQueryService CreateQueryService()
+        => new(
+            new FilterExpressionService(Substitute.For<IFilterExpressionTranslator>()),
+            Substitute.For<IQueryParameterAdapter<ODataQueryParameters>>(),
+            Substitute.For<IQueryProcessor>());
+
+    private static ODataAggregationHandler CreateHandler(
+        IFeatureReader reader,
+        IStreamingFeatureStore? streamingFeatureStore = null)
+        => new(reader, streamingFeatureStore, CreateQueryService());
+
+    private static async IAsyncEnumerable<Feature> ToAsyncEnumerable(ImmutableArray<Feature> items)
+    {
+        foreach (var item in items)
+        {
+            yield return item;
+        }
+
+        await Task.CompletedTask;
     }
 }

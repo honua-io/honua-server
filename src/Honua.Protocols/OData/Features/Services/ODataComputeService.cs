@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 
 namespace Honua.Protocols.OData.Services;
@@ -79,6 +80,35 @@ internal static partial class ODataComputeService
         expressions = parsed.ToImmutableArray();
         return true;
     }
+
+    public static string? ValidateAliasesAgainstResource(
+        ImmutableArray<ODataComputeExpression> expressions,
+        MetadataV2Object resource)
+    {
+        if (expressions.IsDefaultOrEmpty)
+        {
+            return null;
+        }
+
+        var existingNames = resource.VisibleSchemaFields()
+            .Select(static field => field.Name)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var expression in expressions)
+        {
+            if (IsReservedComputeAlias(expression.Alias) || existingNames.Contains(expression.Alias))
+            {
+                return $"$compute alias '{expression.Alias}' conflicts with an existing field or reserved property.";
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsReservedComputeAlias(string alias)
+        => alias.Equals(FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase)
+            || alias.Equals(ODataApplyFieldRules.LayerIdPseudoField, StringComparison.OrdinalIgnoreCase)
+            || alias.Equals("Geometry", StringComparison.OrdinalIgnoreCase);
 
     public static bool TryParseSegment(
         string segment,

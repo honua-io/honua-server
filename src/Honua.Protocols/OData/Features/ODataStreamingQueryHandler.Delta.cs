@@ -131,6 +131,10 @@ internal sealed partial class ODataStreamingQueryHandler
             {
                 return DeltaRecovery(context, "InvalidQueryOption", computeError!, 400);
             }
+            if (ODataComputeService.ValidateAliasesAgainstResource(compute, resource) is { } aliasError)
+            {
+                return DeltaRecovery(context, "InvalidQueryOption", aliasError, 400);
+            }
             var (current, overflow) = await SerializeDeltaSnapshotFeaturesAsync(
                 context,
                 new DeltaSnapshotFeatureInput { Query = query, Resource = resource, Items = result.Items, Compute = compute },
@@ -233,7 +237,7 @@ internal sealed partial class ODataStreamingQueryHandler
             HiddenFields = input.Resource.HiddenSchemaFieldNames(),
             ComputeExpressions = input.Compute,
             GeometryService = _geometryService,
-            PropertyTypes = ODataDynamicPropertyTypes.None,
+            PropertyTypes = ODataDynamicPropertyTypes.WithoutAnnotations(input.Resource),
             Ieee754Compatible = ODataProtocolHeaders.IsIeee754Compatible(context.Request, input.Query.Format),
             CancellationToken = cancellationToken
         };

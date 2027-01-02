@@ -275,6 +275,12 @@ public sealed class TestMetadataV2GraphBuilder
         return ReplaceResource(resourceId, resource => resource with { Editing = editing });
     }
 
+    public TestMetadataV2GraphBuilder WithRelationships(string resourceId, params MetadataV2Relationship[] relationships)
+    {
+        ArgumentNullException.ThrowIfNull(relationships);
+        return ReplaceResource(resourceId, resource => resource with { Relationships = relationships });
+    }
+
     public TestMetadataV2GraphBuilder WithSubtypes(string resourceId, MetadataV2Subtypes subtypes)
     {
         ArgumentNullException.ThrowIfNull(subtypes);

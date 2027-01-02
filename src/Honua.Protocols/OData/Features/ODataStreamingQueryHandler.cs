@@ -303,8 +303,7 @@ internal sealed partial class ODataStreamingQueryHandler(
                 }
 
                 ODataUtilityService.SetODataHeaders(context);
-                return Results.Json(result, ODataJsonContext.Default.ODataAggregationResult,
-                    contentType: ODataUtilityService.GetODataContentType(context.Request, format));
+                return ODataJsonResponseWriter.CreateAggregationResult(context, result, format);
             }
 
             if (!string.IsNullOrWhiteSpace(search))
@@ -354,6 +353,7 @@ internal sealed partial class ODataStreamingQueryHandler(
                         OrderBy = orderby,
                         Select = select,
                         Expand = expand,
+                        Format = format,
                         Bbox = bboxFilter,
                         Context = context
                     },
@@ -370,8 +370,7 @@ internal sealed partial class ODataStreamingQueryHandler(
                 }
 
                 ODataCrsUtilities.SetFeatureResponseHeaders(context, searchLayerValidation.Resource!.ReadSrid() ?? 4326);
-                return Results.Json(result, ODataJsonContext.Default.ODataSearchResult,
-                    contentType: ODataUtilityService.GetODataContentType(context.Request, format));
+                return ODataJsonResponseWriter.CreateSearchResult(context, result, format);
             }
 
             if (!layerId.HasValue)
@@ -616,7 +615,7 @@ internal sealed partial class ODataStreamingQueryHandler(
                     IncludeContext = includeContext,
                     ComputeExpressions = computeExpressions,
                     GeometryService = _geometryService,
-                    PropertyTypes = includeContext ? ODataDynamicPropertyTypes.From(resource) : ODataDynamicPropertyTypes.None,
+                    PropertyTypes = includeContext ? ODataDynamicPropertyTypes.From(resource) : ODataDynamicPropertyTypes.WithoutAnnotations(resource),
                     Ieee754Compatible = ODataProtocolHeaders.IsIeee754Compatible(context.Request, format)
                 },
                 effectiveToken);

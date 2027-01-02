@@ -62,10 +62,6 @@ internal sealed partial class ODataBatchHandler
         public MetadataV2Object? CallerSchema { get; init; }
     }
 
-    internal readonly record struct BatchExecutionResult(
-        ODataBatchResponse Response,
-        ImmutableArray<ODataBatchRequestItem> ResolvedRequests);
-
     private sealed record BatchRun(HttpContext Context, string BaseUrl)
     {
         public bool StopOnError { get; init; }
@@ -75,8 +71,6 @@ internal sealed partial class ODataBatchHandler
         public Dictionary<string, ODataBatchResponseItem> ResponsesById { get; } = new(StringComparer.Ordinal);
 
         public Dictionary<string, bool> GroupSucceeded { get; } = new(StringComparer.Ordinal);
-
-        public List<ODataBatchRequestItem> ResolvedRequests { get; } = [];
 
         public void Record(ODataBatchResponseItem response)
         {
@@ -90,6 +84,29 @@ internal sealed partial class ODataBatchHandler
         public bool GroupIsSplit { get; init; }
     }
 
+    internal static string? ValidateRequestItems(ImmutableArray<ODataBatchRequestItem> requests)
+    {
+        foreach (var request in requests)
+        {
+            if (request is null)
+            {
+                return "Batch request items cannot be null.";
+            }
+
+            if (string.IsNullOrWhiteSpace(request.Id))
+            {
+                return "Every batch request item must specify a non-empty 'id'.";
+            }
+
+            if (string.IsNullOrWhiteSpace(request.Method))
+            {
+                return $"Batch request '{request.Id}' must specify a non-empty 'method'.";
+            }
+        }
+
+        return null;
+    }
+
     // Both batch formats run requests in request order: a multipart batch requires it, and a JSON
     // batch only lets dependsOn name preceding requests and keeps each atomicity group adjacent.
     public async Task<ODataBatchResponse> ProcessBatchAsync(
@@ -98,19 +115,16 @@ internal sealed partial class ODataBatchHandler
         string baseUrl,
         CancellationToken cancellationToken)
     {
-        return (await ProcessBatchWithResolvedRequestsAsync(context, batchRequest, baseUrl, cancellationToken)).Response;
-    }
+        if (ValidateRequestItems(batchRequest.Requests) is { } validationError)
+        {
+            throw new ArgumentException(validationError, nameof(batchRequest));
+        }
 
-    internal async Task<BatchExecutionResult> ProcessBatchWithResolvedRequestsAsync(
-        HttpContext context,
-        ODataBatchRequest batchRequest,
-        string baseUrl,
-        CancellationToken cancellationToken)
-    {
         var run = new BatchRun(context, baseUrl) { StopOnError = batchRequest.StopOnError };
         var ownAddress = new ODataBatchOwnAddress(context.Request, baseUrl);
         var requests = batchRequest.Requests
             .Select(request => request with { Headers = WithInheritedVersions(request.Headers, context.Request.Headers) })
+            .Select(request => request with { Headers = WithInheritedNumberEncoding(request.Headers, context.Request) })
             .Select(request => request.Url is null ? request : request with { Url = ownAddress.ToLocalUrl(request.Url) })
             .ToImmutableArray();
         foreach (var segment in SplitIntoSegments(requests))
@@ -124,18 +138,13 @@ internal sealed partial class ODataBatchHandler
             }
         }
 
-        return new BatchExecutionResult(
-            new ODataBatchResponse
-            {
-                Responses = run.Responses.ToArray()
-            },
-            run.ResolvedRequests.ToImmutableArray());
+        return new ODataBatchResponse { Responses = run.Responses.ToArray() };
     }
 
     private async Task<bool> ProcessAtomicSegmentAndRecordAsync(
         BatchRun run, BatchSegment segment, CancellationToken cancellationToken)
     {
-        run.ResolvedRequests.AddRange(segment.Requests);
+        var requestsById = segment.Requests.ToLookup(static request => request.Id, StringComparer.Ordinal);
         var groupResponses = await ProcessAtomicSegmentAsync(run, segment, cancellationToken);
         var allSucceeded = true;
         foreach (var response in groupResponses)
@@ -144,7 +153,12 @@ internal sealed partial class ODataBatchHandler
             {
                 allSucceeded = false;
             }
-            run.Record(response with { AtomicityGroup = segment.AtomicityGroup });
+
+            run.Record(EncodeChangeSetItem(response, segment, run.Context.Request) with
+            {
+                AtomicityGroup = segment.AtomicityGroup,
+                ResolvedRequest = requestsById[response.Id].FirstOrDefault()
+            });
         }
 
         run.GroupSucceeded[segment.AtomicityGroup!] = allSucceeded;
@@ -200,7 +214,7 @@ internal sealed partial class ODataBatchHandler
         {
             if (dependencyOrder.ErrorsById.TryGetValue(request.Id, out var dependencyError))
             {
-                run.Record(dependencyError);
+                run.Record(dependencyError with { ResolvedRequest = request });
                 anyFailed = true;
             }
         }
@@ -230,14 +244,22 @@ internal sealed partial class ODataBatchHandler
     private async Task<ODataBatchResponseItem> ProcessOrderedRequestAsync(
         BatchRun run, ODataBatchRequestItem request, CancellationToken cancellationToken)
     {
+        var (resolvedRequest, errorResponse) = ValidateOrderedRequest(run, request);
+        if (errorResponse is not null)
+        {
+            return errorResponse with { ResolvedRequest = request };
+        }
+
+        var response = await ProcessSingleRequestAsync(run.Context, resolvedRequest, run.BaseUrl, cancellationToken);
+        return response with { ResolvedRequest = resolvedRequest };
+    }
+
+    private static (ODataBatchRequestItem Resolved, ODataBatchResponseItem? Error) ValidateOrderedRequest(
+        BatchRun run, ODataBatchRequestItem request)
+    {
         if (request.If.HasValue && request.If.Value.ValueKind is not (System.Text.Json.JsonValueKind.Null or System.Text.Json.JsonValueKind.Undefined))
         {
-            run.ResolvedRequests.Add(request);
-            return CreateErrorResponse(
-                request.Id,
-                400,
-                "InvalidRequest",
-                "Conditional 'if' members in batch requests are not supported.");
+            return (request, CreateErrorResponse(request.Id, 400, "InvalidRequest", "Conditional 'if' members in batch requests are not supported."));
         }
 
         var failedDependency = request.DependsOn?.FirstOrDefault(dependency =>
@@ -245,26 +267,15 @@ internal sealed partial class ODataBatchHandler
             || (run.GroupSucceeded.TryGetValue(dependency, out var succeeded) && !succeeded));
         if (!string.IsNullOrWhiteSpace(failedDependency))
         {
-            run.ResolvedRequests.Add(request);
-            return CreateErrorResponse(
-                request.Id,
-                424,
-                "DependencyFailed",
-                $"Request depends on failed request id '{failedDependency}'.");
+            return (request, CreateErrorResponse(request.Id, 424, "DependencyFailed", $"Request depends on failed request id '{failedDependency}'."));
         }
 
         if (!TryResolveContentIdReferences(request, run.ResponsesById, out var resolvedRequest, out var resolutionError))
         {
-            run.ResolvedRequests.Add(request);
-            return CreateErrorResponse(
-                request.Id,
-                400,
-                "InvalidRequest",
-                resolutionError ?? "Invalid Content-ID reference.");
+            return (request, CreateErrorResponse(request.Id, 400, "InvalidRequest", resolutionError ?? "Invalid Content-ID reference."));
         }
 
-        run.ResolvedRequests.Add(resolvedRequest);
-        return await ProcessSingleRequestAsync(run.Context, resolvedRequest, run.BaseUrl, cancellationToken);
+        return (resolvedRequest, null);
     }
 
     private static partial class Log

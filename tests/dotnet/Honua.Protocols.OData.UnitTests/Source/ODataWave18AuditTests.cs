@@ -50,7 +50,7 @@ public sealed class ODataWave18AuditTests
             ]
         };
 
-        var payload = writer.Write(response, "batch_123");
+        var payload = Encoding.UTF8.GetString(writer.Write(response, "batch_123"));
 
         payload.Should().NotContain("\r\nInjected: yes");
         payload.Should().NotContain("\r\nX-Injected: true");

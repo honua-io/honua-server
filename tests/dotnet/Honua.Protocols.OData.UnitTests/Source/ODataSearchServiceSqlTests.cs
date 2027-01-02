@@ -14,6 +14,7 @@ using Microsoft.Extensions.Options;
 using NSubstitute;
 using FluentAssertions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Queries.Filters;
 using Honua.Protocols.OData.Services;
@@ -21,7 +22,7 @@ using Honua.Protocols.OData.Services;
 namespace Honua.Server.Tests.Features.Protocols.OData;
 
 [global::Xunit.Trait("Tier", "Fast")]
-public sealed class ODataSearchServiceSqlTests
+public sealed partial class ODataSearchServiceSqlTests
 {
     [Theory]
     [InlineData(true)]
@@ -57,7 +58,7 @@ public sealed class ODataSearchServiceSqlTests
             Substitute.For<IGeometryService>(), Substitute.For<ICrsRegistry>(), graph, null!,
             Options.Create(new ODataOptions())), null!);
 
-        var result = await service.ProcessExpandAsync("Children", parent, 13, [901, 902, 903], CancellationToken.None);
+        var result = await service.ProcessExpandAsync(new ODataExpandRequest("Children", parent, [901, 902, 903]) { SourceStorageLayerId = 13 });
 
         result.Keys.Should().BeEquivalentTo(new long[] { 901, 902, 903 });
         var payload = result[901]["Children"].Should().ContainSingle().Subject.Should().BeOfType<Dictionary<string, object?>>().Subject;
@@ -91,12 +92,12 @@ public sealed class ODataSearchServiceSqlTests
         }.ToImmutableDictionary();
         var service = CreateExpandService(parent, child, Feature.Create(81, null, attributes));
 
-        var expanded = await service.ProcessExpandAsync("Children", parent, 13, [901], CancellationToken.None);
+        var expanded = await service.ProcessExpandAsync(new ODataExpandRequest("Children", parent, [901]) { SourceStorageLayerId = 13 });
         var payload = expanded[901]["Children"].Should().ContainSingle().Subject.Should().BeOfType<Dictionary<string, object?>>().Subject;
         payload.Should().ContainKey("name");
         payload.Should().NotContainKey("secret_note");
 
-        var selectHidden = () => service.ProcessExpandAsync("Children($select=secret_note)", parent, 13, [901], CancellationToken.None);
+        var selectHidden = () => service.ProcessExpandAsync(new ODataExpandRequest("Children($select=secret_note)", parent, [901]) { SourceStorageLayerId = 13 });
         await selectHidden.Should().ThrowAsync<ArgumentException>();
     }
 
@@ -145,7 +146,7 @@ public sealed class ODataSearchServiceSqlTests
             Substitute.For<IGeometryService>(), Substitute.For<ICrsRegistry>(), Substitute.For<IMetadataV2GraphProvider>(), null!,
             Options.Create(new ODataOptions())), null!);
 
-        var act = () => service.ProcessExpandAsync(expand, parent, 13, [], CancellationToken.None);
+        var act = () => service.ProcessExpandAsync(new ODataExpandRequest(expand, parent, []) { SourceStorageLayerId = 13 });
 
         (await act.Should().ThrowAsync<ArgumentException>()).Which.Message.Should().Contain(message);
     }
@@ -165,7 +166,7 @@ public sealed class ODataSearchServiceSqlTests
             Substitute.For<IGeometryService>(), Substitute.For<ICrsRegistry>(), Substitute.For<IMetadataV2GraphProvider>(), null!,
             Options.Create(new ODataOptions())), null!);
 
-        var result = await service.ProcessExpandAsync(expand, parent, 13, [], CancellationToken.None);
+        var result = await service.ProcessExpandAsync(new ODataExpandRequest(expand, parent, []) { SourceStorageLayerId = 13 });
 
         result.Should().BeEmpty();
     }
@@ -228,5 +229,131 @@ public sealed class ODataSearchServiceSqlTests
 
         fragment.Sql.Should().Contain("attributes->>'public_name'");
         fragment.Sql.Should().NotContain("hidden_secret");
+    }
+
+    [Fact]
+    public void BuildTextSearchCondition_SeventeenStringFields_IncludesSeventeenthFieldForPositiveAndNegatedSearch()
+    {
+        var fields = Enumerable.Range(1, 17)
+            .Select(i => new MetadataV2Field { Name = $"field_{i:D2}", Type = MetadataV2FieldType.String })
+            .ToArray();
+        var resource = new MetadataV2Object
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "res-17", Name = "Wide" },
+            Type = MetadataV2ObjectType.FeatureDataset,
+            SchemaFields = fields
+        };
+        var method = typeof(ODataSearchService).GetMethod(
+            "BuildTextSearchCondition",
+            BindingFlags.NonPublic | BindingFlags.Static)!;
+
+        var positive = (SqlFragment)method.Invoke(null, [new List<List<(string, bool, bool)>> { new() { ("needle", false, false) } }, resource])!;
+        var negated = (SqlFragment)method.Invoke(null, [new List<List<(string, bool, bool)>> { new() { ("needle", true, false) } }, resource])!;
+
+        positive.Sql.Should().Contain("attributes->>'field_17'");
+        negated.Sql.Should().Contain("NOT (");
+        negated.Sql.Should().Contain("attributes->>'field_17'");
+    }
+
+    [Fact]
+    public async Task HandleSearchAsync_SeventeenStringFields_ExternalProviderSearchesSeventeenthField()
+    {
+        var captured = new List<FeatureQuery>();
+        var service = CreateSeventeenFieldSearchService(captured);
+
+        var positive = await service.HandleSearchAsync(new ODataSearchRequest(1, "needle", "https://example.test"));
+        var negated = await service.HandleSearchAsync(new ODataSearchRequest(1, "NOT needle", "https://example.test"));
+
+        captured.Should().HaveCount(2);
+        captured[0].TextSearch!.Fields.Should().Contain("field_17");
+        positive.Value.Should().ContainSingle();
+        negated.Value.Should().BeEmpty();
+    }
+
+    private static ODataSearchService CreateSeventeenFieldSearchService(List<FeatureQuery> captured)
+    {
+        var graph = CreateSeventeenFieldGraph();
+        var provider = Substitute.For<IFeatureDataProvider>();
+        var externalReader = CreateSeventeenFieldReader(captured);
+        provider.ProviderName.Returns(DataProviderNames.Postgis);
+        provider.Capabilities.Returns(FeatureProviderCapabilities.ReadWritePostgis);
+        provider.Reader.Returns(externalReader);
+        var router = new Honua.Core.Features.FeatureStore.Services.FeatureProviderQueryRouter(
+            Substitute.For<ISecureConnectionRegistry>(),
+            new Honua.Core.Features.FeatureStore.Services.FeatureDataProviderRegistry([provider]));
+        var filterService = new FilterExpressionService(Substitute.For<IFilterExpressionTranslator>());
+        var adapter = new ODataQueryParameterAdapter(
+            filterService,
+            Options.Create(new ODataOptions()),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<ODataQueryParameterAdapter>.Instance);
+        var queryProcessor = Substitute.For<Honua.Core.Features.Query.IQueryProcessor>();
+        queryProcessor.OptimizeQuery(Arg.Any<Honua.Core.Features.Query.UnifiedQuery>(), Arg.Any<MetadataV2Object>())
+            .Returns(callInfo => callInfo.ArgAt<Honua.Core.Features.Query.UnifiedQuery>(0));
+        queryProcessor.ValidateQuery(Arg.Any<Honua.Core.Features.Query.UnifiedQuery>(), Arg.Any<MetadataV2Object>())
+            .Returns(Honua.Core.Features.Query.QueryValidationResult.Success());
+        queryProcessor.ToFeatureQuery(Arg.Any<Honua.Core.Features.Query.UnifiedQuery>(), Arg.Any<MetadataV2Object>())
+            .Returns(new FeatureQuery { Limit = 10 });
+        var queryService = new ODataQueryService(filterService, adapter, queryProcessor);
+        return new ODataSearchService(new ODataSearchDependencies(
+            Substitute.For<IFeatureReader>(), Substitute.For<IRelationshipStore>(), Substitute.For<IStreamingFeatureStore>(),
+            Substitute.For<IGeometryService>(), Substitute.For<ICrsRegistry>(), graph,
+            new ODataFeatureProviderResolver(Substitute.For<IFeatureReader>(), Substitute.For<IFeatureWriter>(), router),
+            Options.Create(new ODataOptions())), queryService);
+    }
+
+    private static IMetadataV2GraphProvider CreateSeventeenFieldGraph()
+    {
+        var active = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active };
+        var fields = Enumerable.Range(1, 17)
+            .Select(i => new MetadataV2Field { Name = $"field_{i:D2}", Type = MetadataV2FieldType.String })
+            .ToArray();
+        var resource = new MetadataV2Object
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "res-17", Name = "Wide" },
+            Status = active,
+            Type = MetadataV2ObjectType.FeatureDataset,
+            StorageBindingIds = ["bind-17"],
+            SchemaFields = fields
+        };
+        var graph = Substitute.For<IMetadataV2GraphProvider>();
+        graph.GetCurrentAsync(Arg.Any<CancellationToken>()).Returns(new MetadataV2GraphSnapshot(new MetadataV2Graph
+        {
+            Resources = [resource],
+            Services = [new() { Metadata = new() { Id = "svc" }, Status = active, Protocols = ["OData"] }],
+            Publications = [new() { Metadata = new() { Id = "pub" }, Status = active, ResourceId = "res-17", ServiceId = "svc", LayerIndex = 1, StorageBindingId = "bind-17" }],
+            StorageBindings = [new() { Metadata = new() { Id = "bind-17" }, Status = active, ResourceId = "res-17", Locator = "honua.features", StorageLayerId = 1 }]
+        }, "etag", DateTimeOffset.UtcNow));
+        return graph;
+    }
+
+    private static IFeatureReader CreateSeventeenFieldReader(List<FeatureQuery> captured)
+    {
+        var externalReader = Substitute.For<IFeatureReader>();
+        externalReader.QueryAsync(1, Arg.Do<FeatureQuery>(captured.Add), Arg.Any<CancellationToken>())
+            .Returns(callInfo =>
+            {
+                var q = callInfo.ArgAt<FeatureQuery>(1);
+                var feature = Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("field_17", "needle"));
+                var matches = MatchesTextSearch(feature, q.TextSearch);
+                return QueryResult<Feature>.Create(matches ? 1 : 0, matches ? [feature] : []);
+            });
+        return externalReader;
+    }
+
+    private static bool MatchesTextSearch(Feature feature, FeatureTextSearch? search)
+    {
+        if (search is null)
+        {
+            return true;
+        }
+
+        return search.Groups.Any(group => group.All(term =>
+        {
+            var matched = search.Fields.Any(field =>
+                feature.Attributes.TryGetValue(field, out var val) &&
+                val is string text &&
+                text.Contains(term.Text, StringComparison.OrdinalIgnoreCase));
+            return term.Negated ? !matched : matched;
+        }));
     }
 }

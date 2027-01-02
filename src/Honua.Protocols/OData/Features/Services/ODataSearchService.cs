@@ -3,7 +3,6 @@
 
 using System.Globalization;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
@@ -35,7 +34,18 @@ internal sealed record ODataSearchRequest(
     public string? OrderBy { get; init; }
     public string? Select { get; init; }
     public string? Expand { get; init; }
+    public string? Format { get; init; }
     public BoundingBox? Bbox { get; init; }
+    public HttpContext? Context { get; init; }
+}
+
+internal sealed record ODataExpandRequest(
+    string Expand,
+    MetadataV2Object Resource,
+    long[] ObjectIds)
+{
+    public required int SourceStorageLayerId { get; init; }
+    public string? Format { get; init; }
     public HttpContext? Context { get; init; }
 }
 
@@ -63,7 +73,6 @@ internal sealed partial class ODataSearchService
 {
     private const int MaxSearchTerms = 8;
     private const int MaxSearchTermLength = 128;
-    private const int MaxSearchableStringFields = 16;
 
     private readonly IFeatureReader _featureReader;
     private readonly IRelationshipStore _relationshipStore;
@@ -157,7 +166,7 @@ internal sealed partial class ODataSearchService
             {
                 TextSearch = new FeatureTextSearch(
                     resource.VisibleSchemaFields().Where(field => field.Type == MetadataV2FieldType.String)
-                        .Select(field => field.Name).Take(MaxSearchableStringFields).ToArray(),
+                        .Select(field => field.Name).ToArray(),
                     searchTerms.Select(group => (IReadOnlyList<FeatureSearchTerm>)group
                         .Select(term => new FeatureSearchTerm(term.term, term.isNegated)).ToArray()).ToArray())
             };
@@ -187,9 +196,10 @@ internal sealed partial class ODataSearchService
             cancellationToken).ConfigureAwait(false);
 
         var hiddenFields = resource.HiddenSchemaFieldNames();
-        var propertyTypes = context is null || ODataUtilityService.ShouldIncludeContext(context.Request, format: null)
+        var includeContext = context is null || ODataUtilityService.ShouldIncludeContext(context.Request, request.Format);
+        var propertyTypes = includeContext
             ? ODataDynamicPropertyTypes.From(resource)
-            : ODataDynamicPropertyTypes.None;
+            : ODataDynamicPropertyTypes.WithoutAnnotations(resource);
 
         // Convert features to OData format
         var featuresData = result.Items.Select(feature => ODataUtilityService.BuildFeaturePayload(
@@ -210,11 +220,12 @@ internal sealed partial class ODataSearchService
         {
             var objectIds = result.Items.Select(feature => feature.Id).ToArray();
             var expanded = await ProcessExpandAsync(
-                expand,
-                resource,
-                resolvedLayer.StorageLayerId,
-                objectIds,
-                context,
+                new ODataExpandRequest(expand, resource, objectIds)
+                {
+                    SourceStorageLayerId = resolvedLayer.StorageLayerId,
+                    Format = request.Format,
+                    Context = context
+                },
                 cancellationToken).ConfigureAwait(false);
 
             foreach (var featureData in featuresData)
@@ -256,12 +267,19 @@ internal sealed partial class ODataSearchService
                 orderby,
                 count,
                 expand,
+                format: request.Format,
                 search: searchExpression);
         }
 
         return new ODataSearchResult
         {
-            Context = ODataUtilityService.BuildContextUrl(baseUrl, "Features", select: select, expand: expand),
+            Context = includeContext
+                ? ODataUtilityService.BuildContextUrl(
+                    baseUrl,
+                    "Features",
+                    select: select,
+                    expand: ResolveEffectiveExpandForContext(expand, resource))
+                : null,
             Count = totalCount,
             Value = selected,
             NextLink = nextLink
@@ -355,16 +373,10 @@ internal sealed partial class ODataSearchService
         List<List<(string term, bool isNegated, bool isPhrase)>> terms,
         MetadataV2Object resource)
     {
-        if (terms.Count == 0)
-        {
-            return new SqlFragment("1=1", Array.Empty<object?>()); // No search terms, match all
-        }
-
         // Get visible text-searchable fields from the canonical resource schema.
         var textFields = resource.VisibleSchemaFields()
             .Where(f => f.Type == MetadataV2FieldType.String)
             .Select(f => f.Name)
-            .Take(MaxSearchableStringFields)
             .ToList();
 
         if (textFields.Count == 0)
@@ -626,30 +638,11 @@ internal sealed partial class ODataSearchService
 
     [RequiresPublishedLayerScope]
     public async Task<Dictionary<long, Dictionary<string, object?[]>>> ProcessExpandAsync(
-        string expand,
-        MetadataV2Object resource,
-        int sourceStorageLayerId,
-        long[] objectIds,
-        CancellationToken cancellationToken)
-        => await ProcessExpandAsync(
-            expand,
-            resource,
-            sourceStorageLayerId,
-            objectIds,
-            context: null,
-            cancellationToken)
-            .ConfigureAwait(false);
-
-    [RequiresPublishedLayerScope]
-    public async Task<Dictionary<long, Dictionary<string, object?[]>>> ProcessExpandAsync(
-        string expand,
-        MetadataV2Object resource,
-        int sourceStorageLayerId,
-        long[] objectIds,
-        HttpContext? context,
+        ODataExpandRequest request,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(resource);
+        var (expand, resource, objectIds) = request;
+        var context = request.Context;
         var visibleResource = context is not null
             ? await CallerVisibleSchema.HideMaskedFieldsAsync(context, resource, cancellationToken).ConfigureAwait(false)
             : resource;
@@ -669,14 +662,11 @@ internal sealed partial class ODataSearchService
         var snapshot = await _graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
 
         // Find matching relationships
-        foreach (var relationship in visibleResource.Relationships)
+        foreach (var navigation in ODataNavigationNames.For(visibleResource))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var sanitizedName = ODataUtilityService.SanitizeIdentifier(relationship.Name);
-            var metadataName = ODataUtilityService.BuildRelationshipMetadataNameForV2(
-                relationship.Name,
-                relationship.Id);
-            if (FindExpandRelationshipOptions(relationshipOptions, (relationship.Name, sanitizedName, metadataName)) is not { } expandOptions)
+            var relationship = navigation.Relationship;
+            if (FindExpandRelationshipOptions(relationshipOptions, navigation) is not { } expandOptions)
             {
                 continue;
             }
@@ -723,7 +713,7 @@ internal sealed partial class ODataSearchService
                 RelatedPublication = related.Publication
             };
             var relatedResult = await _relationshipStore.QueryRelatedAsync(
-                sourceStorageLayerId,
+                request.SourceStorageLayerId,
                 relatedQuery,
                 cancellationToken);
 
@@ -744,9 +734,9 @@ internal sealed partial class ODataSearchService
                     RequestedIds = requestedIds,
                     AxisOrder = relatedAxisOrder,
                     HiddenFields = relatedHiddenFields,
-                    PropertyTypes = context is null || ODataUtilityService.ShouldIncludeContext(context.Request, format: null)
+                    PropertyTypes = context is null || ODataUtilityService.ShouldIncludeContext(context.Request, request.Format)
                         ? ODataDynamicPropertyTypes.From(related.Resource)
-                        : ODataDynamicPropertyTypes.None
+                        : ODataDynamicPropertyTypes.WithoutAnnotations(related.Resource)
                 },
                 cancellationToken);
 
@@ -781,12 +771,7 @@ internal sealed partial class ODataSearchService
         MetadataV2Object resource)
     {
         var known = resource.Relationships
-            .SelectMany(relationship => new[]
-            {
-                relationship.Name,
-                ODataUtilityService.SanitizeIdentifier(relationship.Name),
-                ODataUtilityService.BuildRelationshipMetadataNameForV2(relationship.Name, relationship.Id),
-            })
+            .SelectMany(ODataNavigationNames.AcceptedNames)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var unknown = optionsByName.Keys.FirstOrDefault(name => name != "*" && !known.Contains(name));
         if (unknown != null)
@@ -878,21 +863,18 @@ internal sealed partial class ODataSearchService
 
     private static ExpandRelationshipOptions? FindExpandRelationshipOptions(
         Dictionary<string, ExpandRelationshipOptions> optionsByName,
-        (string RelationshipName, string SanitizedName, string MetadataName) names)
+        ODataNavigation navigation)
     {
-        if (optionsByName.TryGetValue(names.RelationshipName, out var relationshipOptions))
+        foreach (var name in ODataNavigationNames.AcceptedNames(navigation.Relationship))
         {
-            return relationshipOptions;
+            if (optionsByName.TryGetValue(name, out var options))
+            {
+                return options;
+            }
         }
 
-        if (optionsByName.TryGetValue(names.SanitizedName, out var sanitizedOptions))
-        {
-            return sanitizedOptions;
-        }
-
-        return optionsByName.TryGetValue(names.MetadataName, out var metadataOptions) ? metadataOptions : null;
+        return optionsByName.TryGetValue("*", out var wildcardOptions)
+            ? wildcardOptions with { Name = navigation.Name }
+            : null;
     }
-
-    [GeneratedRegex(@"""[^""]+""|\(|\)|[^\s()""]+", RegexOptions.CultureInvariant)]
-    private static partial Regex SearchTokenRegex();
 }

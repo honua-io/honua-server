@@ -131,7 +131,8 @@ internal sealed partial class ODataBatchHandler
                 _ => CreateUnsupportedBatchRequestResult(batchContext, request, parsed)
             };
 
-            return await CreateBatchResponseItemAsync(request.Id, batchContext, result);
+            var responseItem = await CreateBatchResponseItemAsync(request.Id, batchContext, result);
+            return DeclareEncodingUnlikeEnvelope(responseItem, batchContext.Response.ContentType, context.Request);
         }
         catch (ArgumentException ex)
         {
@@ -355,18 +356,11 @@ internal sealed partial class ODataBatchHandler
                 !header.Key.Equals("OData-Version", StringComparison.OrdinalIgnoreCase))
             .ToDictionary(static header => header.Key, static header => header.Value.ToString(), StringComparer.OrdinalIgnoreCase);
 
-        object? body = null;
-        if (context.Response.Body is MemoryStream memoryStream && memoryStream.Length > 0)
+        var payload = ReadResponseBytes(context);
+        var isJson = ODataBatchOperationHandler.IsJsonContentType(context.Response.ContentType);
+        if (payload is not null && !isJson)
         {
-            memoryStream.Position = 0;
-            using var reader = new StreamReader(memoryStream, leaveOpen: true);
-            var payload = await reader.ReadToEndAsync();
-            if (!string.IsNullOrWhiteSpace(payload))
-            {
-                body = context.Response.ContentType?.Contains("json", StringComparison.OrdinalIgnoreCase) == true
-                    ? ReadJsonPayload(payload)
-                    : payload;
-            }
+            headers[ContentTypeHeader] = context.Response.ContentType ?? "application/octet-stream";
         }
 
         return new ODataBatchResponseItem
@@ -374,12 +368,16 @@ internal sealed partial class ODataBatchHandler
             Id = requestId,
             Status = context.Response.StatusCode,
             Headers = headers.Count == 0 ? null : headers,
-            Body = body,
-            StorageLayerId = ODataBatchContext.GetMutatedStorageLayerId(context)
+            Body = payload is not null && isJson ? ReadJsonPayload(payload) : null,
+            StorageLayerId = ODataBatchContext.GetMutatedStorageLayerId(context),
+            RawBody = isJson ? null : payload
         };
     }
 
-    private static JsonElement ReadJsonPayload(string payload)
+    private static byte[]? ReadResponseBytes(HttpContext context)
+        => context.Response.Body is MemoryStream { Length: > 0 } body ? body.ToArray() : null;
+
+    private static JsonElement ReadJsonPayload(byte[] payload)
     {
         using var document = JsonDocument.Parse(payload);
         return document.RootElement.Clone();

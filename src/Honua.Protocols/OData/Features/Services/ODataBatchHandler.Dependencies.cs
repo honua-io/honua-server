@@ -20,7 +20,7 @@ internal sealed partial class ODataBatchHandler
     }
 
     // Earlier segments of the batch have already answered the ids in completed, so a request may depend
-    // on them. Generated ids of parts without a Content-ID can repeat a client id from another segment.
+    // on them.
     internal static DependencyOrderResult OrderRequestsByDependencies(
         ImmutableArray<ODataBatchRequestItem> requests,
         Dictionary<string, ODataBatchResponseItem> completed,
@@ -222,8 +222,14 @@ internal sealed partial class ODataBatchHandler
         out string resolvedUrl,
         out string? errorMessage)
     {
-        resolvedUrl = url;
+        resolvedUrl = url ?? string.Empty;
         errorMessage = null;
+
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            errorMessage = "Batch request URL cannot be null or empty.";
+            return false;
+        }
 
         var trimmed = url.Trim();
         if (!trimmed.StartsWith('$'))

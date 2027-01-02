@@ -16,11 +16,12 @@ namespace Honua.Protocols.OData;
 internal sealed class ODataMultipartBatchResponseWriter(string odataVersion)
 {
     private const int FailedDependencyStatus = 424;
-    private readonly StringBuilder _builder = new();
+    private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
     private int _changeSetCount;
 
-    public string Write(ODataBatchResponse response, string boundary)
+    public byte[] Write(ODataBatchResponse response, string boundary)
     {
+        using var stream = new MemoryStream();
         var items = response.Responses;
         for (var index = 0; index < items.Length;)
         {
@@ -33,94 +34,97 @@ internal sealed class ODataMultipartBatchResponseWriter(string odataVersion)
 
             if (group is null)
             {
-                AppendHttpPart(boundary, items[index]);
+                AppendHttpPart(stream, boundary, items[index]);
             }
             else
             {
-                AppendChangeSet(boundary, items[index..end]);
+                AppendChangeSet(stream, boundary, items[index..end]);
             }
 
             index = end;
         }
 
-        _builder.Append("--").Append(boundary).Append("--\r\n");
-        return _builder.ToString();
+        WriteUtf8(stream, $"--{boundary}--\r\n");
+        return stream.ToArray();
     }
 
-    private void AppendChangeSet(string boundary, ODataBatchResponseItem[] changeSet)
+    private void AppendChangeSet(MemoryStream stream, string boundary, ODataBatchResponseItem[] changeSet)
     {
         var failures = changeSet.Where(static item => item.Status >= 400).ToArray();
         if (failures.Length > 0)
         {
-            AppendHttpPart(boundary, failures.FirstOrDefault(static item => item.Status != FailedDependencyStatus) ?? failures[0]);
+            AppendHttpPart(stream, boundary, failures.FirstOrDefault(static item => item.Status != FailedDependencyStatus) ?? failures[0]);
             return;
         }
 
         var changeSetBoundary = $"changesetresponse_{++_changeSetCount}_{Guid.NewGuid():N}";
-        _builder.Append("--").Append(boundary).Append("\r\n");
-        _builder.Append("Content-Type: multipart/mixed;boundary=").Append(changeSetBoundary).Append("\r\n\r\n");
+        WriteUtf8(stream, $"--{boundary}\r\n");
+        WriteUtf8(stream, $"Content-Type: multipart/mixed;boundary={changeSetBoundary}\r\n\r\n");
         foreach (var item in changeSet)
         {
-            AppendHttpPart(changeSetBoundary, item);
+            AppendHttpPart(stream, changeSetBoundary, item);
         }
 
-        _builder.Append("--").Append(changeSetBoundary).Append("--\r\n");
+        WriteUtf8(stream, $"--{changeSetBoundary}--\r\n");
     }
 
-    private void AppendHttpPart(string boundary, ODataBatchResponseItem item)
+    private void AppendHttpPart(MemoryStream stream, string boundary, ODataBatchResponseItem item)
     {
-        _builder.Append("--").Append(boundary).Append("\r\n");
-        _builder.Append("Content-Type: application/http\r\n");
-        _builder.Append("Content-Transfer-Encoding: binary\r\n");
+        WriteUtf8(stream, $"--{boundary}\r\nContent-Type: application/http\r\nContent-Transfer-Encoding: binary\r\n");
         if (!string.IsNullOrWhiteSpace(item.Id))
         {
-            _builder.Append("Content-ID: ").Append(SanitizeHeaderValue(item.Id)).Append("\r\n");
+            WriteUtf8(stream, $"Content-ID: {SanitizeHeaderValue(item.Id)}\r\n");
         }
 
-        _builder.Append("\r\n");
-        _builder.Append("HTTP/1.1 ")
-            .Append(item.Status.ToString(CultureInfo.InvariantCulture))
-            .Append(' ')
-            .Append(ReasonPhrases.GetReasonPhrase(item.Status))
-            .Append("\r\n");
-
-        _builder.Append("OData-Version: ").Append(SanitizeHeaderValue(odataVersion)).Append("\r\n");
-        AppendResponseHeaders(item.Headers);
-
-        var bodyJson = item.Body is null ? null : SerializeBody(item.Body);
-        if (bodyJson != null)
-        {
-            _builder.Append("Content-Type: application/json\r\n");
-            _builder.Append("Content-Length: ")
-                .Append(Encoding.UTF8.GetByteCount(bodyJson).ToString(CultureInfo.InvariantCulture))
-                .Append("\r\n");
-        }
-
-        _builder.Append("\r\n");
-        if (bodyJson != null)
-        {
-            _builder.Append(bodyJson).Append("\r\n");
-        }
+        var reason = ReasonPhrases.GetReasonPhrase(item.Status);
+        WriteUtf8(stream, $"\r\nHTTP/1.1 {item.Status.ToString(CultureInfo.InvariantCulture)} {reason}\r\n");
+        WriteUtf8(stream, $"OData-Version: {SanitizeHeaderValue(odataVersion)}\r\n");
+        AppendResponseHeaders(stream, item.Headers);
+        WritePartBody(stream, item);
     }
 
-    private void AppendResponseHeaders(Dictionary<string, string>? headers)
+    private static void AppendResponseHeaders(MemoryStream stream, Dictionary<string, string>? headers)
     {
         foreach (var header in headers ?? [])
         {
             var key = SanitizeHeaderValue(header.Key);
-            if (key.Length == 0 || key.Contains(':', StringComparison.Ordinal))
+            if (key.Length == 0 ||
+                key.Contains(':', StringComparison.Ordinal) ||
+                key.Equals("Content-Type", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
 
-            _builder.Append(key).Append(": ").Append(SanitizeHeaderValue(header.Value)).Append("\r\n");
+            WriteUtf8(stream, $"{key}: {SanitizeHeaderValue(header.Value)}\r\n");
         }
+    }
+
+    private static void WritePartBody(MemoryStream stream, ODataBatchResponseItem item)
+    {
+        if (item.RawBody is null && item.Body is null)
+        {
+            WriteUtf8(stream, "\r\n");
+            return;
+        }
+
+        var payload = item.RawBody ?? Utf8NoBom.GetBytes(SerializeBody(item.Body!));
+        var contentType = item.Headers?.GetValueOrDefault("Content-Type") ?? "application/json";
+        WriteUtf8(stream, $"Content-Type: {SanitizeHeaderValue(contentType)}\r\n");
+        WriteUtf8(stream, $"Content-Length: {payload.Length.ToString(CultureInfo.InvariantCulture)}\r\n\r\n");
+        stream.Write(payload);
+        WriteUtf8(stream, "\r\n");
     }
 
     private static string SanitizeHeaderValue(string value)
         => value.Contains('\r') || value.Contains('\n')
             ? value.Replace("\r", string.Empty, StringComparison.Ordinal).Replace("\n", string.Empty, StringComparison.Ordinal)
             : value;
+
+    private static void WriteUtf8(MemoryStream stream, string value)
+    {
+        var bytes = Utf8NoBom.GetBytes(value);
+        stream.Write(bytes, 0, bytes.Length);
+    }
 
     private static string SerializeBody(object body) => body switch
     {

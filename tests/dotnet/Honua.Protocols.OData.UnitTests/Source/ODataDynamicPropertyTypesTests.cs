@@ -23,6 +23,8 @@ public sealed class ODataDynamicPropertyTypesTests
             new MetadataV2Field { Name = "assessed", Type = MetadataV2FieldType.Decimal },
             new MetadataV2Field { Name = "parcel_number", Type = MetadataV2FieldType.BigInteger },
             new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String },
+            new MetadataV2Field { Name = "floors", Type = MetadataV2FieldType.Integer },
+            new MetadataV2Field { Name = "height", Type = MetadataV2FieldType.Double },
         ]
     });
 
@@ -67,6 +69,30 @@ public sealed class ODataDynamicPropertyTypesTests
         typed.Value.Should().Be(9007199254740993L);
     }
 
+    [Fact]
+    public void Convert_WholeNumberFields_ReadsTheDeclaredTypeWithoutAnnotation()
+    {
+        var floors = Types.Convert("floors", 5L);
+        var height = Types.Convert("height", 5L);
+
+        floors.TypeName.Should().BeNull();
+        floors.Value.Should().BeOfType<int>().Which.Should().Be(5);
+        height.TypeName.Should().BeNull();
+        height.Value.Should().BeOfType<double>().Which.Should().Be(5d);
+    }
+
+    [Theory]
+    [InlineData(5.5)]
+    [InlineData(12345678.123456789)]
+    public void Convert_DecimalFieldStoredAsDouble_KeepsItsDigits(double stored)
+    {
+        var typed = Types.Convert("assessed", stored);
+
+        typed.TypeName.Should().Be("#Decimal");
+        typed.Value.Should().BeOfType<decimal>().Which.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            .Should().Be(stored.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+    }
+
     [Theory]
     [InlineData("opened", "\"not a date\"")]
     [InlineData("name", "\"Main St\"")]
@@ -90,7 +116,7 @@ public sealed class ODataDynamicPropertyTypesTests
     }
 
     [Fact]
-    public void ApplyComputeOverStoredValues_AliasCollidingWithTypedField_RemovesStaleTypeAnnotation()
+    public void ApplyComputeOverStoredValues_PreservesExistingTypedFieldAnnotations()
     {
         var feature = new Honua.Core.Features.FeatureStore.Domain.Feature
         {
@@ -111,12 +137,13 @@ public sealed class ODataDynamicPropertyTypesTests
         var payload = Honua.Protocols.OData.Services.ODataUtilityService.BuildFeaturePayload(payloadRequest);
         payload.Should().ContainKey("opened@odata.type");
 
-        Honua.Protocols.OData.Services.ODataComputeService.TryParse("population as opened", out var compute, out _)
+        Honua.Protocols.OData.Services.ODataComputeService.TryParse("population as pop_copy", out var compute, out _)
             .Should().BeTrue();
         ODataQueryHandler.ApplyComputeOverStoredValues(payload, payloadRequest, compute);
 
-        payload["opened"].Should().Be(42L);
-        payload.Should().NotContainKey("opened@odata.type");
+        payload["pop_copy"].Should().Be(42L);
+        payload.Should().ContainKey("opened@odata.type");
+        payload.Should().NotContainKey("pop_copy@odata.type");
     }
 
     [Fact]
@@ -183,6 +210,27 @@ public sealed class ODataDynamicPropertyTypesTests
                 key,
                 new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "opened" })
             .Should().BeFalse();
+    }
+
+    [Fact]
+    public void ApplySelect_RetainsTypeAnnotationsForSelectedFieldsAndDropsUnselected()
+    {
+        var payload = new Dictionary<string, object?>
+        {
+            ["ObjectId"] = 7L,
+            ["LayerId"] = 0,
+            ["opened@odata.type"] = "#Date",
+            ["opened"] = "2026-01-31",
+            ["amount@odata.type"] = "#Decimal",
+            ["amount"] = 12.5m
+        };
+
+        var selected = Honua.Protocols.OData.Services.ODataUtilityService.ApplySelect(payload, "opened");
+
+        selected.Should().ContainKey("opened");
+        selected.Should().ContainKey("opened@odata.type");
+        selected.Should().NotContainKey("amount");
+        selected.Should().NotContainKey("amount@odata.type");
     }
 
     private static JsonElement Element(string json) => JsonElement.Parse(json);

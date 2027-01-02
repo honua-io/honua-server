@@ -26,11 +26,17 @@ internal sealed class ODataDynamicPropertyTypes
     private static readonly long MaxUnixTimeMilliseconds = DateTimeOffset.MaxValue.ToUnixTimeMilliseconds();
 
     private readonly Dictionary<string, string> _typeNames;
+    private readonly Dictionary<string, MetadataV2FieldType> _fieldTypes;
 
-    private ODataDynamicPropertyTypes(Dictionary<string, string> typeNames) => _typeNames = typeNames;
+    private ODataDynamicPropertyTypes(
+        Dictionary<string, string> typeNames,
+        Dictionary<string, MetadataV2FieldType> fieldTypes)
+    {
+        _typeNames = typeNames;
+        _fieldTypes = fieldTypes;
+    }
 
-    public static ODataDynamicPropertyTypes None { get; } =
-        new(new Dictionary<string, string>());
+    public static ODataDynamicPropertyTypes None { get; } = new([], []);
 
     public static ODataDynamicPropertyTypes From(MetadataV2Object resource)
     {
@@ -44,7 +50,24 @@ internal sealed class ODataDynamicPropertyTypes
             }
         }
 
-        return new ODataDynamicPropertyTypes(typeNames);
+        return new ODataDynamicPropertyTypes(typeNames, FieldTypes(resource));
+    }
+
+    public static ODataDynamicPropertyTypes WithoutAnnotations(MetadataV2Object resource)
+    {
+        ArgumentNullException.ThrowIfNull(resource);
+        return new ODataDynamicPropertyTypes([], FieldTypes(resource));
+    }
+
+    private static Dictionary<string, MetadataV2FieldType> FieldTypes(MetadataV2Object resource)
+    {
+        var fieldTypes = new Dictionary<string, MetadataV2FieldType>(StringComparer.OrdinalIgnoreCase);
+        foreach (var field in resource.VisibleSchemaFields())
+        {
+            fieldTypes[field.Name] = field.Type;
+        }
+
+        return fieldTypes;
     }
 
     public static string AnnotationName(string propertyName) => propertyName + AnnotationSuffix;
@@ -59,10 +82,9 @@ internal sealed class ODataDynamicPropertyTypes
 
     public ODataTypedValue Convert(string propertyName, object? rawValue)
     {
-        var untyped = new ODataTypedValue(ODataAttributeSerializer.NormalizeODataValue(rawValue), TypeName: null);
         if (rawValue is null || !_typeNames.TryGetValue(propertyName, out var typeName))
         {
-            return untyped;
+            return Unannotated(propertyName, rawValue);
         }
 
         object? typedValue = typeName switch
@@ -72,8 +94,27 @@ internal sealed class ODataDynamicPropertyTypes
             DecimalType => ReadDecimal(rawValue),
             _ => ReadInt64(rawValue)
         };
-        return typedValue is null ? untyped : new ODataTypedValue(typedValue, typeName);
+        return typedValue is null ? Unannotated(propertyName, rawValue) : new ODataTypedValue(typedValue, typeName);
     }
+
+    private ODataTypedValue Unannotated(string propertyName, object? rawValue)
+    {
+        var declaredValue = rawValue is not null && _fieldTypes.TryGetValue(propertyName, out var fieldType)
+            ? ReadDeclaredValue(fieldType, rawValue)
+            : null;
+        return new ODataTypedValue(declaredValue ?? ODataAttributeSerializer.NormalizeODataValue(rawValue), TypeName: null);
+    }
+
+    // Stores read any whole JSON number as Int64, whatever the field type. The CLR type decides whether
+    // IEEE754Compatible quotes a number, so it has to follow the declared type.
+    internal static object? ReadDeclaredValue(MetadataV2FieldType fieldType, object rawValue) => fieldType switch
+    {
+        MetadataV2FieldType.Integer => ReadInt32(rawValue),
+        MetadataV2FieldType.Double or MetadataV2FieldType.Float => ReadDouble(rawValue),
+        MetadataV2FieldType.Decimal when ReadText(rawValue) is null => ReadDecimal(rawValue),
+        MetadataV2FieldType.Json when rawValue is JsonElement => rawValue,
+        _ => null
+    };
 
     private static string? ResolveTypeName(MetadataV2FieldType type) => type switch
     {
@@ -117,9 +158,32 @@ internal sealed class ODataDynamicPropertyTypes
             ? DateTimeOffset.FromUnixTimeMilliseconds(epochMilliseconds)
             : null;
 
+    private static int? ReadInt32(object rawValue) => rawValue switch
+    {
+        int value => value,
+        long value when value is >= int.MinValue and <= int.MaxValue => (int)value,
+        decimal value when value is >= int.MinValue and <= int.MaxValue && decimal.IsInteger(value) => (int)value,
+        JsonElement { ValueKind: JsonValueKind.Number } number when number.TryGetInt32(out var value) => value,
+        _ => null
+    };
+
+    private static double? ReadDouble(object rawValue) => rawValue switch
+    {
+        double value => value,
+        long value => value,
+        int value => value,
+        decimal value => (double)value,
+        JsonElement { ValueKind: JsonValueKind.Number } number when number.TryGetDouble(out var value) => value,
+        _ => null
+    };
+
     private static decimal? ReadDecimal(object rawValue) => rawValue switch
     {
         decimal value => value,
+        double value => decimal.TryParse(
+            value.ToString("R", CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out var exact)
+            ? exact
+            : null,
         long value => value,
         int value => value,
         JsonElement { ValueKind: JsonValueKind.Number } number when number.TryGetDecimal(out var value) => value,

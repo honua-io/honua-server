@@ -2,10 +2,17 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Text;
 using FluentAssertions;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Protocols.OData.Models;
 using Honua.Protocols.OData.Services;
+using Honua.Protocols.OData.UnitTests;
 using Honua.TestKit.Attributes;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
 using Xunit;
 
 namespace Honua.Protocols.OData.Tests.Services;
@@ -60,6 +67,36 @@ public sealed class ODataContextAndBatchBoundsTests
 
         result.ErrorsById.Should().BeEmpty();
         result.OrderedRequests.Select(static r => r.Id).Should().Equal("a", "b", "c");
+    }
+
+    [UnitTheory]
+    [InlineData("""{"requests":[{"id":null,"atomicityGroup":"g1","method":"PATCH","url":"Layers(1)/Features(5)","body":{"Attributes":{"name":"x"}}}]}""")]
+    [InlineData("""{"requests":[{"id":"1","method":"POST","url":"Layers(1)/Features","body":{"Attributes":{"name":"ok"}}},{"id":"2","method":"","url":"Layers(1)/Features"}]}""")]
+    public async Task HandleBatchRequestAsync_NullOrEmptyIdOrMethod_ReturnsBadRequestWithoutWrites(string batchJson)
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        var writer = Substitute.For<IFeatureWriter>();
+        var handler = AuditFixODataBatch4Tests.CreateBatchHandler(reader, writer);
+        var context = new DefaultHttpContext
+        {
+            RequestServices = new ServiceCollection()
+                .AddLogging()
+                .AddSingleton<IConfiguration>(new ConfigurationBuilder().Build())
+                .BuildServiceProvider()
+        };
+        context.Request.Method = HttpMethods.Post;
+        context.Request.Path = "/odata/$batch";
+        context.Request.ContentType = "application/json";
+        context.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(batchJson));
+        context.Response.Body = new MemoryStream();
+
+        var result = await handler.HandleBatchRequestAsync(context, CancellationToken.None);
+        await result.ExecuteAsync(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+        await writer.DidNotReceiveWithAnyArgs().ApplyEditsAsync(default, default!, default);
+        await writer.DidNotReceiveWithAnyArgs().CreateAsync(default, default, default);
+        await writer.DidNotReceiveWithAnyArgs().UpdateAsync(default, default, default);
     }
 
     private static ImmutableArray<ODataBatchRequestItem> BuildInvalidChain(int length, int duplicates)

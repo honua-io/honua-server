@@ -22,7 +22,7 @@ using NSubstitute;
 
 namespace Honua.Protocols.OData.UnitTests;
 
-public sealed class OData401Wave3RegressionTests
+public sealed partial class OData401Wave3RegressionTests
 {
     private static MetadataV2Object NumericResource() => new()
     {
@@ -35,6 +35,8 @@ public sealed class OData401Wave3RegressionTests
             new MetadataV2Field { Name = "b", Type = MetadataV2FieldType.Integer },
             new MetadataV2Field { Name = "big", Type = MetadataV2FieldType.BigInteger },
             new MetadataV2Field { Name = "dec", Type = MetadataV2FieldType.Decimal },
+            new MetadataV2Field { Name = "ratio", Type = MetadataV2FieldType.Double },
+            new MetadataV2Field { Name = "details", Type = MetadataV2FieldType.Json },
             new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String }
         ]
     };

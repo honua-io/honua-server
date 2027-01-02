@@ -352,12 +352,7 @@ public sealed class ODataAuditWave3Tests
         var ctx = CreateHttpContext(sp, "/odata/Layers(1)/Features", "?$expand=Children($select=secret_note)");
 
         var act = () => searchService.ProcessExpandAsync(
-            "Children($select=secret_note)",
-            parentResource,
-            sourceStorageLayerId: 1,
-            objectIds: [10L],
-            context: ctx,
-            cancellationToken: CancellationToken.None);
+            new ODataExpandRequest("Children($select=secret_note)", parentResource, [10L]) { SourceStorageLayerId = 1, Context = ctx });
 
         await act.Should().ThrowAsync<ArgumentException>()
             .WithMessage("*Unknown field in $expand $select: secret_note*");

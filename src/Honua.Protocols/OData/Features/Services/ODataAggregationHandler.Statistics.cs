@@ -190,6 +190,11 @@ internal sealed partial class ODataAggregationHandler
             return (FieldNames.ObjectId, MetadataV2FieldType.BigInteger);
         }
 
+        if (field.Equals(ODataApplyFieldRules.LayerIdPseudoField, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
         return resource.FindVisibleSchemaField(field) is { } schemaField
             ? (schemaField.Name, schemaField.Type)
             : null;

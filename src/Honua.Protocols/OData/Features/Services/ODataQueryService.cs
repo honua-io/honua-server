@@ -264,8 +264,8 @@ internal sealed partial class ODataQueryService
         var left = EvaluateExpression(expression.Left, payload);
         var right = EvaluateExpression(expression.Right, payload);
 
-        if ((left is null || right is null)
-            && expression.Left is FunctionCall { FunctionName: "POSITION" or "SUBSTRING" })
+        if ((left is null || right is null) &&
+            (IsPositionOrSubstring(expression.Left) || IsPositionOrSubstring(expression.Right) || IsOrderedComparison(expression.Operator)))
         {
             return null;
         }
@@ -281,6 +281,13 @@ internal sealed partial class ODataQueryService
             _ => throw new ArgumentException($"Unsupported binary operator {expression.Operator}.")
         };
     }
+
+    private static bool IsPositionOrSubstring(FilterExpression expression)
+        => expression is FunctionCall { FunctionName: "POSITION" or "SUBSTRING" };
+
+    private static bool IsOrderedComparison(BinaryOperator op)
+        => op is BinaryOperator.GreaterThan or BinaryOperator.GreaterThanOrEqual
+            or BinaryOperator.LessThan or BinaryOperator.LessThanOrEqual;
 
     private static double? EvaluateArithmetic(
         BinaryExpression expression,
@@ -358,9 +365,9 @@ internal sealed partial class ODataQueryService
         return name switch
         {
             "POSITION" => EvaluatePosition(args),
-            "LOWER" => args.Length == 1 ? Convert.ToString(args[0], CultureInfo.InvariantCulture)?.ToLowerInvariant() : throw new ArgumentException("LOWER requires one argument."),
-            "UPPER" => args.Length == 1 ? Convert.ToString(args[0], CultureInfo.InvariantCulture)?.ToUpperInvariant() : throw new ArgumentException("UPPER requires one argument."),
-            "TRIM" => args.Length == 1 ? Convert.ToString(args[0], CultureInfo.InvariantCulture)?.Trim() : throw new ArgumentException("TRIM requires one argument."),
+            "LOWER" => args.Length == 1 ? (args[0] is null ? null : Convert.ToString(args[0], CultureInfo.InvariantCulture)?.ToLowerInvariant()) : throw new ArgumentException("LOWER requires one argument."),
+            "UPPER" => args.Length == 1 ? (args[0] is null ? null : Convert.ToString(args[0], CultureInfo.InvariantCulture)?.ToUpperInvariant()) : throw new ArgumentException("UPPER requires one argument."),
+            "TRIM" => args.Length == 1 ? (args[0] is null ? null : Convert.ToString(args[0], CultureInfo.InvariantCulture)?.Trim()) : throw new ArgumentException("TRIM requires one argument."),
             "LENGTH" => args.Length == 1 ? (args[0] is null ? null : Convert.ToString(args[0], CultureInfo.InvariantCulture)?.Length) : throw new ArgumentException("LENGTH requires one argument."),
             "SUBSTRING" => EvaluateSubstring(args),
             "REPLACE" => EvaluateReplace(args),
@@ -375,6 +382,11 @@ internal sealed partial class ODataQueryService
         if (args.Length != 3)
         {
             throw new ArgumentException("REPLACE requires three arguments.");
+        }
+
+        if (args[0] is null)
+        {
+            return null;
         }
 
         var source = Convert.ToString(args[0], CultureInfo.InvariantCulture);
@@ -419,13 +431,18 @@ internal sealed partial class ODataQueryService
         }
     }
 
-    private static string EvaluateConcat(object?[] args)
+    private static string? EvaluateConcat(object?[] args)
     {
         var maxLength = FilterStringAmplificationGuard.MaxDerivedStringLength;
         var parts = new string[args.Length];
         long totalLength = 0;
         for (var i = 0; i < args.Length; i++)
         {
+            if (args[i] is null)
+            {
+                return null;
+            }
+
             var part = Convert.ToString(args[i], CultureInfo.InvariantCulture) ?? string.Empty;
             totalLength += part.Length;
             if (totalLength > maxLength)
@@ -542,7 +559,7 @@ internal sealed partial class ODataQueryService
 
         if (IsNumber(left) && IsNumber(right))
         {
-            return Math.Abs(ToNumber(left) - ToNumber(right)) < 0.0000001;
+            return AreNumbersEqual(left, right);
         }
 
         if (TryGetDateTimeOffset(left, out var leftDate) && TryGetDateTimeOffset(right, out var rightDate))
@@ -567,7 +584,7 @@ internal sealed partial class ODataQueryService
 
         if (IsNumber(left) && IsNumber(right))
         {
-            return ToNumber(left).CompareTo(ToNumber(right));
+            return CompareNumbers(left, right);
         }
 
         if (TryGetDateTimeOffset(left, out var leftDate) && TryGetDateTimeOffset(right, out var rightDate))
@@ -647,6 +664,36 @@ internal sealed partial class ODataQueryService
             => dec.ToString(CultureInfo.InvariantCulture),
         _ => null
     };
+
+    private static bool AreNumbersEqual(object left, object right)
+    {
+        if (left is int or long && right is int or long)
+        {
+            return Convert.ToInt64(left, CultureInfo.InvariantCulture) == Convert.ToInt64(right, CultureInfo.InvariantCulture);
+        }
+
+        if (left is int or long or decimal && right is int or long or decimal)
+        {
+            return Convert.ToDecimal(left, CultureInfo.InvariantCulture) == Convert.ToDecimal(right, CultureInfo.InvariantCulture);
+        }
+
+        return NumericTolerance.NearlyEqual(ToNumber(left), ToNumber(right));
+    }
+
+    private static int CompareNumbers(object left, object right)
+    {
+        if (left is int or long && right is int or long)
+        {
+            return Convert.ToInt64(left, CultureInfo.InvariantCulture).CompareTo(Convert.ToInt64(right, CultureInfo.InvariantCulture));
+        }
+
+        if (left is int or long or decimal && right is int or long or decimal)
+        {
+            return Convert.ToDecimal(left, CultureInfo.InvariantCulture).CompareTo(Convert.ToDecimal(right, CultureInfo.InvariantCulture));
+        }
+
+        return ToNumber(left).CompareTo(ToNumber(right));
+    }
 
     private static bool TryGetDateTimeOffset(object value, out DateTimeOffset dateTimeOffset)
     {

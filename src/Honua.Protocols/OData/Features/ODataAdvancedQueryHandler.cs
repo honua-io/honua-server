@@ -93,8 +93,7 @@ internal sealed partial class ODataAdvancedQueryHandler(
 
             ODataUtilityService.SetODataHeaders(context);
             HonuaTelemetry.SetSuccess(activity, result.Value.Length);
-            return Results.Json(result, ODataJsonContext.Default.ODataAggregationResult,
-                contentType: ODataUtilityService.GetODataContentType(context.Request, format));
+            return ODataJsonResponseWriter.CreateAggregationResult(context, result, format);
         }
         catch (OperationCanceledException)
             when (ODataUtilityService.GetTimeoutAwareCancellationToken(context).IsCancellationRequested)
@@ -229,18 +228,19 @@ internal sealed partial class ODataAdvancedQueryHandler(
             var baseUrl = ODataUtilityService.GetBaseUrl(context.Request);
 
             var result = await _querySearchService.HandleSearchAsync(
-                layerId,
-                search,
-                baseUrl,
-                topValue,
-                pagination.Offset,
-                countValue,
-                filter,
-                orderby,
-                select,
-                expand,
-                context,
-                cancellationToken: effectiveToken);
+                new ODataSearchRequest(layerId, search, baseUrl)
+                {
+                    Top = topValue,
+                    Skip = pagination.Offset,
+                    Count = countValue,
+                    Filter = filter,
+                    OrderBy = orderby,
+                    Select = select,
+                    Expand = expand,
+                    Format = format,
+                    Context = context
+                },
+                effectiveToken);
             if (!ODataUtilityService.ShouldIncludeContext(context.Request, format))
             {
                 result = new ODataSearchResult
@@ -254,8 +254,7 @@ internal sealed partial class ODataAdvancedQueryHandler(
 
             ODataCrsUtilities.SetFeatureResponseHeaders(context, layerValidation.Resource!.ReadSrid() ?? 4326);
             HonuaTelemetry.SetSuccess(activity, result.Value.Length);
-            return Results.Json(result, ODataJsonContext.Default.ODataSearchResult,
-                contentType: ODataUtilityService.GetODataContentType(context.Request, format));
+            return ODataJsonResponseWriter.CreateSearchResult(context, result, format);
         }
         catch (OperationCanceledException)
             when (ODataUtilityService.GetTimeoutAwareCancellationToken(context).IsCancellationRequested)
