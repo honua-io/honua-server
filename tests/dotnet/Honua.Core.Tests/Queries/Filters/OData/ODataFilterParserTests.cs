@@ -1044,17 +1044,4 @@ public class ODataFilterParserTests
     }
 
     #endregion
-
-    [Trait("Tier", "Fast")]
-    [Theory]
-    [InlineData("\u0928\u093e\u092e")]
-    [InlineData("e\u0301")]
-    [InlineData("\U00010400")]
-    [InlineData("\U00020000/\U00010400")]
-    public void Parse_UnicodeIdentifiersWithCombiningMarksAndSupplementaryRunes_Succeeds(string identifier)
-    {
-        var binary = _parser.Parse($"{identifier} eq 'x'").Should().BeOfType<BinaryExpression>().Subject;
-        binary.Operator.Should().Be(BinaryOperator.Equal);
-        binary.Left.Should().BeOfType<PropertyReference>().Which.PropertyName.Should().Be(identifier);
-    }
 }

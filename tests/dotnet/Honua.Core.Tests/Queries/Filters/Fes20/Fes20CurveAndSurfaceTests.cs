@@ -83,6 +83,14 @@ public sealed class Fes20CurveAndSurfaceTests
             .And.Contain("Arc");
     }
 
+    [UnitTest]
+    public void ParseFilter_EnvelopeCornersSplitAcrossLines_ReadsBothOrdinates()
+    {
+        var envelope = ParseOperand("<gml:Envelope srsName=\"EPSG:3857\"><gml:lowerCorner>\n  -10.5\n  20.25</gml:lowerCorner><gml:upperCorner>\n  10.5\n  40.75</gml:upperCorner></gml:Envelope>");
+
+        envelope.EnvelopeInternal.Should().Be(new Envelope(-10.5, 10.5, 20.25, 40.75));
+    }
+
     private static string CrossingPatches(int teeth)
     {
         var comb = Enumerable.Range(0, teeth)
