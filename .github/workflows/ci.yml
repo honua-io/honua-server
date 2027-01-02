@@ -2540,11 +2540,9 @@ jobs:
         with:
           port: ${{ job.services.postgres.ports['5432'] }}
 
-      # Design: skip-if-absent is intentional for cross-repo coordination.
-      # Test code lives in honua-sdk-js; this repo provides only CI jobs,
-      # seed data, and docs (AC 8). The action inspects package.json
-      # BEFORE npm ci so the skip path cannot fail on missing deps.
-      # See docs/internal/contributor/mcp-certification.md.
+      # The certification suite lives in honua-sdk-js; this repository provides the
+      # job and the seed data. The action reads package.json before npm ci, so an SDK
+      # revision without the suite is reported as such.
       - name: Setup Honua MCP environment
         id: setup
         uses: ./.github/actions/setup-honua-mcp
@@ -2568,12 +2566,12 @@ jobs:
             echo "::error::Invalid SDK ref format."
             exit 1
           fi
-          echo "::warning::test:certification script not found in honua-sdk-js/mcp — certification skipped"
+          echo "::error::test:certification script not found in honua-sdk-js/mcp, so nothing was certified"
           echo "## ⚠️ MCP Certification Skipped (${TRANSPORT})" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "The \`test:certification\` script was not found in \`honua-sdk-js/mcp\` (ref: \`${SDK_REF}\`)." >> "$GITHUB_STEP_SUMMARY"
           echo "**No certification tests were executed and no artifacts were produced.**" >> "$GITHUB_STEP_SUMMARY"
-          echo "Land the certification scripts in \`honua-sdk-js\` to activate this gate." >> "$GITHUB_STEP_SUMMARY"
+          exit 1
 
       - name: Warn if SDK ref is not pinned
         if: steps.setup.outputs.cert-available == 'true'
@@ -2590,8 +2588,14 @@ jobs:
             echo "::warning::MCP_SDK_REF (${SDK_REF}) appears to be a branch name. Pin to a tag or commit SHA for reproducible release-evidence certification."
           fi
 
+      - name: Prove the server's own MCP endpoint
+        # The certification suite runs the SDK's MCP server against the server's REST API. This step calls /mcp.
+        run: |
+          ln -s "${GITHUB_WORKSPACE}/honua-sdk-js/mcp/node_modules" scripts/qualification/mcp/node_modules
+          node scripts/qualification/mcp/server-endpoint-proof.mjs
+
       - name: Run MCP Certification Tests
-        if: steps.setup.outputs.cert-available == 'true'
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.setup.outputs.cert-available == 'true' }}
         run: npm run test:certification
         working-directory: honua-sdk-js/mcp
 
