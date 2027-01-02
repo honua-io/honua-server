@@ -11,6 +11,7 @@ using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Geoprocessing.Execution;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.DependencyInjection;
 
