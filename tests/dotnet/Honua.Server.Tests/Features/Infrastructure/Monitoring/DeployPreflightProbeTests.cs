@@ -12,7 +12,9 @@ using Honua.Core.Features.Infrastructure.Health;
 using Honua.Infrastructure.Monitoring;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Monitoring;
 
@@ -188,6 +190,78 @@ public sealed class DeployPreflightProbeTests
         await CachingProbe(migrationRunner, migrationState, cache).ProbeAsync();
 
         migrationRunner.PlanCount.Should().Be(3);
+    }
+
+    [UnitTest]
+    public async Task ProbeAsync_WhenCanceled_RethrowsOperationCanceledException()
+    {
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+        var migrationState = new MigrationState();
+        migrationState.MarkSucceeded();
+        var migrationRunner = Substitute.For<IDatabaseMigrationRunner>();
+        migrationRunner.PlanMigrationsAsync(Arg.Any<string>(), Arg.Any<Assembly>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromCanceled<DatabaseMigrationPlan>(cts.Token));
+
+        var probe = new DeployPreflightProbe(
+            DatabaseAt("Host=db;Database=honua"),
+            new StubReadinessCheckService(),
+            migrationRunner,
+            migrationState,
+            new DatabaseCompatibilityState(),
+            NullLogger<DeployPreflightProbe>.Instance);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => probe.ProbeAsync(cts.Token));
+    }
+
+    [UnitTest]
+    public async Task ProbeAsync_WhenRunnerReturnsFailedPlanOnCancellation_RethrowsWithoutLoggingWarning()
+    {
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+        var migrationState = new MigrationState();
+        migrationState.MarkSucceeded();
+        var logger = Substitute.For<ILogger<DeployPreflightProbe>>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        var failedOnCancel = DatabaseMigrationPlan.Failed(
+            new OperationCanceledException(cts.Token),
+            "Migration planning was canceled.");
+
+        var probe = new DeployPreflightProbe(
+            DatabaseAt("Host=db;Database=honua"),
+            new StubReadinessCheckService(),
+            new FixedPlanMigrationRunner(failedOnCancel),
+            migrationState,
+            new DatabaseCompatibilityState(),
+            logger);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => probe.ProbeAsync(cts.Token));
+        logger.ReceivedCalls().Where(call => call.GetMethodInfo().Name == nameof(ILogger.Log)).Should().BeEmpty();
+    }
+
+    [UnitTest]
+    public async Task ProbeAsync_WhenPlanUnsuccessful_LogsUnderlyingException()
+    {
+        var migrationState = new MigrationState();
+        migrationState.MarkSucceeded();
+        var rootCause = new InvalidOperationException("journal table unreadable");
+        var logger = Substitute.For<ILogger<DeployPreflightProbe>>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+
+        var probe = new DeployPreflightProbe(
+            DatabaseAt("Host=db;Database=honua"),
+            new StubReadinessCheckService(),
+            new FixedPlanMigrationRunner(DatabaseMigrationPlan.Failed(rootCause, "Migration planning failed.")),
+            migrationState,
+            new DatabaseCompatibilityState(),
+            logger);
+
+        var snapshot = await probe.ProbeAsync();
+
+        snapshot.Migration.PlanAvailable.Should().BeFalse();
+        var logCall = Assert.Single(logger.ReceivedCalls(), call => call.GetMethodInfo().Name == nameof(ILogger.Log));
+        logCall.GetArguments()[0].Should().Be(LogLevel.Warning);
+        logCall.GetArguments()[3].Should().BeSameAs(rootCause);
     }
 
     private static IConfiguration DatabaseAt(string connectionString)

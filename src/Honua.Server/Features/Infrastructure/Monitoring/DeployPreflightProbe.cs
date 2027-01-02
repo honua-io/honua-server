@@ -105,7 +105,8 @@ internal sealed class DeployPreflightProbe(
                 cancellationToken).ConfigureAwait(false);
             if (!plan.Successful)
             {
-                DeployPreflightProbeLog.MigrationPlanUnsuccessful(logger, plan.ErrorMessage ?? "unspecified");
+                cancellationToken.ThrowIfCancellationRequested();
+                DeployPreflightProbeLog.MigrationPlanUnsuccessful(logger, plan.ErrorMessage ?? "unspecified", plan.Error);
             }
             var backupHook = plan.Successful
                 ? MigrationBackupHookStatusMapper.Build(
@@ -132,7 +133,7 @@ internal sealed class DeployPreflightProbe(
                 BackupHook = backupHook
             };
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
         {
             // Intentional broad catch: migration planning failure must not fail the whole
             // preflight probe. The client only sees the generic degraded message; log the
@@ -264,7 +265,7 @@ internal static partial class DeployPreflightProbeLog
     [LoggerMessage(
         Level = LogLevel.Warning,
         Message = "Deploy preflight migration planning returned unsuccessful plan: {PlanError}")]
-    public static partial void MigrationPlanUnsuccessful(ILogger logger, string planError);
+    public static partial void MigrationPlanUnsuccessful(ILogger logger, string planError, Exception? exception = null);
 }
 
 internal sealed class DeployPreflightSnapshot
