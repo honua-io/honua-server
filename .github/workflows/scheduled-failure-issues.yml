@@ -99,3 +99,6 @@ jobs:
               .addRaw(`Closed: ${report.closed.join(', ') || 'none'}\n\n`)
               .addRaw(`Errors: ${report.errors.join('; ') || 'none'}\n`)
               .write();
+            if (report.errors.length > 0) {
+              core.setFailed(`Scheduled failure sweep encountered ${report.errors.length} error(s): ${report.errors.join('; ')}`);
+            }
