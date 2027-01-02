@@ -89,6 +89,7 @@ internal static partial class GdalNoData
         {
             8 => "Int16",
             16 => "Int32",
+            32 => "Int64",
             _ => "Float64",
         };
     }
@@ -112,7 +113,8 @@ internal static partial class GdalNoData
             return false;
         }
 
-        if (summary.AllHaveAlpha)
+        // gdalwarp copies the output band layout, alpha included, from the first source.
+        if (summary.FirstHasAlpha)
         {
             return false;
         }
@@ -124,7 +126,7 @@ internal static partial class GdalNoData
     private readonly record struct MosaicProbeSummary
     {
         public bool HasAnyProbe { get; init; }
-        public bool AllHaveAlpha { get; init; }
+        public bool FirstHasAlpha { get; init; }
         public double? SharedNoData { get; init; }
         public required List<string> BandTypes { get; init; }
     }
@@ -132,7 +134,6 @@ internal static partial class GdalNoData
     private static MosaicProbeSummary SummarizeMosaicProbes(IReadOnlyList<string?> probeJsons)
     {
         var hasAnyProbe = false;
-        var allHaveAlpha = true;
         var allShareNoData = true;
         double? sharedNoData = null;
         var bandTypes = new List<string>();
@@ -141,13 +142,11 @@ internal static partial class GdalNoData
         {
             if (string.IsNullOrWhiteSpace(json))
             {
-                allHaveAlpha = false;
                 allShareNoData = false;
                 continue;
             }
 
             hasAnyProbe = true;
-            allHaveAlpha &= HasAlphaBand(json);
             bandTypes.AddRange(ReadAllBandTypes(json));
             var sourceNoData = ParseBandNoData(json);
             allShareNoData &= sourceNoData.HasValue
@@ -158,7 +157,7 @@ internal static partial class GdalNoData
         return new MosaicProbeSummary
         {
             HasAnyProbe = hasAnyProbe,
-            AllHaveAlpha = allHaveAlpha,
+            FirstHasAlpha = HasAlphaBand(probeJsons.FirstOrDefault()),
             SharedNoData = allShareNoData ? sharedNoData : null,
             BandTypes = bandTypes,
         };

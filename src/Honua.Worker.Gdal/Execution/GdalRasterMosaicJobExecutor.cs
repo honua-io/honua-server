@@ -172,8 +172,13 @@ internal sealed partial class GdalRasterMosaicJobExecutor(
             var gridFailure = await VerifyMosaicOutputGridAsync(
                 new MosaicGridVerificationRequest
                 {
-                    Sources = sources, InitialDecision = gridDecision, AddedAlpha = addedAlpha,
-                    WarpArgs = args, Workspace = workspace, Options = opts, OperationId = job.OperationId,
+                    Sources = sources,
+                    InitialDecision = gridDecision,
+                    AddedAlpha = addedAlpha,
+                    WarpArgs = args,
+                    Workspace = workspace,
+                    Options = opts,
+                    OperationId = job.OperationId,
                 },
                 cancellationToken).ConfigureAwait(false);
             if (gridFailure is not null)

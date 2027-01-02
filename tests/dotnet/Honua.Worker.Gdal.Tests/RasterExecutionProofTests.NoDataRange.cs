@@ -58,6 +58,15 @@ public sealed partial class RasterExecutionProofTests
     }
 
     [IntegrationTest]
+    public async Task Reclassify_NoDataTagOutsideTheByteRange_KeepsClass255Valid()
+    {
+        var output = await ExecuteRaster("raster.reclassify",
+            ("source", await CreateRaster(new("Byte", -9999, [50, 2, 3, 50]))), ("remap", "50:255"));
+
+        AssertBand(output, 0, [255, 2, 3, 255], "Byte", nodata: null, mask: [255, 255, 255, 255]);
+    }
+
+    [IntegrationTest]
     public async Task Reclassify_NaNNoDataToInt32_MasksTheHoleWithTheDeclaredNoData()
     {
         var output = await ExecuteRaster("raster.reclassify",

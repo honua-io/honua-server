@@ -311,13 +311,21 @@ internal sealed partial class GdalRasterReclassifyJobExecutor(
         ReclassifyNoDataRequest request,
         CancellationToken cancellationToken)
     {
-        var effectiveType = request.DataType ?? GdalNoData.ReadBandType(request.ProbeJson, 1);
+        var sourceType = GdalNoData.ReadBandType(request.ProbeJson, 1);
+        var effectiveType = request.DataType ?? sourceType;
         if (ValidateExplicitNoData(request.ExplicitNoData, effectiveType, request.OperationId) is { } explicitFailure)
         {
             return explicitFailure;
         }
 
         var sourceNoData = request.ProbeJson is null ? null : GdalNoData.ParseBandNoData(request.ProbeJson);
+        var noPixelCanMatchSourceNoData = sourceNoData is { } declaredNoData && sourceType is not null
+            && !GdalNoData.CanHold(sourceType, declaredNoData);
+        if (noPixelCanMatchSourceNoData)
+        {
+            sourceNoData = null;
+        }
+
         var (literal, failure) = await ResolveReclassifyNoDataLiteralAsync(request, sourceNoData, cancellationToken)
             .ConfigureAwait(false);
         if (failure is not null)
