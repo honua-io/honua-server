@@ -86,12 +86,17 @@ public sealed class FeatureServerRc3ParityIntegrationTests(WebAppFixture fixture
             $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/query?where=1=1&returnIdsOnly=true&resultOffset=1&resultRecordCount=1&f=pbf");
         pbfResp.StatusCode.Should().Be(HttpStatusCode.OK);
         var pbfBytes = await pbfResp.Content.ReadAsByteArrayAsync();
-        pbfBytes.Should().NotBeEmpty();
+        var pagedDecoded = FeatureCollectionPBufferAssertions.Decode(pbfBytes);
+        pagedDecoded.QueryResult.IdsResult.Should().NotBeNull();
+        pagedDecoded.QueryResult.IdsResult!.ObjectIds.Should().Equal(allIds[1]);
 
         using var fullPbfResp = await fixture.Client.GetAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/query?where=1=1&returnIdsOnly=true&f=pbf");
+        fullPbfResp.StatusCode.Should().Be(HttpStatusCode.OK);
         var fullPbfBytes = await fullPbfResp.Content.ReadAsByteArrayAsync();
-        pbfBytes.Length.Should().BeLessThan(fullPbfBytes.Length);
+        var fullDecoded = FeatureCollectionPBufferAssertions.Decode(fullPbfBytes);
+        fullDecoded.QueryResult.IdsResult.Should().NotBeNull();
+        fullDecoded.QueryResult.IdsResult!.ObjectIds.Should().Equal(allIds);
     }
 
     [IntegrationTest]
