@@ -50,7 +50,7 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
         result.Success.Should().BeTrue();
         catalogWriter.DataSourceRequests.Select(static r => r.SourceId).Should().Equal("datastore:ops:pg");
         result.ApplyExecution!.StepResults.Should().NotContain(static step => step.SourceId == "datastore:team-b:pg-b");
-        result.ReconciliationBundle!.SourceSnapshot.Counts["dataStores"].Should().Be(1);
+        result.ReconciliationBundle!.SourceSnapshot.Counts["datastores"].Should().Be(1);
     }
 
     private static async Task AssertOnlyOpsIsPlannedAsync(Func<GeoServerImportRequest, GeoServerImportRequest> withMode)
