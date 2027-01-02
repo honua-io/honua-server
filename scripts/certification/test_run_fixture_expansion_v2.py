@@ -633,7 +633,7 @@ def _resign_receipt(receipt: dict) -> dict:
 
 class VerifyFixtureExpansionV2ReceiptTests(unittest.TestCase):
     def _build_valid_receipt(self) -> dict:
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _make_handler(_status_for_request))
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _make_handler(MockFixtureServer().handle))
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(server.shutdown)
