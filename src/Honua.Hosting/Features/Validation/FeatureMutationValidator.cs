@@ -102,7 +102,12 @@ internal sealed class FeatureMutationValidator
 
         // Only known degree-based SRIDs have degree bounds, so grad-based systems such as EPSG:4807 are not misjudged.
         var boundsError = GeographicSridClassifier.IsGeographicSrid(srid) ? GeographicBoundsValidator.Validate(wkb, srid) : null;
-        return boundsError ?? LongitudeSpanValidator.Validate(wkb, srid);
+        if (boundsError is not null || GeometryTypeEnforcement.TryReadWkb(wkb) is not { } geometry)
+        {
+            return boundsError;
+        }
+
+        return LongitudeSpanValidator.Validate(geometry, srid);
     }
 
     private static string FormatErrors(GeometryValidationResult validationResult)
@@ -122,13 +127,7 @@ internal static class GeometryTypeEnforcement
             return GeometryMutationResult.Success(finalGeometry);
         }
 
-        NetTopologySuite.Geometries.Geometry parsed;
-        try
-        {
-            parsed = new NetTopologySuite.IO.WKBReader().Read(finalGeometry);
-        }
-        catch (Exception ex) when (ex is ArgumentException or NetTopologySuite.IO.ParseException
-            or IOException or InvalidOperationException or IndexOutOfRangeException)
+        if (TryReadWkb(finalGeometry) is not { } parsed)
         {
             return GeometryMutationResult.Failure("Geometry could not be read to verify the layer geometry type.");
         }
@@ -187,6 +186,19 @@ internal static class GeometryTypeEnforcement
                 => GeometryFamily.Polygon,
             _ => null
         };
+
+    internal static NetTopologySuite.Geometries.Geometry? TryReadWkb(byte[] wkb)
+    {
+        try
+        {
+            return new NetTopologySuite.IO.WKBReader().Read(wkb);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NetTopologySuite.IO.ParseException
+            or IOException or InvalidOperationException or IndexOutOfRangeException)
+        {
+            return null;
+        }
+    }
 
     internal static byte[] WriteWkb(NetTopologySuite.Geometries.Geometry geometry, byte[]? source = null)
     {

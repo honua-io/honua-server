@@ -4,7 +4,6 @@
 using System.Globalization;
 using Honua.Core.Features.Shared.Models;
 using NetTopologySuite.Geometries;
-using NetTopologySuite.IO;
 
 namespace Honua.Infrastructure.Validation;
 
@@ -20,22 +19,11 @@ internal static class LongitudeSpanValidator
     public static bool AppliesTo(int srid)
         => GeographicSridClassifier.IsGeographicSrid(srid) || SpatialReferenceExtensions.IsWebMercatorSrid(srid);
 
-    public static string? Validate(byte[] wkb, int srid)
+    public static string? Validate(Geometry geometry, int srid)
     {
-        Geometry parsed;
-        try
-        {
-            parsed = new WKBReader().Read(wkb);
-        }
-        catch (Exception ex) when (ex is ArgumentException or ParseException
-            or IOException or InvalidOperationException or IndexOutOfRangeException)
-        {
-            return null;
-        }
-
         var finder = new LongEdgeFinder(
             SpatialReferenceExtensions.IsWebMercatorSrid(srid) ? WebMercatorMath.WebMercatorToLonLat : static (x, y) => (x, y));
-        parsed.Apply(finder);
+        geometry.Apply(finder);
         return finder.LongEdge is { } edge ? FormatMessage(edge) : null;
     }
 
