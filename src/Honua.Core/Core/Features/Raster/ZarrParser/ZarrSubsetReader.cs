@@ -166,27 +166,57 @@ public sealed class ZarrSubsetReader
         return (subsetShape, totalElements);
     }
 
+    internal static bool FitsReadLimits(ZarrArrayMetadata array, ZarrSubsetRequest request, long maxServedBytes)
+    {
+        var (startChunk, stopChunk) = LocateChunks(array, request);
+        var (_, totalElements) = ComputeSubsetShape(array.Shape.Length, request);
+        return !SpansTooManyChunks(startChunk, stopChunk)
+            && checked(totalElements * ResolveElementSize(array.ServedDataType)) <= maxServedBytes;
+    }
+
     private static (int[] StartChunk, int[] StopChunk) ComputeChunkBounds(
+        ZarrArrayMetadata array,
+        ZarrSubsetRequest request)
+    {
+        var (startChunk, stopChunk) = LocateChunks(array, request);
+        if (SpansTooManyChunks(startChunk, stopChunk))
+        {
+            throw new ZarrSubsetValidationException(
+                $"Zarr subset would span more than {MaxChunksPerRequest} chunks; reduce the request bounds.");
+        }
+
+        return (startChunk, stopChunk);
+    }
+
+    private static (int[] StartChunk, int[] StopChunk) LocateChunks(
         ZarrArrayMetadata array,
         ZarrSubsetRequest request)
     {
         var rank = array.Shape.Length;
         var startChunk = new int[rank];
         var stopChunk = new int[rank];
-        var chunkCount = 1L;
         for (var i = 0; i < rank; i++)
         {
             startChunk[i] = request.Start[i] / array.Chunks[i];
             stopChunk[i] = (request.Stop[i] - 1) / array.Chunks[i] + 1;
-            chunkCount = checked(chunkCount * (stopChunk[i] - startChunk[i]));
-            if (chunkCount > MaxChunksPerRequest)
-            {
-                throw new ZarrSubsetValidationException(
-                    $"Zarr subset would span more than {MaxChunksPerRequest} chunks; reduce the request bounds.");
-            }
         }
 
         return (startChunk, stopChunk);
+    }
+
+    private static bool SpansTooManyChunks(int[] startChunk, int[] stopChunk)
+    {
+        var chunkCount = 1L;
+        for (var i = 0; i < startChunk.Length; i++)
+        {
+            chunkCount = checked(chunkCount * (stopChunk[i] - startChunk[i]));
+            if (chunkCount > MaxChunksPerRequest)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static int ComputeMaxParallelism(ZarrArrayMetadata array, long chunkBytes, long maxWorkingSetBytes)

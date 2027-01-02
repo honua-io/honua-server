@@ -229,6 +229,73 @@ public sealed class ZarrRasterSliceReaderTests
         rangeReader.KeysRead.Should().OnlyContain(key => key.StartsWith("ms/r3/temperature/", StringComparison.Ordinal));
     }
 
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(ResamplingAlgorithm.Bilinear)]
+    [InlineData(ResamplingAlgorithm.Bicubic)]
+    public async Task ReadAsync_AdjacentInterpolatedWindows_ContinueTheRampAcrossTheSharedEdge(ResamplingAlgorithm resampling)
+    {
+        var (store, rangeReader) = BuildUnitCell4326Store(static column => column * 10f);
+        var reader = new ZarrRasterSliceReader(store, new ZarrSubsetReader(), [rangeReader]);
+        var request = Request(outputWidth: 8, outputHeight: 8) with
+        {
+            Resampling = resampling,
+            Stretch = new RasterStretch { StretchType = RasterStretchType.MinMax, StatisticsMin = [0], StatisticsMax = [100] },
+        };
+
+        var left = await reader.ReadAsync(7, request with { Bounds = UnitCellBounds(2, 3) });
+        var right = await reader.ReadAsync(7, request with { Bounds = UnitCellBounds(3, 4) });
+
+        left.Status.Should().Be(ZarrRasterSliceReadStatus.Success, left.Error);
+        right.Status.Should().Be(ZarrRasterSliceReadStatus.Success, right.Error);
+        left.Rgba![7 * 4].Should().BeInRange(61, 63, "the ramp is 24.375 half an output pixel west of the shared edge");
+        right.Rgba![0].Should().BeInRange(64, 66, "the ramp is 25.625 half an output pixel east of the shared edge");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadAsync_OutlierOutsideInterpolatedWindow_DoesNotChangeAutomaticContrast()
+    {
+        var (store, rangeReader) = BuildUnitCell4326Store(static column => column == 4 ? 1000f : (column - 1) * 5f);
+        var reader = new ZarrRasterSliceReader(store, new ZarrSubsetReader(), [rangeReader]);
+        var request = Request(outputWidth: 21, outputHeight: 4) with
+        {
+            Resampling = ResamplingAlgorithm.Bilinear,
+            Bounds = UnitCellBounds(1, 3.1),
+        };
+
+        var result = await reader.ReadAsync(7, request);
+
+        result.Status.Should().Be(ZarrRasterSliceReadStatus.Success, result.Error);
+        result.Rgba![20 * 4].Should().BeInRange(196, 199, "7.75 is stretched over the requested cells' 0..10 range");
+    }
+
+    private static RasterExtent UnitCellBounds(double xMin, double xMax)
+        => new() { XMin = xMin, YMin = 2, XMax = xMax, YMax = 4, Srid = 4326 };
+
+    private static (CountingZarrStore Store, InMemoryZarrRangeReader RangeReader) BuildUnitCell4326Store(Func<int, float> sampleByColumn)
+    {
+        const int size = 8;
+        var chunkBytes = new byte[size * size * sizeof(float)];
+        for (var index = 0; index < size * size; index++)
+        {
+            BitConverter.GetBytes(sampleByColumn(index % size)).CopyTo(chunkBytes, index * sizeof(float));
+        }
+
+        var baseMetadata = Registration().Metadata!;
+        var registration = Registration() with
+        {
+            Metadata = baseMetadata with
+            {
+                Extent = new RasterExtent { XMin = 0, YMin = 0, XMax = size, YMax = size, Srid = 4326 },
+                Arrays = [baseMetadata.Arrays[0] with { Shape = [1, size, size], Chunks = [1, size, size] }],
+                Axes = [new ZarrAxis("elevation", 1, [500], 500, 500)],
+            },
+        };
+        var objects = new Dictionary<string, byte[]>(StringComparer.Ordinal) { ["vertical/temperature/0.0.0"] = chunkBytes };
+        return (new CountingZarrStore([registration]), new InMemoryZarrRangeReader(objects));
+    }
+
     private static (CountingZarrStore Store, CountingZarrRangeReader RangeReader) BuildMultiscale3857Store()
     {
         var specs = new (string Asset, string Name, int Size, double Resolution)[]

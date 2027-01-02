@@ -4,6 +4,7 @@
 using System.Globalization;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Raster.GeoZarr;
+using Honua.Core.Features.Raster.Rendering;
 
 namespace Honua.Core.Features.Raster.ZarrParser;
 
@@ -26,6 +27,8 @@ public sealed record ZarrTileSliceRequest
     public int? TargetPixelWidth { get; init; }
 
     public int? TargetPixelHeight { get; init; }
+
+    public int CellMargin { get; init; }
 }
 
 public sealed record ZarrTileSlicePlanResult(ZarrTileSlicePlan? Plan, string? Error);
@@ -43,10 +46,37 @@ public sealed record ZarrTileSlicePlan(
     public ZarrTileBounds? TileBounds { get; init; }
 
     public string? MultiscaleAssetPath { get; init; }
+
+    public ZarrRequestedCells? RequestedCells { get; init; }
+}
+
+public readonly record struct ZarrRequestedCells
+{
+    public required int XOffset { get; init; }
+
+    public required int YOffset { get; init; }
+
+    public required int Width { get; init; }
+
+    public required int Height { get; init; }
 }
 
 public static class ZarrTileSlicePlanner
 {
+    private const int MaxMarginReadGrowth = 2;
+
+    public static long MaxReadBytesWithMargin(long maxOutputBytes) => checked(maxOutputBytes * MaxMarginReadGrowth);
+
+    public static int CellMarginFor(RasterResampling resampling)
+        => resampling == RasterResampling.Bilinear ? 1 : 0;
+
+    public static int CellMarginFor(ResamplingAlgorithm resampling) => resampling switch
+    {
+        ResamplingAlgorithm.Bilinear => 1,
+        ResamplingAlgorithm.Bicubic or ResamplingAlgorithm.Lanczos => 2,
+        _ => 0,
+    };
+
     public static bool TryPlan(
         ZarrStoreMetadata metadata,
         string? variable,
@@ -78,6 +108,7 @@ public static class ZarrTileSlicePlanner
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(request.Metadata);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(request.MaxOutputBytes);
+        ArgumentOutOfRangeException.ThrowIfNegative(request.CellMargin);
 
         var metadata = request.Metadata;
         if (metadata.Srid <= 0 || !HasDeclaredExtent(metadata.Extent))
@@ -162,8 +193,33 @@ public static class ZarrTileSlicePlanner
             return new ZarrTileSlicePlanResult(null, planError);
         }
 
-        var plan = BuildSlicePlan(metadata, request.Bounds, (subsetPlan!, resolvedWindow, target.AssetPath));
+        var plan = BuildSlicePlan(metadata, request.Bounds, (WithCellMargin(subsetPlan!, resolvedWindow, request), resolvedWindow, target.AssetPath));
         return new ZarrTileSlicePlanResult(plan, null);
+    }
+
+    // A margin that would exceed the read limits is dropped, so it never refuses a window that fits without it.
+    private static ZarrCoverageSubsetPlan WithCellMargin(
+        ZarrCoverageSubsetPlan requested,
+        GridWindow window,
+        ZarrTileSliceRequest request)
+    {
+        if (request.CellMargin == 0)
+        {
+            return requested;
+        }
+
+        var start = (int[])requested.Request.Start.Clone();
+        var stop = (int[])requested.Request.Stop.Clone();
+        foreach (var dimension in (ReadOnlySpan<int>)[window.XDim, window.YDim])
+        {
+            start[dimension] = Math.Max(0, start[dimension] - request.CellMargin);
+            stop[dimension] = Math.Min(requested.Array.Shape[dimension], stop[dimension] + request.CellMargin);
+        }
+
+        var widened = requested.Request with { Start = start, Stop = stop };
+        return ZarrSubsetReader.FitsReadLimits(requested.Array, widened, MaxReadBytesWithMargin(request.MaxOutputBytes))
+            ? requested with { Request = widened }
+            : requested;
     }
 
     private static (GridWindow? Window, string? Error) ComputeGridWindow(
@@ -239,6 +295,13 @@ public static class ZarrTileSlicePlanner
         {
             TileBounds = bounds,
             MultiscaleAssetPath = details.AssetPath,
+            RequestedCells = new ZarrRequestedCells
+            {
+                XOffset = details.Window.XStart - subsetRequest.Start[details.Window.XDim],
+                YOffset = details.Window.YStart - subsetRequest.Start[details.Window.YDim],
+                Width = details.Window.XStop - details.Window.XStart,
+                Height = details.Window.YStop - details.Window.YStart,
+            },
         };
     }
 

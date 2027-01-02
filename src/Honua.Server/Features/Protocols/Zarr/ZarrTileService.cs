@@ -61,7 +61,7 @@ internal sealed partial class ZarrTileService : IZarrTileService
     private const long MaxTileSliceBytes = 4L * 1024L * 1024L;
     private static readonly TileLimits DefaultTileLimits = new();
     internal static readonly ZarrSubsetReadLimits TileSubsetLimits = new(
-        MaxOutputBytes: MaxTileSliceBytes,
+        MaxOutputBytes: ZarrTileSlicePlanner.MaxReadBytesWithMargin(MaxTileSliceBytes),
         MaxChunkBytes: 16L * 1024L * 1024L,
         MaxWorkingSetBytes: 32L * 1024L * 1024L);
 
@@ -174,14 +174,15 @@ internal sealed partial class ZarrTileService : IZarrTileService
         }
 
         var tileBounds = new ZarrTileBounds(bounds.XMin, bounds.YMin, bounds.XMax, bounds.YMax);
-        if (!ZarrTileSlicePlanner.TryPlan(metadata, variable, tileBounds, filters.Datetime, filters.VerticalIndex, MaxTileSliceBytes, out var slice, out var planError))
+        var planned = PlanTileSlice(metadata, (variable, tileBounds, filters), renderSpec);
+        if (planned.Plan is not { } slice)
         {
-            if (planError is { } message && message.Contains("does not intersect", StringComparison.Ordinal))
+            if (planned.Error is { } message && message.Contains("does not intersect", StringComparison.Ordinal))
             {
                 return Results.NoContent();
             }
 
-            return StandardErrorHelpers.CreateBadRequest(context, planError ?? "The tile could not be resolved against the coverage.");
+            return StandardErrorHelpers.CreateBadRequest(context, planned.Error ?? "The tile could not be resolved against the coverage.");
         }
 
         if (ValidateSliceRenderSpec(renderSpec, slice!.Plan.Array.DataType) is { } ruleError)
@@ -288,6 +289,23 @@ internal sealed partial class ZarrTileService : IZarrTileService
         var minZoom = Math.Clamp(tileLimits.MinTileZoom, 0, maxZoom);
         return (minZoom, maxZoom);
     }
+
+    private static ZarrTileSlicePlanResult PlanTileSlice(
+        ZarrStoreMetadata metadata,
+        (string? Variable, ZarrTileBounds Bounds, ParsedAxisFilters Filters) request,
+        RasterRenderSpec renderSpec)
+        => ZarrTileSlicePlanner.Plan(new ZarrTileSliceRequest
+        {
+            Metadata = metadata,
+            Variable = request.Variable,
+            Bounds = request.Bounds,
+            Datetime = request.Filters.Datetime,
+            VerticalIndex = request.Filters.VerticalIndex,
+            MaxOutputBytes = MaxTileSliceBytes,
+            TargetPixelWidth = ZarrTileRenderer.DefaultTileSize,
+            TargetPixelHeight = ZarrTileRenderer.DefaultTileSize,
+            CellMargin = ZarrTileSlicePlanner.CellMarginFor(renderSpec.Resampling),
+        });
 
     private static string? GetQueryValue(HttpContext context, string key)
     {
