@@ -66,10 +66,7 @@ internal sealed class PromotionHarness
         var publicStorage = new FakePublicStorage(opts.FailOnPublicKeyOnce);
         var stateStore = new InMemoryPublicExportStateStore();
         var (canary, notifier, canaryNotices) = CreateCanaryAndNotifier(opts, stateStore);
-
-        IPublicPublicationDestination? destination = opts.DestinationConfigured
-            ? new PublicPublicationDestination(publicStorage.Storage.Object, new Uri("https://cdn.example.test/"))
-            : null;
+        var destination = CreateDestination(opts, publicStorage);
         var input = BuildInput(opts, privateStorage.Object, descriptor);
         var eligibility = CreateEligibility(opts);
         var graphProvider = CreateGraphProvider(input, opts.CurrentSnapshots);
@@ -102,6 +99,11 @@ internal sealed class PromotionHarness
             InvalidationRequests = invalidationRequests
         };
     }
+
+    private static PublicPublicationDestination? CreateDestination(PromotionScenario opts, FakePublicStorage publicStorage)
+        => opts.DestinationConfigured
+            ? new PublicPublicationDestination(publicStorage.Storage.Object, new Uri("https://cdn.example.test/"))
+            : null;
 
     public PublicExportRevocationHostedService CreateHostedService(TimeProvider timeProvider)
     {

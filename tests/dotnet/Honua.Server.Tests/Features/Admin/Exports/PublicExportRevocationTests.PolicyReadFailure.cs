@@ -126,10 +126,7 @@ public sealed partial class PublicExportRevocationTests
     private static PolicyFailureSetup CreatePolicyFailureSetup(PolicyFailureOptions options)
     {
         var rlsSource = new ToggleableThrowingRlsSource(options.ShouldThrow ?? (resourceId => resourceId == "res-parcels"));
-        var publicStorage = new FakePublicStorage();
-        publicStorage.Objects["data/publications/parcels/v1/collection.json"] = [1];
-        publicStorage.Objects["data/publications/roads/v1/collection.json"] = [2];
-        publicStorage.Objects["data/catalog.json"] = "{}"u8.ToArray();
+        var publicStorage = CreatePublicParcelsAndRoadsStorage();
         var stateStore = CreatePromotedParcelsAndRoadsStore();
         var destination = new PublicPublicationDestination(publicStorage.Storage.Object, new Uri("https://cdn.example.test/"));
         var graphProvider = new DynamicGraphProvider(() => BuildPolicyGraph(new PolicyGraphAccess
@@ -163,6 +160,15 @@ public sealed partial class PublicExportRevocationTests
             ServiceLogs = serviceLogs,
             HostedLogs = hostedLogs
         };
+    }
+
+    private static FakePublicStorage CreatePublicParcelsAndRoadsStorage()
+    {
+        var storage = new FakePublicStorage();
+        storage.Objects["data/publications/parcels/v1/collection.json"] = [1];
+        storage.Objects["data/publications/roads/v1/collection.json"] = [2];
+        storage.Objects["data/catalog.json"] = "{}"u8.ToArray();
+        return storage;
     }
 
     private static InMemoryPublicExportStateStore CreatePromotedParcelsAndRoadsStore()

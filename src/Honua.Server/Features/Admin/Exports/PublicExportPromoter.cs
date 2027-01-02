@@ -92,7 +92,7 @@ internal sealed partial class PublicExportPromoter(
         }
 
         var lateCheck = await EvaluateCurrentSnapshotAsync(input, cancellationToken).ConfigureAwait(false);
-        if (lateCheck.IsUnverified && copy.WasAlreadyPublic)
+        if (lateCheck.IsUnverified && copy.ReplacedPublicCopy is not null)
         {
             LogLateCheckUnverified(deps.Logger, copy.Record.PublicationId, lateCheck.PolicyFailure?.Exception);
             deps.Revocation.RequestSweep();
@@ -106,7 +106,7 @@ internal sealed partial class PublicExportPromoter(
         return await VerifyCanaryAsync(copy.Record, cancellationToken).ConfigureAwait(false);
     }
 
-    private sealed record PromotedCopy(PromotedExportRecord Record, bool WasAlreadyPublic);
+    private sealed record PromotedCopy(PromotedExportRecord Record, PromotedExportRecord? ReplacedPublicCopy);
 
     private async Task<PromotedCopy?> CopyInPublicationTurnAsync(
         PublicExportPromotionInput input,
@@ -139,7 +139,7 @@ internal sealed partial class PublicExportPromoter(
         await PublicExportCatalogWriter.RewriteAsync(
             new PublicExportCatalogRewriteRequest { StateStore = deps.StateStore, Destination = destination! },
             cancellationToken).ConfigureAwait(false);
-        return new PromotedCopy(record, WasAlreadyPublic: previous is { IsPendingCopy: false });
+        return new PromotedCopy(record, previous is { IsPendingCopy: false } ? previous : null);
     }
 
     private async Task<PublicExportDeliveryStatus?> CheckPreCopyEligibilityAsync(
