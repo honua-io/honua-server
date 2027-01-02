@@ -1090,25 +1090,58 @@ public sealed class FeatureServerQueryParameterTests : IClassFixture<WebAppFixtu
     [IntegrationTest]
     [Operation(Operations.Query)]
     [Endpoint("POST /rest/services/{id}/FeatureServer/{layerId}/query")]
-    public async Task QueryPost_WithUnsupportedBodyParameter_ReturnsBadRequest()
+    public async Task QueryPost_WithSingleElementOutStatisticsJsonArray_ReturnsStatistics()
     {
-        var payload = """
+        const string payload = """
             {
-              "where": "1=1",
-              "outStatistics": [{"statisticType":"count","onStatisticField":"objectid","outStatisticFieldName":"count"}],
+              "where": "objectid IN (1, 2, 3)",
+              "outStatistics": [{"statisticType":"count","onStatisticField":"objectid","outStatisticFieldName":"row_count"}],
               "f": "json"
             }
             """;
 
-        using var payloadContent = new StringContent(payload, System.Text.Encoding.UTF8, "application/json");
+        var root = await PostJsonQueryExpectingOkAsync(payload);
+        var features = root.GetProperty("features");
+        features.GetArrayLength().Should().Be(1);
+        features[0].GetProperty("attributes").GetProperty("row_count").GetInt64().Should().Be(3);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /rest/services/{id}/FeatureServer/{layerId}/query")]
+    public async Task QueryPost_WithMultiElementOutStatisticsJsonArray_ReturnsStatistics()
+    {
+        const string payload = """
+            {
+              "where": "objectid IN (1, 2, 3)",
+              "outStatistics": [
+                {"statisticType":"count","onStatisticField":"objectid","outStatisticFieldName":"row_count"},
+                {"statisticType":"sum","onStatisticField":"objectid","outStatisticFieldName":"id_sum"}
+              ],
+              "f": "json"
+            }
+            """;
+
+        var root = await PostJsonQueryExpectingOkAsync(payload);
+        var features = root.GetProperty("features");
+        features.GetArrayLength().Should().Be(1);
+        var attributes = features[0].GetProperty("attributes");
+        attributes.GetProperty("row_count").GetInt64().Should().Be(3);
+        attributes.GetProperty("id_sum").GetDouble().Should().Be(6);
+    }
+
+    private async Task<JsonElement> PostJsonQueryExpectingOkAsync(string payload)
+    {
+        using var payloadContent = new StringContent(payload, Encoding.UTF8, "application/json");
         var response = await _fixture.Client.PostAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/query",
             payloadContent);
 
-        // GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
         var content = await response.Content.ReadAsStringAsync();
-        content.Should().Contain("outStatistics");
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+        using var doc = JsonDocument.Parse(content);
+        doc.RootElement.TryGetProperty("error", out _).Should().BeFalse($"unexpected GeoServices error: {content}");
+        return doc.RootElement.Clone();
     }
 
     [IntegrationTest]
@@ -1128,7 +1161,7 @@ public sealed class FeatureServerQueryParameterTests : IClassFixture<WebAppFixtu
             $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/query",
             payloadContent);
 
-        await response.AssertGeoServicesErrorAsync(415, 500);
+        await response.AssertGeoServicesErrorAsync(415);
         var content = await response.Content.ReadAsStringAsync();
         content.Should().Contain("Unsupported Media Type");
     }
@@ -1654,7 +1687,11 @@ public sealed class FeatureServerQueryParameterTests : IClassFixture<WebAppFixtu
 
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, content);
-        content.Should().Contain("features");
+        using var doc = JsonDocument.Parse(content);
+        doc.RootElement.TryGetProperty("error", out _).Should().BeFalse($"unexpected GeoServices error: {content}");
+        doc.RootElement.TryGetProperty("features", out var features).Should().BeTrue(content);
+        features.ValueKind.Should().Be(JsonValueKind.Array);
+        features.GetArrayLength().Should().Be(0);
     }
 
     // a moderate resultOffset below the threshold (< MaxRecordCount * 10) with

@@ -141,13 +141,6 @@ internal static partial class FeatureServerEndpoints
         var outStatsJson = GetValueString(values, "outStatistics");
         if (!string.IsNullOrWhiteSpace(outStatsJson))
         {
-            // POST bodies with native JSON arrays are flattened by TryReadRequestValuesAsync
-            // into comma-separated StringValues; re-wrap as a JSON array for TryParseOutStatistics
-            if (!outStatsJson.TrimStart().StartsWith('['))
-            {
-                outStatsJson = $"[{outStatsJson}]";
-            }
-
             if (!TryParseOutStatistics(outStatsJson, out var outStats, out var statsError))
             {
                 return StandardErrorHelpers.CreateBadRequest(context,
