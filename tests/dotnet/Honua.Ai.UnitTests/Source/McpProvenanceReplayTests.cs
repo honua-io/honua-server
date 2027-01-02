@@ -136,6 +136,34 @@ public sealed class McpProvenanceReplayTests
 
     [UnitTest]
     [Operation(Operations.Query)]
+    [Endpoint("POST /mcp resources/read honua://receipts/{receiptId}")]
+    [InterfaceOperation(TestProtocols.Mcp, "resources/read")]
+    public async Task ProvenanceReceiptResource_ReadsReceiptWrittenByAnotherSurfaceInstanceSharingStore()
+    {
+        var sharedStore = new InMemoryMcpProvenanceReceiptStore();
+        using var nodeAServices = BuildServices(new TestHostOptions { Reader = BuildStubReader(), Store = sharedStore });
+        using var nodeBServices = BuildServices(new TestHostOptions { Reader = BuildStubReader(), Store = sharedStore });
+        var surfaceA = BuildSurface(sharedStore);
+        var surfaceB = BuildSurface(sharedStore);
+
+        var alice = new CallerIdentity("tenant-a", "alice");
+        var response = await surfaceA.DispatchAsync(
+            AuthenticatedContext(nodeAServices, alice),
+            ToolCall("q-node-a", QueryFeaturesTool.ToolName, """{"serviceId":"svc-parcels","serviceLayerIndex":0,"limit":5,"returnGeometry":false}"""),
+            CancellationToken.None);
+        var envelope = ReadAndValidateEnvelope(response!);
+
+        await AssertReceiptMatchesEnvelopeAsync(surfaceB, AuthenticatedContext(nodeBServices, alice), envelope);
+
+        var denied = await surfaceB.DispatchAsync(
+            AuthenticatedContext(nodeBServices, new CallerIdentity("tenant-a", "bob")),
+            ReadResource("rcpt-node-b-peer", McpResourceUris.ProvenanceReceiptUri(envelope.ReceiptId)),
+            CancellationToken.None);
+        denied!.Error!.Data!.Code.Should().Be(McpErrorMapper.Codes.NotFound);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
     [Endpoint("POST /mcp tools/call honua_get_job_results")]
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
     public async Task GetJobResults_AttachesGeoprocessingArtifactDigestsAlongsideLegacyProvenance()
