@@ -226,12 +226,10 @@ internal static partial class GmlFormatReader
         var srs = ResolveElementSrs(reader, context.InheritedSrs);
         var memberContext = context with { InheritedSrs = srs };
         var lines = new List<LineString>();
-
         while (await reader.ReadAsync())
         {
             cancellationToken.ThrowIfCancellationRequested();
             EnsureXmlDepth(reader);
-
             if (IsEndOfElement(reader, "OrientableCurve", depth))
             {
                 break;
@@ -243,16 +241,20 @@ internal static partial class GmlFormatReader
             }
         }
 
-        if (lines.Count == 0)
-        {
-            throw new UnreadableGeometryException("the OrientableCurve has no base curve");
-        }
-
-        NtsGeometry result = lines.Count == 1
-            ? lines[0]
-            : context.Factory.CreateMultiLineString(lines.ToArray());
-        result.SRID = srs.Srid ?? result.SRID;
+        var result = BuildOrientableCurve(lines, srs, context.Factory);
         return reverse ? ReverseCurve(result, context.Factory) : result;
+    }
+
+    private static NtsGeometry BuildOrientableCurve(List<LineString> lines, GmlSrs srs, GeometryFactory factory)
+    {
+        NtsGeometry result = lines.Count switch
+        {
+            0 => throw new UnreadableGeometryException("the OrientableCurve has no base curve"),
+            1 => lines[0],
+            _ => factory.CreateMultiLineString(lines.ToArray())
+        };
+        result.SRID = srs.Srid ?? result.SRID;
+        return result;
     }
 
     private static NtsGeometry ReverseCurve(NtsGeometry curve, GeometryFactory factory)

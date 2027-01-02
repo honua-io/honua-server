@@ -166,7 +166,7 @@ public sealed partial class GmlFormatReaderTests
     }
 
     [UnitTest]
-    public async Task ReadStreamingAsync_OrientableSurfaceTopLevelAndInsideMultiSurface_PreservesBasePolygons()
+    public async Task ReadStreamingAsync_OrientableSurfaceTopLevel_PreservesBasePolygon()
     {
         var topLevel = await CollectAsync(SingleGeometryFeature("""
             <gml:OrientableSurface orientation="-" srsName="EPSG:3857">
@@ -181,7 +181,11 @@ public sealed partial class GmlFormatReaderTests
         var polygon = topLevel.Should().ContainSingle().Which.Geometry.Should().BeOfType<Polygon>().Subject;
         polygon.Area.Should().BeApproximately(4, 1e-9);
         polygon.SRID.Should().Be(3857);
+    }
 
+    [UnitTest]
+    public async Task ReadStreamingAsync_OrientableSurfaceInsideMultiSurface_PreservesAllBasePolygons()
+    {
         var multi = await CollectAsync(SingleGeometryFeature("""
             <gml:MultiSurface srsName="EPSG:3857">
               <gml:surfaceMember>
@@ -278,7 +282,7 @@ public sealed partial class GmlFormatReaderTests
     }
 
     [UnitTest]
-    public async Task ReadStreamingAsync_EmptyNestedCompositesAndUnsupportedMembers_ReportUnreadable()
+    public async Task ReadStreamingAsync_EmptyNestedComposites_ReportUnreadable()
     {
         var emptyNestedSurface = await CollectAsync(SingleGeometryFeature("""
             <gml:MultiSurface srsName="EPSG:3857">
@@ -297,7 +301,11 @@ public sealed partial class GmlFormatReaderTests
 
         emptyNestedCurve.Should().ContainSingle().Which.Should().BeOfType<UnreadableSourceFeature>()
             .Which.Reason.Should().Contain("CompositeCurve");
+    }
 
+    [UnitTest]
+    public async Task ReadStreamingAsync_UnsupportedNestedSurfaceMemberAndTopoSurface_ReportUnreadable()
+    {
         var unsupportedSurfaceMember = await CollectAsync(SingleGeometryFeature("""
             <gml:MultiSurface srsName="EPSG:3857">
               <gml:surfaceMember>

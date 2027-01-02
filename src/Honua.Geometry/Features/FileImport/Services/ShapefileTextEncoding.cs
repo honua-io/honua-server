@@ -252,26 +252,18 @@ internal static class ShapefileTextEncoding
         }
 
         private bool IsValidComplete(ReadOnlySpan<byte> bytes)
-            => _isUtf8
-                ? Utf8.IsValid(bytes)
-                : ImportTextEncodings.IsValidCompleteBytes(bytes, _strictDecoder!, _charBuffer);
+            => _isUtf8 ? Utf8.IsValid(bytes) : ImportTextEncodings.IsValidCompleteBytes(bytes, _strictDecoder!, _charBuffer);
 
         private bool IsValidField(ReadOnlySpan<byte> bytes)
-            => _isUtf8
-                ? ImportTextEncodings.ValidUtf8PrefixLength(bytes) is not null
-                : ImportTextEncodings.IsValidFieldBytes(bytes, _strictDecoder!, _charBuffer);
+            => _isUtf8 ? ImportTextEncodings.ValidUtf8PrefixLength(bytes) is not null : ImportTextEncodings.IsValidFieldBytes(bytes, _strictDecoder!, _charBuffer);
 
         private bool IsValidRecord(ReadOnlySpan<byte> record)
         {
             var cursor = 0;
             foreach (var field in _layout.CharacterFields)
             {
-                if (field.Offset > cursor && !IsValidComplete(record[cursor..field.Offset]))
-                {
-                    return false;
-                }
-
-                if (!IsValidField(record.Slice(field.Offset, field.Length)))
+                if ((field.Offset > cursor && !IsValidComplete(record[cursor..field.Offset]))
+                    || !IsValidField(record.Slice(field.Offset, field.Length)))
                 {
                     return false;
                 }

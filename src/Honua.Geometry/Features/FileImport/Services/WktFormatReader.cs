@@ -37,11 +37,9 @@ internal static class WktFormatReader
         var effectiveLimit = options.MaxRecordBytes > 0
             ? options.MaxRecordBytes
             : ImportLimits.Default.MaxSingleFeatureBytes;
-        var recordParser = new WktRecordParser(options);
         using var reader = new StreamReader(stream, leaveOpen: true);
         var lineReader = new BoundedTextLineReader(reader, effectiveLimit);
-
-        var accumulator = new WktRecordAccumulator();
+        var accumulator = new WktRecordAccumulator(new WktRecordParser(options), effectiveLimit);
 
         while (true)
         {
@@ -53,39 +51,25 @@ internal static class WktFormatReader
                 break;
             }
 
-            if (accumulator.FlushIfStartsNewRecord(line, recordParser) is { } broken)
+            var (broken, completed) = accumulator.ConsumeLine(line);
+            if (broken != null)
             {
                 yield return broken;
             }
 
-            if (accumulator.WouldExceedLimit(line, effectiveLimit))
+            if (completed != null)
             {
-                throw new InvalidDataException(
-                    $"WKT record exceeds maximum size limit of {effectiveLimit:N0} bytes.");
-            }
-
-            if (!accumulator.TryAppend(line))
-            {
-                continue;
-            }
-
-            if (accumulator.ShouldFlush())
-            {
-                var feature = accumulator.Flush(recordParser);
-                if (feature != null)
-                {
-                    yield return feature;
-                }
+                yield return completed;
             }
         }
 
-        if (accumulator.HasBufferedText && accumulator.Flush(recordParser) is { } trailing)
+        if (accumulator.FlushRemaining() is { } trailing)
         {
             yield return trailing;
         }
     }
 
-    private sealed class WktRecordAccumulator
+    private sealed class WktRecordAccumulator(WktRecordParser parser, long effectiveLimit)
     {
         private readonly StringBuilder _buffer = new();
         private long _accumulatedBytes;
@@ -93,17 +77,27 @@ internal static class WktFormatReader
         private bool _sawParen;
         private bool _isIncompletePrefix;
 
-        public bool HasBufferedText => _buffer.Length > 0;
-
-        public IFeature? FlushIfStartsNewRecord(string line, WktRecordParser parser)
-            => _depth > 0 && !IsGeometryCollectionRecord(_buffer) && StartsWithWktRecordPrefix(line)
-                ? Flush(parser)
+        public (IFeature? Broken, IFeature? Completed) ConsumeLine(string line)
+        {
+            var broken = _depth > 0 && !IsGeometryCollectionRecord(_buffer) && StartsWithWktRecordPrefix(line)
+                ? Flush()
                 : null;
+            if (WouldExceedLimit(line))
+            {
+                throw new InvalidDataException(
+                    $"WKT record exceeds maximum size limit of {effectiveLimit:N0} bytes.");
+            }
 
-        public bool WouldExceedLimit(string line, long effectiveLimit)
+            var completed = TryAppend(line) && ShouldFlush() ? Flush() : null;
+            return (broken, completed);
+        }
+
+        public IFeature? FlushRemaining() => _buffer.Length > 0 ? Flush() : null;
+
+        private bool WouldExceedLimit(string line)
             => _accumulatedBytes + Encoding.UTF8.GetByteCount(line) + (_buffer.Length > 0 ? 1L : 0L) > effectiveLimit;
 
-        public bool TryAppend(string line)
+        private bool TryAppend(string line)
         {
             if (_buffer.Length == 0 && string.IsNullOrWhiteSpace(line))
             {
@@ -127,10 +121,10 @@ internal static class WktFormatReader
             return true;
         }
 
-        public bool ShouldFlush()
+        private bool ShouldFlush()
             => _sawParen ? _depth <= 0 : !_isIncompletePrefix;
 
-        public IFeature? Flush(WktRecordParser parser)
+        private IFeature? Flush()
         {
             var feature = parser.Parse(_buffer.ToString().Trim());
             _buffer.Clear();

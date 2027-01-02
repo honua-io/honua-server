@@ -269,6 +269,15 @@ internal static partial class GmlFormatReader
         }
     }
 
+    private sealed class PropertyReadState(bool isNil)
+    {
+        public XmlPropertyNode Node { get; } = new() { IsNil = isNil };
+        public NtsGeometry? Geometry { get; set; }
+        public string? UnreadableReason { get; set; }
+
+        public PropertyReadResult ToResult() => new(Node, Geometry, UnreadableReason);
+    }
+
     private static async Task<PropertyReadResult> ReadPropertyNodeAsync(
         GmlGeometryContext context,
         CancellationToken cancellationToken)
@@ -278,22 +287,15 @@ internal static partial class GmlFormatReader
         {
             var isNil = IsNil(reader);
             return new PropertyReadResult(
-                new XmlPropertyNode { IsNil = isNil, Text = isNil ? null : new StringBuilder() },
-                null,
-                null);
+                new XmlPropertyNode { IsNil = isNil, Text = isNil ? null : new StringBuilder() }, null, null);
         }
 
-        var localName = reader.LocalName;
-        var depth = reader.Depth;
-        var node = new XmlPropertyNode { IsNil = IsNil(reader) };
-        NtsGeometry? geometry = null;
-        string? unreadableReason = null;
-
+        var (localName, depth) = (reader.LocalName, reader.Depth);
+        var state = new PropertyReadState(IsNil(reader));
         while (await reader.ReadAsync())
         {
             cancellationToken.ThrowIfCancellationRequested();
             EnsureXmlDepth(reader);
-
             if (IsEndOfElement(reader, localName, depth))
             {
                 break;
@@ -302,35 +304,40 @@ internal static partial class GmlFormatReader
             if (reader.NodeType is XmlNodeType.Text or XmlNodeType.CDATA)
             {
                 context.Budget.AddText(reader.Value.Length);
-                BoundedXmlCoordinateTextReader.AppendBoundedText(node.Text ??= new StringBuilder(), reader.Value, FormatLabel);
-                continue;
+                BoundedXmlCoordinateTextReader.AppendBoundedText(state.Node.Text ??= new StringBuilder(), reader.Value, FormatLabel);
             }
-
-            if (reader.NodeType != XmlNodeType.Element)
+            else if (reader.NodeType == XmlNodeType.Element)
             {
-                continue;
+                await ReadPropertyChildElementAsync(context, state, cancellationToken);
             }
-
-            if (IsGmlNamespace(reader.NamespaceURI))
-            {
-                var parsed = await TryReadFeatureGeometryAsync(context, cancellationToken);
-                if (parsed.Geometry != null || parsed.UnreadableReason != null)
-                {
-                    unreadableReason ??= parsed.UnreadableReason;
-                    geometry = parsed.Geometry ?? geometry;
-                    continue;
-                }
-            }
-
-            var childName = AttributeNameOf(reader);
-            context.Budget.AddAttribute(childName);
-            var child = await ReadPropertyNodeAsync(context, cancellationToken);
-            unreadableReason ??= child.UnreadableReason;
-            geometry = child.Geometry ?? geometry;
-            node.AddChild(childName, child.Node);
         }
 
-        return new PropertyReadResult(node, geometry, unreadableReason);
+        return state.ToResult();
+    }
+
+    private static async Task ReadPropertyChildElementAsync(
+        GmlGeometryContext context,
+        PropertyReadState state,
+        CancellationToken cancellationToken)
+    {
+        var reader = context.Reader;
+        if (IsGmlNamespace(reader.NamespaceURI))
+        {
+            var parsed = await TryReadFeatureGeometryAsync(context, cancellationToken);
+            if (parsed.Geometry != null || parsed.UnreadableReason != null)
+            {
+                state.UnreadableReason ??= parsed.UnreadableReason;
+                state.Geometry = parsed.Geometry ?? state.Geometry;
+                return;
+            }
+        }
+
+        var childName = AttributeNameOf(reader);
+        context.Budget.AddAttribute(childName);
+        var child = await ReadPropertyNodeAsync(context, cancellationToken);
+        state.UnreadableReason ??= child.UnreadableReason;
+        state.Geometry = child.Geometry ?? state.Geometry;
+        state.Node.AddChild(childName, child.Node);
     }
 
     private static JsonElement SerializePropertyNode(XmlPropertyNode node)
@@ -350,24 +357,22 @@ internal static partial class GmlFormatReader
         if (node.Children is null)
         {
             if (node.IsNil)
-            {
                 writer.WriteNullValue();
-            }
             else
-            {
                 writer.WriteStringValue(node.Text?.ToString() ?? string.Empty);
-            }
-
             return;
         }
 
         writer.WriteStartObject();
         if (node.Text is { Length: > 0 } text)
-        {
             writer.WriteString("#text", text.ToString());
-        }
+        WritePropertyChildren(writer, node.Children);
+        writer.WriteEndObject();
+    }
 
-        foreach (var (name, items) in node.Children)
+    private static void WritePropertyChildren(Utf8JsonWriter writer, Dictionary<string, List<XmlPropertyNode>> children)
+    {
+        foreach (var (name, items) in children)
         {
             writer.WritePropertyName(name);
             if (items.Count == 1)
@@ -378,13 +383,8 @@ internal static partial class GmlFormatReader
 
             writer.WriteStartArray();
             foreach (var item in items)
-            {
                 WritePropertyNode(writer, item);
-            }
-
             writer.WriteEndArray();
         }
-
-        writer.WriteEndObject();
     }
 }
