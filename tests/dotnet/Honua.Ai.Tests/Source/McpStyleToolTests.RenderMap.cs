@@ -3,9 +3,12 @@
 
 using FluentAssertions;
 using Honua.Ai.Protocols.Mcp.MapTools;
+using Honua.Ai.Protocols.Mcp.Tools;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Styling.Abstractions;
+using Honua.Core.Features.Styling.Domain;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Infrastructure;
@@ -86,6 +89,67 @@ public sealed partial class McpStyleToolTests
         var warnings = structured.GetProperty("warnings").EnumerateArray().Select(static w => w.GetString()).ToArray();
         warnings.Should().Contain(w => w != null && w.Contains("blank", StringComparison.OrdinalIgnoreCase));
         warnings.Should().Contain(w => w != null && w.Contains("wrong CRS", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /mcp tools/call honua_render_map")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task ToolsCall_RenderMap_UnsupportedExpressionOperatorInHonouredProperty_ReportsUnsupportedConstruct()
+    {
+        const string rgbExpressionStyle = """
+            {"version":8,"sources":{},"layers":[
+              {"id":"parcels","type":"fill","source":"s","paint":{"fill-color":["rgb",["get","r"],0,0]}}
+            ]}
+            """;
+        var catalog = Substitute.For<IStyleCatalog>();
+        catalog.GetStylesForLayerAsync(StorageLayerId, Arg.Any<CancellationToken>())
+            .Returns(new[] { Preset() with { MapLibreStyleJson = rgbExpressionStyle } });
+        var renderer = RendererReturningPng(out var captured);
+
+        var response = await DispatchAsync(
+            RenderMapTool.ToolName,
+            $$"""{ "layers":[{"serviceId":"{{ServiceId}}","serviceLayerIndex":{{LayerIndex}}}], "bbox":[-10,-10,10,10] }""",
+            new() { Catalog = catalog, Renderer = renderer });
+
+        response!.Error.Should().BeNull();
+        var result = response.Result!.Value;
+        result.GetProperty("isError").GetBoolean().Should().BeFalse(result.ToString());
+        captured.Should().ContainSingle();
+        var layer = result.GetProperty("structuredContent").GetProperty("layers")[0];
+        layer.GetProperty("styleRendering").GetString().Should().Be(AppliedStyleRenderSupport.UnsupportedStyleConstruct);
+        var constructs = layer.GetProperty("unsupportedStyleConstructs").EnumerateArray()
+            .Select(item => item.GetString()).ToArray();
+        constructs.Should().ContainSingle()
+            .Which.Should().Contain("fill-color").And.Contain("'rgb'");
+        StructuredContentShouldMatchOutputSchema(result, McpToolOutputSchemas.RenderMapOutputSchema);
+    }
+
+    [Theory]
+    [Trait("Category", "Unit")]
+    [Trait("Tier", "Fast")]
+    [InlineData(MetadataV2GeometryType.Polygon, """{"layers":[{"id":"a","type":"fill","paint":{"fill-color":["interpolate",["linear"],["get","v"],0,"#f00",10,"#00f"]}}]}""", null)]
+    [InlineData(MetadataV2GeometryType.LineString, """{"layers":[{"id":"l","type":"line","paint":{"line-width":["interpolate",["exponential",2],["zoom"],0,1,10,4],"line-dasharray":["literal",[2,1]]}}]}""", null)]
+    [InlineData(MetadataV2GeometryType.Polygon, """{"layers":[{"id":"a","type":"fill","paint":{"fill-color":["interpolate",["cubic-bezier",0.42,0,0.58,1],["get","v"],0,"#f00",10,"#00f"]}}]}""", null)]
+    [InlineData(MetadataV2GeometryType.Polygon, """{"layers":[{"id":"a","type":"fill","paint":{"fill-color":["match",["get","kind"],["road","building"],"#f00","#ccc"]}}]}""", null)]
+    [InlineData(MetadataV2GeometryType.Polygon, """{"layers":[{"id":"a","type":"fill","paint":{"fill-color":["case",["==",["get","kind"],"a"],["rgba",255,0,0,0.5],"#00ff00"]}}]}""", "'rgba'")]
+    [InlineData(MetadataV2GeometryType.Point, """{"layers":[{"id":"i","type":"symbol","layout":{"icon-image":["image","pin"]}}]}""", "'image'")]
+    [InlineData(MetadataV2GeometryType.Polygon, """{"layers":[{"id":"a","type":"fill","filter":["!in","kind","a","b"],"paint":{"fill-color":"#f00"}}]}""", "'!in'")]
+    [InlineData(MetadataV2GeometryType.Polygon, """{"layers":[{"id":"a","type":"fill","paint":{"fill-color":["interpolate",["unknown"],["get","v"],0,"#f00",10,"#00f"]}}]}""", "'unknown'")]
+    [InlineData(MetadataV2GeometryType.LineString, """{"layers":[{"id":"l","type":"line","paint":{"line-dasharray":["step",["zoom"],["literal",[1,2]],10,["literal",[3,4]]]}}]}""", "'step'")]
+    [Operation(Operations.Render)]
+    public void AppliedStyleRenderSupport_ClassifiesExpressionOperators(
+        MetadataV2GeometryType geometryType, string styleJson, string? expectedUnsupported)
+    {
+        var unsupported = AppliedStyleRenderSupport.FindUnsupportedConstructs(styleJson, geometryType);
+        if (expectedUnsupported is null)
+        {
+            unsupported.Should().BeEmpty();
+        }
+        else
+        {
+            unsupported.Should().ContainSingle().Which.Should().Contain(expectedUnsupported);
+        }
     }
 
     private static TestMetadataV2GraphProvider BuildMixedRasterVectorGraph()
