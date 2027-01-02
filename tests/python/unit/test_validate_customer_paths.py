@@ -17,66 +17,44 @@ def _write_executable(path: Path, body: str) -> None:
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
 
+def _stage_stubs(root: Path, fail_tool: str | None) -> tuple[Path, Path]:
+    fake_bin = root / "bin"
+    fake_bin.mkdir()
+    log = root / "docker.log"
+    samples = root / "honua-samples" / "samples" / "gp-local-dev"
+    samples.mkdir(parents=True)
+    _write_executable(samples / "submit-buffer.sh", "#!/bin/sh\necho successful\n")
+    _write_executable(
+        fake_bin / "docker",
+        f'#!/bin/sh\nprintf \'project=%s %s\\n\' "${{COMPOSE_PROJECT_NAME:-}}" "$*" >> "{log}"\n'
+        'if [ "$2" = "ps" ]; then echo "container-1"; fi\nexit 0\n',
+    )
+    _write_executable(
+        fake_bin / "python3",
+        f'#!/bin/sh\nif [ "$2" = "port" ]; then echo "18080"; exit 0; fi\n'
+        f'if [ "$2" = "wait" ]; then [ "{fail_tool or ""}" != "wait" ]; exit $?; fi\n'
+        'echo "abcdef"\n',
+    )
+    _write_executable(
+        fake_bin / "curl",
+        f'#!/bin/sh\nif [ "{fail_tool or ""}" = "curl" ]; then exit 22; fi\n'
+        'echo \'{"links":[1],"collections":[1,2],"layers":[1,2],"features":[1]}\'\n',
+    )
+    _write_executable(fake_bin / "bash", '#!/bin/sh\nif [ "$1" = "-c" ]; then exec /bin/bash "$@"; fi\nexit 0\n')
+    return fake_bin, log
+
+
 class ValidateCustomerPathsTests(unittest.TestCase):
     def _run_scenario(self, scenario: str, *, fail_tool: str | None = None) -> tuple[subprocess.CompletedProcess[str], str]:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            fake_bin = root / "bin"
-            fake_bin.mkdir()
-            log = root / "docker.log"
-            samples = root / "honua-samples" / "samples" / "gp-local-dev"
-            samples.mkdir(parents=True)
-            _write_executable(samples / "submit-buffer.sh", "#!/bin/sh\necho successful\n")
-
-            _write_executable(
-                fake_bin / "docker",
-                f"""#!/bin/sh
-printf 'project=%s %s\\n' "${{COMPOSE_PROJECT_NAME:-}}" "$*" >> "{log}"
-if [ "$2" = "ps" ]; then
-  echo "container-1"
-fi
-exit 0
-""",
-            )
-            _write_executable(
-                fake_bin / "python3",
-                f"""#!/bin/sh
-if [ "$2" = "port" ]; then
-  echo "18080"
-  exit 0
-fi
-if [ "$2" = "wait" ]; then
-  if [ "{fail_tool or ''}" = "wait" ]; then
-    exit 1
-  fi
-  exit 0
-fi
-echo "abcdef"
-""",
-            )
-            _write_executable(
-                fake_bin / "curl",
-                f"""#!/bin/sh
-if [ "{fail_tool or ''}" = "curl" ]; then
-  exit 22
-fi
-echo '{{"links":[1],"collections":[1,2],"layers":[1,2],"features":[1]}}'
-""",
-            )
-            _write_executable(fake_bin / "bash", "#!/bin/sh\nif [ \"$1\" = \"-c\" ]; then exec /bin/bash \"$@\"; fi\nexit 0\n")
-
+            fake_bin, log = _stage_stubs(root, fail_tool)
             env = {
                 **os.environ,
                 "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}",
                 "HONUA_SAMPLES_ROOT": str(root / "honua-samples"),
             }
-            proc = subprocess.run(
-                ["/bin/bash", str(SCRIPT), scenario],
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=15,
-            )
+            proc = subprocess.run(["/bin/bash", str(SCRIPT), scenario], env=env, capture_output=True, text=True, timeout=15)
             calls = log.read_text(encoding="utf-8") if log.exists() else ""
             return proc, calls
 

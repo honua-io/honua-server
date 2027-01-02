@@ -28,16 +28,14 @@ class InitializeGpOutputStoreTests(unittest.TestCase):
             "--max-inline-artifact-bytes", "1024",
         ]
 
-    def _run_with_fake_bin(
-        self, root: Path, fake_bin: Path, *, ulimit_zero: bool = False
-    ) -> subprocess.CompletedProcess[str]:
+    def _run_with_fake_bin(self, root: Path, fake_bin: Path) -> subprocess.CompletedProcess[str]:
         env = {**os.environ, "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}"}
-        args = self._base_args(root)
-        if ulimit_zero:
-            quoted = " ".join(f"'{a}'" for a in args)
-            cmd = ["bash", "-c", f"ulimit -f 0; exec bash '{SCRIPT}' {quoted}"]
-        else:
-            cmd = ["bash", str(SCRIPT), *args]
+        return subprocess.run(["bash", str(SCRIPT), *self._base_args(root)], env=env, capture_output=True, text=True, timeout=10)
+
+    def _run_with_ulimit_zero(self, root: Path, fake_bin: Path) -> subprocess.CompletedProcess[str]:
+        env = {**os.environ, "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}"}
+        quoted = " ".join(f"'{a}'" for a in self._base_args(root))
+        cmd = ["bash", "-c", f"ulimit -f 0; exec bash '{SCRIPT}' {quoted}"]
         return subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=10)
 
     def test_failing_sha256sum_exits_nonzero_and_leaves_no_marker(self) -> None:
@@ -71,7 +69,7 @@ class InitializeGpOutputStoreTests(unittest.TestCase):
             root.mkdir()
             fake_bin.mkdir()
 
-            proc = self._run_with_fake_bin(root, fake_bin, ulimit_zero=True)
+            proc = self._run_with_ulimit_zero(root, fake_bin)
             self.assertNotEqual(0, proc.returncode)
             self.assertFalse((root / ".honua-gp-store.json").exists())
 

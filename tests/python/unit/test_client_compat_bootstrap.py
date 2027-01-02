@@ -132,16 +132,7 @@ def test_baseline_refresh_uses_supported_compose_run_flags():
     assert "run --no-build" not in script
 
 
-def test_baseline_refresh_lanes_match_matrix_manifest(tmp_path):
-    import json
-    import os
-    import subprocess
-
-    manifest_lanes = sorted(
-        json.loads((ROOT / "docker/client-compat/lanes.json").read_text(encoding="utf-8"))["lanes"]
-    )
-    assert "leaflet-gsr" in manifest_lanes
-
+def _stage_refresh_stubs(tmp_path):
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
     invoked = tmp_path / "docker.args"
@@ -154,7 +145,20 @@ def test_baseline_refresh_lanes_match_matrix_manifest(tmp_path):
         encoding="utf-8",
     )
     fake_docker.chmod(0o755)
+    return fake_bin, invoked
 
+
+def test_baseline_refresh_lanes_match_matrix_manifest(tmp_path):
+    import json
+    import os
+    import subprocess
+
+    manifest_lanes = sorted(
+        json.loads((ROOT / "docker/client-compat/lanes.json").read_text(encoding="utf-8"))["lanes"]
+    )
+    assert "leaflet-gsr" in manifest_lanes
+
+    fake_bin, invoked = _stage_refresh_stubs(tmp_path)
     env = {**os.environ, "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}"}
     script = ROOT / "scripts/client-compat/refresh-baselines.sh"
 
