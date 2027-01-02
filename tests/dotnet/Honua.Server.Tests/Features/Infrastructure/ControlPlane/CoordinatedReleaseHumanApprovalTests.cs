@@ -182,6 +182,34 @@ public sealed class CoordinatedReleaseHumanApprovalTests
     }
 
     [UnitTest]
+    public async Task VerifyGateAsync_TwoPersonControlAndRequestFromAKey_RefusesItsCreatorAndAcceptsAnotherApprover()
+    {
+        using var host = new OperationHumanApprovalTestHost(options: new() { AllowSelfApproval = false });
+        var creator = await host.CreateHumanAsync(subject: "creator");
+        var another = await host.CreateHumanAsync(subject: "another");
+        var operation = Workflow() with
+        {
+            Audit = new OperationAuditInfo { RequestedByActorId = await host.IssueKeyAsync(creator), TenantId = "tenant-a" },
+        };
+
+        var refused = () => DecideGateAsync(host, creator, operation);
+
+        (await refused.Should().ThrowAsync<SecondApproverRequiredException>())
+            .Which.Message.Should().EndWith(SecondApproverRequiredException.ApproverHoldsKey);
+        (await DecideGateAsync(host, another, operation)).ApproverIsRequester.Should().BeFalse();
+    }
+
+    private static async Task<CoordinatedReleaseHumanApproval> DecideGateAsync(
+        OperationHumanApprovalTestHost host, ApprovalTestHuman human, WorkflowOperationRecord operation)
+    {
+        var gate = operation.CoordinatedRelease!.CurrentStep;
+        host.GateReviewRequest(human, operation);
+        var review = await host.Authority.OpenGateReviewAsync(operation, gate, host.Context);
+        host.GateApproveRequest(human, operation, review);
+        return await host.Authority.VerifyGateAsync(operation, gate, OperationHumanApprovalTestHost.Approval(human), default);
+    }
+
+    [UnitTest]
     public async Task VerifyGateAsync_ProposalCapability_RefusesCrossPurposeDecision()
     {
         using var host = new OperationHumanApprovalTestHost();

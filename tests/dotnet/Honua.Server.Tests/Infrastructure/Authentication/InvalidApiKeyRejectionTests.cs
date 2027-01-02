@@ -250,7 +250,7 @@ public sealed partial class InvalidApiKeyRejectionTests(InvalidApiKeyRejectionTe
             "active-key-test",
             ["admin:*"],
             expiresAt: null,
-            createdBy: "test-operator",
+            new AdminApiKeyIssuer("test-operator"),
             restrictions,
             CancellationToken.None);
         return issued.Key;

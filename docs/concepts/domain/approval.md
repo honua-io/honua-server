@@ -28,7 +28,9 @@ proposal resource to follow for every caller, administrators included. A pending
 proposal requires one authorized human decision, to approve or to reject, through
 a live interactive browser session (password or OIDC) in Console; that human may
 be the requester unless the operator turns on two-person control
-(`Operations__Approval__AllowSelfApproval=false`). An API key, ordinary bearer, MCP transport or client
+(`Operations__Approval__AllowSelfApproval=false`). Under two-person control, whoever
+created or rotated an API key also counts as the requester of the changes made with
+that key. An API key, ordinary bearer, MCP transport or client
 confirmation cannot supply that decision.[^contract]
 
 [Permissions](permissions.md) to compose or propose are distinct from approval authority. A proposal can remain pending or be rejected. Do not report the change as completed while waiting, and do not replace the selected version silently after approval.

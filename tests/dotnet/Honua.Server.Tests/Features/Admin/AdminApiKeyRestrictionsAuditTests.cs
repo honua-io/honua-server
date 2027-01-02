@@ -41,7 +41,7 @@ public sealed class AdminApiKeyRestrictionsAuditTests
         using var admin = auditFixture.CreateClient(c => c.DefaultRequestHeaders.Add("X-API-Key", AdminPassword));
         var store = auditFixture.Services.GetRequiredService<IAdminApiKeyStore>();
         var created = await store.CreateAsync(
-            "audit-rollback-key", ["admin:read"], null, "test",
+            "audit-rollback-key", ["admin:read"], null, new AdminApiKeyIssuer("test"),
             new AdminApiKeyRestrictions(["https://allowed.example.com"], ["203.0.113.0/24"]), CancellationToken.None);
 
         using var response = await admin.PatchAsJsonAsync(
@@ -73,7 +73,7 @@ public sealed class AdminApiKeyRestrictionsAuditTests
         using var admin = auditFixture.CreateClient(c => c.DefaultRequestHeaders.Add("X-API-Key", AdminPassword));
         var store = auditFixture.Services.GetRequiredService<IAdminApiKeyStore>();
         var created = await store.CreateAsync(
-            "audit-counts-key", ["admin:read"], null, "test",
+            "audit-counts-key", ["admin:read"], null, new AdminApiKeyIssuer("test"),
             new AdminApiKeyRestrictions(["https://allowed.example.com"], ["203.0.113.0/24"]), CancellationToken.None);
 
         using var response = await admin.PatchAsJsonAsync(

@@ -16,7 +16,7 @@ internal sealed class PostgresAdminApiKeyStore(
 
     private const string Columns =
         "id, name, key_prefix, key_hash, permissions, created_at, updated_at, expires_at, last_used_at, rotated_at, revoked_at, created_by, " +
-        "allowed_referrers, allowed_ip_ranges, key_salt";
+        "allowed_referrers, allowed_ip_ranges, key_salt, issued_to";
 
     internal const int ListCommandTimeoutSeconds = 15;
     internal const int DefaultMaxAdminApiKeys = 10_000;
@@ -67,13 +67,13 @@ internal sealed class PostgresAdminApiKeyStore(
         DateTimeOffset? expiresAt,
         string? createdBy,
         CancellationToken cancellationToken)
-        => CreateAsync(name, permissions, expiresAt, createdBy, restrictions: null, cancellationToken);
+        => CreateAsync(name, permissions, expiresAt, new AdminApiKeyIssuer(createdBy), restrictions: null, cancellationToken);
 
     public async Task<AdminApiKeyCreateResult> CreateAsync(
         string name,
         IReadOnlyList<string> permissions,
         DateTimeOffset? expiresAt,
-        string? createdBy,
+        AdminApiKeyIssuer issuer,
         AdminApiKeyRestrictions? restrictions,
         CancellationToken cancellationToken)
     {
@@ -82,16 +82,17 @@ internal sealed class PostgresAdminApiKeyStore(
         var (hash, salt) = AdminApiKeyHashing.HashSalted(key);
         var record = new AdminApiKeyRecord(
             Guid.NewGuid(), name, DisplayPrefix(key), hash, InMemoryAdminApiKeyStore.NormalizePermissions(permissions),
-            now, now, expiresAt, null, null, null, createdBy,
+            now, now, expiresAt, null, null, null, issuer.CreatedBy,
             AdminApiKeyRestrictions.Normalize(restrictions?.AllowedReferrers),
             AdminApiKeyRestrictions.Normalize(restrictions?.AllowedIpRanges),
-            salt);
+            salt,
+            issuer.KnownPeople);
 
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand($"""
             INSERT INTO {_table} ({Columns})
             VALUES (@id, @name, @prefix, @hash, @permissions, @created, @updated, @expires, NULL, NULL, NULL, @createdBy,
-                    @allowedReferrers, @allowedIpRanges, @salt)
+                    @allowedReferrers, @allowedIpRanges, @salt, @issuedTo)
             """, connection);
         AddInsertParameters(command, record, (hash, salt));
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
@@ -114,6 +115,7 @@ internal sealed class PostgresAdminApiKeyStore(
         command.Parameters.Add(new NpgsqlParameter("createdBy", NpgsqlDbType.Text) { Value = (object?)record.CreatedBy ?? DBNull.Value });
         command.Parameters.Add(TextArrayOrNull("allowedReferrers", record.AllowedReferrers));
         command.Parameters.Add(TextArrayOrNull("allowedIpRanges", record.AllowedIpRanges));
+        command.Parameters.Add(TextArrayOrNull("issuedTo", record.IssuedTo));
     }
 
     private static void AddDigestParameters(NpgsqlCommand command, (byte[] Hash, byte[] Salt) digest)
@@ -145,7 +147,7 @@ internal sealed class PostgresAdminApiKeyStore(
         return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<AdminApiKeyCreateResult?> RotateAsync(Guid id, CancellationToken cancellationToken)
+    public async Task<AdminApiKeyCreateResult?> RotateAsync(Guid id, IReadOnlyList<string> rotatedBy, CancellationToken cancellationToken)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         for (var attempt = 0; attempt < WriteAttempts; attempt++)
@@ -166,7 +168,8 @@ internal sealed class PostgresAdminApiKeyStore(
             // unconditional write would put an unrevoked record back over a concurrent revocation.
             await using var command = new NpgsqlCommand($"""
                 UPDATE {_table}
-                SET key_prefix = @prefix, key_hash = @hash, key_salt = @salt, updated_at = @now, rotated_at = @now, last_used_at = NULL
+                SET key_prefix = @prefix, key_hash = @hash, key_salt = @salt, updated_at = @now, rotated_at = @now, last_used_at = NULL,
+                    issued_to = @issuedTo
                 WHERE id = @id AND key_hash = @previous AND key_salt IS NOT DISTINCT FROM @previousSalt AND revoked_at IS NULL
                 RETURNING {Columns}
                 """, connection);
@@ -176,6 +179,7 @@ internal sealed class PostgresAdminApiKeyStore(
             command.Parameters.Add(new NpgsqlParameter("previous", NpgsqlDbType.Bytea) { Value = existing.KeyHash });
             command.Parameters.Add(new NpgsqlParameter("previousSalt", NpgsqlDbType.Bytea) { Value = (object?)existing.KeySalt ?? DBNull.Value });
             command.Parameters.AddWithValue("now", now);
+            command.Parameters.Add(TextArrayOrNull("issuedTo", AdminApiKeyIssuer.AfterRotation(existing.IssuedTo, rotatedBy)));
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
@@ -332,7 +336,8 @@ internal sealed class PostgresAdminApiKeyStore(
         reader.IsDBNull(11) ? null : reader.GetString(11),
         reader.IsDBNull(12) ? null : reader.GetFieldValue<string[]>(12),
         reader.IsDBNull(13) ? null : reader.GetFieldValue<string[]>(13),
-        reader.IsDBNull(14) ? null : reader.GetFieldValue<byte[]>(14));
+        reader.IsDBNull(14) ? null : reader.GetFieldValue<byte[]>(14),
+        reader.IsDBNull(15) ? null : reader.GetFieldValue<string[]>(15));
 
     private static NpgsqlParameter TextArrayOrNull(string name, IReadOnlyList<string>? values)
         => new(name, NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = values is { Count: > 0 } ? values.ToArray() : DBNull.Value };

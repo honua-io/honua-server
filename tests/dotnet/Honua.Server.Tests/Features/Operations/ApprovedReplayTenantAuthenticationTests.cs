@@ -29,7 +29,7 @@ public sealed class ApprovedReplayTenantAuthenticationTests
             [AdminApiKeyPermission.CreateApprovedOperationGrant("PUT", "/api/v1/admin/metadata/layers/1/filter"),
                 "admin:operation:tenant:tenant-a"], DateTimeOffset.UtcNow.AddMinutes(5), "requester", CancellationToken.None);
 
-        (await store.RotateAsync(key.Record.Id, CancellationToken.None)).Should().BeNull();
+        (await store.RotateAsync(key.Record.Id, rotatedBy: [], CancellationToken.None)).Should().BeNull();
         (await store.ValidateAsync(key.Key, CancellationToken.None)).Should().NotBeNull();
     }
 
