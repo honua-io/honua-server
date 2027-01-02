@@ -734,7 +734,8 @@ internal static class McpEndpointExtensions
             {
                 // Invalid cancellation parameters and unknown ids have no effect;
                 // notifications never produce JSON-RPC responses or create work.
-                await sessions.CancelRequestAsync(sessionId, principalKey, targetId, cancellationToken).ConfigureAwait(false);
+                await TryCancelRequestAsync(context, sessions, (sessionId, principalKey, targetId), cancellationToken)
+                    .ConfigureAwait(false);
             }
 
             return notificationResponse;
@@ -747,15 +748,12 @@ internal static class McpEndpointExtensions
             lease = admission.Lease;
             if (admission.State != McpRequestState.Active)
             {
-                return ErrorResponse(request.Id.Value, McpErrorMapper.InvalidRequest(
-                    admission.State == McpRequestState.Duplicate
-                        ? "A request with this id is already active in this session."
-                        : "The session cannot admit another active request."));
+                return ErrorResponse(request.Id.Value, MapAdmissionRejection(admission.State));
             }
         }
-        catch (Exception ex) when (!cancellationToken.IsCancellationRequested
-            && ex is (System.Data.Common.DbException or TimeoutException or OperationCanceledException or JsonException or ObjectDisposedException))
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested && IsRequestStoreFailure(ex))
         {
+            LogSessionStoreUnavailable(context, "request-register", ex);
             return ErrorResponse(request.Id.Value, McpErrorMapper.RequestRegistryUnavailable());
         }
 
@@ -804,6 +802,77 @@ internal static class McpEndpointExtensions
         }
     }
 
+    private static bool IsRequestStoreFailure(Exception exception)
+        => exception is System.Data.Common.DbException
+            or TimeoutException
+            or OperationCanceledException
+            or JsonException
+            or ObjectDisposedException;
+
+    private static McpJsonRpcError MapAdmissionRejection(McpRequestState state) => state switch
+    {
+        McpRequestState.Duplicate => McpErrorMapper.InvalidRequest("A request with this id is already active in this session."),
+        McpRequestState.Capacity => McpErrorMapper.RequestCapacityReached(),
+        _ => McpErrorMapper.SessionEnded(),
+    };
+
+    private static async Task TryCancelRequestAsync(
+        HttpContext context,
+        McpSessionManager sessions,
+        (string SessionId, string PrincipalKey, JsonElement TargetId) target,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await sessions.CancelRequestAsync(target.SessionId, target.PrincipalKey, target.TargetId, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested && IsRequestStoreFailure(ex))
+        {
+            LogSessionStoreUnavailable(context, "request-cancel", ex);
+        }
+    }
+
+    private static void LogSessionStoreUnavailable(HttpContext context, string operation, Exception exception)
+    {
+        var logger = context.RequestServices?.GetService<ILoggerFactory>()
+            ?.CreateLogger("Honua.Ai.Protocols.Mcp.McpEndpointExtensions");
+        if (logger is not null)
+        {
+            McpLog.SessionStoreUnavailable(logger, operation, exception);
+        }
+    }
+
+    private static void RecordServerErrorIfPresent(HttpContext context, McpJsonRpcResponse response)
+    {
+        if (McpErrorMapper.ResolveServerErrorStatusCode(response) is { } serverStatus)
+        {
+            ServedOutcome.RecordError(context, serverStatus, serverStatus);
+        }
+    }
+
+    private static void RecordBatchServerErrorIfPresent(HttpContext context, List<McpJsonRpcResponse> responses)
+    {
+        int? recorded = null;
+        foreach (var response in responses)
+        {
+            if (McpErrorMapper.ResolveServerErrorStatusCode(response) is not { } status)
+            {
+                continue;
+            }
+
+            if (recorded is null || status == StatusCodes.Status500InternalServerError)
+            {
+                recorded = status;
+            }
+        }
+
+        if (recorded is { } serverStatus)
+        {
+            ServedOutcome.RecordError(context, serverStatus, serverStatus);
+        }
+    }
+
     internal static async Task WriteSingleAsync(
         HttpContext context,
         McpJsonRpcResponse response,
@@ -811,6 +880,7 @@ internal static class McpEndpointExtensions
         int statusCode = StatusCodes.Status200OK)
     {
         context.Response.StatusCode = statusCode;
+        RecordServerErrorIfPresent(context, response);
         McpRetryableHeaders.Apply(context, response);
 
         if (AcceptsEventStream(context) && !context.Items.ContainsKey(McpModernProtocol.RequestItemKey))
@@ -836,6 +906,7 @@ internal static class McpEndpointExtensions
         CancellationToken cancellationToken)
     {
         context.Response.StatusCode = StatusCodes.Status200OK;
+        RecordBatchServerErrorIfPresent(context, responses);
 
         if (AcceptsEventStream(context) && !context.Items.ContainsKey(McpModernProtocol.RequestItemKey))
         {

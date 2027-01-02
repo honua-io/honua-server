@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.Json;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Grounding.Domain;
 using Honua.Core.Features.Publishing.Content;
@@ -51,6 +52,61 @@ internal static class McpErrorMapper
         Code = JsonRpcServerError,
         Message = "The active request registry is unavailable.",
         Data = new McpErrorData { Code = Codes.Unavailable, Retryable = true }
+    };
+
+    public static McpJsonRpcError RequestCapacityReached(int retryAfterSeconds = 5) => new()
+    {
+        Code = JsonRpcServerError,
+        Message = "The active request limit was reached for this session or principal. Retry shortly.",
+        Data = new McpErrorData
+        {
+            Code = Codes.Unavailable,
+            Retryable = true,
+            RetryAfterSeconds = retryAfterSeconds,
+        }
+    };
+
+    public static McpJsonRpcError SessionEnded() => new()
+    {
+        Code = JsonRpcServerError,
+        Message = "The MCP session is no longer active. Send 'initialize' to start a new session.",
+        Data = new McpErrorData { Code = Codes.FailedPrecondition }
+    };
+
+    public static int? ResolveServerErrorStatusCode(McpJsonRpcResponse response)
+    {
+        if (response.Error?.Data is { } errorData)
+        {
+            return MapServerErrorCode(errorData.Code, errorData.ApprovalRequired == true);
+        }
+
+        return ResolveToolResultServerErrorStatusCode(response.Result);
+    }
+
+    private static int? ResolveToolResultServerErrorStatusCode(JsonElement? resultElement)
+    {
+        if (resultElement is not { ValueKind: JsonValueKind.Object } result
+            || !result.TryGetProperty("isError", out var isError)
+            || isError.ValueKind != JsonValueKind.True
+            || !result.TryGetProperty("structuredContent", out var structured)
+            || structured.ValueKind != JsonValueKind.Object
+            || !structured.TryGetProperty("code", out var codeElement)
+            || codeElement.ValueKind != JsonValueKind.String)
+        {
+            return null;
+        }
+
+        var approvalRequired = structured.TryGetProperty("approvalRequired", out var approval)
+            && approval.ValueKind == JsonValueKind.True;
+        return MapServerErrorCode(codeElement.GetString(), approvalRequired);
+    }
+
+    private static int? MapServerErrorCode(string? code, bool approvalRequired) => code switch
+    {
+        Codes.Unavailable => StatusCodes.Status503ServiceUnavailable,
+        Codes.Internal => StatusCodes.Status500InternalServerError,
+        Codes.FailedPrecondition when !approvalRequired => StatusCodes.Status500InternalServerError,
+        _ => null,
     };
 
     public const int JsonRpcParseError = -32700;

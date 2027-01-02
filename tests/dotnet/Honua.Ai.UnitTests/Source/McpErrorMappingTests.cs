@@ -21,7 +21,7 @@ using Polly.CircuitBreaker;
 namespace Honua.Server.Tests.Features.Protocols.Mcp;
 
 [Protocol(TestProtocols.Mcp)]
-public sealed class McpErrorMappingTests
+public sealed partial class McpErrorMappingTests
 {
     private const int JsonRpcServerError = -32000;
     private const int JsonRpcInvalidParams = -32602;
