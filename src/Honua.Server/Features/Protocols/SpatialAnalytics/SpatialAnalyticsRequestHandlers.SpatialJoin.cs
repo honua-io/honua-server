@@ -14,6 +14,7 @@ using Honua.Core.Features.SpatialAnalytics.Abstractions;
 using Honua.Core.Features.SpatialAnalytics.Domain;
 using Honua.Protocols.GeoServices;
 using Honua.Infrastructure.Analytics;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Validation;
 using Honua.Server.Features.Protocols.SpatialAnalytics.Models;
@@ -197,29 +198,13 @@ internal static partial class SpatialAnalyticsRequestHandlers
 
         activity?.SetTag("spatialJoin.predicate", predicate.ToString());
 
-        // carryFields (optional comma-separated list).
-        ImmutableArray<string>? carryFields = null;
-        var carryStr = GetValueString(values, SpatialAnalyticsParameters.CarryFields);
-        if (!string.IsNullOrWhiteSpace(carryStr))
-        {
-            var parsed = carryStr
-                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            if (parsed.Length > 0)
-            {
-                var fieldError = ValidateFieldNameList(context, "carryFields", parsed)
-                    ?? ValidateFieldsVisible(context, new FieldVisibilityCheck
-                    {
-                        ParameterName = "carryFields",
-                        Fields = parsed,
-                        Resource = joinLayerValidation.Resource!
-                    });
-                if (fieldError != null)
-                {
-                    return fieldError;
-                }
+        var visibleJoinResource = await CallerVisibleSchema.HideMaskedFieldsAsync(
+            context, joinLayerValidation.Resource!, cancellationToken);
 
-                carryFields = [.. parsed];
-            }
+        var (carryFields, carryFieldsError) = ParseCarryFields(context, values, visibleJoinResource);
+        if (carryFieldsError != null)
+        {
+            return carryFieldsError;
         }
 
         // outStatistics (optional).
@@ -228,13 +213,19 @@ internal static partial class SpatialAnalyticsRequestHandlers
             return outStatsError!;
         }
 
-        var outStatsVisibilityError = ValidateOutStatisticsVisible(context, outStatistics, joinLayerValidation.Resource!);
-        if (outStatsVisibilityError != null)
+        var outStatsValidationError = ValidateOutStatistics(context, outStatistics, new OutStatisticsValidation
         {
-            return outStatsVisibilityError;
+            Resource = visibleJoinResource,
+            ReservedOutputNames = ReservedSpatialJoinOutputNames,
+            OperationName = SpatialJoinOperation,
+            ConflictingOutputNames = carryFields,
+        });
+        if (outStatsValidationError != null)
+        {
+            return outStatsValidationError;
         }
 
-        outStatistics = AnalyticsFeatureQueryFactory.ApplyStatisticFieldTypes(outStatistics, joinLayerValidation.Resource!);
+        outStatistics = BindToSchemaFields(visibleJoinResource, outStatistics);
 
         // Feature query for the target layer (where + SQL filter + objectIds + spatial + temporal).
         var (featureQuery, filterError) = await AnalyticsFeatureQueryFactory.TryBuildAsync(
@@ -326,11 +317,29 @@ internal static partial class SpatialAnalyticsRequestHandlers
         return WriteAnalyticsResponse(response);
     }
 
-    private sealed class FieldVisibilityCheck
+    private static (ImmutableArray<string>? CarryFields, IResult? Error) ParseCarryFields(
+        HttpContext context,
+        IReadOnlyDictionary<string, StringValues> values,
+        MetadataV2Object visibleJoinResource)
     {
-        public required string ParameterName { get; init; }
-        public required string[] Fields { get; init; }
-        public required MetadataV2Object Resource { get; init; }
+        var requested = GetValueString(values, SpatialAnalyticsParameters.CarryFields)?
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [];
+        if (requested.Length == 0)
+        {
+            return (null, null);
+        }
+
+        var fieldError = ValidateSchemaFields(context, new SchemaFieldListValidation
+        {
+            ParameterName = "carryFields",
+            Fields = requested,
+            Resource = visibleJoinResource,
+            ReservedOutputNames = ReservedSpatialJoinOutputNames,
+            OperationName = SpatialJoinOperation,
+        });
+        return fieldError is null
+            ? (BindToSchemaFields(visibleJoinResource, requested), null)
+            : (null, fieldError);
     }
 
     private static (SpatialJoinPredicate Predicate, double? DistanceMeters, IResult? Error) ParseSpatialJoinPredicateAndDistance(
@@ -398,45 +407,5 @@ internal static partial class SpatialAnalyticsRequestHandlers
         }
 
         return (distanceValue, null);
-    }
-
-    private static IResult? ValidateFieldsVisible(HttpContext context, FieldVisibilityCheck check)
-    {
-        for (var i = 0; i < check.Fields.Length; i++)
-        {
-            if (check.Resource.IsHiddenSchemaField(check.Fields[i]))
-            {
-                return StandardErrorHelpers.CreateBadRequest(
-                    context,
-                    $"Invalid {check.ParameterName}",
-                    [$"Unknown field '{check.Fields[i]}' in {check.ParameterName}."]);
-            }
-        }
-
-        return null;
-    }
-
-    private static IResult? ValidateOutStatisticsVisible(
-        HttpContext context,
-        ImmutableArray<StatisticDefinition>? outStatistics,
-        MetadataV2Object resource)
-    {
-        if (!outStatistics.HasValue || outStatistics.Value.IsDefaultOrEmpty)
-        {
-            return null;
-        }
-
-        foreach (var statistic in outStatistics.Value)
-        {
-            if (resource.IsHiddenSchemaField(statistic.OnStatisticField))
-            {
-                return StandardErrorHelpers.CreateBadRequest(
-                    context,
-                    "Invalid outStatistics",
-                    [$"Unknown field '{statistic.OnStatisticField}' in outStatistics."]);
-            }
-        }
-
-        return null;
     }
 }

@@ -2,19 +2,46 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using System.Net;
 using System.Text;
+using Honua.TestKit.Infrastructure;
 using Honua.TestKit.PropertyBased;
 
 namespace Honua.TestKit.Fuzzing;
 
 public static class FuzzTestScenarios
 {
+    private readonly record struct QueryFuzzTarget(HttpClient Client, string Endpoint, string ParameterName);
+
+    private static async Task SendQueryAttemptAsync(
+        QueryFuzzTarget target,
+        string value,
+        List<FuzzTestAttempt> results)
+    {
+        try
+        {
+            var url = $"{target.Endpoint}?{target.ParameterName}={Uri.EscapeDataString(value)}";
+            using var response = await target.Client.GetAsync(url).ConfigureAwait(false);
+            results.Add(await ReadAttemptAsync(value, response).ConfigureAwait(false));
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            results.Add(new FuzzTestAttempt
+            {
+                Input = value,
+                Exception = ex,
+                IsValidResponse = false
+            });
+        }
+    }
+
     public static async Task<FuzzTestResult> FuzzCql2FilterExpressions(
         HttpClient client,
         string endpoint,
-        int iterations = 100)
+        FuzzQueryOptions options)
     {
         var results = new List<FuzzTestAttempt>();
+        var target = new QueryFuzzTarget(client, endpoint, options.ParameterName);
         var validExpressions = new[]
         {
             "name = 'test'",
@@ -25,50 +52,19 @@ public static class FuzzTestScenarios
             "(name = 'test' AND status = 'active') OR priority > 5"
         };
 
-        var random = new Random(12345); // Fixed seed for reproducible results
-
-        for (int i = 0; i < iterations; i++)
+        var random = new Random(12345);
+        for (int i = 0; i < options.Iterations; i++)
         {
-            // Start with a valid expression
             var baseExpression = validExpressions[i % validExpressions.Length];
-
-            // Apply random mutations
             var mutatedExpression = ApplyRandomMutations(baseExpression, random, mutationCount: random.Next(1, 5));
-
-            try
-            {
-                var encodedFilter = Uri.EscapeDataString(mutatedExpression);
-                var url = $"{endpoint}?filter={encodedFilter}";
-
-                var response = await client.GetAsync(url);
-
-                results.Add(new FuzzTestAttempt
-                {
-                    Input = mutatedExpression,
-                    StatusCode = response.StatusCode,
-                    ResponseContent = await response.Content.ReadAsStringAsync(),
-                    Exception = null,
-                    IsValidResponse = IsValidFuzzResponse(response)
-                });
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                // Broad catch is intentional: fuzzing feeds malformed/adversarial input, so any
-                // exception type is a possible (and recordable) outcome, not just expected ones.
-                results.Add(new FuzzTestAttempt
-                {
-                    Input = mutatedExpression,
-                    Exception = ex,
-                    IsValidResponse = IsValidFuzzException(ex)
-                });
-            }
+            await SendQueryAttemptAsync(target, mutatedExpression, results).ConfigureAwait(false);
         }
 
         return new FuzzTestResult
         {
             TestType = "CQL2 Filter Fuzzing",
             Endpoint = endpoint,
-            Iterations = iterations,
+            Iterations = options.Iterations,
             Attempts = results
         };
     }
@@ -99,25 +95,17 @@ public static class FuzzTestScenarios
             {
                 var content = new StringContent(mutatedJson, Encoding.UTF8, "application/json");
                 using var request = new HttpRequestMessage(method, endpoint) { Content = content };
-                var response = await client.SendAsync(request);
+                using var response = await client.SendAsync(request);
 
-                results.Add(new FuzzTestAttempt
-                {
-                    Input = mutatedJson,
-                    StatusCode = response.StatusCode,
-                    ResponseContent = await response.Content.ReadAsStringAsync(),
-                    IsValidResponse = IsValidFuzzResponse(response)
-                });
+                results.Add(await ReadAttemptAsync(mutatedJson, response).ConfigureAwait(false));
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                // Broad catch is intentional: fuzzing feeds malformed/adversarial input, so any
-                // exception type is a possible (and recordable) outcome, not just expected ones.
                 results.Add(new FuzzTestAttempt
                 {
                     Input = mutatedJson,
                     Exception = ex,
-                    IsValidResponse = IsValidFuzzException(ex)
+                    IsValidResponse = false
                 });
             }
         }
@@ -162,25 +150,17 @@ public static class FuzzTestScenarios
 
             try
             {
-                var response = await client.GetAsync(url);
+                using var response = await client.GetAsync(url);
 
-                results.Add(new FuzzTestAttempt
-                {
-                    Input = url,
-                    StatusCode = response.StatusCode,
-                    ResponseContent = await response.Content.ReadAsStringAsync(),
-                    IsValidResponse = IsValidFuzzResponse(response)
-                });
+                results.Add(await ReadAttemptAsync(url, response).ConfigureAwait(false));
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                // Broad catch is intentional: fuzzing feeds malformed/adversarial input, so any
-                // exception type is a possible (and recordable) outcome, not just expected ones.
                 results.Add(new FuzzTestAttempt
                 {
                     Input = url,
                     Exception = ex,
-                    IsValidResponse = IsValidFuzzException(ex)
+                    IsValidResponse = false
                 });
             }
         }
@@ -237,25 +217,17 @@ public static class FuzzTestScenarios
                     }
                 }
 
-                var response = await client.SendAsync(request);
+                using var response = await client.SendAsync(request);
 
-                results.Add(new FuzzTestAttempt
-                {
-                    Input = string.Join(", ", headerInput),
-                    StatusCode = response.StatusCode,
-                    ResponseContent = await response.Content.ReadAsStringAsync(),
-                    IsValidResponse = IsValidFuzzResponse(response)
-                });
+                results.Add(await ReadAttemptAsync(string.Join(", ", headerInput), response).ConfigureAwait(false));
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                // Broad catch is intentional: fuzzing feeds malformed/adversarial input, so any
-                // exception type is a possible (and recordable) outcome, not just expected ones.
                 results.Add(new FuzzTestAttempt
                 {
                     Input = "Header fuzzing iteration " + i,
                     Exception = ex,
-                    IsValidResponse = IsValidFuzzException(ex)
+                    IsValidResponse = false
                 });
             }
         }
@@ -394,21 +366,16 @@ public static class FuzzTestScenarios
         };
     }
 
-    private static bool IsValidFuzzResponse(HttpResponseMessage response)
+    private static async Task<FuzzTestAttempt> ReadAttemptAsync(string input, HttpResponseMessage response)
     {
-        // Valid responses should be 2xx, 4xx (client error), or specific 5xx codes
-        var statusCode = (int)response.StatusCode;
-        return statusCode < 500 || statusCode == 503; // Allow service unavailable
-    }
-
-    private static bool IsValidFuzzException(Exception exception)
-    {
-        // These exceptions are acceptable during fuzzing
-        return exception is ArgumentException or
-               FormatException or
-               InvalidOperationException or
-               HttpRequestException or
-               TaskCanceledException;
+        var content = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+        return new FuzzTestAttempt
+        {
+            Input = input,
+            StatusCode = response.StatusCode,
+            ResponseContent = content,
+            IsValidResponse = !GeoServicesErrorEnvelope.IsServerError(response.StatusCode, content)
+        };
     }
 }
 
@@ -424,13 +391,15 @@ public class FuzzTestResult
     public double SuccessRate => Iterations > 0 ? (double)SuccessfulAttempts / Iterations : 1.0;
 
     public IEnumerable<FuzzTestAttempt> CriticalFailures =>
-        Attempts.Where(a => !a.IsValidResponse && a.StatusCode == System.Net.HttpStatusCode.InternalServerError);
+        Attempts.Where(a => !a.IsValidResponse);
 }
+
+public sealed record FuzzQueryOptions(string ParameterName = "filter", int Iterations = 100);
 
 public class FuzzTestAttempt
 {
     public string Input { get; init; } = "";
-    public System.Net.HttpStatusCode? StatusCode { get; init; }
+    public HttpStatusCode? StatusCode { get; init; }
     public string ResponseContent { get; init; } = "";
     public Exception? Exception { get; init; }
     public bool IsValidResponse { get; init; }

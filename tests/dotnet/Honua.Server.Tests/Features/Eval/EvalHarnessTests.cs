@@ -42,22 +42,63 @@ public sealed class EvalHarnessTests : IClassFixture<EvalHarnessFixture>
         await RunScenarioAsync(scenarioId);
     }
 
-    [IntegrationTest]
+    [IntegrationTheory]
+    [InlineData(503, "service-unavailable", EvalStageStatus.Skipped)]
+    [InlineData(401, "authorization-required", EvalStageStatus.Skipped)]
+    [InlineData(403, "authorization-required", EvalStageStatus.Skipped)]
+    [InlineData(400, "error-400", EvalStageStatus.Failed)]
+    [InlineData(500, "error-500", EvalStageStatus.Failed)]
     [Operation(Operations.ContractTesting)]
-    public async Task AnalysisBufferPlaces_RecordsGpServerProbeAgainstPublishedTaskSurface()
+    public async Task GpServerProbe_Http200ErrorEnvelope_ClassifiesByErrorCode(
+        int errorCode,
+        string expectedOutcome,
+        EvalStageStatus expectedStatus)
     {
-        var scenario = EvalScenarioLoader.LoadById("analysis-buffer-places");
-        var result = await _fixture.Runner.RunAsync(scenario, CancellationToken.None);
-
-        var gpServerProbe = result.ProtocolParity.Probes
-            .Single(probe => probe.Protocol == TestProtocols.GPServer);
+        var gpServerProbe = await RunGpServerProbeAsync(CreateGpServerOutcomeJobService(errorCode));
 
         gpServerProbe.Assertion.Should().Be("submit-job-surface");
-        gpServerProbe.Outcome.Should().BeOneOf("matched-acceptance", "service-unavailable", "authorization-required");
-        gpServerProbe.Status.Should().Be(
-            gpServerProbe.Outcome == "matched-acceptance"
-                ? EvalStageStatus.Passed
-                : EvalStageStatus.Skipped);
+        gpServerProbe.Outcome.Should().Be(expectedOutcome);
+        gpServerProbe.Status.Should().Be(expectedStatus);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ContractTesting)]
+    public async Task GpServerProbe_Http200MissingJobId_RecordsFailure()
+    {
+        var gpServerProbe = await RunGpServerProbeAsync(CreateGpServerOutcomeJobService(null, string.Empty));
+
+        gpServerProbe.Assertion.Should().Be("submit-job-surface");
+        gpServerProbe.Outcome.Should().Be("missing-job-id");
+        gpServerProbe.Status.Should().Be(EvalStageStatus.Failed);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ContractTesting)]
+    public async Task GpServerProbe_AcceptedJobResponse_RecordsMatchedAcceptancePassed()
+    {
+        var gpServerProbe = await RunGpServerProbeAsync(CreateGpServerOutcomeJobService(null));
+
+        gpServerProbe.Assertion.Should().Be("submit-job-surface");
+        gpServerProbe.Outcome.Should().Be("matched-acceptance");
+        gpServerProbe.Status.Should().Be(EvalStageStatus.Passed);
+    }
+
+    private static async Task<EvalProtocolProbe> RunGpServerProbeAsync(IGeoprocessingJobService jobService)
+    {
+        var fixture = new WebAppFixture().ReplaceService<IGeoprocessingJobService>(jobService);
+
+        try
+        {
+            await fixture.InitializeAsync();
+            var runner = new EvalRunner(fixture, new LocalSeedFixtureSource());
+            var scenario = EvalScenarioLoader.LoadById("analysis-buffer-places");
+            var result = await runner.RunAsync(scenario, CancellationToken.None);
+            return result.ProtocolParity.Probes.Single(probe => probe.Protocol == TestProtocols.GPServer);
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
     }
 
     [IntegrationTest]
@@ -315,7 +356,41 @@ public sealed class EvalHarnessTests : IClassFixture<EvalHarnessFixture>
         }
     };
 
-    private static IGeoprocessingJobService CreateProtocolTimeoutJobService()
+    private static IGeoprocessingJobService CreateGpServerOutcomeJobService(
+        int? errorCode,
+        string? operationId = null)
+    {
+        var jobService = CreateStubJobServiceBase();
+        jobService
+            .SubmitJobAsync(
+                Arg.Any<AnalysisPlan>(), Arg.Any<string?>(), Arg.Any<ClaimsPrincipal>(),
+                Arg.Any<IReadOnlyDictionary<string, string>?>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromResult(CreateQueuedExecutionJobRecord()));
+        jobService
+            .SubmitProtocolJobAsync(
+                Arg.Any<AnalysisPlan>(), Arg.Any<string?>(), Arg.Any<ClaimsPrincipal>(),
+                Arg.Any<IProcessCatalog>(), Arg.Any<IReadOnlyDictionary<string, string>?>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromResult(CreateQueuedExecutionJobRecord()));
+        jobService
+            .SubmitGPServerJobAsync(
+                Arg.Any<AnalysisPlan>(), Arg.Any<string?>(), Arg.Any<ClaimsPrincipal>(),
+                Arg.Any<GPServerExecutionContext>(), Arg.Any<IReadOnlyDictionary<string, string>?>(), Arg.Any<CancellationToken>())
+            .Returns(_ => CreateGpServerSubmissionResult(errorCode, operationId));
+        return jobService;
+    }
+
+    private static Task<ExecutionJobRecord> CreateGpServerSubmissionResult(int? errorCode, string? operationId)
+        => errorCode switch
+        {
+            503 => Task.FromException<ExecutionJobRecord>(new GeoprocessingStoreUnavailableException("Job store offline.")),
+            401 => Task.FromException<ExecutionJobRecord>(new GeoprocessingAuthorizationException(requiresAuthentication: true)),
+            403 => Task.FromException<ExecutionJobRecord>(new GeoprocessingAuthorizationException(requiresAuthentication: false)),
+            400 => Task.FromException<ExecutionJobRecord>(new GeoprocessingValidationException("Invalid buffer distance.")),
+            500 => Task.FromException<ExecutionJobRecord>(new InvalidOperationException("Unexpected failure.")),
+            _ => Task.FromResult(CreateQueuedExecutionJobRecord(operationId))
+        };
+
+    private static IGeoprocessingJobService CreateStubJobServiceBase()
     {
         var jobService = Substitute.For<IGeoprocessingJobService>();
         jobService
@@ -328,6 +403,12 @@ public sealed class EvalHarnessTests : IClassFixture<EvalHarnessFixture>
                 EstimatedDurationSeconds = 1,
                 EstimatedArtifacts = [ArtifactKind.FeatureLayer, ArtifactKind.Report]
             });
+        return jobService;
+    }
+
+    private static IGeoprocessingJobService CreateProtocolTimeoutJobService()
+    {
+        var jobService = CreateStubJobServiceBase();
         jobService
             .SubmitJobAsync(
                 Arg.Any<AnalysisPlan>(),
@@ -380,12 +461,12 @@ public sealed class EvalHarnessTests : IClassFixture<EvalHarnessFixture>
         return CreateQueuedExecutionJobRecord();
     }
 
-    private static ExecutionJobRecord CreateQueuedExecutionJobRecord()
+    private static ExecutionJobRecord CreateQueuedExecutionJobRecord(string? operationId = null)
     {
         var now = DateTimeOffset.UtcNow;
         return new ExecutionJobRecord
         {
-            OperationId = $"eval-timeout-{Guid.NewGuid():N}",
+            OperationId = operationId ?? $"eval-timeout-{Guid.NewGuid():N}",
             Status = ExecutionJobStatus.Queued,
             CreatedAt = now,
             UpdatedAt = now,

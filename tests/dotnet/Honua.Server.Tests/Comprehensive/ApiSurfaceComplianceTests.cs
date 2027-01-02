@@ -1,7 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using System.Net;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -131,32 +133,29 @@ public class ApiSurfaceComplianceTests : IAsyncLifetime
     {
         using var client = _fixture.CreateClient(_schema);
 
-        var testCases = new[]
+        var testCases = new (string Endpoint, int ExpectedCount, long[]? ExpectedIds, string Description)[]
         {
-            // FeatureServer queries
-            ("/rest/services/test/FeatureServer/0/query?f=json&where=1=1", "FeatureServer basic query"),
-            ("/rest/services/test/FeatureServer/0/query?f=geojson&where=1=1", "FeatureServer GeoJSON"),
-            ("/rest/services/test/FeatureServer/0/query?f=json&where=1=1&resultRecordCount=5", "FeatureServer with limit"),
-            ("/rest/services/test/FeatureServer/0/query?f=json&objectIds=1,2,3", "FeatureServer with object IDs"),
-
-            // OGC API Features queries
-            ("/ogc/features/collections/0/items", "OGC basic query"),
-            ("/ogc/features/collections/0/items?limit=10", "OGC with limit"),
-            ("/ogc/features/collections/0/items?f=json", "OGC JSON format"),
-            ("/ogc/features/collections/0/items?bbox=0,0,1,1", "OGC with bbox"),
+            ("/rest/services/test/FeatureServer/0/query?f=json&where=1=1", 5, [1, 2, 3, 4, 5], "FeatureServer basic query"),
+            ("/rest/services/test/FeatureServer/0/query?f=geojson&where=1=1", 5, [1, 2, 3, 4, 5], "FeatureServer GeoJSON"),
+            ("/rest/services/test/FeatureServer/0/query?f=json&where=1=1&resultRecordCount=2", 2, null, "FeatureServer with limit"),
+            ("/rest/services/test/FeatureServer/0/query?f=json&objectIds=1,2,3", 3, [1, 2, 3], "FeatureServer with object IDs"),
+            ("/ogc/features/collections/0/items", 5, [1, 2, 3, 4, 5], "OGC basic query"),
+            ("/ogc/features/collections/0/items?limit=2", 2, null, "OGC with limit"),
+            ("/ogc/features/collections/0/items?f=json", 5, [1, 2, 3, 4, 5], "OGC JSON format"),
+            ("/ogc/features/collections/0/items?bbox=-122.8,37.4,-122.2,37.9", 4, [1, 2, 3, 5], "OGC with matching bbox"),
+            ("/ogc/features/collections/0/items?bbox=0,0,1,1", 1, [3], "OGC with non-matching bbox"),
         };
 
-        foreach (var (endpoint, description) in testCases)
+        foreach (var (endpoint, expectedCount, expectedIds, description) in testCases)
         {
-            var (response, duration) = await PerformanceAssertions.MeasureAsync(
-                () => client.GetAsync(endpoint));
+            var (ids, duration) = await QueryFeatureIdsAsync(client, endpoint);
+            ids.Should().HaveCount(expectedCount, description);
+            if (expectedIds is not null)
+            {
+                ids.Should().BeEquivalentTo(expectedIds, description);
+            }
 
-            response.StatusCode.Should().Be(HttpStatusCode.OK, $"{description} should succeed");
-
-            var content = await response.Content.ReadAsStringAsync();
-            content.Should().NotBeEmpty($"{description} should return content");
-
-            _output.WriteLine($"{description}: {response.StatusCode} ({duration.TotalMilliseconds:F1}ms)");
+            _output.WriteLine($"{description}: {ids.Length} features ({duration.TotalMilliseconds:F1}ms)");
         }
     }
 
@@ -247,28 +246,28 @@ public class ApiSurfaceComplianceTests : IAsyncLifetime
     {
         using var client = _fixture.CreateClient(_schema);
 
-        var spatialTests = new[]
+        var spatialTests = new (string Endpoint, long[] ExpectedIds, string Description)[]
         {
-            // FeatureServer spatial queries
-            ("/rest/services/test/FeatureServer/0/query?f=json&geometry=-1,-1,1,1&geometryType=esriGeometryEnvelope", "FeatureServer bbox"),
-            ("/rest/services/test/FeatureServer/0/query?f=json&geometry=0,0&geometryType=esriGeometryPoint&distance=1000", "FeatureServer distance"),
-
-            // OGC spatial queries
-            ("/ogc/features/collections/0/items?bbox=-1,-1,1,1", "OGC bbox query"),
+            ("/rest/services/test/FeatureServer/0/query?f=json&geometry=-122.8,37.4,-122.2,37.9&geometryType=esriGeometryEnvelope&inSR=4326",
+                [1, 2, 5], "FeatureServer matching bbox"),
+            ("/rest/services/test/FeatureServer/0/query?f=json&geometry=-1,-1,1,1&geometryType=esriGeometryEnvelope&inSR=4326",
+                [], "FeatureServer non-matching bbox"),
+            ("/rest/services/test/FeatureServer/0/query?f=json&geometry=-122.5,37.5&geometryType=esriGeometryPoint&inSR=4326&distance=1000&units=esriSRUnit_Meter",
+                [1], "FeatureServer matching distance"),
+            ("/rest/services/test/FeatureServer/0/query?f=json&geometry=0,0&geometryType=esriGeometryPoint&inSR=4326&distance=1000&units=esriSRUnit_Meter",
+                [], "FeatureServer non-matching distance"),
+            ("/ogc/features/collections/0/items?bbox=-122.8,37.4,-122.2,37.9",
+                [1, 2, 3, 5], "OGC matching bbox"),
+            ("/ogc/features/collections/0/items?bbox=-1,-1,1,1",
+                [3], "OGC non-matching bbox"),
         };
 
-        foreach (var (endpoint, description) in spatialTests)
+        foreach (var (endpoint, expectedIds, description) in spatialTests)
         {
-            var (response, duration) = await PerformanceAssertions.MeasureAsync(
-                () => client.GetAsync(endpoint));
-
-            response.StatusCode.Should().Be(HttpStatusCode.OK, description);
+            var (ids, duration) = await QueryFeatureIdsAsync(client, endpoint);
             duration.Should().BeLessThanOrEqualTo(PerformanceAssertions.Thresholds.LargeSpatialQuery);
-
-            var content = await response.Content.ReadAsStringAsync();
-            content.Should().NotBeEmpty(description);
-
-            _output.WriteLine($"{description}: {response.StatusCode} ({duration.TotalMilliseconds:F1}ms)");
+            ids.Should().BeEquivalentTo(expectedIds, description);
+            _output.WriteLine($"{description}: {ids.Length} features ({duration.TotalMilliseconds:F1}ms)");
         }
     }
 
@@ -280,11 +279,14 @@ public class ApiSurfaceComplianceTests : IAsyncLifetime
     {
         using var client = _fixture.CreateClient(_schema);
 
-        // Test SQL injection resistance
         var sqlInjectionResult = await SecurityTestScenarios.TestCql2SqlInjection(
             client, "/rest/services/test/FeatureServer/0/query", "where");
 
         sqlInjectionResult.AllSafe.Should().BeTrue("SQL injection attempts should be blocked");
+        sqlInjectionResult.AllRejectedAsBadRequest.Should().BeTrue("each payload must be refused as invalid input");
+        sqlInjectionResult.Attempts.Should().NotContain(
+            a => a.ResponseContent.Contains("Unknown query parameter", StringComparison.OrdinalIgnoreCase),
+            "SQL injection payloads must target the allowed where parameter");
         _output.WriteLine($"SQL Injection Test: {sqlInjectionResult.SafetyScore:P1} safety score");
 
         // Test XSS resistance
@@ -332,27 +334,21 @@ public class ApiSurfaceComplianceTests : IAsyncLifetime
     {
         using var client = _fixture.CreateClient(_schema);
 
-        var paginationTests = new[]
+        var featureServerPages = new[]
         {
-            // FeatureServer pagination
-            ("/rest/services/test/FeatureServer/0/query?f=json&where=1=1&resultRecordCount=5", "FeatureServer page 1"),
-            ("/rest/services/test/FeatureServer/0/query?f=json&where=1=1&resultRecordCount=5&resultOffset=5", "FeatureServer page 2"),
-
-            // OGC pagination
-            ("/ogc/features/collections/0/items?limit=5", "OGC page 1"),
-            ("/ogc/features/collections/0/items?limit=5&offset=5", "OGC page 2"),
+            "/rest/services/test/FeatureServer/0/query?f=json&where=1=1&orderByFields=objectid%20ASC&resultRecordCount=2&resultOffset=0",
+            "/rest/services/test/FeatureServer/0/query?f=json&where=1=1&orderByFields=objectid%20ASC&resultRecordCount=2&resultOffset=2",
+            "/rest/services/test/FeatureServer/0/query?f=json&where=1=1&orderByFields=objectid%20ASC&resultRecordCount=2&resultOffset=4",
         };
+        await AssertDisjointPagesAsync(client, featureServerPages, [2, 2, 1]);
 
-        foreach (var (endpoint, description) in paginationTests)
+        var ogcPages = new[]
         {
-            var response = await client.GetAsync(endpoint);
-            response.StatusCode.Should().Be(HttpStatusCode.OK, description);
-
-            var content = await response.Content.ReadAsStringAsync();
-            content.Should().NotBeEmpty(description);
-
-            _output.WriteLine($"{description}: {response.StatusCode}");
-        }
+            "/ogc/features/collections/0/items?limit=2&offset=0",
+            "/ogc/features/collections/0/items?limit=2&offset=2",
+            "/ogc/features/collections/0/items?limit=2&offset=4",
+        };
+        await AssertDisjointPagesAsync(client, ogcPages, [2, 2, 1]);
     }
 
     [IntegrationTest]
@@ -394,12 +390,84 @@ public class ApiSurfaceComplianceTests : IAsyncLifetime
         {
             var result = await PerformanceAssertions.BenchmarkAsync(
                 () => client.GetAsync(endpoint),
-                iterations: 10,
+                iterations: 20,
                 operationName: description);
 
             result.ShouldMeetCriteria(threshold, threshold * 2, minSuccessRate: 0.9);
 
             _output.WriteLine(result.ToString());
         }
+    }
+
+    private async Task AssertDisjointPagesAsync(HttpClient client, string[] pageEndpoints, int[] expectedCounts)
+    {
+        var seenIds = new HashSet<long>();
+        for (int i = 0; i < pageEndpoints.Length; i++)
+        {
+            var (ids, _) = await QueryFeatureIdsAsync(client, pageEndpoints[i]);
+            ids.Should().HaveCount(expectedCounts[i], $"page {i + 1} for {pageEndpoints[i]}");
+            ids.Should().OnlyContain(id => seenIds.Add(id), $"page {i + 1} must not repeat earlier feature IDs");
+            _output.WriteLine($"Page {i + 1} ({pageEndpoints[i]}): [{string.Join(", ", ids)}]");
+        }
+
+        seenIds.Should().BeEquivalentTo(new long[] { 1, 2, 3, 4, 5 });
+    }
+
+    private static async Task<(long[] Ids, TimeSpan Duration)> QueryFeatureIdsAsync(HttpClient client, string endpoint)
+    {
+        var (response, duration) = await PerformanceAssertions.MeasureAsync(() => client.GetAsync(endpoint));
+        using (response)
+        {
+            response.StatusCode.Should().Be(HttpStatusCode.OK, $"{endpoint} should succeed");
+            var content = await response.Content.ReadAsStringAsync();
+            content.Should().NotBeEmpty($"{endpoint} should return content");
+            using var doc = JsonDocument.Parse(content);
+            return (ExtractFeatureIds(doc.RootElement), duration);
+        }
+    }
+
+    private static long[] ExtractFeatureIds(JsonElement root)
+    {
+        root.TryGetProperty("error", out _).Should().BeFalse("response must not contain a protocol error envelope");
+        root.TryGetProperty("features", out var features).Should().BeTrue("response must contain a features array");
+        features.ValueKind.Should().Be(JsonValueKind.Array);
+        return features.EnumerateArray().Select(ReadFeatureId).ToArray();
+    }
+
+    private static long ReadFeatureId(JsonElement feature)
+    {
+        if (feature.TryGetProperty("id", out var id))
+        {
+            return id.ValueKind == JsonValueKind.Number
+                ? id.GetInt64()
+                : long.Parse(id.GetString()!, CultureInfo.InvariantCulture);
+        }
+
+        if (feature.TryGetProperty("attributes", out var attrs)
+            && TryReadObjectId(attrs) is long attrId)
+        {
+            return attrId;
+        }
+
+        if (feature.TryGetProperty("properties", out var props)
+            && TryReadObjectId(props) is long propId)
+        {
+            return propId;
+        }
+
+        throw new InvalidOperationException($"Feature missing id/objectid: {feature}");
+    }
+
+    private static long? TryReadObjectId(JsonElement container)
+    {
+        foreach (var property in container.EnumerateObject())
+        {
+            if (property.Name.Equals("objectid", StringComparison.OrdinalIgnoreCase))
+            {
+                return property.Value.GetInt64();
+            }
+        }
+
+        return null;
     }
 }

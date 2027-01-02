@@ -9,6 +9,7 @@ using Grpc.Core;
 using Grpc.Net.Client;
 using Grpc.Net.Client.Web;
 using Honua.Core.Features.Geoprocessing.Domain;
+using Honua.Infrastructure.Models;
 using Proto = Geospatial.V1;
 
 namespace Honua.TestKit.Eval;
@@ -712,37 +713,7 @@ public sealed class EvalRunner
                 content,
                 cancellationToken).ConfigureAwait(false);
 
-            if (response.StatusCode == HttpStatusCode.OK)
-            {
-                return new EvalProtocolProbe
-                {
-                    Protocol = Constants.ProtocolNames.GPServer,
-                    Assertion = "submit-job-surface",
-                    Outcome = "matched-acceptance",
-                    Status = EvalStageStatus.Passed
-                };
-            }
-
-            if (response.StatusCode is HttpStatusCode.ServiceUnavailable or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-            {
-                return new EvalProtocolProbe
-                {
-                    Protocol = Constants.ProtocolNames.GPServer,
-                    Assertion = "submit-job-surface",
-                    Outcome = response.StatusCode == HttpStatusCode.ServiceUnavailable
-                        ? "service-unavailable"
-                        : "authorization-required",
-                    Status = EvalStageStatus.Skipped
-                };
-            }
-
-            return new EvalProtocolProbe
-            {
-                Protocol = Constants.ProtocolNames.GPServer,
-                Assertion = "submit-job-surface",
-                Outcome = $"status-{(int)response.StatusCode}",
-                Status = EvalStageStatus.Failed
-            };
+            return await ClassifyGPServerResponseAsync(response, cancellationToken).ConfigureAwait(false);
         }
         catch (HttpRequestException ex)
         {
@@ -766,15 +737,92 @@ public sealed class EvalRunner
             // TaskCanceledException/OperationCanceledException. Convert it into
             // a deterministic failed probe so RunAsync preserves its no-throw
             // reporting contract for the surrounding scenario.
-            return new EvalProtocolProbe
-            {
-                Protocol = Constants.ProtocolNames.GPServer,
-                Assertion = "submit-job-surface",
-                Outcome = "http-timeout",
-                Status = EvalStageStatus.Failed
-            };
+            return CreateGPServerProbe("http-timeout", EvalStageStatus.Failed);
         }
     }
+
+    private static async Task<EvalProtocolProbe> ClassifyGPServerResponseAsync(
+        HttpResponseMessage response,
+        CancellationToken cancellationToken)
+    {
+        if (response.StatusCode == HttpStatusCode.OK)
+        {
+            var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            return ClassifyGPServerOkBody(body);
+        }
+
+        if (response.StatusCode is HttpStatusCode.ServiceUnavailable or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        {
+            return CreateGPServerProbe(
+                response.StatusCode == HttpStatusCode.ServiceUnavailable
+                    ? "service-unavailable"
+                    : "authorization-required",
+                EvalStageStatus.Skipped);
+        }
+
+        return CreateGPServerProbe($"status-{(int)response.StatusCode}", EvalStageStatus.Failed);
+    }
+
+    private static EvalProtocolProbe ClassifyGPServerOkBody(string body)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(body);
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return CreateGPServerProbe("invalid-json", EvalStageStatus.Failed);
+            }
+
+            if (document.RootElement.TryGetProperty("error", out var errorElement)
+                && errorElement.ValueKind != JsonValueKind.Null)
+            {
+                return ClassifyGPServerErrorElement(errorElement);
+            }
+
+            if (document.RootElement.TryGetProperty("jobId", out var jobIdElement)
+                && jobIdElement.ValueKind == JsonValueKind.String
+                && !string.IsNullOrWhiteSpace(jobIdElement.GetString()))
+            {
+                return CreateGPServerProbe("matched-acceptance", EvalStageStatus.Passed);
+            }
+
+            return CreateGPServerProbe("missing-job-id", EvalStageStatus.Failed);
+        }
+        catch (JsonException)
+        {
+            return CreateGPServerProbe("invalid-json", EvalStageStatus.Failed);
+        }
+    }
+
+    private static EvalProtocolProbe ClassifyGPServerErrorElement(JsonElement errorElement)
+    {
+        if (errorElement.ValueKind != JsonValueKind.Object
+            || !errorElement.TryGetProperty("code", out var codeElement)
+            || codeElement.ValueKind != JsonValueKind.Number
+            || !codeElement.TryGetInt32(out var errorCode))
+        {
+            return CreateGPServerProbe("error-envelope", EvalStageStatus.Failed);
+        }
+
+        return errorCode switch
+        {
+            (int)HttpStatusCode.ServiceUnavailable => CreateGPServerProbe("service-unavailable", EvalStageStatus.Skipped),
+            (int)HttpStatusCode.Unauthorized
+                or (int)HttpStatusCode.Forbidden
+                or GeoServicesErrorCodes.InvalidToken
+                or GeoServicesErrorCodes.TokenRequired => CreateGPServerProbe("authorization-required", EvalStageStatus.Skipped),
+            _ => CreateGPServerProbe($"error-{errorCode}", EvalStageStatus.Failed)
+        };
+    }
+
+    private static EvalProtocolProbe CreateGPServerProbe(string outcome, EvalStageStatus status)
+        => new()
+        {
+            Protocol = Constants.ProtocolNames.GPServer,
+            Assertion = "submit-job-surface",
+            Outcome = outcome,
+            Status = status
+        };
 
     // -----------------------------------------------------------------------
     // Helpers

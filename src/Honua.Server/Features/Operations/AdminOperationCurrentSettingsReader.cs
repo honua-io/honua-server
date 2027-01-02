@@ -1,17 +1,15 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Net;
-using System.Net.Http.Headers;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Operations.Domain;
-using Honua.Server.Features.Admin;
 
 namespace Honua.Server.Features.Operations;
 
 // Reads the live resource behind a paired admin *.get/*.set operation so proposal review shows current beside new values.
-internal static class AdminOperationCurrentSettingsReader
+internal static partial class AdminOperationCurrentSettingsReader
 {
     private sealed record EnrichmentTarget
     {
@@ -26,10 +24,19 @@ internal static class AdminOperationCurrentSettingsReader
         public required IHttpClientFactory HttpClientFactory { get; init; }
     }
 
-    private sealed record CurrentSettingsFetch(
-        IHttpClientFactory HttpClientFactory,
-        HttpContext Context,
-        string RelativePath);
+    private sealed record CurrentSettingsFetch
+    {
+        public required IHttpClientFactory HttpClientFactory { get; init; }
+
+        public required HttpContext Context { get; init; }
+
+        public required OperationProposal Proposal { get; init; }
+
+        public required string RelativePath { get; init; }
+    }
+
+    private static readonly string[] StoredDiffHeaderPrefixes =
+        ["Mode: ", "Target operation: ", "Tenant: ", "connectionId: ", "serviceName: ", "field: "];
 
     public static async Task<IReadOnlyList<string>> EnrichDiffAsync(
         OperationProposal proposal,
@@ -46,25 +53,43 @@ internal static class AdminOperationCurrentSettingsReader
         }
 
         var currentValues = await FetchCurrentValuesAsync(
-                new CurrentSettingsFetch(target.HttpClientFactory, context, target.BoundPath),
+                new CurrentSettingsFetch
+                {
+                    HttpClientFactory = target.HttpClientFactory,
+                    Context = context,
+                    Proposal = proposal,
+                    RelativePath = target.BoundPath,
+                },
                 context.RequestAborted)
             .ConfigureAwait(false);
-        if (currentValues is null)
-        {
-            return storedDiff;
-        }
 
-        var headerLines = ExtractHeaderLines(storedDiff);
-        var settingsRequest = StripRouteTokens(target.Request, target.GetDefinition.Path);
-        var comparisonLines = AdminOperationChangeComparison.BuildLines(
+        return [.. ExtractHeaderLines(storedDiff), .. BuildComparisonLines(target, currentValues)];
+    }
+
+    private static IEnumerable<string> BuildComparisonLines(EnrichmentTarget target, Dictionary<string, string?>? currentValues)
+    {
+        var writer = new ReviewContentWriter();
+        return AdminOperationChangeComparison.BuildLines(
             new AdminOperationChangeComparisonRequest
             {
                 Descriptor = target.SetDescriptor,
-                Request = settingsRequest,
-                Context = new AdminOperationChangeContext { CurrentValues = currentValues },
-                FormatValue = AdminOperationReview.DisplayValue,
-            });
-        return [.. headerLines, .. comparisonLines];
+                Request = StripRouteTokens(target.Request, target.GetDefinition.Path),
+                Context = new AdminOperationChangeContext { CurrentValues = currentValues, CurrentValuesUnavailable = currentValues is null },
+                FormatValue = (name, value, schema) => ShowWithoutCredentials(writer, name, AdminOperationReview.DisplayValue(name, value, schema)),
+            })
+            .Select(ReviewText.Escape);
+    }
+
+    private static string ShowWithoutCredentials(ReviewContentWriter writer, string name, string value)
+    {
+        try
+        {
+            return writer.ShowSettingValue(name, value);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return CredentialText.Marker;
+        }
     }
 
     private static EnrichmentTarget? ResolveTarget(OperationProposal proposal, HttpContext context)
@@ -193,7 +218,8 @@ internal static class AdminOperationCurrentSettingsReader
         }
 
         return successProperty.ValueKind == JsonValueKind.False
-            && (root.TryGetProperty("message", out _) || root.TryGetProperty("timestamp", out _))
+            || root.TryGetProperty("message", out _)
+            || root.TryGetProperty("timestamp", out _)
             ? null
             : root;
     }
@@ -252,80 +278,8 @@ internal static class AdminOperationCurrentSettingsReader
         return path;
     }
 
-    private static async Task<Dictionary<string, string?>?> FetchCurrentValuesAsync(
-        CurrentSettingsFetch fetch,
-        CancellationToken cancellationToken)
-    {
-        var scheme = fetch.Context.Features.Get<Microsoft.AspNetCore.Http.Features.ITlsConnectionFeature>() is null
-            ? Uri.UriSchemeHttp
-            : Uri.UriSchemeHttps;
-        var uri = new UriBuilder(scheme, IPAddress.Loopback.ToString(), fetch.Context.Connection.LocalPort, "/api/v1/admin" + fetch.RelativePath).Uri;
-        using var message = CreateGetMessage(uri, fetch.Context);
-
-        try
-        {
-            using var response = await fetch.HttpClientFactory
-                .CreateClient(AdminApiOperationExecutor.HttpClientName)
-                .SendAsync(message, cancellationToken)
-                .ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
-            {
-                return null;
-            }
-
-            var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-            return ParseCurrentObject(body);
-        }
-        catch (HttpRequestException)
-        {
-            return null;
-        }
-    }
-
-    private static HttpRequestMessage CreateGetMessage(Uri uri, HttpContext context)
-    {
-        var message = new HttpRequestMessage(HttpMethod.Get, uri);
-        message.Headers.Host = context.Request.Host.Value;
-        AdminOperationLoopbackTls.PinServedCertificate(message, context);
-        if (context.Request.Headers.Authorization is { Count: > 0 } authorization)
-        {
-            message.Headers.Authorization = AuthenticationHeaderValue.Parse(authorization.ToString());
-        }
-
-        CopyHeader(context, message, "X-API-Key");
-        CopyHeader(context, message, "X-Honua-Tenant");
-        CopyHeader(context, message, "X-Honua-Test-Schema");
-        return message;
-    }
-
-    private static void CopyHeader(HttpContext source, HttpRequestMessage destination, string name)
-    {
-        if (source.Request.Headers.TryGetValue(name, out var value) && !string.IsNullOrWhiteSpace(value))
-        {
-            destination.Headers.TryAddWithoutValidation(name, value.ToString());
-        }
-    }
-
     private static List<string> ExtractHeaderLines(IReadOnlyList<string> storedDiff)
-    {
-        var headers = new List<string>();
-        foreach (var line in storedDiff)
-        {
-            if (line.StartsWith("Mode: ", StringComparison.Ordinal)
-                || line.StartsWith("Target operation: ", StringComparison.Ordinal)
-                || line.StartsWith("Tenant: ", StringComparison.Ordinal)
-                || line.StartsWith("connectionId: ", StringComparison.Ordinal)
-                || line.StartsWith("serviceName: ", StringComparison.Ordinal)
-                || line.StartsWith("field: ", StringComparison.Ordinal))
-            {
-                headers.Add(line);
-            }
-            else
-            {
-                break;
-            }
-        }
-
-        return headers;
-    }
+        => storedDiff
+            .TakeWhile(static line => StoredDiffHeaderPrefixes.Any(prefix => line.StartsWith(prefix, StringComparison.Ordinal)))
+            .ToList();
 }

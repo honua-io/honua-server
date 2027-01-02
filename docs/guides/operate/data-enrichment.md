@@ -182,7 +182,17 @@ Content-Type: application/json
 The response is a GeoJSON `FeatureCollection`: one feature per source row,
 carrying a `matchCount` plus the requested enrichment attributes in its
 `properties`. `predicate`, `distanceMeters`, and `attributes` are optional
-overrides; when omitted the dataset's registered defaults apply.
+overrides; when omitted the dataset's registered defaults apply. Every
+requested field in `outputFields` (or legacy `attributes`) and `aggregates`
+must be a visible field of the dataset layer or the object id; unknown, hidden
+or masked field names return HTTP 400 (and fail the async `enrichment.enrich`
+job as invalid input). The check needs the layer's declared schema: a layer
+without one accepts any name. `/api/enrich` refuses `objectId`, `attributes`,
+`geometry` and `matchCount` as a field name in `outputFields` and `attributes`, and as an
+aggregate `outName`, with HTTP 400, because the result already uses those names; count or summarize
+the dataset's object id through `aggregates` under another name. Registered default
+attributes that use one of those names, or that the caller cannot see, are left
+out of the result.
 
 ## MVP scope and deferrals
 

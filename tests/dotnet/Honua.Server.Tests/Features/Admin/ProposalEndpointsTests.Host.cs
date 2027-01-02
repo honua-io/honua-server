@@ -5,6 +5,7 @@ using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Guardrails.Abstractions;
 using Honua.Core.Features.Guardrails.Domain;
+using Honua.Server.Features.Operations;
 using Honua.TestKit;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
@@ -98,6 +99,9 @@ public sealed partial class ProposalEndpointsTests
             services.AddSingleton<IOperationExecutorCatalog>(
                 new TestExecutorCatalog([OperationClass.AdminConfigChange, OperationClass.Deploy]));
             services.AddSingleton<IOperationGateway, Honua.ControlPlane.OperationGateway>();
+            services.AddHttpClient(AdminApiOperationExecutor.HttpClientName)
+                .ConfigurePrimaryHttpMessageHandler(() => Fixture.CreateHandler());
+            services.AddSingleton<IStartupFilter>(new LocalPortFilter());
             // Registered after the sign-in helper's fixed per-host address, so this one wins.
             PerClientAddress.Register(services);
         }

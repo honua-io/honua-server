@@ -5,7 +5,6 @@ using System.Collections.Frozen;
 using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Globalization;
-using System.Text.Json;
 using Honua.Core.Configuration;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Domain;
@@ -164,14 +163,12 @@ internal static partial class SpatialAnalyticsRequestHandlers
         var properties = new Dictionary<string, object?>(row);
         SpatialAnalyticsGeometry? geometry = null;
 
-        // Cluster-hull mode → clusterGeometry, buffer mode → bufferGeometry,
-        // density mode → cellGeometry, per-feature cluster / spatial-join → geometry.
-        if (TryExtractGeoJsonGeometry(properties, "geometry", out var extracted) ||
-            TryExtractGeoJsonGeometry(properties, "clusterGeometry", out extracted) ||
-            TryExtractGeoJsonGeometry(properties, "bufferGeometry", out extracted) ||
-            TryExtractGeoJsonGeometry(properties, "cellGeometry", out extracted))
+        foreach (var outputName in GeometryOutputNames)
         {
-            geometry = extracted;
+            if (TryExtractGeoJsonGeometry(properties, outputName, out geometry))
+            {
+                break;
+            }
         }
 
         return new SpatialAnalyticsFeature
@@ -186,45 +183,8 @@ internal static partial class SpatialAnalyticsRequestHandlers
         string key,
         out SpatialAnalyticsGeometry? geometry)
     {
-        geometry = null;
-        if (!properties.TryGetValue(key, out var raw) || raw is not string geoJsonStr)
-        {
-            return false;
-        }
-
-        properties.Remove(key);
-
-        try
-        {
-            using var doc = JsonDocument.Parse(geoJsonStr);
-            var root = doc.RootElement;
-            var geoType = root.TryGetProperty("type", out var typeEl) && typeEl.ValueKind == JsonValueKind.String
-                ? typeEl.GetString() ?? "Point"
-                : "Point";
-
-            string? coordsJson = root.TryGetProperty("coordinates", out var coords)
-                ? coords.GetRawText()
-                : null;
-
-            string? geometriesJson = root.TryGetProperty("geometries", out var geometries)
-                ? geometries.GetRawText()
-                : null;
-
-            geometry = new SpatialAnalyticsGeometry
-            {
-                Type = geoType,
-                CoordinatesJson = coordsJson,
-                GeometriesJson = geometriesJson
-            };
-            return true;
-        }
-        catch (JsonException)
-        {
-            // Restore so the raw GeoJSON string is surfaced as a property if parsing failed
-            properties[key] = geoJsonStr;
-            geometry = null;
-            return false;
-        }
+        geometry = SpatialAnalyticsGeometry.ExtractGeoJson(properties, key);
+        return geometry is not null;
     }
 
     private static IResult WriteAnalyticsResponse(SpatialAnalyticsFeatureCollection featureCollection)

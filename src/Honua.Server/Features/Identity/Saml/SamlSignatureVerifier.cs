@@ -48,7 +48,7 @@ internal static class SamlSignatureVerifier
             return VerificationResult.Fail(prefixError);
         }
 
-        var digestError = VerifyAssertionDigest(assertion, signed.Reference);
+        var digestError = VerifyAssertionDigest(assertion, signed);
         if (digestError is not null)
         {
             return VerificationResult.Fail(digestError);
@@ -125,10 +125,12 @@ internal static class SamlSignatureVerifier
             ? $"A signature PrefixList may name at most {MaxInclusivePrefixes} prefixes."
             : null;
 
-    private static string? VerifyAssertionDigest(XElement assertion, XElement reference)
+    private static string? VerifyAssertionDigest(XElement assertion, SignedElements signed)
     {
         // Recompute the digest of the assertion (enveloped-signature transform: the
-        // Signature element is removed before canonicalization) and compare.
+        // Signature element is excluded during canonicalization) while keeping the
+        // assertion attached to its document, which holds the prefixes as they were written.
+        var reference = signed.Reference;
         var digestMethod = reference
             .Element(XName.Get("DigestMethod", DsigNs))?
             .Attribute("Algorithm")?.Value;
@@ -139,16 +141,10 @@ internal static class SamlSignatureVerifier
         }
 
         var inclusivePrefixesForReference = ReadInclusiveNamespacePrefixes(reference);
-
-        // Build a detached copy of the assertion with its own Signature removed (enveloped).
-        // new XElement drops ancestor namespace declarations. Exclusive C14N then renders a
-        // prefixed assertion (Keycloak / SimpleSAMLphp, where xmlns:saml and xmlns:xs live
-        // only on the Response) as if those prefixes were undeclared, and the digest fails.
-        var assertionCopy = new XElement(assertion);
-        CopyInScopeNamespaceDeclarations(assertion, assertionCopy);
-        assertionCopy.Element(XName.Get("Signature", DsigNs))?.Remove();
-
-        var canonicalAssertion = ExclusiveCanonicalizer.Canonicalize(assertionCopy, inclusivePrefixesForReference);
+        var canonicalAssertion = ExclusiveCanonicalizer.Canonicalize(
+            assertion,
+            inclusivePrefixesForReference,
+            signed.Signature);
         var actualDigest = ComputeDigest(digestMethod, canonicalAssertion);
         if (actualDigest is null)
         {
@@ -196,23 +192,6 @@ internal static class SamlSignatureVerifier
         return VerifySignature(certificate, signatureMethod, hashAlgorithm.Value, canonicalSignedInfo, signatureBytes)
             ? null
             : "SAML SignedInfo signature is invalid.";
-    }
-
-    // Exclusive canonicalization emits visibly utilized or explicitly inclusive prefixes, so other declarations copied here do not change the digest.
-    private static void CopyInScopeNamespaceDeclarations(XElement source, XElement copy)
-    {
-        for (var ancestor = source.Parent; ancestor is not null; ancestor = ancestor.Parent)
-        {
-            foreach (var attribute in ancestor.Attributes())
-            {
-                if (attribute.DeclaresNamespace() &&
-                    !copy.Attributes().Any(existing =>
-                        existing.DeclaresNamespace() && existing.DeclaredPrefix() == attribute.DeclaredPrefix()))
-                {
-                    copy.Add(new XAttribute(attribute));
-                }
-            }
-        }
     }
 
     private static byte[]? ComputeDigest(string algorithm, byte[] data)

@@ -15,7 +15,7 @@ public static class ContractTestScenarios
 
         try
         {
-            var response = await client.GetAsync(endpoint);
+            using var response = await client.GetAsync(endpoint);
             var content = await response.Content.ReadAsStringAsync();
 
             var geoJsonValidation = ValidateGeoJsonStructure(content);
@@ -157,34 +157,58 @@ public static class ContractTestScenarios
 
     private static void ValidateCoordinateOrder(JsonElement element, List<string> errors)
     {
-        if (element.ValueKind == JsonValueKind.Object &&
-            element.TryGetProperty("coordinates", out var coords) && coords.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var coord in coords.EnumerateArray().Where(c => c.ValueKind == JsonValueKind.Array && c.GetArrayLength() >= 2))
-            {
-                var lon = coord[0].GetDouble();
-                var lat = coord[1].GetDouble();
-
-                if (Math.Abs(lon) > 180 || Math.Abs(lat) > 90)
-                {
-                    errors.Add($"Invalid coordinates: [{lon}, {lat}] - longitude must be [-180, 180], latitude [-90, 90]");
-                }
-            }
-        }
-
         if (element.ValueKind == JsonValueKind.Array)
         {
             foreach (var item in element.EnumerateArray())
             {
                 ValidateCoordinateOrder(item, errors);
             }
+
+            return;
         }
-        else if (element.ValueKind == JsonValueKind.Object)
+
+        if (element.ValueKind != JsonValueKind.Object)
         {
-            foreach (var property in element.EnumerateObject())
+            return;
+        }
+
+        foreach (var property in element.EnumerateObject())
+        {
+            if (property.NameEquals("coordinates") && property.Value.ValueKind == JsonValueKind.Array)
+            {
+                ValidateCoordinateArray(property.Value, errors);
+            }
+            else
             {
                 ValidateCoordinateOrder(property.Value, errors);
             }
+        }
+    }
+
+    private static void ValidateCoordinateArray(JsonElement coords, List<string> errors)
+    {
+        if (coords.ValueKind != JsonValueKind.Array || coords.GetArrayLength() == 0)
+        {
+            return;
+        }
+
+        if (coords.GetArrayLength() >= 2
+            && coords[0].ValueKind == JsonValueKind.Number
+            && coords[1].ValueKind == JsonValueKind.Number)
+        {
+            var lon = coords[0].GetDouble();
+            var lat = coords[1].GetDouble();
+            if (double.IsNaN(lon) || double.IsNaN(lat) || Math.Abs(lon) > 180 || Math.Abs(lat) > 90)
+            {
+                errors.Add($"Invalid coordinates: [{lon}, {lat}] - longitude must be [-180, 180], latitude [-90, 90]");
+            }
+
+            return;
+        }
+
+        foreach (var child in coords.EnumerateArray())
+        {
+            ValidateCoordinateArray(child, errors);
         }
     }
 

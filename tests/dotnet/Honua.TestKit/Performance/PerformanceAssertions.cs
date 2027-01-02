@@ -3,6 +3,7 @@
 
 using System.Diagnostics;
 using FluentAssertions;
+using Honua.TestKit.Infrastructure;
 
 namespace Honua.TestKit.Performance;
 
@@ -33,63 +34,87 @@ public static class PerformanceAssertions
         public static readonly TimeSpan TileGeneration = TimeSpan.FromSeconds(3);
     }
 
-    public static async Task<PerformanceResult> BenchmarkAsync<T>(
+    public static Task<PerformanceResult> BenchmarkAsync<T>(
         Func<Task<T>> operation,
         int iterations = 10,
-        string? operationName = null,
-        int warmupIterations = 3)
+        string? operationName = null) =>
+        BenchmarkAsync(operation, new BenchmarkOptions(iterations, operationName));
+
+    public static async Task<PerformanceResult> BenchmarkAsync<T>(
+        Func<Task<T>> operation,
+        BenchmarkOptions options)
     {
-        // Warm up before measuring so first-request costs (JIT, the first
-        // database connection, route/handler compilation) do not skew the
-        // steady-state average. These benchmarks assert steady-state latency
-        // targets, not cold-start cost; on a loaded shared CI runner a single
-        // cold first request over a handful of iterations is enough to push the
-        // average past a tight threshold and flake the run. Warmup failures are
-        // intentionally swallowed here — they resurface in the measured loop and
-        // are reported through SuccessRate.
-        for (int i = 0; i < warmupIterations; i++)
-        {
-            try
-            {
-                await operation();
-            }
-            catch (Exception caughtException) when (caughtException is not OutOfMemoryException)
-            {
-                // Broad catch is intentional (see comment above): warmup failures are
-                // ignored here and surfaced by the measured iterations below instead.
-            }
-        }
+        await RunWarmupAsync(operation, options.WarmupIterations).ConfigureAwait(false);
 
         var durations = new List<TimeSpan>();
         var errors = new List<Exception>();
 
-        for (int i = 0; i < iterations; i++)
+        for (int i = 0; i < options.Iterations; i++)
         {
-            try
-            {
-                var (_, duration) = await MeasureAsync(operation);
-                durations.Add(duration);
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                // Broad catch is intentional: any failure counts against SuccessRate/ErrorCount
-                // rather than aborting the whole benchmark run.
-                errors.Add(ex);
-            }
-
-            // Small delay between iterations
-            await Task.Delay(10);
+            await MeasureIterationAsync(operation, durations, errors).ConfigureAwait(false);
+            await Task.Delay(10).ConfigureAwait(false);
         }
 
         return new PerformanceResult
         {
-            OperationName = operationName ?? "Unknown",
-            Iterations = iterations,
+            OperationName = options.OperationName ?? "Unknown",
+            Iterations = options.Iterations,
             SuccessCount = durations.Count,
             ErrorCount = errors.Count,
             Durations = durations,
             Errors = errors
         };
+    }
+
+    private static async Task RunWarmupAsync<T>(Func<Task<T>> operation, int warmupIterations)
+    {
+        for (int i = 0; i < warmupIterations; i++)
+        {
+            try
+            {
+                var result = await operation().ConfigureAwait(false);
+                await DisposeAndValidateResultAsync(result).ConfigureAwait(false);
+            }
+            catch (Exception caughtException) when (caughtException is not OutOfMemoryException)
+            {
+                // Warmup failures are ignored here and surfaced by measured iterations.
+            }
+        }
+    }
+
+    private static async Task MeasureIterationAsync<T>(
+        Func<Task<T>> operation,
+        List<TimeSpan> durations,
+        List<Exception> errors)
+    {
+        try
+        {
+            var (result, duration) = await MeasureAsync(operation).ConfigureAwait(false);
+            await DisposeAndValidateResultAsync(result).ConfigureAwait(false);
+            durations.Add(duration);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            errors.Add(ex);
+        }
+    }
+
+    private static async Task DisposeAndValidateResultAsync<T>(T result)
+    {
+        if (result is not HttpResponseMessage response)
+        {
+            return;
+        }
+
+        using (response)
+        {
+            response.EnsureSuccessStatusCode();
+            var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+            if (GeoServicesErrorEnvelope.IsPresent(body))
+            {
+                throw new InvalidOperationException($"HTTP 200 response contained a protocol error envelope: {body}");
+            }
+        }
     }
 
     public static void ShouldMeetCriteria(
@@ -101,19 +126,23 @@ public static class PerformanceAssertions
         result.SuccessRate.Should().BeGreaterOrEqualTo(minSuccessRate,
             $"operation '{result.OperationName}' should have at least {minSuccessRate:P0} success rate");
 
-        if (result.Durations.Count > 0)
+        if (result.Durations.Count == 0)
         {
-            result.AverageTime.Should().BeLessOrEqualTo(maxAverageTime,
-                $"operation '{result.OperationName}' average time should be under {maxAverageTime.TotalMilliseconds}ms");
+            return;
+        }
 
-            if (maxP95Time.HasValue && result.Durations.Count >= 20)
-            {
-                result.P95Time.Should().BeLessOrEqualTo(maxP95Time.Value,
-                    $"operation '{result.OperationName}' P95 time should be under {maxP95Time.Value.TotalMilliseconds}ms");
-            }
+        result.AverageTime.Should().BeLessOrEqualTo(maxAverageTime,
+            $"operation '{result.OperationName}' average time should be under {maxAverageTime.TotalMilliseconds}ms");
+
+        if (maxP95Time.HasValue)
+        {
+            result.P95Time.Should().BeLessOrEqualTo(maxP95Time.Value,
+                $"operation '{result.OperationName}' P95 time should be under {maxP95Time.Value.TotalMilliseconds}ms");
         }
     }
 }
+
+public sealed record BenchmarkOptions(int Iterations = 10, string? OperationName = null, int WarmupIterations = 3);
 
 public class PerformanceResult
 {

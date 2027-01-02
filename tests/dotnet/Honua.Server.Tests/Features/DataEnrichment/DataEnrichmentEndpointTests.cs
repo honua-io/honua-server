@@ -18,7 +18,7 @@ namespace Honua.Server.Tests.Features.DataEnrichment;
 
 [Collection("Database")]
 [Protocol(ProtocolNames.DataEnrichment)]
-public sealed class DataEnrichmentEndpointTests : IAsyncLifetime
+public sealed partial class DataEnrichmentEndpointTests : IAsyncLifetime
 {
     private const string DatasetKey = "test-boundaries";
 
@@ -26,6 +26,7 @@ public sealed class DataEnrichmentEndpointTests : IAsyncLifetime
     private const int PointInsideObjectId = 7701;
     private const int PointOutsideObjectId = 7702;
     private const int PolygonContainerObjectId = 7703;
+    private const int GeometryCollectionObjectId = 7710;
 
     private readonly WebAppFixture _fixture = new WebAppFixture()
         .WithTestLicense(HonuaEdition.Pro)
@@ -135,6 +136,57 @@ public sealed class DataEnrichmentEndpointTests : IAsyncLifetime
         using var document = JsonDocument.Parse(content);
         IndexByObjectId(document.RootElement).Should().ContainKey(RowOfTheCheckedLayer).And.NotContainKey(RowOfTheDisabledLayer);
     }
+
+    [IntegrationTest]
+    [Operation(Operations.Enrich)]
+    [Endpoint("POST /api/enrich")]
+    public async Task Enrich_GeometryCollectionSourceFeature_PreservesGeometriesArray()
+    {
+        await SeedGeometryCollectionFeatureAsync();
+
+        try
+        {
+            var payload = JsonSerializer.Serialize(new
+            {
+                datasetKey = DatasetKey,
+                sourceLayerId = WebAppFixture.TestLayerId,
+                predicate = "intersects",
+                where = "category = 'gc-source'",
+            });
+
+            using var requestContent = new StringContent(payload, Encoding.UTF8, "application/json");
+            using var response = await _fixture.Client.PostAsync("/api/enrich", requestContent);
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            var feature = doc.RootElement.GetProperty("features").EnumerateArray().Should().ContainSingle().Subject;
+            var geometry = feature.GetProperty("geometry");
+            geometry.GetProperty("type").GetString().Should().Be("GeometryCollection");
+            geometry.TryGetProperty("geometries", out var geometries).Should().BeTrue();
+            geometries.GetArrayLength().Should().Be(2);
+            geometries[0].GetProperty("type").GetString().Should().Be("Point");
+            geometries[0].GetProperty("coordinates").EnumerateArray().Select(value => value.GetDouble()).Should().Equal(15.2, 15.2);
+            geometries[1].GetProperty("type").GetString().Should().Be("LineString");
+            geometry.TryGetProperty("coordinates", out _).Should().BeFalse();
+        }
+        finally
+        {
+            await _fixture.Postgres.ExecuteAsync(
+                $"DELETE FROM features WHERE objectid = {GeometryCollectionObjectId};",
+                _fixture.CurrentSchema);
+        }
+    }
+
+    private Task SeedGeometryCollectionFeatureAsync()
+        => _fixture.Postgres.ExecuteAsync(
+            $"""
+            DELETE FROM features WHERE objectid = {GeometryCollectionObjectId};
+            INSERT INTO features (objectid, layer_id, geometry, attributes) VALUES
+                ({GeometryCollectionObjectId}, {WebAppFixture.TestLayerId},
+                    ST_SetSRID(ST_GeomFromText('GEOMETRYCOLLECTION(POINT(15.2 15.2), LINESTRING(15 15, 15.5 15.5))'), 4326),
+                    jsonb_build_object('objectid', {GeometryCollectionObjectId}, 'name', 'gc-feature', 'category', 'gc-source'));
+            """,
+            _fixture.CurrentSchema);
 
     [IntegrationTest]
     [Operation(Operations.Enrich)]
@@ -356,7 +408,10 @@ public sealed class DataEnrichmentEndpointTests : IAsyncLifetime
                 Hidden = true,
             });
 
-            using var requestContent = new StringContent(BuildHiddenFieldPayload(surface), Encoding.UTF8, "application/json");
+            using var requestContent = new StringContent(
+                BuildFieldSurfacePayload(surface, "description"),
+                Encoding.UTF8,
+                "application/json");
             var response = await _fixture.Client.PostAsync("/api/enrich", requestContent);
 
             response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
@@ -499,29 +554,6 @@ public sealed class DataEnrichmentEndpointTests : IAsyncLifetime
             }),
             Encoding.UTF8,
             "application/json");
-
-    private static string BuildHiddenFieldPayload(string surface)
-        => surface switch
-        {
-            "outputFields" => JsonSerializer.Serialize(new
-            {
-                datasetKey = DatasetKey,
-                sourceLayerId = WebAppFixture.TestLayerId,
-                outputFields = new[] { "description" },
-            }),
-            "attributes" => JsonSerializer.Serialize(new
-            {
-                datasetKey = DatasetKey,
-                sourceLayerId = WebAppFixture.TestLayerId,
-                attributes = new[] { "description" },
-            }),
-            _ => JsonSerializer.Serialize(new
-            {
-                datasetKey = DatasetKey,
-                sourceLayerId = WebAppFixture.TestLayerId,
-                aggregates = new[] { new { statisticType = "count", onField = "description", outName = "cnt" } },
-            }),
-        };
 }
 
 [Collection("Database")]

@@ -15,7 +15,10 @@ internal static class ExclusiveCanonicalizer
 
     private static readonly XNamespace XmlNs = "http://www.w3.org/XML/1998/namespace";
 
-    public static byte[] Canonicalize(XElement element, IReadOnlyList<string> inclusivePrefixes)
+    public static byte[] Canonicalize(
+        XElement element,
+        IReadOnlyList<string> inclusivePrefixes,
+        XElement? excludedChild = null)
     {
         ArgumentNullException.ThrowIfNull(element);
 
@@ -26,8 +29,8 @@ internal static class ExclusiveCanonicalizer
             StringComparer.Ordinal);
 
         var state = new CanonicalizeState(
-            new CanonicalOutput(builder, inclusive),
-            element.Parent is { } parent ? XmlPrefixScope.Of(parent) : XmlPrefixScope.Outermost,
+            new CanonicalOutput(builder, inclusive, excludedChild),
+            element.Parent is { } parent ? XmlPrefixScope.Of(parent) : null,
             Depth: 0);
 
         // Rendered-namespace context inherited from ancestors: maps prefix -> URI that has
@@ -39,19 +42,46 @@ internal static class ExclusiveCanonicalizer
         return Encoding.UTF8.GetBytes(builder.ToString());
     }
 
-    private readonly record struct CanonicalOutput(StringBuilder Builder, HashSet<string> InclusivePrefixes);
+    private readonly record struct CanonicalOutput(
+        StringBuilder Builder,
+        HashSet<string> InclusivePrefixes,
+        XElement? ExcludedChild);
 
     private readonly record struct CanonicalizeState(
         CanonicalOutput Output,
-        XmlPrefixScope EnclosingScope,
+        XmlPrefixScope? EnclosingScope,
         int Depth);
 
     private readonly record struct QualifiedName(string? Prefix, string LocalName, string NamespaceUri)
     {
-        public static QualifiedName Of(XName name, XmlPrefixScope scope)
+        public static QualifiedName ForElement(XElement element, XmlPrefixScope scope)
         {
-            var namespaceUri = name.NamespaceUri();
-            return new QualifiedName(scope.PrefixOf(namespaceUri), name.LocalName, namespaceUri);
+            var namespaceUri = element.Name.NamespaceUri();
+            if (namespaceUri.Length == 0)
+            {
+                return new QualifiedName(null, element.Name.LocalName, string.Empty);
+            }
+
+            var writtenPrefix = element.WrittenPrefix();
+            var prefix = writtenPrefix is not null
+                ? (writtenPrefix.Length == 0 ? null : writtenPrefix)
+                : scope.PrefixOf(namespaceUri);
+            return new QualifiedName(prefix, element.Name.LocalName, namespaceUri);
+        }
+
+        public static QualifiedName ForAttribute(XAttribute attribute, XmlPrefixScope scope)
+        {
+            var namespaceUri = attribute.Name.NamespaceUri();
+            if (namespaceUri.Length == 0)
+            {
+                return new QualifiedName(null, attribute.Name.LocalName, string.Empty);
+            }
+
+            var writtenPrefix = attribute.WrittenPrefix();
+            var prefix = writtenPrefix is not null
+                ? (writtenPrefix.Length == 0 ? null : writtenPrefix)
+                : scope.PrefixOf(namespaceUri);
+            return new QualifiedName(prefix, attribute.Name.LocalName, namespaceUri);
         }
 
         public override string ToString()
@@ -70,12 +100,12 @@ internal static class ExclusiveCanonicalizer
             throw new XmlException($"XML element nesting depth exceeds the maximum allowed depth of {MaxElementDepth}.");
         }
 
-        var (builder, inclusivePrefixes) = state.Output;
-        var scope = state.EnclosingScope.Enter(element);
-        var elementName = QualifiedName.Of(element.Name, scope);
+        var (builder, inclusivePrefixes, excludedChild) = state.Output;
+        var scope = state.EnclosingScope is { } enclosing ? enclosing.Enter(element) : XmlPrefixScope.Of(element);
+        var elementName = QualifiedName.ForElement(element, scope);
         var attributes = element.Attributes()
             .Where(static attribute => !attribute.DeclaresNamespace())
-            .Select(attribute => new QualifiedAttribute(QualifiedName.Of(attribute.Name, scope), attribute.Value))
+            .Select(attribute => new QualifiedAttribute(QualifiedName.ForAttribute(attribute, scope), attribute.Value))
             .ToArray();
         // Determine the namespaces this element must render. Under Exclusive C14N an element
         // renders a namespace node when (a) it is "visibly utilized" by the element name or one
@@ -155,7 +185,7 @@ internal static class ExclusiveCanonicalizer
         {
             switch (node)
             {
-                case XElement childElement:
+                case XElement childElement when !ReferenceEquals(childElement, excludedChild):
                     WriteElement(state with { EnclosingScope = scope, Depth = state.Depth + 1 }, childElement, localRendered);
                     break;
                 case XText text:
@@ -212,9 +242,7 @@ internal static class ExclusiveCanonicalizer
 
     private static string? ResolveInScopeNamespace(XmlPrefixScope scope, string prefix)
     {
-        var uri = prefix.Length == 0
-            ? scope.DefaultNamespaceUri
-            : scope.NamespaceUriOf(prefix);
+        var uri = prefix.Length == 0 ? scope.DefaultNamespaceUri : scope.NamespaceUriOf(prefix);
         return string.IsNullOrEmpty(uri) ? null : uri;
     }
 

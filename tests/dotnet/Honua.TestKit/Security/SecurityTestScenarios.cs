@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using Honua.TestKit.Infrastructure;
 
 namespace Honua.TestKit.Security;
 
@@ -14,6 +15,10 @@ public static class SecurityTestScenarios
         "' UNION SELECT password FROM users --",
         "admin'--",
         "admin' #",
+        "' OR 'a'='a",
+        "' OR 2>1",
+        "name' OR name LIKE '%",
+        "1=1) OR (1=1",
         "admin'/*",
         "' or 1=1#",
         "' or 1=1--",
@@ -57,7 +62,7 @@ public static class SecurityTestScenarios
                 var encodedPayload = Uri.EscapeDataString(payload);
                 var url = $"{endpoint}?{parameterName}={encodedPayload}";
 
-                var response = await client.GetAsync(url);
+                using var response = await client.GetAsync(url);
 
                 var responseContent = await response.Content.ReadAsStringAsync();
                 results.Add(new SecurityTestAttempt
@@ -65,19 +70,17 @@ public static class SecurityTestScenarios
                     Payload = payload,
                     StatusCode = response.StatusCode,
                     ResponseContent = responseContent,
-                    IsSafe = IsResponseSafe(response.StatusCode, responseContent, payload)
+                    IsSafe = IsResponseSafe(response.StatusCode, responseContent)
                 });
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                // Broad catch is intentional: an attack payload can trigger any exception
-                // type from the client/server stack, and any exception here is a safe
-                // outcome (better than a successful injection).
+                // Request or server transport exceptions indicate a broken or crashing path, not a safe rejection.
                 results.Add(new SecurityTestAttempt
                 {
                     Payload = payload,
                     Exception = ex,
-                    IsSafe = true // Exception is better than successful injection
+                    IsSafe = false
                 });
             }
         }
@@ -104,7 +107,7 @@ public static class SecurityTestScenarios
                 var encodedPayload = Uri.EscapeDataString(payload);
                 var url = $"{endpoint}?{parameterName}={encodedPayload}";
 
-                var response = await client.GetAsync(url);
+                using var response = await client.GetAsync(url);
                 var content = await response.Content.ReadAsStringAsync();
 
                 results.Add(new SecurityTestAttempt
@@ -112,19 +115,17 @@ public static class SecurityTestScenarios
                     Payload = payload,
                     StatusCode = response.StatusCode,
                     ResponseContent = content,
-                    IsSafe = !content.Contains(payload, StringComparison.OrdinalIgnoreCase)
+                    IsSafe = !GeoServicesErrorEnvelope.IsServerError(response.StatusCode, content)
+                        && !content.Contains(payload, StringComparison.OrdinalIgnoreCase)
                 });
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                // Broad catch is intentional: an attack payload can trigger any exception
-                // type from the client/server stack, and any exception here is a safe
-                // outcome (the payload wasn't reflected).
                 results.Add(new SecurityTestAttempt
                 {
                     Payload = payload,
                     Exception = ex,
-                    IsSafe = true
+                    IsSafe = false
                 });
             }
         }
@@ -247,15 +248,39 @@ public static class SecurityTestScenarios
         };
     }
 
-    private static bool IsResponseSafe(HttpStatusCode statusCode, string responseContent, string payload)
-    {
-        // If request was rejected (4xx/5xx), it's likely safe
-        if ((int)statusCode >= 400)
-            return true;
+    private static readonly string[] LeakedErrorMarkers =
+    [
+        "NpgsqlException",
+        "PostgresException",
+        "SqlException",
+        "SqliteException",
+        "syntax error at or near",
+        "unterminated quoted string at or near",
+        "ERROR: 42",
+        "at Honua.",
+        "at Npgsql.",
+        "System.Exception",
+        "System.InvalidOperationException"
+    ];
 
-        // Check if payload appears unescaped in response
-        return !responseContent.Contains(payload, StringComparison.OrdinalIgnoreCase);
+    private static bool IsResponseSafe(HttpStatusCode statusCode, string responseContent)
+    {
+        var code = (int)statusCode;
+        if (GeoServicesErrorEnvelope.IsServerError(statusCode, responseContent) || ContainsLeakedDatabaseOrStackText(responseContent))
+        {
+            return false;
+        }
+
+        if (code is >= 400 and < 500)
+        {
+            return true;
+        }
+
+        return GeoServicesErrorEnvelope.ReadCode(responseContent) is >= 400 and < 500;
     }
+
+    private static bool ContainsLeakedDatabaseOrStackText(string responseContent) =>
+        LeakedErrorMarkers.Any(marker => responseContent.Contains(marker, StringComparison.OrdinalIgnoreCase));
 }
 
 public class SecurityTestResult
@@ -266,6 +291,7 @@ public class SecurityTestResult
 
     public bool AllSafe => Attempts.All(a => a.IsSafe);
     public int VulnerableAttempts => Attempts.Count(a => !a.IsSafe);
+    public bool AllRejectedAsBadRequest => Attempts.All(a => a.IsBadRequest);
     public double SafetyScore => Attempts.Count > 0 ? (double)Attempts.Count(a => a.IsSafe) / Attempts.Count : 1.0;
 }
 
@@ -276,4 +302,6 @@ public class SecurityTestAttempt
     public string ResponseContent { get; init; } = "";
     public Exception? Exception { get; init; }
     public bool IsSafe { get; init; }
+    public bool IsBadRequest => StatusCode == HttpStatusCode.BadRequest
+        || (StatusCode == HttpStatusCode.OK && GeoServicesErrorEnvelope.ReadCode(ResponseContent) == 400);
 }

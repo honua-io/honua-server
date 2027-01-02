@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Frozen;
 using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Text.Json;
@@ -38,6 +39,9 @@ namespace Honua.Server.Features.DataEnrichment;
 internal static class DataEnrichmentRequestHandlers
 {
     private const string LoggerCategory = "Honua.Server.Features.DataEnrichment";
+
+    private static readonly FrozenSet<string> ReservedOutputNames =
+        FrozenSet.Create(StringComparer.OrdinalIgnoreCase, "objectId", "attributes", "geometry", "matchCount");
     private const string ProtocolName = "DataEnrichment";
 
     // Enrichment compute is a curated facade over spatial join, so every enrichment route shares
@@ -571,6 +575,11 @@ internal static class DataEnrichmentRequestHandlers
             var outName = string.IsNullOrWhiteSpace(aggregate.OutName)
                 ? $"{statisticType.ToString().ToLowerInvariant()}_{onField}"
                 : aggregate.OutName.Trim();
+            if (ReservedOutputNames.Contains(outName))
+            {
+                error = $"outName '{outName}' collides with a reserved enrichment output field.";
+                return false;
+            }
 
             builder.Add(new StatisticDefinition
             {
@@ -652,54 +661,13 @@ internal static class DataEnrichmentRequestHandlers
     private static SpatialAnalyticsFeature MapRowToFeature(IReadOnlyDictionary<string, object?> row)
     {
         var properties = new Dictionary<string, object?>(row);
-        SpatialAnalyticsGeometry? geometry = null;
-
-        if (TryExtractGeometry(properties, "geometry", out var extracted))
-        {
-            geometry = extracted;
-        }
+        var geometry = SpatialAnalyticsGeometry.ExtractGeoJson(properties, "geometry");
 
         return new SpatialAnalyticsFeature
         {
             Geometry = geometry,
             Properties = properties
         };
-    }
-
-    private static bool TryExtractGeometry(
-        Dictionary<string, object?> properties, string key, out SpatialAnalyticsGeometry? geometry)
-    {
-        geometry = null;
-        if (!properties.TryGetValue(key, out var raw) || raw is not string geoJsonStr)
-        {
-            return false;
-        }
-
-        properties.Remove(key);
-
-        try
-        {
-            using var doc = JsonDocument.Parse(geoJsonStr);
-            var root = doc.RootElement;
-            var geoType = root.TryGetProperty("type", out var typeEl) && typeEl.ValueKind == JsonValueKind.String
-                ? typeEl.GetString() ?? "Point"
-                : "Point";
-
-            var coordsJson = root.TryGetProperty("coordinates", out var coords) ? coords.GetRawText() : null;
-
-            geometry = new SpatialAnalyticsGeometry
-            {
-                Type = geoType,
-                CoordinatesJson = coordsJson
-            };
-            return true;
-        }
-        catch (JsonException)
-        {
-            properties[key] = geoJsonStr;
-            geometry = null;
-            return false;
-        }
     }
 
     private static readonly Action<ILogger, string, int, Exception?> _enrichFailed =
@@ -719,9 +687,14 @@ internal static class DataEnrichmentRequestHandlers
         var visibleDataset = await CallerVisibleSchema
             .HideMaskedFieldsAsync(context, selection.DatasetResource, cancellationToken)
             .ConfigureAwait(false);
-        var error = ValidateVisibleFields(context, visibleDataset, ("outputFields", selection.Request.OutputFields))
+        var aggregateFields = selection.OutStatistics is { IsDefaultOrEmpty: false } statistics
+            ? statistics.Select(static statistic => statistic.OnStatisticField)
+            : null;
+        var error = ValidateCarriedFieldNames(context, ("outputFields", selection.Request.OutputFields))
+            ?? ValidateCarriedFieldNames(context, ("attributes", selection.Request.Attributes))
+            ?? ValidateVisibleFields(context, visibleDataset, ("outputFields", selection.Request.OutputFields))
             ?? ValidateVisibleFields(context, visibleDataset, ("attributes", selection.Request.Attributes))
-            ?? ValidateVisibleStatistics(context, visibleDataset, selection.OutStatistics);
+            ?? ValidateVisibleFields(context, visibleDataset, ("aggregates", aggregateFields));
         if (error is not null)
         {
             return (null, error);
@@ -732,24 +705,34 @@ internal static class DataEnrichmentRequestHandlers
             : selection.Request.Attributes is { Length: > 0 }
                 ? selection.Request.Attributes
                 : selection.Dataset.Attributes
-                    .Where(field => !visibleDataset.IsHiddenSchemaField(field))
+                    .Where(field => !ReservedOutputNames.Contains(field) && IsAllowedEnrichmentField(visibleDataset, field))
                     .ToArray();
         return (selected.Length > 0 ? [.. selected] : null, null);
     }
 
+    private static IResult? ValidateCarriedFieldNames(
+        HttpContext context,
+        (string ParameterName, IEnumerable<string>? Fields) check)
+        => check.Fields?.FirstOrDefault(static field => field is not null && ReservedOutputNames.Contains(field)) is { } field
+            ? StandardErrorHelpers.CreateBadRequest(
+                context,
+                $"Invalid {check.ParameterName}",
+                [$"{check.ParameterName} entry '{field}' collides with a reserved enrichment output field."])
+            : null;
+
     private static IResult? ValidateVisibleFields(
         HttpContext context,
         MetadataV2Object visibleResource,
-        (string ParameterName, string[]? Fields) check)
+        (string ParameterName, IEnumerable<string>? Fields) check)
     {
-        if (check.Fields is not { Length: > 0 })
+        if (check.Fields is null)
         {
             return null;
         }
 
         foreach (var field in check.Fields)
         {
-            if (visibleResource.IsHiddenSchemaField(field))
+            if (!IsAllowedEnrichmentField(visibleResource, field))
             {
                 return StandardErrorHelpers.CreateBadRequest(
                     context,
@@ -761,28 +744,21 @@ internal static class DataEnrichmentRequestHandlers
         return null;
     }
 
-    private static IResult? ValidateVisibleStatistics(
-        HttpContext context,
-        MetadataV2Object visibleResource,
-        ImmutableArray<StatisticDefinition>? outStatistics)
+    private static bool IsAllowedEnrichmentField(MetadataV2Object visibleResource, string? fieldName)
     {
-        if (!outStatistics.HasValue || outStatistics.Value.IsDefaultOrEmpty)
+        if (string.IsNullOrWhiteSpace(fieldName) || visibleResource.IsHiddenSchemaField(fieldName))
         {
-            return null;
+            return false;
         }
 
-        foreach (var statistic in outStatistics.Value)
+        if (string.Equals(fieldName, FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(fieldName, visibleResource.FindPrimaryIdField()?.Name, StringComparison.OrdinalIgnoreCase))
         {
-            if (visibleResource.IsHiddenSchemaField(statistic.OnStatisticField))
-            {
-                return StandardErrorHelpers.CreateBadRequest(
-                    context,
-                    "Invalid aggregates",
-                    [$"Unknown field '{statistic.OnStatisticField}' in aggregates."]);
-            }
+            return true;
         }
 
-        return null;
+        return visibleResource.SchemaFields.Count == 0
+            || visibleResource.FindVisibleSchemaField(fieldName) is not null;
     }
 
     private sealed record EnrichmentFieldSelection
