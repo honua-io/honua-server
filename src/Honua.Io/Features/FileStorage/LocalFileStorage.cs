@@ -16,6 +16,7 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
 
     // File systems cap a name at 255 bytes, and a stored name also holds the file id, generation id and pending suffix.
     private const int MaxStoredExtensionLength = 32;
+
     private readonly LocalStorageOptions _options;
     private readonly LocalFileMetadataStore _records;
     private readonly SemaphoreSlim[] _mutationLocks = Enumerable.Range(0, MutationLockStripeCount)
