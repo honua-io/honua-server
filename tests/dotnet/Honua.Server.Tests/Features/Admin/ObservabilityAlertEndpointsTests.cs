@@ -1,8 +1,10 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Alerts.Abstractions;
@@ -10,11 +12,15 @@ using Honua.Core.Features.Alerts.Domain;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Db.Postgres.Features.Alerts;
+using Honua.Db.Postgres.Features.AuditLog;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+using Npgsql;
 
 namespace Honua.Server.Tests.Features.Admin;
 
@@ -328,5 +334,97 @@ public sealed class ObservabilityAlertEndpointsTests : IAsyncLifetime
         public Task<DatabaseMigrationResult> RunMigrationsAsync(string connectionString,
             System.Reflection.Assembly migrationsAssembly, CancellationToken cancellationToken = default)
             => Task.FromResult(DatabaseMigrationResult.Succeeded());
+    }
+}
+
+[Collection("Database")]
+[Protocol(TestProtocols.Admin)]
+[Operation(Operations.Configuration)]
+public sealed class ObservabilityAlertEndpointsPostgresTests : IAsyncLifetime
+{
+    private readonly WebAppFixture _fixture;
+    private HttpClient _client = null!;
+    private string _schema = null!;
+    private long _eventId;
+
+    public ObservabilityAlertEndpointsPostgresTests()
+    {
+        _fixture = new WebAppFixture();
+        string? Schema() => _fixture.CurrentSchema;
+        _fixture.ConfigureServices(services =>
+        {
+            services.RemoveAll<IAlertLifecycleStore>();
+            services.AddScoped<IAlertLifecycleStore>(sp => new PostgresAlertLifecycleStore(
+                sp.GetRequiredService<IAdoNetDatabaseConnectionProvider>(), Schema()));
+            services.RemoveAll<IAlertAuditOutbox>();
+            services.AddScoped<IAlertAuditOutbox>(sp => new PostgresAlertAuditOutbox(
+                sp.GetRequiredService<IAdoNetDatabaseConnectionProvider>(), Schema()));
+            services.RemoveAll<IAlertEventQuery>();
+            services.AddScoped<IAlertEventQuery>(sp => new PostgresAlertEventQuery(
+                sp.GetRequiredService<IAdoNetDatabaseConnectionProvider>(), Schema()));
+            services.RemoveAll<IAuditLog>();
+            services.AddScoped<IAuditLog>(sp => new PostgresAuditLog(
+                sp.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
+                sp.GetRequiredService<ILogger<PostgresAuditLog>>(),
+                Schema()));
+        });
+    }
+
+    public async Task InitializeAsync()
+    {
+        await _fixture.InitializeAsync();
+        _client = _fixture.CreateAdminClient();
+        _schema = _fixture.CurrentSchema!;
+        await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
+            CREATE TABLE IF NOT EXISTS "{_schema}".alert_rules (LIKE honua.alert_rules INCLUDING ALL);
+            CREATE TABLE IF NOT EXISTS "{_schema}".alert_events (LIKE honua.alert_events INCLUDING ALL);
+            CREATE TABLE IF NOT EXISTS "{_schema}".alert_event_lifecycle (LIKE honua.alert_event_lifecycle INCLUDING ALL);
+            CREATE TABLE IF NOT EXISTS "{_schema}".alert_audit_outbox (LIKE honua.alert_audit_outbox INCLUDING ALL);
+            CREATE TABLE IF NOT EXISTS "{_schema}".audit_log (LIKE honua.audit_log INCLUDING ALL);
+            """);
+        await using var connection = await _fixture.Postgres.DataSource.OpenConnectionAsync();
+        await using var ruleCmd = new NpgsqlCommand($"""
+            INSERT INTO "{_schema}".alert_rules (service_id, layer_id, rule_name, trigger_type, severity)
+            VALUES ('suppress-offset', 1, 'suppress offset rule', 1, 'warning') RETURNING rule_id
+            """, connection);
+        var ruleId = (long)(await ruleCmd.ExecuteScalarAsync())!;
+        await using var eventCmd = new NpgsqlCommand($"""
+            INSERT INTO "{_schema}".alert_events (dedupe_key, rule_id, service_id, layer_id, objectid, trigger_type, generation, severity)
+            VALUES (@dedupe, @rule_id, 'suppress-offset', 1, 7, 1, 1, 'warning') RETURNING event_id
+            """, connection);
+        eventCmd.Parameters.AddWithValue("dedupe", "suppress-offset-" + Guid.NewGuid().ToString("N"));
+        eventCmd.Parameters.AddWithValue("rule_id", ruleId);
+        _eventId = (long)(await eventCmd.ExecuteScalarAsync())!;
+    }
+
+    public Task DisposeAsync() => _fixture.DisposeAsync();
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/observability/alerts/{eventId}/suppress")]
+    public async Task SuppressAlert_NonUtcSuppressUntilOffset_ReturnsOkAndPersistsUtc()
+    {
+        var now = DateTimeOffset.UtcNow.AddHours(2);
+        var expectedUtc = new DateTimeOffset(now.Year, now.Month, now.Day, now.Hour, now.Minute, now.Second, TimeSpan.Zero);
+        var withOffset = expectedUtc.ToOffset(TimeSpan.FromHours(2));
+        var json = $"{{\"suppressUntil\":\"{withOffset.ToString("O", CultureInfo.InvariantCulture)}\",\"note\":\"tz offset\"}}";
+
+        using var content = new StringContent(json, Encoding.UTF8, "application/json");
+        using var response = await _client.PostAsync($"/api/v1/admin/observability/alerts/{_eventId}/suppress", content);
+        var payload = await response.Content.ReadAsStringAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, payload);
+        using var doc = JsonDocument.Parse(payload);
+        doc.RootElement.GetProperty("lifecycleStatus").GetString().Should().Be("suppressed");
+        doc.RootElement.GetProperty("suppressedUntil").GetDateTimeOffset().Should().Be(expectedUtc);
+
+        await using var connection = await _fixture.Postgres.DataSource.OpenConnectionAsync();
+        await using var cmd = new NpgsqlCommand(
+            $"""SELECT suppressed_until FROM "{_schema}".alert_event_lifecycle WHERE event_id = @event_id""",
+            connection);
+        cmd.Parameters.AddWithValue("event_id", _eventId);
+        await using var reader = await cmd.ExecuteReaderAsync();
+        (await reader.ReadAsync()).Should().BeTrue();
+        var persisted = reader.GetFieldValue<DateTimeOffset>(0);
+        persisted.Should().Be(expectedUtc);
     }
 }
