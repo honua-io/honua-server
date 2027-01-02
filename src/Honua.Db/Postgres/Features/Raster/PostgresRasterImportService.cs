@@ -87,6 +87,9 @@ internal sealed partial class PostgresRasterImportService : IRasterImportService
             var fileBytes = await ReadFileBytesAsync(request.FilePath, cancellationToken).ConfigureAwait(false);
             ValidateFileContent(fileBytes, request);
 
+            // CRS detection opens its own connection, so it runs before this import holds one and the layer lock.
+            var ingest = await PrepareIngestAsync(request, warnings, cancellationToken).ConfigureAwait(false);
+
             // Phase 2: Ingest into raster_data
             ReportProgress(progress, operationId, startedAt, RasterImportPhase.Ingesting, OperationStatus.Processing, "Loading raster into PostGIS");
 
@@ -100,7 +103,6 @@ internal sealed partial class PostgresRasterImportService : IRasterImportService
                 await AcquireLayerImportLockAsync(
                     connection, transaction, request.LayerId, cancellationToken).ConfigureAwait(false);
 
-                var ingest = await PrepareIngestAsync(request, warnings, cancellationToken).ConfigureAwait(false);
                 rasterId = await InsertRasterDataAsync(
                     connection, transaction, request, ingest with { FileBytes = fileBytes }, cancellationToken).ConfigureAwait(false);
 
@@ -151,6 +153,14 @@ internal sealed partial class PostgresRasterImportService : IRasterImportService
                 };
                 var tilesGenerated = await PreGenerateTilesAsync(tileRequest, cancellationToken).ConfigureAwait(false);
 
+                var phaseScope = new BestEffortScope
+                {
+                    Transaction = transaction,
+                    LayerId = request.LayerId,
+                    RasterId = rasterId,
+                    Warnings = warnings
+                };
+
                 // Phase 5: Optional persisted overview pyramids. Dynamic tile reads sample the
                 // original raster because these rows have no native-source lineage, so
                 // the default request leaves OverviewFactors empty. Best-effort when a
@@ -159,7 +169,7 @@ internal sealed partial class PostgresRasterImportService : IRasterImportService
                 if (request.OverviewFactors.Length > 0 && srid > 0)
                 {
                     await GenerateAndStoreOverviewsAsync(
-                        connection, transaction, rasterId, srid, request.OverviewFactors, warnings, cancellationToken).ConfigureAwait(false);
+                        phaseScope, srid, request.OverviewFactors, cancellationToken).ConfigureAwait(false);
                 }
                 else if (request.OverviewFactors.Length > 0 && srid <= 0)
                 {
@@ -172,8 +182,7 @@ internal sealed partial class PostgresRasterImportService : IRasterImportService
                 // migration 062) is tolerated; seamline mosaics then fall back to the footprint.
                 if (srid > 0)
                 {
-                    await GenerateAndStoreFootprintAsync(
-                        connection, transaction, rasterId, srid, warnings, cancellationToken).ConfigureAwait(false);
+                    await GenerateAndStoreFootprintAsync(phaseScope, srid, cancellationToken).ConfigureAwait(false);
                 }
 
                 await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
@@ -545,50 +554,6 @@ internal sealed partial class PostgresRasterImportService : IRasterImportService
         }
     }
 
-    // Identifier used for the best-effort-phase savepoints. Constant (only one best-effort
-    // phase is in flight at a time) so the SET/RELEASE/ROLLBACK TO names always match.
-    private const string BestEffortSavepointName = "honua_raster_best_effort";
-
-    private static async Task RunBestEffortPhaseAsync(
-        DbConnection connection,
-        DbTransaction transaction,
-        Func<Task> work,
-        Func<PostgresException, string> warningFactory,
-        List<string> warnings,
-        CancellationToken cancellationToken)
-    {
-        await ExecuteSavepointCommandAsync(
-            connection, transaction, $"SAVEPOINT {BestEffortSavepointName}", cancellationToken).ConfigureAwait(false);
-        try
-        {
-            await work().ConfigureAwait(false);
-            await ExecuteSavepointCommandAsync(
-                connection, transaction, $"RELEASE SAVEPOINT {BestEffortSavepointName}", cancellationToken).ConfigureAwait(false);
-        }
-        catch (PostgresException ex)
-        {
-            // Roll the failed statement back to the savepoint so the import transaction is
-            // usable again (clearing the 25P02 abort state), then downgrade to a warning.
-            await ExecuteSavepointCommandAsync(
-                connection, transaction, $"ROLLBACK TO SAVEPOINT {BestEffortSavepointName}", cancellationToken).ConfigureAwait(false);
-            await ExecuteSavepointCommandAsync(
-                connection, transaction, $"RELEASE SAVEPOINT {BestEffortSavepointName}", cancellationToken).ConfigureAwait(false);
-            warnings.Add(warningFactory(ex));
-        }
-    }
-
-    private static async Task ExecuteSavepointCommandAsync(
-        DbConnection connection,
-        DbTransaction transaction,
-        string sql,
-        CancellationToken cancellationToken)
-    {
-        await using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = sql;
-        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-    }
-
     private static async Task AcquireLayerImportLockAsync(
         DbConnection connection,
         DbTransaction transaction,
@@ -825,12 +790,9 @@ internal sealed partial class PostgresRasterImportService : IRasterImportService
     // =============================================================================
 
     private async Task GenerateAndStoreOverviewsAsync(
-        DbConnection connection,
-        DbTransaction transaction,
-        long rasterId,
+        BestEffortScope scope,
         int sourceSrid,
         int[] overviewFactors,
-        List<string> warnings,
         CancellationToken cancellationToken)
     {
         // Distinct, ascending, power-of-two-ish factors >= 2. Anything < 2 cannot coarsen.
@@ -851,12 +813,12 @@ internal sealed partial class PostgresRasterImportService : IRasterImportService
             // failure rolls back to the savepoint and downgrades to a warning, leaving the
             // transaction usable for the next factor and the remaining import phases.
             await RunBestEffortPhaseAsync(
-                connection,
-                transaction,
-                async () =>
+                scope,
+                new BestEffortPhase($"overview factor {factor}", ex => ex.SqlState == PostgresErrorCodes.UndefinedTable
+                    ? "Overview pyramid build skipped: raster_overviews table is not provisioned (apply migration 061)."
+                    : $"Overview pyramid build skipped for factor {factor}: {ex.SqlState}."),
+                async command =>
                 {
-                    await using var command = connection.CreateCommand();
-                    command.Transaction = transaction;
                     command.CommandTimeout = OverviewComputeTimeoutSeconds;
                     // Reproject the source to the tile CRS once, then rescale to factor x its 3857
                     // ground resolution. ground_resolution caches the resulting metres/pixel so the
@@ -886,19 +848,15 @@ internal sealed partial class PostgresRasterImportService : IRasterImportService
                             ground_resolution = EXCLUDED.ground_resolution,
                             created_at = NOW()
                         """;
-                    command.AddParameter("@rasterId", rasterId);
+                    command.AddParameter("@rasterId", scope.RasterId);
                     command.AddParameter("@factor", factor);
 
                     built += await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
                 },
-                ex => ex.SqlState == PostgresErrorCodes.UndefinedTable
-                    ? "Overview pyramid build skipped: raster_overviews table is not provisioned (apply migration 061)."
-                    : $"Overview pyramid build skipped for factor {factor}: {ex.SqlState}.",
-                warnings,
                 cancellationToken).ConfigureAwait(false);
         }
 
-        PostgresRasterImportLog.OverviewsBuilt(_logger, rasterId, built, factors.Length);
+        PostgresRasterImportLog.OverviewsBuilt(_logger, scope.RasterId, built, factors.Length);
     }
 
     // Building a pyramid level runs ST_Rescale across the full raster; give it the same generous
@@ -910,11 +868,8 @@ internal sealed partial class PostgresRasterImportService : IRasterImportService
     // =============================================================================
 
     private async Task GenerateAndStoreFootprintAsync(
-        DbConnection connection,
-        DbTransaction transaction,
-        long rasterId,
+        BestEffortScope scope,
         int srid,
-        List<string> warnings,
         CancellationToken cancellationToken)
     {
         // Best-effort: a missing raster_footprints table (schema predates migration 062) or any
@@ -922,12 +877,12 @@ internal sealed partial class PostgresRasterImportService : IRasterImportService
         // import transaction. The work runs inside a savepoint so a failure rolls back to the
         // savepoint and downgrades to a warning, leaving the transaction usable for the commit.
         await RunBestEffortPhaseAsync(
-            connection,
-            transaction,
-            async () =>
+            scope,
+            new BestEffortPhase("footprint", ex => ex.SqlState == PostgresErrorCodes.UndefinedTable
+                ? "Footprint/seamline store skipped: raster_footprints table is not provisioned (apply migration 062)."
+                : $"Footprint/seamline store skipped: {ex.SqlState}."),
+            async command =>
             {
-                await using var command = connection.CreateCommand();
-                command.Transaction = transaction;
                 command.CommandText = $"""
                     INSERT INTO {_rasterFootprintsTable} (raster_data_id, footprint, seamline, srid, updated_at)
                     SELECT @rasterId, hull, hull, @srid, NOW()
@@ -943,15 +898,11 @@ internal sealed partial class PostgresRasterImportService : IRasterImportService
                         srid = EXCLUDED.srid,
                         updated_at = NOW()
                     """;
-                command.AddParameter("@rasterId", rasterId);
+                command.AddParameter("@rasterId", scope.RasterId);
                 command.AddParameter("@srid", srid);
 
                 await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             },
-            ex => ex.SqlState == PostgresErrorCodes.UndefinedTable
-                ? "Footprint/seamline store skipped: raster_footprints table is not provisioned (apply migration 062)."
-                : $"Footprint/seamline store skipped: {ex.SqlState}.",
-            warnings,
             cancellationToken).ConfigureAwait(false);
     }
 

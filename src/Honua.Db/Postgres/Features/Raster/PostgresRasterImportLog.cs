@@ -61,4 +61,10 @@ internal static partial class PostgresRasterImportLog
         Level = LogLevel.Information,
         Message = "Overview pyramids built for raster {RasterId}: {BuiltCount} of {RequestedCount} requested factors")]
     public static partial void OverviewsBuilt(ILogger logger, long rasterId, int builtCount, int requestedCount);
+
+    [LoggerMessage(
+        EventId = 7858,
+        Level = LogLevel.Warning,
+        Message = "Raster import phase '{Phase}' failed for layer {LayerId}, raster {RasterId}; the import continues without it")]
+    public static partial void BestEffortPhaseFailed(ILogger logger, Exception ex, string phase, int layerId, long rasterId);
 }
