@@ -358,11 +358,11 @@ internal sealed class AdminOperateOperationExecutor : IOperationExecutor, IOpera
         CancellationToken cancellationToken)
     {
         var (current, context) = target;
-        var (method, absolutePath) = (message.Method.Method, message.RequestUri!.AbsolutePath);
-        if (ResolveLoopbackCredentialName(current.User, context, (method, absolutePath)) is { } credentialName)
+        var (method, receivedPath) = (message.Method.Method, AdminApiKeyPermission.ReceivedPath(message.RequestUri!.AbsolutePath));
+        if (ResolveLoopbackCredentialName(current.User, context, (method, receivedPath)) is { } credentialName)
         {
             var issued = await _adminApiKeyStore!.CreateAsync(
-                credentialName, CreateGrants(context, (method, absolutePath)),
+                credentialName, CreateGrants(context, (method, receivedPath)),
                 _clock.GetUtcNow().AddMinutes(5), context.PrincipalId, cancellationToken).ConfigureAwait(false);
             message.Headers.TryAddWithoutValidation("X-API-Key", issued.Key);
             if (!string.IsNullOrWhiteSpace(context.TenantId))
@@ -377,16 +377,16 @@ internal sealed class AdminOperateOperationExecutor : IOperationExecutor, IOpera
     }
 
     // The proposal grant opens no route; it lets the endpoint find whose rights to check.
-    private string[] CreateGrants(OperationPolicyContext context, (string Method, string AbsolutePath) route)
+    private string[] CreateGrants(OperationPolicyContext context, (string Method, string ReceivedPath) route)
     {
-        var grants = AdminApiKeyPermission.CreateApprovedOperationGrants(route.Method, route.AbsolutePath, context.TenantId);
+        var grants = AdminApiKeyPermission.CreateApprovedOperationGrants(route.Method, route.ReceivedPath, context.TenantId);
         return ApprovedOperationRequester.ChecksRequesterRights(OperationId) && !string.IsNullOrWhiteSpace(context.ApprovedProposalId)
             ? [.. grants, FolderOperationCredential.ProposalGrant(context.ApprovedProposalId)]
             : grants;
     }
 
     private string? ResolveLoopbackCredentialName(
-        ClaimsPrincipal user, OperationPolicyContext context, (string Method, string AbsolutePath) route)
+        ClaimsPrincipal user, OperationPolicyContext context, (string Method, string ReceivedPath) route)
     {
         if (!string.IsNullOrWhiteSpace(context.ApprovedProposalId))
         {
@@ -399,7 +399,7 @@ internal sealed class AdminOperateOperationExecutor : IOperationExecutor, IOpera
         return _definition.SideEffect == OperationSideEffectClass.ReadOnly
             && _adminApiKeyStore is not null
             && !AdminApiKeyPermission.IsSafeMethod(route.Method)
-            && !AdminApiKeyPermission.IsAuthorized(user, route.Method, route.AbsolutePath)
+            && !AdminApiKeyPermission.IsAuthorized(user, route.Method, route.ReceivedPath)
             ? $"read-operation:{OperationId}"
             : null;
     }
