@@ -2,7 +2,6 @@ import os
 import json
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import tempfile
 import unittest
@@ -574,17 +573,24 @@ class StoreProfileWorkflowTests(unittest.TestCase):
                 self.assertEqual(result.stdout, 'ghcr.io/honua/server:' + source)
 
     @staticmethod
+    def _install_manifest_scripts(root: Path, retry_budget: int) -> None:
+        library = root / 'scripts/ci/lib/retry-registry.sh'
+        library.parent.mkdir(parents=True)
+        source = (ROOT / 'scripts/ci/lib/retry-registry.sh').read_text(encoding='utf-8')
+        library.write_text(source.replace('retry_budget_seconds=480', f'retry_budget_seconds={retry_budget}'),
+                           encoding='utf-8')
+        (root / 'scripts/ci/immutable-container-tags.py').write_text(
+            'import sys\nprint(sys.stdin.read(), end="")\n', encoding='utf-8')
+
+    @classmethod
     def _run_manifest_with_fake_docker(
-            script: str, tags: list[str], refusals: tuple[int, str] = (2, 'unexpected status: 429 Too Many Requests'),
+            cls, script: str, tags: list[str], refusals: tuple[int, str] = (2, 'unexpected status: 429 Too Many Requests'),
             *, refused: str = 'docker.io/honuaio/honua-server:nightly-jit-abc1234-full-amd64', retry_budget: int = 480
     ) -> tuple[subprocess.CompletedProcess[str], list[str], list[str]]:
         failures, error = refusals
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / 'scripts/ci/lib').mkdir(parents=True)
-            shutil.copy(ROOT / 'scripts/ci/lib/retry-registry.sh', root / 'scripts/ci/lib')
-            (root / 'scripts/ci/immutable-container-tags.py').write_text(
-                'import sys\nprint(sys.stdin.read(), end="")\n', encoding='utf-8')
+            cls._install_manifest_scripts(root, retry_budget)
             log, sleeps, attempts = root / 'docker.log', root / 'sleeps.log', root / 'attempts'
             attempts.write_text('0', encoding='utf-8')
             bin_dir = root / 'bin'
@@ -611,9 +617,6 @@ class StoreProfileWorkflowTests(unittest.TestCase):
                 'FAILURES': str(failures), 'REGISTRY_ERROR': error, 'REFUSED': refused,
                 'GITHUB_OUTPUT': str(root / 'output'), 'ECS_ONLY': 'false',
             }
-            library = root / 'scripts/ci/lib/retry-registry.sh'
-            library.write_text(library.read_text(encoding='utf-8').replace(
-                'retry_budget_seconds=480', f'retry_budget_seconds={retry_budget}'), encoding='utf-8')
             result = subprocess.run(['bash', '-c', script], cwd=root, env=env, text=True, capture_output=True)
             calls = log.read_text(encoding='utf-8').splitlines() if log.exists() else []
             delays = sleeps.read_text(encoding='utf-8').splitlines() if sleeps.exists() else []
