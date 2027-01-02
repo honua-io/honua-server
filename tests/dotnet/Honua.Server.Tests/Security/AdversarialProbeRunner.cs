@@ -40,89 +40,101 @@ internal static class AdversarialProbeRunner
 
     internal static void RunProbe(ProbeCase probe, List<string> findings)
     {
-        var threw = false;
-        try
-        {
-            probe.Act();
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            threw = true;
-            if (!probe.IsExpected(ex))
-            {
-                findings.Add($"[{probe.Label}] Unexpected {ex.GetType().Name}: {ex.Message} | input={Clip(probe.Input)}");
-            }
-        }
-        finally
-        {
-            if (probe.RequireThrow && !threw)
-            {
-                findings.Add($"[{probe.Label}] ACCEPTED invalid input without throwing | input={Clip(probe.Input)}");
-            }
-        }
+        var judge = new ProbeJudge(probe.Label, Clip(probe.Input), findings);
+        var first = Catch(probe.Act);
+        judge.Outcome(first, probe.IsExpected, probe.RequireThrow);
 
-        var cpuTime = MeasureCpuTime(probe.Act);
-        if (cpuTime > MaxSingleCallCpuTime)
-        {
-            findings.Add($"[{probe.Label}] Slow ({cpuTime.TotalMilliseconds:F0}ms of CPU) | input={Clip(probe.Input)}");
-        }
+        var (repeated, cpuTime) = Measure(probe.Act);
+        judge.Repeat(first, repeated);
+        judge.Cost(cpuTime);
     }
 
     internal static async Task RunAsyncProbe(AsyncProbeCase probe, List<string> findings)
     {
-        var threw = false;
+        var judge = new ProbeJudge(probe.Label, Clip(probe.Input), findings);
+        var first = await CatchAsync(probe.Act);
+        judge.Outcome(first, probe.IsExpected, probe.RequireThrow);
+
+        var work = Task.CompletedTask;
+        var (thrown, cpuTime) = Measure(() => work = probe.Act());
+        if (!work.IsCompleted)
+        {
+            judge.Report("left the calling thread, so its CPU time is unknown");
+        }
+
+        judge.Repeat(first, thrown ?? await CatchAsync(() => work));
+        judge.Cost(cpuTime);
+    }
+
+    private readonly record struct ProbeJudge(string Label, string ShownInput, List<string> Findings)
+    {
+        internal void Report(string finding) => Findings.Add($"[{Label}] {finding} | input={ShownInput}");
+
+        internal void Outcome(Exception? thrown, Func<Exception, bool> isExpected, bool requireThrow)
+        {
+            if (thrown is null && requireThrow)
+            {
+                Report("ACCEPTED invalid input without throwing");
+            }
+            else if (thrown is not null && !isExpected(thrown))
+            {
+                Report($"Unexpected {thrown.GetType().Name}: {thrown.Message}");
+            }
+        }
+
+        internal void Repeat(Exception? first, Exception? repeated)
+        {
+            if (repeated is not null && repeated.GetType() != first?.GetType())
+            {
+                Report($"Unexpected {repeated.GetType().Name} on the second call only: {repeated.Message}");
+            }
+        }
+
+        internal void Cost(TimeSpan cpuTime)
+        {
+            if (cpuTime > MaxSingleCallCpuTime)
+            {
+                Report($"Slow ({cpuTime.TotalMilliseconds:F0}ms of CPU)");
+            }
+        }
+    }
+
+    private static Exception? Catch(Action act)
+    {
         try
         {
-            await probe.Act();
+            act();
+            return null;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            threw = true;
-            if (!probe.IsExpected(ex))
-            {
-                findings.Add($"[{probe.Label}] Unexpected {ex.GetType().Name}: {ex.Message} | input={Clip(probe.Input)}");
-            }
+            return ex;
         }
-        finally
-        {
-            if (probe.RequireThrow && !threw)
-            {
-                findings.Add($"[{probe.Label}] ACCEPTED invalid input without throwing | input={Clip(probe.Input)}");
-            }
-        }
+    }
 
-        var work = Task.CompletedTask;
-        var cpuTime = MeasureCpuTime(() => work = probe.Act());
-        if (!work.IsCompleted)
+    private static async Task<Exception?> CatchAsync(Func<Task> act)
+    {
+        try
         {
-            findings.Add($"[{probe.Label}] left the calling thread, so its CPU time is unknown | input={Clip(probe.Input)}");
+            await act();
+            return null;
         }
-
-        await work.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-        if (cpuTime > MaxSingleCallCpuTime)
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            findings.Add($"[{probe.Label}] Slow ({cpuTime.TotalMilliseconds:F0}ms of CPU) | input={Clip(probe.Input)}");
+            return ex;
         }
     }
 
     // CPU time of this thread, on a call that is already compiled: waiting for a busy machine and
     // first-call compilation do not count, a parse whose cost explodes does.
-    private static TimeSpan MeasureCpuTime(Action act)
+    private static (Exception? Thrown, TimeSpan CpuTime) Measure(Action act)
     {
         var start = ThreadCpuTime();
-        try
-        {
-            act();
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            // The caller judged the outcome of the same input on its first call.
-        }
-
-        return ThreadCpuTime() - start;
+        var thrown = Catch(act);
+        return (thrown, ThreadCpuTime() - start);
     }
 
-    internal static TimeSpan ThreadCpuTime()
+    private static TimeSpan ThreadCpuTime()
     {
         const int linuxThreadCpuClock = 3;
         const int macOSThreadCpuClock = 16;
