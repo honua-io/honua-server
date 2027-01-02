@@ -21,7 +21,6 @@ namespace Honua.Server.Tests.Features.Streaming;
 public sealed class FeatureStreamConformanceEndpointsTests : IAsyncLifetime
 {
     private const string RunsPath = "/api/v1/streaming/conformance/runs";
-    private const string ResetPath = "/api/v1/admin/streaming/conformance/reset";
     private const string RunTokenHeader = "X-Honua-Conformance-Run-Token";
     private const string TestRevision = "0123456789abcdef0123456789abcdef01234567";
 

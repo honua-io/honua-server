@@ -992,18 +992,15 @@ public sealed partial class TemporaryFileServiceTests : IDisposable
         private readonly ConcurrentDictionary<string, byte[]> _payloads = new(StringComparer.Ordinal);
 
         private readonly TimeSpan _uploadDelay;
-        private readonly bool _completeUploads;
         private readonly Exception? _listFilesException;
 
         public FakeCloudFileStorage(
             CloudStorageProvider provider,
             TimeSpan? uploadDelay = null,
-            bool completeUploads = true,
             Exception? listFilesException = null)
         {
             Provider = provider;
             _uploadDelay = uploadDelay ?? TimeSpan.Zero;
-            _completeUploads = completeUploads;
             _listFilesException = listFilesException;
         }
 
@@ -1049,11 +1046,7 @@ public sealed partial class TemporaryFileServiceTests : IDisposable
 
         public async Task<UploadResult> UploadAsync(ByteArrayUploadRequest request, CancellationToken cancellationToken = default)
         {
-            if (!_completeUploads)
-            {
-                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
-            }
-            else if (_uploadDelay > TimeSpan.Zero)
+            if (_uploadDelay > TimeSpan.Zero)
             {
                 await Task.Delay(_uploadDelay, cancellationToken);
             }
