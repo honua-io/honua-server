@@ -202,6 +202,7 @@ def _run_steps(
         return EXIT_HARNESS_ERROR
 
     # --- 2. Pinned source (git clone or immutable baked pack root) ---------
+    cancellation.raise_if_cancelled()
     effective_root = source_root
     restored_packages: Path | None = None
     if spec.source_mode == SOURCE_MODE_BAKED:
@@ -221,6 +222,7 @@ def _run_steps(
             return EXIT_HARNESS_ERROR
 
     # --- 3. Scoped client, THEN scrub credentials BEFORE pip/weights/user code
+    cancellation.raise_if_cancelled()
     state["phase"] = "client"
     journal.phase("client")
     try:
@@ -240,6 +242,7 @@ def _run_steps(
         assert_credentials_stripped()
 
     # --- 4. Restore extra deps (SDK + geo already baked in) ----------------
+    cancellation.raise_if_cancelled()
     if spec.source_mode != SOURCE_MODE_BAKED:
         state["phase"] = "dependencies"
         journal.phase("dependencies")
@@ -252,6 +255,7 @@ def _run_steps(
             return EXIT_HARNESS_ERROR
 
     # --- 4.5. Model weights staging (capability-authenticated) -------------
+    cancellation.raise_if_cancelled()
     staged_inputs: dict[str, Path] = {}
     if spec.weights_artifact and spec.weights_sha256:
         state["phase"] = "models"
@@ -274,6 +278,7 @@ def _run_steps(
             return EXIT_HARNESS_ERROR
 
     # --- 5. Load entrypoint + run -----------------------------------------
+    cancellation.raise_if_cancelled()
     state["phase"] = "execute"
     journal.phase("execute")
     workdir.mkdir(parents=True, exist_ok=True)
@@ -305,6 +310,7 @@ def _run_steps(
         return EXIT_HARNESS_ERROR
 
     try:
+        cancellation.raise_if_cancelled()
         result = func(context)
     except JobCancelled as exc:
         _log_cancellation(log, received_signals, exc)
