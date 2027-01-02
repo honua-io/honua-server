@@ -8,6 +8,9 @@ internal static partial class Wfs20DispatcherLog
     [LoggerMessage(Level = LogLevel.Warning, Message = "Invalid WFS 2.0 XML request body")]
     public static partial void InvalidXmlRequestBody(ILogger logger, Exception exception);
 
+    [LoggerMessage(Level = LogLevel.Warning, Message = "WFS request type names were refused")]
+    public static partial void TypeNamesRefused(ILogger logger, Exception exception);
+
     [LoggerMessage(Level = LogLevel.Error, Message = "Failed to process WFS 2.0 request")]
     public static partial void WfsRequestFailed(ILogger logger, Exception exception);
 

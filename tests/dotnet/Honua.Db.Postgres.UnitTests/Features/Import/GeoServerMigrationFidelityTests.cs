@@ -255,17 +255,31 @@ public sealed class GeoServerMigrationFidelityTests
     [Fact]
     public async Task ImportConfigurationAsync_WhenTheImportStopsAfterItsRunStarted_RecordsTheRunAsFailed()
     {
-        var runCatalog = new RecordingRunCatalog { RejectSuccess = true };
+        var runCatalog = new RecordingRunCatalog();
         using var handler = new DictionaryHttpHandler(BuildBaseResponses());
         using var httpClient = new HttpClient(handler);
         var service = CreateService(httpClient, new ServiceStubs { RunCatalog = runCatalog.Object });
+        var failingProgress = new FailingProgressAfterStep();
 
-        var result = await service.ImportConfigurationAsync(BuildApplyRequest() with { JobId = "job7016" });
+        var result = await service.ImportConfigurationAsync(
+            BuildApplyRequest() with { JobId = "job7016" },
+            failingProgress);
 
         result.Success.Should().BeFalse();
         runCatalog.CompletedRuns.Should().ContainSingle()
             .Which.Should().Match<(string RunId, MigrationRunStatus Status, string? Fingerprint, string? Body)>(run =>
                 run.RunId == "geoserver-run-job7016" && run.Status == MigrationRunStatus.Failed);
+    }
+
+    private sealed class FailingProgressAfterStep : IProgress<GeoServerImportProgress>
+    {
+        public void Report(GeoServerImportProgress value)
+        {
+            if (value.ResourcesProcessed > 0)
+            {
+                throw new InvalidOperationException("Simulated failure after migration run started.");
+            }
+        }
     }
 
     private static GeoServerImportRequest BuildApplyRequest()

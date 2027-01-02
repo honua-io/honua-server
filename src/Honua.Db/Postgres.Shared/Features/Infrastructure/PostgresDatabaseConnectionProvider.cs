@@ -22,7 +22,7 @@ internal sealed class PostgresDatabaseConnectionProvider(
     NpgsqlDataSource dataSource,
     ILogger<PostgresDatabaseConnectionProvider> logger,
     ISchemaContext? schemaContext = null,
-    IActiveDbConnectionTracker? activeDbConnectionTracker = null) : IAdoNetDatabaseConnectionProvider
+    IActiveDbConnectionTracker? activeDbConnectionTracker = null) : IAdoNetDatabaseConnectionProvider, IDirectHealthProbeConnectionProvider
 {
     // ActivitySource for tracing connection operations (same name as HonuaTelemetry for correlation)
     private static readonly ActivitySource _activitySource = new("Honua", "1.0.0");
@@ -69,7 +69,7 @@ internal sealed class PostgresDatabaseConnectionProvider(
         {
             throw new ServiceUnavailableException(
                 "Database connection failed.",
-                ResiliencePolicyOptions.Default.RetryAfterSeconds);
+                ResiliencePolicies.ConnectionDefaults.RetryAfterSeconds);
         }
         // Intentionally generic: this is the connection-open boundary, so any failure (auth,
         // network, pool exhaustion, etc.) is mapped to the shared ServiceUnavailableException
@@ -116,6 +116,12 @@ internal sealed class PostgresDatabaseConnectionProvider(
         activity?.SetStatus(ActivityStatusCode.Ok);
 
         return connection;
+    }
+
+    public async Task<DirectHealthProbeLease> OpenHealthProbeConnectionAsync(CancellationToken cancellationToken = default)
+    {
+        var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return new DirectHealthProbeLease(connection, () => ResiliencePolicies.ResetConnectionCircuitBreaker(_dataSource));
     }
 
     public async Task<(DbConnection Connection, DbTransaction Transaction)> OpenTransactionAsync(

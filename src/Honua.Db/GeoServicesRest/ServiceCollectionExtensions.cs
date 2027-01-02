@@ -39,7 +39,7 @@ public static class ServiceCollectionExtensions
             .AddHttpClient<IGeoServicesRestFeatureClient, GeoServicesRestFeatureClient>(GeoServicesRestServiceClientName.Default)
             .ConfigurePrimaryHttpMessageHandler(
                 static () => PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(GeoServicesRestOutboundGuard.PinnedDnsOptions))
-            .ConfigureHttpClient(static client => client.Timeout = TimeSpan.FromSeconds(30))
+            .ConfigureHttpClient(static client => client.Timeout = GeoServicesRestFeatureClient.DefaultRequestTimeout)
             .AddHttpResiliencePolicy("arcgis-rest");
 
         services.AddScoped<GeoServicesRestFeatureStore>(sp => new GeoServicesRestFeatureStore(

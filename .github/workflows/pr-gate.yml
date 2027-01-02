@@ -1052,7 +1052,8 @@ jobs:
     # pr-gate outputs, so they start when that producer finishes instead of
     # waiting for Build and tests (median 2.4 min later on 15-17 Nov).
     needs: [affected-shards-select, server-test-producer, runner-select, flake-quarantine]
-    # Every shard runs on the build host when fresh pool proof and
+    # Every shard whose measured time fits that pool (pr_heavy_placement in
+    # ci-shards.json) runs on the build host when fresh pool proof and
     # vars.HONUA_HEAVY_RUNNER are present (<= 8 shards 100% heavy; > 8 shards
     # split 80/20 overflow/heavy onto optional vars.HONUA_PR_OVERFLOW_RUNNER);
     # forks and offline-host runs stay hosted. heavy_ready comes from runner-select.
@@ -1080,7 +1081,9 @@ jobs:
           POSTGRES_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}
           POSTGRES_DB: honua_test
           # Test hosts in a shard share this server; match the PostgresFixture container limit.
-          POSTGRES_INITDB_ARGS: -c max_connections=200
+          # It is discarded with the job, so it does not flush to disk: each test database clone writes
+          # about 16 MB of log, and waiting for that on a shared disk times shards out.
+          POSTGRES_INITDB_ARGS: -c max_connections=200 -c fsync=off
           POSTGIS_GDAL_ENABLED_DRIVERS: ENABLE_ALL
         # An ephemeral host port: several self-hosted runners share one host.
         ports:
@@ -1265,7 +1268,7 @@ jobs:
     # Held shards keep <= 8-shard lanes 100% on heavy and split > 8-shard lanes
     # 80/20 onto optional vars.HONUA_PR_OVERFLOW_RUNNER (falling through to
     # vars.HONUA_HEAVY_RUNNER); pr-gate uploads artifacts remotely for any
-    # project with an overflow consumer. Forks and offline-host runs stay hosted.
+    # project with an overflow or hosted consumer. Forks and offline-host runs stay hosted.
     runs-on: ${{ needs.pr-gate.outputs.heavy_ready == 'true' && matrix.heavy && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && (matrix.runner_pool == 'overflow' && vars.HONUA_PR_OVERFLOW_RUNNER && fromJSON(vars.HONUA_PR_OVERFLOW_RUNNER) || vars.HONUA_HEAVY_RUNNER && fromJSON(vars.HONUA_HEAVY_RUNNER)) || 'ubuntu-latest' }}
     # The shard's OWN outer budget from .github/ci-shards.json, exactly as
     # ci.yml::server-tests applies it. Substituting a flat cap here would make
@@ -1290,7 +1293,9 @@ jobs:
           POSTGRES_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}
           POSTGRES_DB: honua_test
           # Test hosts in a shard share this server; match the PostgresFixture container limit.
-          POSTGRES_INITDB_ARGS: -c max_connections=200
+          # It is discarded with the job, so it does not flush to disk: each test database clone writes
+          # about 16 MB of log, and waiting for that on a shared disk times shards out.
+          POSTGRES_INITDB_ARGS: -c max_connections=200 -c fsync=off
           POSTGIS_GDAL_ENABLED_DRIVERS: ENABLE_ALL
         # An ephemeral host port: several self-hosted runners share one host.
         ports:

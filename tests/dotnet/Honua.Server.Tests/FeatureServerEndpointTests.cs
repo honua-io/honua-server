@@ -782,6 +782,7 @@ public sealed partial class FeatureServerEndpointTests
             content, FeatureServerJsonContext.Default.QueryResponse);
         queryResponse.Should().NotBeNull();
         queryResponse!.Features.Should().NotBeNull();
+        ExtractObjectIds(queryResponse).Should().Equal(1);
         queryResponse.ObjectIdFieldName.Should().NotBeNullOrEmpty();
         queryResponse.Fields.Should().NotBeNullOrEmpty();
         queryResponse.DisplayFieldName.Should().NotBeNullOrWhiteSpace();
@@ -912,6 +913,7 @@ public sealed partial class FeatureServerEndpointTests
             responseContent, FeatureServerJsonContext.Default.QueryResponse);
         queryResponse.Should().NotBeNull();
         queryResponse!.Features.Should().NotBeNull();
+        ExtractObjectIds(queryResponse).Should().Equal(1);
     }
 
     [IntegrationTest]
@@ -2247,14 +2249,11 @@ public sealed partial class FeatureServerEndpointTests
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
     public async Task QueryFeatures_WithPointGeometryIntersects_ReturnsFilteredFeatures()
     {
-        // Arrange - Point geometry in GeoServices REST JSON format
-        var pointGeometry = @"{""x"":-122.4194,""y"":37.7749}"; // San Francisco coordinates
+        var pointGeometry = @"{""x"":-122.5,""y"":37.5}";
 
-        // Act
         var response = await _fixture.Client.GetAsync(
             $"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/query?geometry={Uri.EscapeDataString(pointGeometry)}&spatialRel=esriSpatialRelIntersects&f=json");
 
-        // Assert
         response.Be200Ok();
 
         var responseContent = await response.Content.ReadAsStringAsync();
@@ -2263,8 +2262,7 @@ public sealed partial class FeatureServerEndpointTests
 
         queryResponse.Should().NotBeNull();
         queryResponse!.Features.Should().NotBeNull();
-        // Spatial filtering should work even with our simple test data
-        queryResponse.Features.Should().NotBeNull();
+        ExtractObjectIds(queryResponse).Should().Equal(1);
     }
 
     [IntegrationTest]
@@ -2272,7 +2270,6 @@ public sealed partial class FeatureServerEndpointTests
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
     public async Task QueryFeatures_PostWithPolygonGeometryContains_ReturnsContainedFeatures()
     {
-        // Arrange - Polygon geometry around San Francisco Bay Area
         var json = """
             {
                 "geometry": "{\"rings\":[[[-123.0,37.0],[-122.0,37.0],[-122.0,38.0],[-123.0,38.0],[-123.0,37.0]]]}",
@@ -2283,10 +2280,8 @@ public sealed partial class FeatureServerEndpointTests
             """;
         using var content = new StringContent(json, Encoding.UTF8, "application/json");
 
-        // Act
         var response = await _fixture.Client.PostAsync($"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/query", content);
 
-        // Assert
         response.Be200Ok();
 
         var responseContent = await response.Content.ReadAsStringAsync();
@@ -2295,6 +2290,7 @@ public sealed partial class FeatureServerEndpointTests
 
         queryResponse.Should().NotBeNull();
         queryResponse!.Features.Should().NotBeNull();
+        ExtractObjectIds(queryResponse).Should().BeEquivalentTo([1L, 2L, 5L]);
     }
 
     [Theory]
@@ -2362,15 +2358,12 @@ public sealed partial class FeatureServerEndpointTests
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
     public async Task QueryFeatures_WithSpatialAndAttributeFilters_ReturnsFilteredFeatures()
     {
-        // Arrange
-        var pointGeometry = @"{""x"":-122.4,""y"":37.7}";
-        var whereClause = "name='Test Feature'";
+        var envelopeGeometry = @"{""xmin"":-123.0,""ymin"":37.0,""xmax"":-122.0,""ymax"":38.0}";
+        var whereClause = "category='test'";
 
-        // Act
         var response = await _fixture.Client.GetAsync(
-            $"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/query?geometry={Uri.EscapeDataString(pointGeometry)}&where={Uri.EscapeDataString(whereClause)}&f=json");
+            $"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/query?geometry={Uri.EscapeDataString(envelopeGeometry)}&geometryType=esriGeometryEnvelope&where={Uri.EscapeDataString(whereClause)}&f=json");
 
-        // Assert
         response.Be200Ok();
 
         var responseContent = await response.Content.ReadAsStringAsync();
@@ -2379,6 +2372,7 @@ public sealed partial class FeatureServerEndpointTests
 
         queryResponse.Should().NotBeNull();
         queryResponse!.Features.Should().NotBeNull();
+        ExtractObjectIds(queryResponse).Should().BeEquivalentTo([1L, 5L]);
     }
 
 
@@ -2682,7 +2676,7 @@ public sealed partial class FeatureServerEndpointTests
         // Arrange - LineString geometry in GeoServices REST JSON format
         var json = """
             {
-                "geometry": "{\"paths\":[[[-122.5,37.7],[-122.4,37.8],[-122.3,37.9]]]}",
+                "geometry": "{\"paths\":[[[-122.5,37.5],[-122.4,37.8],[-122.3,37.8]]]}",
                 "geometryType": "esriGeometryPolyline",
                 "spatialRel": "esriSpatialRelIntersects",
                 "returnGeometry": true,
@@ -2691,10 +2685,8 @@ public sealed partial class FeatureServerEndpointTests
             """;
         using var content = new StringContent(json, Encoding.UTF8, "application/json");
 
-        // Act
         var response = await _fixture.Client.PostAsync($"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/query", content);
 
-        // Assert
         response.Be200Ok();
 
         var responseContent = await response.Content.ReadAsStringAsync();
@@ -2703,6 +2695,7 @@ public sealed partial class FeatureServerEndpointTests
 
         queryResponse.Should().NotBeNull();
         queryResponse!.Features.Should().NotBeNull();
+        ExtractObjectIds(queryResponse).Should().BeEquivalentTo([1L, 5L]);
     }
 
     [IntegrationTest]
@@ -2710,10 +2703,9 @@ public sealed partial class FeatureServerEndpointTests
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
     public async Task QueryFeatures_WithMultiPointGeometry_ReturnsValidResponse()
     {
-        // Arrange - MultiPoint geometry
         var json = """
             {
-                "geometry": "{\"points\":[[-122.4,37.8],[-122.3,37.9]]}",
+                "geometry": "{\"points\":[[-122.5,37.5],[-122.3,37.8]]}",
                 "geometryType": "esriGeometryMultipoint",
                 "spatialRel": "esriSpatialRelIntersects",
                 "returnGeometry": true,
@@ -2722,10 +2714,8 @@ public sealed partial class FeatureServerEndpointTests
             """;
         using var content = new StringContent(json, Encoding.UTF8, "application/json");
 
-        // Act
         var response = await _fixture.Client.PostAsync($"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/query", content);
 
-        // Assert
         response.Be200Ok();
 
         var responseContent = await response.Content.ReadAsStringAsync();
@@ -2734,6 +2724,7 @@ public sealed partial class FeatureServerEndpointTests
 
         queryResponse.Should().NotBeNull();
         queryResponse!.Features.Should().NotBeNull();
+        ExtractObjectIds(queryResponse).Should().BeEquivalentTo([1L, 5L]);
     }
 
     [IntegrationTest]
@@ -2741,7 +2732,6 @@ public sealed partial class FeatureServerEndpointTests
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
     public async Task QueryFeatures_WithEnvelopeGeometry_ReturnsValidResponse()
     {
-        // Arrange - Envelope geometry (bounding box)
         var json = """
             {
                 "geometry": "{\"xmin\":-123.0,\"ymin\":37.0,\"xmax\":-122.0,\"ymax\":38.0}",
@@ -2753,10 +2743,8 @@ public sealed partial class FeatureServerEndpointTests
             """;
         using var content = new StringContent(json, Encoding.UTF8, "application/json");
 
-        // Act
         var response = await _fixture.Client.PostAsync($"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/query", content);
 
-        // Assert
         response.Be200Ok();
 
         var responseContent = await response.Content.ReadAsStringAsync();
@@ -2765,6 +2753,7 @@ public sealed partial class FeatureServerEndpointTests
 
         queryResponse.Should().NotBeNull();
         queryResponse!.Features.Should().NotBeNull();
+        ExtractObjectIds(queryResponse).Should().BeEquivalentTo([1L, 2L, 5L]);
     }
 
     [IntegrationTest]
@@ -2772,10 +2761,9 @@ public sealed partial class FeatureServerEndpointTests
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
     public async Task QueryFeatures_WithMultiPolygonGeometry_ReturnsValidResponse()
     {
-        // Arrange - MultiPolygon geometry (two separate polygons)
         var json = """
             {
-                "geometry": "{\"rings\":[[[-123.0,37.0],[-122.5,37.0],[-122.5,37.5],[-123.0,37.5],[-123.0,37.0]],[[-122.3,37.6],[-121.8,37.6],[-121.8,38.1],[-122.3,38.1],[-122.3,37.6]]]}",
+                "geometry": "{\"rings\":[[[-123.0,37.0],[-122.4,37.0],[-122.4,37.6],[-123.0,37.6],[-123.0,37.0]],[[-122.4,37.65],[-121.8,37.65],[-121.8,38.1],[-122.4,38.1],[-122.4,37.65]]]}",
                 "geometryType": "esriGeometryPolygon",
                 "spatialRel": "esriSpatialRelContains",
                 "returnGeometry": true,
@@ -2784,10 +2772,8 @@ public sealed partial class FeatureServerEndpointTests
             """;
         using var content = new StringContent(json, Encoding.UTF8, "application/json");
 
-        // Act
         var response = await _fixture.Client.PostAsync($"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/query", content);
 
-        // Assert
         response.Be200Ok();
 
         var responseContent = await response.Content.ReadAsStringAsync();
@@ -2796,6 +2782,7 @@ public sealed partial class FeatureServerEndpointTests
 
         queryResponse.Should().NotBeNull();
         queryResponse!.Features.Should().NotBeNull();
+        ExtractObjectIds(queryResponse).Should().BeEquivalentTo([1L, 5L]);
     }
 
     [IntegrationTest]
@@ -4687,6 +4674,59 @@ public sealed partial class FeatureServerEndpointTests
         result.DeleteResults![0].Success.Should().BeTrue();
         result.DeleteResults[0].ObjectId.Should().Be(objectId);
     }
+
+    [IntegrationTheory]
+    [InlineData("\"\"")]
+    [InlineData("\"   \"")]
+    [InlineData("[]")]
+    [Operation(Operations.BulkCreate)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/addFeatures")]
+    public async Task AddFeatures_JsonBodyWithEmptyDatumTransformationDefault_AppliesEdit(string rawDatumTransformation)
+    {
+        await UseIsolatedApplicationAsync();
+        var name = $"datum-add-{Guid.NewGuid():N}";
+        var payload = $$$"""{"features":[{"attributes":{"name":"{{{name}}}"}}],"datumTransformation":{{{rawDatumTransformation}}},"f":"json"}""";
+        using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+        var response = await _fixture.Client.PostAsync($"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/addFeatures", content);
+
+        response.Be200Ok();
+        var result = JsonSerializer.Deserialize(await response.Content.ReadAsStringAsync(), FeatureServerJsonContext.Default.ApplyEditsResponse);
+        result!.AddResults.Should().ContainSingle(item => item.Success);
+        (await CountFeaturesNamedAsync(name)).Should().Be(1);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.BulkUpdate)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/updateFeatures")]
+    public async Task EditEndpoints_JsonBodyWithDatumTransformation_HandlesEmptyDefaultsAndRejectsNonEmpty()
+    {
+        await UseIsolatedApplicationAsync();
+        var rejectName = $"datum-reject-{Guid.NewGuid():N}";
+        using (var bad = new StringContent($$$"""{"features":[{"attributes":{"name":"{{{rejectName}}}"}}],"datumTransformation":1241,"f":"json"}""", Encoding.UTF8, "application/json"))
+        {
+            var rejected = await _fixture.Client.PostAsync($"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/addFeatures", bad);
+            await rejected.AssertGeoServicesErrorAsync(400);
+            (await rejected.Content.ReadAsStringAsync()).Should().Contain("datumTransformation is not supported");
+        }
+
+        using var applyContent = new StringContent($$$"""{"adds":[{"attributes":{"name":"datum-apply-{{{Guid.NewGuid():N}}}"}}],"datumTransformation":[],"f":"json"}""", Encoding.UTF8, "application/json");
+        var applyResponse = await _fixture.Client.PostAsync($"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/applyEdits", applyContent);
+        applyResponse.Be200Ok();
+        var objectId = JsonSerializer.Deserialize(await applyResponse.Content.ReadAsStringAsync(), FeatureServerJsonContext.Default.ApplyEditsResponse)!.AddResults![0].ObjectId!.Value;
+
+        using var updateContent = new StringContent($$$"""{"features":[{"attributes":{"objectid":{{{objectId}}},"name":"datum-upd-{{{Guid.NewGuid():N}}}"}}],"datumTransformation":[],"f":"json"}""", Encoding.UTF8, "application/json");
+        (await _fixture.Client.PostAsync($"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/updateFeatures", updateContent)).Be200Ok();
+
+        using var deleteContent = new StringContent($$$"""{"objectIds":[{{{objectId}}}],"datumTransformation":"","f":"json"}""", Encoding.UTF8, "application/json");
+        var deleteResponse = await _fixture.Client.PostAsync($"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/deleteFeatures", deleteContent);
+        deleteResponse.Be200Ok();
+        JsonSerializer.Deserialize(await deleteResponse.Content.ReadAsStringAsync(), FeatureServerJsonContext.Default.ApplyEditsResponse)!.DeleteResults.Should().ContainSingle(item => item.Success && item.ObjectId == objectId);
+    }
+
+    private static long[] ExtractObjectIds(QueryResponse queryResponse)
+        => queryResponse.Features!
+            .Select(feature => ReadObjectIdValue(feature.Attributes["objectid"]))
+            .ToArray();
 
     private static long ReadObjectIdValue(object? value)
     {

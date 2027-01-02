@@ -92,7 +92,7 @@ def local_only_projects(request: LocalOnlyRequest):
         return []
     include = affected_shards.matrix_include(request.matrix_result, request.config)
     placed = affected_shards.place_heavy_shards(
-        include, affected_shards.time_budget.load_heavy_slowdown(request.config))
+        include, affected_shards.time_budget.load_heavy_placement(request.config))
     _, held = affected_shards.partition_producer_matrices(placed)
     consumers_by_project: dict[str, list[bool]] = {}
     for entry in held:

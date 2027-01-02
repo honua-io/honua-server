@@ -60,7 +60,7 @@ public sealed class OperatorCatalog : IOperatorCatalog
             // reproject(input) -> dataset|raster (same kind as input); required crs
             new(
                 Name: "reproject",
-                Inputs: ImmutableArray.Create(datasetInput),
+                Inputs: ImmutableArray.Create(datasetInput with { AlternativeType = rasterInput.Type }),
                 Parameters: ImmutableArray.Create(
                     new OperatorPort("crs", TypeRef.Intrinsic(SpecTypeKind.Crs), Required: true)),
                 Output: TypeRef.Intrinsic(SpecTypeKind.Unknown)),
