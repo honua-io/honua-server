@@ -54,6 +54,26 @@ public sealed class MetadataV2StyleResourceTests
 
     [UnitTest]
     [Operation(Operations.Query)]
+    public void BuildStyleResourceId_DistinctIdsThatSanitizeAlike_ProduceDistinctDeterministicIds()
+    {
+        var withSpace = MetadataV2StyleResourceFactory.BuildStyleResourceId("flood map");
+        var withSpaceAgain = MetadataV2StyleResourceFactory.BuildStyleResourceId("flood map");
+        var withDash = MetadataV2StyleResourceFactory.BuildStyleResourceId("flood-map");
+        var symbolsA = MetadataV2StyleResourceFactory.BuildStyleResourceId("!!!");
+        var symbolsB = MetadataV2StyleResourceFactory.BuildStyleResourceId("???");
+        var plainDefault = MetadataV2StyleResourceFactory.BuildStyleResourceId("default");
+
+        withSpace.Should().Be(withSpaceAgain);
+        withDash.Should().Be("style-flood-map");
+        withSpace.Should().NotBe(withDash);
+        plainDefault.Should().Be("style-default");
+        symbolsA.Should().NotBe(symbolsB);
+        symbolsA.Should().NotBe(plainDefault);
+        symbolsB.Should().NotBe(plainDefault);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
     public void Validate_StyleResourceIdsReferencingRealStyle_IsValid()
     {
         var graph = BuildGraphWithSharedStyle();
