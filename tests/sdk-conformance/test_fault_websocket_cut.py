@@ -258,6 +258,27 @@ class WebSocketCutProxyTests(unittest.TestCase):
         self.assertEqual((req["event"], resp["event"], resp["status"], resp["outcome"]), ("request", "response", 403, "forwarded"))
         self.assertLessEqual(req["at"], resp["at"])
 
+    def test_non_cut_faults_are_withdrawn_on_websocket_upgrade(self):
+        for fault_spec in (
+            {"id": "ws-delay", "kind": "delay", "milliseconds": 250, "times": 1},
+            {"id": "ws-next-link", "kind": "next-link", "times": 1},
+        ):
+            with self.subTest(kind=fault_spec["kind"]):
+                self.faults.clear()
+                self.faults.arm(fault_spec)
+                frame = ws_frame(b'{"type":"feature","n":1}')
+                seen_heads: list[bytes] = []
+                upstream = self._serve_frames(frame, seen_heads)
+                with self._open_ws(path="/api/v1/streaming/features") as client:
+                    payload = read_all(client)
+                upstream.join(timeout=2.0)
+                self.assertIn(b"101 Switching Protocols", payload)
+                described = self.faults.describe()[0]
+                self.assertEqual(described["remaining"], 1)
+                self.assertEqual(described["fired"], 0)
+                resp = self._logged()[-1]
+                self.assertEqual((resp["outcome"], resp["status"], resp["fault"]), ("forwarded", 101, None))
+
 
 if __name__ == "__main__":
     unittest.main()
