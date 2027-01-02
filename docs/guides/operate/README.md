@@ -21,7 +21,7 @@ The terminal client is the model seat, with a separate human approval principal.
 ## Make a protected change
 
 Review the intended change, the affected service and whether recovery is available,
-then have a separate authorized person approve it. Honua stages and checks a
+then have one authorized person approve it (the requester may approve unless `Operations:Approval:AllowSelfApproval` is set to `false`, in which case a second principal must approve). Honua stages and checks a
 supported change before activation, observes it for the declared protection
 window, and either confirms success or restores and verifies the previous version.
 The terminal and optional Console show progress from the same durable server
@@ -152,7 +152,7 @@ Current rung by concern:
 | Database bounded-admission pressure | L1 | Pressure read from the admission gate itself is measured against the limit, so no tune is offered; check database capacity and slow queries. A `db.tune_bounded_admission` action lowers one server task's target for 15 minutes, then the configured limit applies again. |
 | Deploy stuck in manual intervention | L2 when a prior revision is known | The finding can propose a rollback Deploy operation only when the previous revision is recorded. |
 | Platform release runtime divergence | L2 | The finding proposes a Deploy operation to the declared artifact. Compose uses live readback, including targets pinned to that declared artifact; other backends use the recorded revision for unpinned targets. |
-| Managed Compose service down or unready | L2 | `managed-compose-service-unhealthy` proposes a bounded `compose.restart_service` for the configured service after separate-principal approval and verifies readiness. |
+| Managed Compose service down or unready | L2 | `managed-compose-service-unhealthy` proposes a bounded `compose.restart_service` for the configured service after one authorized human approves (a second principal is required only when `Operations:Approval:AllowSelfApproval` is set to `false`) and verifies readiness. |
 | Platform release config skew | L1 | Explicit config pins cannot be cleared by runtime action; change configuration and redeploy. |
 | Key-ring access | L1 | `key-ring-unavailable` reports a failed wrap and unwrap probe against the configured key service. |
 | Sign-in provider discovery | L1 | `idp-unreachable` reports an enabled provider whose public HTTPS discovery document cannot be read or has a mismatched issuer. |
