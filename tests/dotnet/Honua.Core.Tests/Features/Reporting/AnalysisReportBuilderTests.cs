@@ -86,44 +86,41 @@ public sealed class AnalysisReportBuilderTests
     }
 
     [UnitTheory]
+    [InlineData("analytics.buffer-aggregate", GeoprocessingWorkflowStatus.Failed)]
+    [InlineData("analytics.buffer-aggregate", GeoprocessingWorkflowStatus.Cancelled)]
+    [InlineData("analytics.density", GeoprocessingWorkflowStatus.Failed)]
+    [InlineData("analytics.density", GeoprocessingWorkflowStatus.Cancelled)]
     [InlineData("generalization.dissolve", GeoprocessingWorkflowStatus.Failed)]
     [InlineData("generalization.dissolve", GeoprocessingWorkflowStatus.Cancelled)]
     [InlineData("surface.slope", GeoprocessingWorkflowStatus.Failed)]
     [InlineData("surface.slope", GeoprocessingWorkflowStatus.Cancelled)]
+    [InlineData("tooling.unknown", GeoprocessingWorkflowStatus.Failed)]
+    [InlineData("tooling.unknown", GeoprocessingWorkflowStatus.Cancelled)]
     [Operation(Operations.Metadata)]
-    public void Build_IncompleteSlopeOrDissolve_DoesNotClaimCompletion(
+    public void Build_IncompleteAnalysis_DoesNotClaimCompletion(
         string processId,
         GeoprocessingWorkflowStatus status)
     {
         var builder = CreateBuilder(out _);
-        var provenance = new ProvenanceRecord { Sources = [], ProcessDefinitions = [processId] };
-        var package = status == GeoprocessingWorkflowStatus.Failed
-            ? AnalysisResultPackage.CreateFailed(
-                resultPackageId: $"pkg-{processId}-{status}",
-                summary: new ResultSummary { Title = "Incomplete analysis" },
-                errors: [new GeoprocessingError { Kind = GeoprocessingErrorKind.ExecutionFailed, Message = "worker crashed" }],
-                provenance: provenance)
-            : AnalysisResultPackage.CreateCompleted(
-                resultPackageId: $"pkg-{processId}-{status}",
-                summary: new ResultSummary { Title = "Cancelled analysis" },
-                artifacts: [],
-                workspaceRefs: [],
-                provenance: provenance) with
-            { Status = GeoprocessingWorkflowStatus.Cancelled };
+        var error = status == GeoprocessingWorkflowStatus.Failed
+            ? new GeoprocessingError { Kind = GeoprocessingErrorKind.ExecutionFailed, Message = "worker crashed" }
+            : new GeoprocessingError { Kind = GeoprocessingErrorKind.Cancelled, Message = "cancelled by operator" };
+        var package = BuildIncompletePackage(processId, status, error);
 
         var report = builder.Build($"job-{processId}-{status}", package);
 
         var summary = report.Sections.OfType<NarrativeSection>().Single().DeterministicText;
         summary.Should().Contain("did not complete");
         summary.Should().Contain(status.ToString());
+        summary.Should().Contain(error.Message);
         summary.Should().NotContain("completed", "incomplete runs must not claim completion");
         summary.Should().NotContain("was computed", "incomplete slope runs must not claim slope was computed");
-        if (status == GeoprocessingWorkflowStatus.Failed)
-        {
-            report.Sections.OfType<TableSection>()
-                .Should().Contain(table => table.Columns.SequenceEqual(new[] { "Kind", "Message" }));
-            summary.Should().Contain("worker crashed");
-        }
+        summary.Should().NotContain("This run applied", "incomplete buffer runs must not claim success");
+        summary.Should().NotContain("Density binning ran", "incomplete density runs must not claim success");
+        var errorsTable = report.Sections.OfType<TableSection>()
+            .Should().ContainSingle(table => table.Columns.SequenceEqual(new[] { "Kind", "Message" })).Subject;
+        errorsTable.Rows.Should().ContainSingle(row =>
+            row.SequenceEqual(new[] { error.Kind.ToString(), error.Message }));
     }
 
     [UnitTest]
@@ -229,19 +226,17 @@ public sealed class AnalysisReportBuilderTests
         var report = builder.Build("job-large", package);
 
         var tables = report.Sections.OfType<TableSection>().ToList();
-        tables.Should().NotBeEmpty();
+        var artifactsTable = tables.Single(table =>
+            table.Columns.SequenceEqual(new[] { "Artifact ID", "Kind", "Label", "URI", "Content Type" }));
+        var assumptionsTable = tables.Single(table =>
+            table.Columns.SequenceEqual(new[] { "Assumption" }));
 
-        foreach (var table in tables)
+        foreach (var table in new[] { artifactsTable, assumptionsTable })
         {
-            table.Rows.Count.Should().BeLessThanOrEqualTo(configuredCap,
-                "operator-configured MaxTableRows must be the binding cap");
-            if (table.Rows.Count == configuredCap)
-            {
-                table.Rows.Count.Should().BeGreaterThan(200,
-                    "the configured cap must override the legacy template-local 200-row clamp");
-                table.TruncatedRowCount.Should().Be(packageRows - configuredCap,
-                    "the truncation count must reflect rows trimmed at the configured cap");
-            }
+            table.Rows.Should().HaveCount(configuredCap,
+                "operator-configured MaxTableRows above 200 must override any legacy template-local 200-row clamp");
+            table.TruncatedRowCount.Should().Be(packageRows - configuredCap,
+                "the truncation count must reflect rows trimmed at the configured cap");
         }
     }
 
@@ -309,11 +304,23 @@ public sealed class AnalysisReportBuilderTests
             assumptions: new[] { "Input places are in EPSG:4326." });
     }
 
+    private static AnalysisResultPackage BuildIncompletePackage(
+        string processId,
+        GeoprocessingWorkflowStatus status,
+        GeoprocessingError error)
+    {
+        var provenance = new ProvenanceRecord { Sources = [], ProcessDefinitions = [processId] };
+        return status == GeoprocessingWorkflowStatus.Failed
+            ? AnalysisResultPackage.CreateFailed($"pkg-{processId}-{status}", new ResultSummary { Title = "Incomplete analysis" }, [error], provenance)
+            : AnalysisResultPackage.CreateCompleted($"pkg-{processId}-{status}", new ResultSummary { Title = "Cancelled analysis" }, [], [], provenance) with
+            {
+                Status = GeoprocessingWorkflowStatus.Cancelled,
+                Errors = [error]
+            };
+    }
+
     private static AnalysisResultPackage BuildFailedGenericPackage()
     {
-        // Failed status hits the Errors table path on GenericAnalysisReportTemplate.
-        // Three of each so MaxTableRows=1 forces non-zero TruncatedRowCount on
-        // artifacts, assumptions, and errors.
         var artifacts = new[]
         {
             new ArtifactRef { ArtifactId = "a1", Kind = ArtifactKind.FeatureLayer, Label = "L1" },
@@ -344,8 +351,6 @@ public sealed class AnalysisReportBuilderTests
 
     private static AnalysisResultPackage BuildLargeGenericPackage(int rowCount)
     {
-        // Include rowCount artifacts and assumptions to exercise MaxTableRows
-        // values above 200.
         var artifacts = Enumerable
             .Range(0, rowCount)
             .Select(i => new ArtifactRef

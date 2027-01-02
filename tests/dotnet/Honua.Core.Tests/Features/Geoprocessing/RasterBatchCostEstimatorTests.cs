@@ -130,6 +130,53 @@ public sealed class RasterBatchCostEstimatorTests
             .Should().ContainSingle().Which.Value.Should().BeApproximately((double)completed.EstimatedCost!.Value, 1e-6);
     }
 
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(RasterBatchJobStatus.Submitted)]
+    [InlineData(RasterBatchJobStatus.Pending)]
+    [InlineData(RasterBatchJobStatus.Runnable)]
+    [InlineData(RasterBatchJobStatus.Starting)]
+    [InlineData(RasterBatchJobStatus.Running)]
+    [InlineData(RasterBatchJobStatus.Unknown)]
+    public void MapOutcome_NonTerminalOrUnknownStatus_DoesNotReturnSucceeded(RasterBatchJobStatus status)
+    {
+        RasterBatchCostEstimator.MapOutcome(status).Should().NotBe(RasterTelemetryOutcome.Succeeded);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(RasterBatchJobStatus.Succeeded, RasterTelemetryOutcome.Succeeded)]
+    [InlineData(RasterBatchJobStatus.Failed, RasterTelemetryOutcome.Failed)]
+    [InlineData(RasterBatchJobStatus.Cancelled, RasterTelemetryOutcome.Cancelled)]
+    public void MapOutcome_TerminalStatus_ReturnsMatchingOutcome(
+        RasterBatchJobStatus status,
+        RasterTelemetryOutcome expected)
+    {
+        RasterBatchCostEstimator.MapOutcome(status).Should().Be(expected);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void RecordBatchSubmission_NonTerminalStatus_DoesNotTagOutcomeAsSucceeded()
+    {
+        var recorded = new List<(string Name, double Value, Dictionary<string, object?> Tags)>();
+        using var listener = CaptureRasterBatchMetrics(recorded);
+
+        var submitted = new RasterBatchCostMetadata
+        {
+            RequestedVcpus = 2d,
+            RequestedMemoryBytes = 4L * 1024 * 1024 * 1024,
+            AttemptCount = 1,
+            Status = RasterBatchJobStatus.Submitted,
+            PricingModel = RasterBatchPricingModel.OnDemand,
+        };
+
+        RasterExecutionMetrics.RecordBatchSubmission(submitted);
+
+        var attemptEvent = recorded.Single(static e => e.Name == RasterExecutionTelemetry.Metrics.BatchAttempts);
+        attemptEvent.Tags[RasterExecutionTelemetry.Dimensions.Outcome].Should().NotBe("succeeded");
+    }
+
     private static MeterListener CaptureRasterBatchMetrics(
         List<(string Name, double Value, Dictionary<string, object?> Tags)> recorded)
     {
