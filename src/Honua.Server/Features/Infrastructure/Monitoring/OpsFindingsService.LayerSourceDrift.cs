@@ -92,10 +92,10 @@ internal sealed partial class OpsFindingsService
             evidence.Add($"column:{column}");
         }
 
-        var explanation = drift.SourceMissing
-            ? $"Published layer '{drift.LayerName}' (storage layer {drift.StorageLayerId}) cannot read its source table"
+        var explanation = drift.SourceMissing || drift.ChangedColumns.Count == 0
+            ? $"Published layer '{drift.LayerName}' (storage layer {drift.StorageLayerId}) cannot read its source"
                 + (drift.QualifiedTableName is null ? "." : $" '{drift.QualifiedTableName}'.")
-                + " Restore the source table or remove the layer."
+                + " Restore the source or update the layer."
             : $"Published layer '{drift.LayerName}' (storage layer {drift.StorageLayerId}) no longer matches its source table"
                 + (drift.QualifiedTableName is null ? "" : $" '{drift.QualifiedTableName}'")
                 + $": missing or changed column(s): {string.Join(", ", drift.ChangedColumns)}."

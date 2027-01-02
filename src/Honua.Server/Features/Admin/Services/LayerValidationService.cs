@@ -14,6 +14,7 @@ using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Core.Queries.Filters;
+using Honua.Db.Postgres.Features.Admin;
 using Honua.Server.Features.Admin.Models;
 using Npgsql;
 using PermanentFilterLanguages = Honua.Core.Features.Metadata.Domain.V2.MetadataV2PermanentFilterLanguages;
@@ -23,7 +24,10 @@ namespace Honua.Server.Features.Admin.Services;
 internal sealed record LayerValidationDependencies(
     ITableDiscoveryService TableDiscoveryService,
     IAdoNetDatabaseConnectionProvider ConnectionProvider,
-    ISecureConnectionResolver? ConnectionResolver = null);
+    ISecureConnectionResolver? ConnectionResolver = null)
+{
+    internal Func<DbConnection, SqlQueryIntrospectionRequest, CancellationToken, Task<SqlQueryIntrospectionResult>>? SqlQueryIntrospector { get; init; }
+}
 
 internal sealed partial class LayerValidationService(
     LayerValidationDependencies storage,
@@ -36,6 +40,7 @@ internal sealed partial class LayerValidationService(
     private readonly ITableDiscoveryService tableDiscoveryService = storage.TableDiscoveryService;
     private readonly IAdoNetDatabaseConnectionProvider connectionProvider = storage.ConnectionProvider;
     private readonly ISecureConnectionResolver? connectionResolver = storage.ConnectionResolver;
+    private readonly Func<DbConnection, SqlQueryIntrospectionRequest, CancellationToken, Task<SqlQueryIntrospectionResult>>? sqlQueryIntrospector = storage.SqlQueryIntrospector;
     private const string SeverityPass = "pass";
     private const string SeverityWarning = "warning";
     private const string SeverityError = "error";
@@ -77,7 +82,9 @@ internal sealed partial class LayerValidationService(
             return ResourceValidationResult.Success(BuildResponse(storageLayerId, resource, null, checks));
         }
 
-        var storageMapping = ResolveStorageMapping(resource, storageBinding, checks);
+        var storageMapping = storageBinding.StorageType == MetadataV2StorageType.SqlQuery
+            ? ResolveSqlQueryStorageMapping(resource, storageBinding, checks)
+            : ResolveStorageMapping(resource, storageBinding, checks);
         if (storageMapping == null)
         {
             return ResourceValidationResult.Success(BuildResponse(storageLayerId, resource, null, checks));
@@ -113,9 +120,9 @@ internal sealed partial class LayerValidationService(
             return ResourceValidationResult.Success(BuildResponse(storageLayerId, resource, storageMapping, checks));
         }
 
-        checks.Add(Pass(
-            "storage-table",
-            $"Mapped storage table '{table.Schema}.{table.Table}' is discoverable."));
+        checks.Add(storageMapping.IsSqlQuery
+            ? Pass(SqlQueryCheckCode, "Mapped SQL query is valid against its backing storage.")
+            : Pass("storage-table", $"Mapped storage table '{table.Schema}.{table.Table}' is discoverable."));
 
         ValidatePrimaryKey(storageMapping, table, checks);
         ValidateGeometry(resource, storageMapping, table, checks);
@@ -137,6 +144,11 @@ internal sealed partial class LayerValidationService(
         await using var connection = await connectionProvider
             .OpenConnectionAsync(cancellationToken)
             .ConfigureAwait(false);
+        if (storageMapping.IsSqlQuery)
+        {
+            return await IntrospectSqlQueryAsync(connection, storageMapping, cancellationToken).ConfigureAwait(false);
+        }
+
         var table = await FindStorageTableAsync(connection, storageMapping, cancellationToken)
             .ConfigureAwait(false);
         return (table, null);
@@ -186,6 +198,11 @@ internal sealed partial class LayerValidationService(
         StorageValidationMapping storageMapping,
         CancellationToken cancellationToken)
     {
+        if (storageMapping.IsSqlQuery)
+        {
+            return await IntrospectSqlQueryAsync(openConnection, storageMapping, cancellationToken).ConfigureAwait(false);
+        }
+
         try
         {
             return (await FindStorageTableAsync(openConnection, storageMapping, cancellationToken).ConfigureAwait(false), null);
@@ -340,7 +357,7 @@ internal sealed partial class LayerValidationService(
             return;
         }
 
-        if (!table.GeometryColumn.Equals(expectedGeometryColumn, StringComparison.OrdinalIgnoreCase))
+        if (!table.GeometryColumn.Equals(expectedGeometryColumn, StringComparison.Ordinal))
         {
             checks.Add(Error(
                 "geometry-column",
@@ -423,28 +440,60 @@ internal sealed partial class LayerValidationService(
         FieldValidationInput input,
         List<LayerValidationCheck> checks)
     {
+        var storesAttributesAsDocument = !string.IsNullOrWhiteSpace(input.Mapping.AttributesColumn);
         var hasAttributesColumn = ValidateAttributesColumn(input.Mapping, input.Table, checks);
         ValidateLayerDiscriminatorColumn(input.Mapping, input.Table, checks);
 
+        if (storesAttributesAsDocument && !hasAttributesColumn)
+        {
+            return;
+        }
+
         foreach (var field in input.Resource.SchemaFields)
         {
-            if (string.IsNullOrWhiteSpace(field.Name) ||
-                field.Type is MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography)
+            if (!IsPhysicalOrDocumentAttributeField(field))
             {
                 continue;
             }
 
             var sourceColumn = string.IsNullOrWhiteSpace(field.SourceColumn) ? field.Name : field.SourceColumn;
-            if (FindColumn(input.Table, sourceColumn) != null)
+            if (storesAttributesAsDocument)
             {
-                checks.Add(Pass("declared-field", $"Declared field '{field.Name}' exists.", sourceColumn, sourceColumn));
+                checks.Add(Pass(
+                    "declared-field",
+                    $"Declared field '{field.Name}' is stored in '{input.Mapping.AttributesColumn}'.",
+                    sourceColumn,
+                    input.Mapping.AttributesColumn));
                 continue;
             }
 
-            checks.Add(hasAttributesColumn
-                ? Pass("declared-field", $"Declared field '{field.Name}' is stored in '{input.Mapping.AttributesColumn}'.", sourceColumn, input.Mapping.AttributesColumn)
-                : Error("declared-field", $"Declared field '{field.Name}' is missing from the storage table.", sourceColumn, null));
+            checks.Add(ValidatePhysicalField(field, sourceColumn, input.Table));
         }
+    }
+
+    private static bool IsPhysicalOrDocumentAttributeField(MetadataV2Field field)
+        => !string.IsNullOrWhiteSpace(field.Name)
+            && string.IsNullOrWhiteSpace(field.Expression)
+            && field.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography);
+
+    private static LayerValidationCheck ValidatePhysicalField(
+        MetadataV2Field field,
+        string sourceColumn,
+        TableInfo table)
+    {
+        var column = FindColumn(table, sourceColumn);
+        if (column is null)
+        {
+            return Error("declared-field", $"Declared field '{field.Name}' is missing from the storage table.", sourceColumn, null);
+        }
+
+        return HasIncompatibleColumnType(field.Type, column.DataType)
+            ? Error(
+                "declared-field",
+                $"Declared field '{field.Name}' changed to an incompatible column type.",
+                sourceColumn,
+                column.DataType)
+            : Pass("declared-field", $"Declared field '{field.Name}' exists.", sourceColumn, sourceColumn);
     }
 
     private static bool ValidateAttributesColumn(
@@ -457,12 +506,25 @@ internal sealed partial class LayerValidationService(
             return false;
         }
 
-        var exists = FindColumn(table, storageMapping.AttributesColumn) is not null;
-        checks.Add(exists
-            ? Pass("attributes-column", $"Attributes column '{storageMapping.AttributesColumn}' exists.")
-            : Error("attributes-column", "Mapped attributes column is missing from the storage table.", storageMapping.AttributesColumn, null));
-        return exists;
+        var column = FindColumn(table, storageMapping.AttributesColumn);
+        if (column is null)
+        {
+            checks.Add(Error("attributes-column", "Mapped attributes column is missing from the storage table.", storageMapping.AttributesColumn, null));
+            return false;
+        }
+
+        if (HasIncompatibleColumnType(MetadataV2FieldType.Json, column.DataType))
+        {
+            checks.Add(Error("attributes-column", "Mapped attributes column changed to an incompatible column type.", storageMapping.AttributesColumn, column.DataType));
+            return false;
+        }
+
+        checks.Add(Pass("attributes-column", $"Attributes column '{storageMapping.AttributesColumn}' exists."));
+        return true;
     }
+
+    private static bool HasIncompatibleColumnType(MetadataV2FieldType publishedType, string sourceDataType)
+        => !string.IsNullOrWhiteSpace(sourceDataType) && PublishFieldTypePolicy.ChangesTypeFamily(publishedType, sourceDataType);
 
     private static void ValidateLayerDiscriminatorColumn(
         StorageValidationMapping storageMapping,
@@ -540,8 +602,8 @@ internal sealed partial class LayerValidationService(
         {
             checks.Add(Error(
                 "storage-mapping",
-                "Storage binding is not a relational table or SQL view.",
-                $"{MetadataV2StorageType.RelationalTable} or {MetadataV2StorageType.SqlView}",
+                "Storage binding is not a relational table, SQL view, or SQL query.",
+                $"{MetadataV2StorageType.RelationalTable}, {MetadataV2StorageType.SqlView}, or {MetadataV2StorageType.SqlQuery}",
                 storageBinding.StorageType.ToString()));
             return null;
         }
@@ -587,6 +649,7 @@ internal sealed partial class LayerValidationService(
             ConnectionId = storageBinding.ConnectionId,
             AttributesColumn = storage.AttributesColumn,
             LayerDiscriminatorColumn = storage.LayerDiscriminatorColumn,
+            SqlQuery = storage.SqlQuery,
             BindingKind = usesServerFeatureTable ? StorageBindingKind.ManagedFeatureStore : StorageBindingKind.Source
         };
     }
@@ -618,7 +681,7 @@ internal sealed partial class LayerValidationService(
 
     private static ColumnInfo? FindColumn(TableInfo table, string columnName)
         => table.Columns.FirstOrDefault(column =>
-            column.Name.Equals(columnName, StringComparison.OrdinalIgnoreCase));
+            column.Name.Equals(columnName, StringComparison.Ordinal));
 
     private static LayerValidationResponse BuildResponse(
         int storageLayerId,
@@ -700,9 +763,12 @@ internal sealed partial class LayerValidationService(
         public string? ConnectionId { get; init; }
         public string? AttributesColumn { get; init; }
         public string? LayerDiscriminatorColumn { get; init; }
+        public MetadataV2SqlQueryBinding? SqlQuery { get; init; }
         public required StorageBindingKind BindingKind { get; init; }
 
         public bool IsManagedStore => BindingKind == StorageBindingKind.ManagedFeatureStore;
+
+        public bool IsSqlQuery => SqlQuery is not null;
 
         public string QualifiedName =>
             string.IsNullOrWhiteSpace(SchemaName) ? TableName : $"{SchemaName}.{TableName}";

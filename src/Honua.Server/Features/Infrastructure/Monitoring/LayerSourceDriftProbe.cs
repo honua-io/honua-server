@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Server.Features.Admin.Models;
@@ -44,9 +45,12 @@ internal sealed class LayerValidationSourceDriftProbe(
     internal static readonly TimeSpan PassTimeLimit = TimeSpan.FromSeconds(20);
     internal static readonly TimeSpan LayerTimeLimit = TimeSpan.FromSeconds(10);
 
+    internal ILayerSourceChangeLog? SourceChangeLog { get; init; }
+
     private static readonly HashSet<string> DriftCheckCodes = new(StringComparer.Ordinal)
     {
         "storage-table",
+        LayerValidationService.SqlQueryCheckCode,
         "primary-key-column",
         "geometry-column",
         "attributes-column",
@@ -74,7 +78,107 @@ internal sealed class LayerValidationSourceDriftProbe(
             }
         }
 
-        return sweep.Summarize(layerIds);
+        var summary = sweep.Summarize(layerIds);
+        return await MergeRecordedSourceChangesAsync(summary, (snapshot, layerIds), cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<LayerSourceDriftScanResult> MergeRecordedSourceChangesAsync(
+        LayerSourceDriftScanResult summary,
+        (MetadataV2GraphSnapshot Snapshot, int[] LayerIds) scope,
+        CancellationToken cancellationToken)
+    {
+        if (SourceChangeLog is null || scope.LayerIds.Length == 0)
+        {
+            return summary;
+        }
+
+        var (recorded, readFailed) = await TryListRecordedChangesAsync(scope.LayerIds, cancellationToken).ConfigureAwait(false);
+        if (readFailed)
+        {
+            return summary with { FailedLayerChecks = summary.FailedLayerChecks + 1 };
+        }
+
+        if (recorded.Count == 0)
+        {
+            return summary;
+        }
+
+        var byLayer = summary.DriftedLayers.ToDictionary(static entry => entry.StorageLayerId);
+        foreach (var change in recorded.Where(change => !IsClearedByCleanSweep(change)))
+        {
+            MergeRecordedChange(byLayer, scope.Snapshot, change);
+        }
+
+        return summary with
+        {
+            DriftedLayers = byLayer.Values.OrderBy(static entry => entry.StorageLayerId).ToArray(),
+        };
+    }
+
+    private async Task<(IReadOnlyList<LayerSourceChange> Changes, bool Failed)> TryListRecordedChangesAsync(
+        int[] layerIds,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return (await SourceChangeLog!.ListAsync(layerIds, cancellationToken).ConfigureAwait(false), false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+        {
+            return ([], true);
+        }
+    }
+
+    private bool IsClearedByCleanSweep(LayerSourceChange change)
+        => sweep.GetCheck(change.StorageLayerId) is { Conclusive: true, Drift: null, ObservedAt: { } observedAt }
+            && observedAt > change.DetectedAt;
+
+    private static void MergeRecordedChange(
+        Dictionary<int, LayerSourceDriftEntry> byLayer,
+        MetadataV2GraphSnapshot snapshot,
+        LayerSourceChange change)
+    {
+        if (!snapshot.Index.StorageBindingsByStorageLayerId.TryGetValue(change.StorageLayerId, out var binding))
+        {
+            return;
+        }
+
+        if (byLayer.TryGetValue(change.StorageLayerId, out var existing))
+        {
+            byLayer[change.StorageLayerId] = existing with
+            {
+                SourceMissing = existing.SourceMissing || change.SourceMissing,
+                ChangedColumns = MergeColumns(existing.ChangedColumns, change.Columns),
+            };
+            return;
+        }
+
+        var layerName = snapshot.ResolveStorageResource(change.StorageLayerId).Resource?.Metadata.Name
+            ?? binding.Locator
+            ?? $"layer:{change.StorageLayerId}";
+        var qualifiedTable = binding.StorageType == MetadataV2StorageType.SqlQuery
+            ? null
+            : FormatQualifiedTableFromBinding(binding);
+        byLayer[change.StorageLayerId] = new LayerSourceDriftEntry(change.StorageLayerId, layerName)
+        {
+            QualifiedTableName = qualifiedTable,
+            SourceMissing = change.SourceMissing,
+            ChangedColumns = MergeColumns([], change.Columns),
+        };
+    }
+
+    private static string[] MergeColumns(IEnumerable<string> first, IEnumerable<string> second)
+        => first
+            .Concat(second)
+            .Where(static name => !string.IsNullOrWhiteSpace(name))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(static name => name, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+    private static string? FormatQualifiedTableFromBinding(MetadataV2StorageBinding binding)
+    {
+        var (schema, table) = binding.ResolveRelationalTable();
+        return FormatQualifiedTable(schema, table);
     }
 
     private async Task InspectNextLayersAsync(
@@ -198,17 +302,18 @@ internal sealed class LayerValidationSourceDriftProbe(
             return null;
         }
 
-        var sourceMissing = driftErrors.Any(static check =>
-            string.Equals(check.Code, "storage-table", StringComparison.Ordinal));
+        var sourceMissing = driftErrors.Any(IsSourceUnreadableCheck);
         var changedColumns = driftErrors
-            .Where(static check => !string.Equals(check.Code, "storage-table", StringComparison.Ordinal))
+            .Where(static check => !IsSourceUnreadableCheck(check))
             .Select(static check => check.Expected)
             .Where(static name => !string.IsNullOrWhiteSpace(name))
             .Select(static name => name!)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(static name => name, StringComparer.OrdinalIgnoreCase)
             .ToArray();
-        var qualifiedTable = FormatQualifiedTable(response.StorageSchema, response.StorageTable);
+        var isSqlQuery = response.Checks.Any(static check =>
+            string.Equals(check.Code, LayerValidationService.SqlQueryCheckCode, StringComparison.Ordinal));
+        var qualifiedTable = isSqlQuery ? null : FormatQualifiedTable(response.StorageSchema, response.StorageTable);
 
         return new LayerSourceDriftEntry(response.StorageLayerId, response.LayerName)
         {
@@ -217,6 +322,10 @@ internal sealed class LayerValidationSourceDriftProbe(
             ChangedColumns = changedColumns,
         };
     }
+
+    private static bool IsSourceUnreadableCheck(LayerValidationCheck check)
+        => string.Equals(check.Code, "storage-table", StringComparison.Ordinal)
+            || string.Equals(check.Code, LayerValidationService.SqlQueryCheckCode, StringComparison.Ordinal);
 
     private static string? FormatQualifiedTable(string? schema, string? table)
     {
