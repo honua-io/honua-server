@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.ComponentModel;
 using System.Diagnostics;
 
 namespace Honua.CustomCode.Harness;
@@ -14,6 +15,8 @@ public sealed class SourceFetchException(string message) : Exception(message);
 /// <param name="StdErr">Captured standard error.</param>
 public sealed record ProcessResult(int ExitCode, string StdOut, string StdErr);
 
+internal sealed record PinnedSourceTarget(string RepoUrl, string GitRef, string Destination);
+
 /// <summary>
 /// Clone + pin user code at an exact git SHA, then verify the checkout. The harness
 /// only ever runs code at a fully-pinned 40-hex SHA; after fetching we
@@ -22,13 +25,37 @@ public sealed record ProcessResult(int ExitCode, string StdOut, string StdErr);
 /// </summary>
 public sealed class SourceFetch
 {
-    private readonly Func<IReadOnlyList<string>, string?, ProcessResult> _runner;
+    private const int KillWaitTimeoutMs = 5000;
+
+    internal static readonly TimeSpan DefaultGitTimeout = TimeSpan.FromMinutes(5);
+
+    private readonly Func<IReadOnlyList<string>, string?, CancellationToken, ProcessResult> _runner;
+    private readonly TimeSpan _gitTimeout;
 
     /// <summary>Creates a source fetcher.</summary>
     /// <param name="gitRunner">An injectable git runner (for tests); defaults to invoking the real git binary.</param>
     public SourceFetch(Func<IReadOnlyList<string>, string?, ProcessResult>? gitRunner = null)
+        : this(gitRunner, DefaultGitTimeout)
     {
-        _runner = gitRunner ?? RunGit;
+    }
+
+    internal SourceFetch(
+        Func<IReadOnlyList<string>, string?, ProcessResult>? gitRunner,
+        TimeSpan gitTimeout)
+    {
+        if (gitTimeout <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(gitTimeout), "gitTimeout must be positive.");
+        }
+
+        _gitTimeout = gitTimeout;
+        _runner = gitRunner is not null
+            ? (args, cwd, ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                return gitRunner(args, cwd);
+            }
+            : (args, cwd, ct) => RunGit(args, cwd, ct);
     }
 
     /// <summary>
@@ -41,45 +68,50 @@ public sealed class SourceFetch
     /// <returns>The destination directory.</returns>
     /// <exception cref="SourceFetchException">On any clone/checkout/verify failure.</exception>
     public string ClonePinned(string repoUrl, string gitRef, string destination)
+        => ClonePinned(new PinnedSourceTarget(repoUrl, gitRef, destination));
+
+    internal string ClonePinned(PinnedSourceTarget target, CancellationToken cancellationToken = default)
     {
-        if (!JobSpec.IsValidGitSha(gitRef))
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!JobSpec.IsValidGitSha(target.GitRef))
         {
-            // Defense-in-depth: never pass an unvalidated ref to git.
-            throw new SourceFetchException($"refusing to fetch non-SHA git_ref '{gitRef}' (must be 40-hex).");
+            throw new SourceFetchException($"refusing to fetch non-SHA git_ref '{target.GitRef}' (must be 40-hex).");
         }
 
-        Directory.CreateDirectory(destination);
-        Git(destination, "init", "--quiet");
-        Git(destination, "remote", "add", "origin", repoUrl);
+        Directory.CreateDirectory(target.Destination);
+        Git(target.Destination, cancellationToken, "init", "--quiet");
+        Git(target.Destination, cancellationToken, "remote", "add", "origin", target.RepoUrl);
+        FetchPinnedRef(target.Destination, target.GitRef, cancellationToken);
+        Git(target.Destination, cancellationToken, "checkout", "--quiet", "--detach", target.GitRef);
 
+        var head = Git(target.Destination, cancellationToken, "rev-parse", "HEAD").Trim();
+        if (!string.Equals(head, target.GitRef, StringComparison.Ordinal))
+        {
+            throw new SourceFetchException(
+                $"checkout verification failed: HEAD is '{head}' but expected '{target.GitRef}'.");
+        }
+
+        return target.Destination;
+    }
+
+    private void FetchPinnedRef(string destination, string gitRef, CancellationToken cancellationToken)
+    {
         try
         {
-            // A direct fetch of the SHA keeps the download minimal.
-            Git(destination, "fetch", "--depth", "1", "origin", gitRef);
+            Git(destination, cancellationToken, "fetch", "--depth", "1", "origin", gitRef);
         }
         catch (SourceFetchException)
         {
             // Some hosts disable uploadpack.allowReachableSHA1InWant; fall back to a
             // shallow clone of the default branch + a deeper fetch by SHA.
-            Git(destination, "fetch", "--depth", "1", "origin");
-            Git(destination, "fetch", "--depth", "50", "origin");
+            Git(destination, cancellationToken, "fetch", "--depth", "1", "origin");
+            Git(destination, cancellationToken, "fetch", "--depth", "50", "origin");
         }
-
-        Git(destination, "checkout", "--quiet", "--detach", gitRef);
-
-        var head = Git(destination, "rev-parse", "HEAD").Trim();
-        if (!string.Equals(head, gitRef, StringComparison.Ordinal))
-        {
-            throw new SourceFetchException(
-                $"checkout verification failed: HEAD is '{head}' but expected '{gitRef}'.");
-        }
-
-        return destination;
     }
 
-    private string Git(string cwd, params string[] args)
+    private string Git(string cwd, CancellationToken cancellationToken, params string[] args)
     {
-        var result = _runner(args, cwd);
+        var result = _runner(args, cwd, cancellationToken);
         if (result.ExitCode != 0)
         {
             throw new SourceFetchException(
@@ -89,8 +121,12 @@ public sealed class SourceFetch
         return result.StdOut ?? string.Empty;
     }
 
-    private static ProcessResult RunGit(IReadOnlyList<string> args, string? cwd)
+    private ProcessResult RunGit(
+        IReadOnlyList<string> args,
+        string? cwd,
+        CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var psi = new ProcessStartInfo("git")
         {
             RedirectStandardOutput = true,
@@ -105,15 +141,80 @@ public sealed class SourceFetch
 
         using var process = Process.Start(psi)
             ?? throw new SourceFetchException("failed to start git.");
-        return DrainAndWait(process);
+        return DrainAndWait(process, _gitTimeout, cancellationToken);
     }
 
     internal static ProcessResult DrainAndWait(Process process)
+        => DrainAndWait(process, DefaultGitTimeout);
+
+    internal static ProcessResult DrainAndWait(
+        Process process,
+        TimeSpan timeout,
+        CancellationToken cancellationToken = default)
     {
-        var stdoutTask = process.StandardOutput.ReadToEndAsync();
-        var stderrTask = process.StandardError.ReadToEndAsync();
-        Task.WaitAll(stdoutTask, stderrTask);
+        try
+        {
+            return DrainAndWaitProcess(process, timeout, cancellationToken);
+        }
+        catch (TimeoutException)
+        {
+            throw new SourceFetchException($"git timed out after {timeout.TotalSeconds:0.#}s.");
+        }
+    }
+
+    internal static ProcessResult DrainAndWaitProcess(
+        Process process,
+        TimeSpan timeout,
+        CancellationToken cancellationToken = default)
+    {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            KillProcessTree(process);
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+
+        var stdoutTask = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
+        var stderrTask = process.StandardError.ReadToEndAsync(CancellationToken.None);
+        using var registration = cancellationToken.Register(
+            static state => KillProcessTree((Process)state!),
+            process);
+        var waitMs = (int)Math.Min(int.MaxValue, Math.Max(1, timeout.TotalMilliseconds));
+        var exited = process.WaitForExit(waitMs);
+
+        if (cancellationToken.IsCancellationRequested)
+        {
+            KillProcessTree(process);
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+
+        if (!exited)
+        {
+            KillProcessTree(process);
+            throw new TimeoutException($"Process timed out after {timeout.TotalSeconds:0.#}s.");
+        }
+
         process.WaitForExit();
-        return new ProcessResult(process.ExitCode, stdoutTask.GetAwaiter().GetResult(), stderrTask.GetAwaiter().GetResult());
+        Task.WaitAll(stdoutTask, stderrTask);
+        return new ProcessResult(
+            process.ExitCode,
+            stdoutTask.GetAwaiter().GetResult(),
+            stderrTask.GetAwaiter().GetResult());
+    }
+
+    private static void KillProcessTree(Process process)
+    {
+        try
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+
+            process.WaitForExit(KillWaitTimeoutMs);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or ObjectDisposedException)
+        {
+            // Process exited or was disposed concurrently.
+        }
     }
 }
