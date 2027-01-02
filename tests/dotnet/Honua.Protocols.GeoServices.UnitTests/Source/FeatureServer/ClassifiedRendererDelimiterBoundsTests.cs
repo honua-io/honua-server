@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 using FluentAssertions;
@@ -100,20 +101,10 @@ public sealed class ClassifiedRendererDelimiterBoundsTests
                 return QueryResult<Feature>.Create(2, CreateNormalizedFeatures(), hasMoreResults: false);
             });
 
-        var (handler, context) = CreateHandlerAndContext(reader);
-        using var defDoc = JsonDocument.Parse("""
-            {"type":"classBreaksDef","classificationField":"population","normalizationField":"area","classificationMethod":"esriClassifyEqualInterval","breakCount":2}
-            """);
+        using var responseDoc = await ExecuteClassificationAsync(
+            reader,
+            """{"type":"classBreaksDef","classificationField":"population","normalizationField":"area","classificationMethod":"esriClassifyEqualInterval","breakCount":2}""");
 
-        var result = await handler.HandleGenerateClassifiedRendererAsync(
-            ServiceId,
-            LayerId,
-            new FeatureServerQueryHandler.RendererClassification(defDoc.RootElement, Where: null),
-            MetadataV2GeometryType.Polygon,
-            context,
-            CancellationToken.None);
-
-        using var responseDoc = await ExecuteJsonAsync(result, context);
         responseDoc.RootElement.TryGetProperty("error", out _).Should().BeFalse();
         capturedQuery.Should().NotBeNull();
         capturedQuery!.Value.SqlFilter.Should().NotBeNull();
@@ -128,20 +119,10 @@ public sealed class ClassifiedRendererDelimiterBoundsTests
         reader.QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
             .Returns(QueryResult<Feature>.Create(2, CreateNormalizedFeatures(), hasMoreResults: true));
 
-        var (handler, context) = CreateHandlerAndContext(reader);
-        using var defDoc = JsonDocument.Parse("""
-            {"type":"classBreaksDef","classificationField":"population","normalizationField":"area","classificationMethod":"esriClassifyEqualInterval","breakCount":2}
-            """);
+        using var responseDoc = await ExecuteClassificationAsync(
+            reader,
+            """{"type":"classBreaksDef","classificationField":"population","normalizationField":"area","classificationMethod":"esriClassifyEqualInterval","breakCount":2}""");
 
-        var result = await handler.HandleGenerateClassifiedRendererAsync(
-            ServiceId,
-            LayerId,
-            new FeatureServerQueryHandler.RendererClassification(defDoc.RootElement, Where: null),
-            MetadataV2GeometryType.Polygon,
-            context,
-            CancellationToken.None);
-
-        using var responseDoc = await ExecuteJsonAsync(result, context);
         AssertClassificationLimitError(responseDoc);
     }
 
@@ -157,24 +138,123 @@ public sealed class ClassifiedRendererDelimiterBoundsTests
                 return QueryResult<Feature>.Create(2, CreateNormalizedFeatures(), hasMoreResults: true);
             });
 
-        var (handler, context) = CreateHandlerAndContext(reader);
-        using var defDoc = JsonDocument.Parse("""
-            {"type":"classBreaksDef","classificationField":"population","classificationMethod":"esriClassifyQuantile","breakCount":2}
-            """);
+        using var responseDoc = await ExecuteClassificationAsync(
+            reader,
+            """{"type":"classBreaksDef","classificationField":"population","classificationMethod":"esriClassifyQuantile","breakCount":2}""");
 
-        var result = await handler.HandleGenerateClassifiedRendererAsync(
-            ServiceId,
-            LayerId,
-            new FeatureServerQueryHandler.RendererClassification(defDoc.RootElement, Where: null),
-            MetadataV2GeometryType.Polygon,
-            context,
-            CancellationToken.None);
-
-        using var responseDoc = await ExecuteJsonAsync(result, context);
         capturedQuery.Should().NotBeNull();
         capturedQuery!.Value.SqlFilter.Should().NotBeNull();
         capturedQuery.Value.SqlFilter!.Sql.Should().Contain("\"population\" IS NOT NULL");
         AssertClassificationLimitError(responseDoc);
+    }
+
+    [UnitTest]
+    public async Task HandleGenerateClassifiedRendererAsync_UniqueValues_DistinguishesNullAndSpace()
+    {
+        var empty = ImmutableDictionary<string, object?>.Empty;
+        ImmutableArray<Feature> features =
+        [
+            Feature.Create(1, null, empty.Add("category", null)),
+            Feature.Create(2, null, empty.Add("category", " "))
+        ];
+        var reader = CreateQueryReader(features);
+
+        using var responseDoc = await ExecuteClassificationAsync(
+            reader,
+            """{"type":"uniqueValueDef","uniqueValueFields":["category"]}""");
+
+        var values = ReadUniqueValues(responseDoc.RootElement);
+        values.Should().BeEquivalentTo(["", " "]);
+    }
+
+    [UnitTest]
+    public async Task HandleGenerateClassifiedRendererAsync_UniqueValues_DistinguishesUnitSeparatorTuples()
+    {
+        var empty = ImmutableDictionary<string, object?>.Empty;
+        ImmutableArray<Feature> features =
+        [
+            Feature.Create(1, null, empty.Add("category", "a\u001Fb").Add("subcategory", "c")),
+            Feature.Create(2, null, empty.Add("category", "a").Add("subcategory", "b\u001Fc"))
+        ];
+        var reader = CreateQueryReader(features);
+
+        using var responseDoc = await ExecuteClassificationAsync(
+            reader,
+            """{"type":"uniqueValueDef","uniqueValueFields":["category","subcategory"],"fieldDelimiter":"|"}""");
+
+        var values = ReadUniqueValues(responseDoc.RootElement);
+        values.Should().BeEquivalentTo(["a\u001Fb|c", "a|b\u001Fc"]);
+    }
+
+    [UnitTest]
+    public async Task HandleGenerateClassifiedRendererAsync_UniqueValues_PreservesSchemaFieldCasing()
+    {
+        FeatureQuery? capturedQuery = null;
+        var empty = ImmutableDictionary<string, object?>.Empty;
+        ImmutableArray<Feature> features =
+        [
+            Feature.Create(1, null, empty.Add("category", "residential")),
+            Feature.Create(2, null, empty.Add("category", "commercial"))
+        ];
+        var reader = CreateQueryReader(features, query => capturedQuery = query);
+
+        using var responseDoc = await ExecuteClassificationAsync(
+            reader,
+            """{"type":"uniqueValueDef","uniqueValueFields":["CATEGORY"]}""");
+
+        responseDoc.RootElement.TryGetProperty("error", out _).Should().BeFalse();
+        responseDoc.RootElement.GetProperty("field1").GetString().Should().Be("category");
+        ReadUniqueValues(responseDoc.RootElement).Should().BeEquivalentTo(["residential", "commercial"]);
+        capturedQuery.Should().NotBeNull();
+        capturedQuery!.Value.OutFields.Should().NotBeNull();
+        capturedQuery.Value.OutFields!.Value.Should().Contain("category");
+    }
+
+    [UnitTest]
+    public async Task HandleGenerateClassifiedRendererAsync_ClassBreaks_PreservesSchemaFieldCasing()
+    {
+        FeatureQuery? capturedQuery = null;
+        var empty = ImmutableDictionary<string, object?>.Empty;
+        ImmutableArray<Feature> features =
+        [
+            Feature.Create(1, null, empty.Add("population", 100d)),
+            Feature.Create(2, null, empty.Add("population", 200d))
+        ];
+        var reader = CreateStatsReader(countValue: 2d, minValue: 100d, maxValue: 200d);
+        reader.QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                capturedQuery = call.Arg<FeatureQuery>();
+                return QueryResult<Feature>.Create(features.Length, features, hasMoreResults: false);
+            });
+
+        using var responseDoc = await ExecuteClassificationAsync(
+            reader,
+            """{"type":"classBreaksDef","classificationField":"POPULATION","classificationMethod":"esriClassifyQuantile","breakCount":2}""");
+
+        responseDoc.RootElement.TryGetProperty("error", out _).Should().BeFalse();
+        responseDoc.RootElement.GetProperty("field").GetString().Should().Be("population");
+        responseDoc.RootElement.GetProperty("classBreakInfos").GetArrayLength().Should().Be(2);
+        capturedQuery.Should().NotBeNull();
+        capturedQuery!.Value.OutFields.Should().NotBeNull();
+        capturedQuery.Value.OutFields!.Value.Should().Contain("population");
+    }
+
+    [UnitTest]
+    public async Task HandleGenerateClassifiedRendererAsync_UniqueValues_Exceeding256DistinctValues_ReturnsBadRequest()
+    {
+        var empty = ImmutableDictionary<string, object?>.Empty;
+        var features = Enumerable.Range(0, 257)
+            .Select(i => Feature.Create(i + 1, null, empty.Add("category", $"cat-{i.ToString(CultureInfo.InvariantCulture)}")))
+            .ToImmutableArray();
+        var reader = CreateQueryReader(features);
+
+        using var responseDoc = await ExecuteClassificationAsync(
+            reader,
+            """{"type":"uniqueValueDef","uniqueValueFields":["category"]}""");
+
+        responseDoc.RootElement.GetProperty("error").GetProperty("code").GetInt32().Should().Be(400);
+        responseDoc.RootElement.GetProperty("error").GetProperty("details")[0].GetString().Should().Contain("256");
     }
 
     private static void AssertClassificationLimitError(JsonDocument response)
@@ -183,6 +263,12 @@ public sealed class ClassifiedRendererDelimiterBoundsTests
         error.GetProperty("code").GetInt32().Should().Be(400);
         error.GetRawText().Should().Contain("classification does not support layers with more than");
     }
+
+    private static string[] ReadUniqueValues(JsonElement root)
+        => root.GetProperty("uniqueValueInfos")
+            .EnumerateArray()
+            .Select(static item => item.GetProperty("value").GetString() ?? string.Empty)
+            .ToArray();
 
     private static IFeatureReader CreateStatsReader(double countValue, double minValue, double maxValue)
     {
@@ -210,10 +296,42 @@ public sealed class ClassifiedRendererDelimiterBoundsTests
         ];
     }
 
+    private static IFeatureReader CreateQueryReader(
+        ImmutableArray<Feature> features,
+        Action<FeatureQuery>? onQuery = null)
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        reader.QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                onQuery?.Invoke(call.Arg<FeatureQuery>());
+                return QueryResult<Feature>.Create(features.Length, features, hasMoreResults: false);
+            });
+        return reader;
+    }
+
+    private static async Task<JsonDocument> ExecuteClassificationAsync(IFeatureReader reader, string classificationJson)
+    {
+        var (handler, context) = CreateHandlerAndContext(reader);
+        using var defDoc = JsonDocument.Parse(classificationJson);
+        var result = await handler.HandleGenerateClassifiedRendererAsync(
+            ServiceId,
+            LayerId,
+            new FeatureServerQueryHandler.RendererClassification(defDoc.RootElement, Where: null),
+            MetadataV2GeometryType.Polygon,
+            context,
+            CancellationToken.None);
+
+        context.Response.Body = new MemoryStream();
+        await result.ExecuteAsync(context);
+        context.Response.Body.Position = 0;
+        return await JsonDocument.ParseAsync(context.Response.Body);
+    }
+
     private static (FeatureServerQueryHandler Handler, DefaultHttpContext Context) CreateHandlerAndContext(
         IFeatureReader reader)
     {
-        var snapshot = BuildNumericLayerSnapshot();
+        var snapshot = BuildLayerSnapshot();
         var validator = CreateResourceValidator(snapshot);
         var filterService = CreateNotNullFilterService();
         var executor = new FeatureServerQueryExecutor(
@@ -246,12 +364,14 @@ public sealed class ClassifiedRendererDelimiterBoundsTests
         return (handler, context);
     }
 
-    private static MetadataV2GraphSnapshot BuildNumericLayerSnapshot()
+    private static MetadataV2GraphSnapshot BuildLayerSnapshot()
     {
         var allowAnonymous = new AccessPolicy { AllowAnonymous = true };
         var fields = new[]
         {
             new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.BigInteger, Nullable = false, SemanticRoles = ["id.primary"] },
+            new MetadataV2Field { Name = "category", Type = MetadataV2FieldType.String, Nullable = true },
+            new MetadataV2Field { Name = "subcategory", Type = MetadataV2FieldType.String, Nullable = true },
             new MetadataV2Field { Name = "population", Type = MetadataV2FieldType.Double, Nullable = true },
             new MetadataV2Field { Name = "area", Type = MetadataV2FieldType.Double, Nullable = true }
         };
@@ -295,12 +415,4 @@ public sealed class ClassifiedRendererDelimiterBoundsTests
         BinaryExpression { Operator: BinaryOperator.And } bin => $"({FormatFilterSql(bin.Left)}) AND ({FormatFilterSql(bin.Right)})",
         _ => "1 = 1"
     };
-
-    private static async Task<JsonDocument> ExecuteJsonAsync(IResult result, HttpContext context)
-    {
-        context.Response.Body = new MemoryStream();
-        await result.ExecuteAsync(context);
-        context.Response.Body.Position = 0;
-        return await JsonDocument.ParseAsync(context.Response.Body);
-    }
 }
