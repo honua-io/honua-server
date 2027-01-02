@@ -63,8 +63,56 @@ def _xy(layer: QgsVectorLayer) -> dict[str, tuple[float, float]]:
             for feature in layer.getFeatures() if not feature.geometry().isNull()}
 
 
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+GEOGRAPHIC_CRS_IDS = ("EPSG:4326", "OGC:CRS84")
+
+
 def _statuses(recorder, fragment: str) -> list:
     return [(item.method, item.status) for item in recorder.matching(fragment)]
+
+
+def _exchange_summary(exchanges: list) -> list[tuple[str, str, int | None, str | None]]:
+    return [(item.method, item.url, item.status, item.content_type) for item in exchanges]
+
+
+def _assert_ows_negative(recorder, data_fragments: tuple[str, ...]) -> list[tuple[str, int | None]]:
+    exchanges = list(recorder.exchanges)
+    expect(exchanges, "no HTTP exchange recorded for negative check")
+    expect(
+        all(item.status is not None and 200 <= item.status < 500 for item in exchanges),
+        f"unexpected HTTP failure or timeout in negative check: {_exchange_summary(exchanges)}",
+    )
+    data_exchanges = [item for item in exchanges if any(fragment in item.url.lower() for fragment in data_fragments)]
+    if data_exchanges:
+        expect(
+            all(item.status in (400, 404) for item in data_exchanges),
+            f"expected 400/404 for unknown layer request, got {_exchange_summary(data_exchanges)}",
+        )
+        return [(item.method, item.status) for item in data_exchanges]
+    capabilities = [item for item in exchanges if "request=getcapabilities" in item.url.lower()]
+    expect(
+        capabilities and all(
+            item.status in (400, 404)
+            or (item.status == 200 and "xml" in (item.content_type or "").lower())
+            for item in capabilities
+        ),
+        f"expected 400/404 or XML GetCapabilities response, got {_exchange_summary(exchanges)}",
+    )
+    return [(item.method, item.status) for item in capabilities]
+
+
+def _fetch_bytes(target: str) -> tuple[str, bytes]:
+    from qgis.core import QgsBlockingNetworkRequest
+    from qgis.PyQt.QtCore import QUrl
+    from qgis.PyQt.QtNetwork import QNetworkRequest as Request
+
+    blocking = QgsBlockingNetworkRequest()
+    expect(blocking.get(Request(QUrl(target))) == QgsBlockingNetworkRequest.NoError, blocking.errorMessage())
+    reply = blocking.reply()
+    status = reply.attribute(Request.HttpStatusCodeAttribute)
+    expect(status == 200, f"{target} returned HTTP {status}")
+    content_type = bytes(reply.rawHeader(b"Content-Type")).decode("latin-1")
+    return content_type, bytes(reply.content())
 
 
 # ---------------------------------------------------------------------------
@@ -384,9 +432,12 @@ def wfs_operation() -> None:
     cell.primary_request_url = WFS + "?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=" + WFS_TYPE
     _wfs_positive(cell)
     with cell.check("negative", "an unknown feature type yields an invalid layer") as c:
-        layer = _wfs("honua:no_such_type")
-        expect(not layer.isValid(), "an unknown type loaded")
-        c.detail = f"invalid: {layer.error().summary()[:160]!r}"
+        with qgiskit.recording() as recorder:
+            layer = _wfs("honua:no_such_type")
+            valid = layer.isValid()
+        expect(not valid, "an unknown type loaded")
+        statuses = _assert_ows_negative(recorder, ("request=getfeature", "request=describefeaturetype"))
+        c.detail = f"invalid: {layer.error().summary()[:160]!r}; responses {statuses}"
     with cell.check("auth", "the protected type loads only with a valid credential (one QGIS process per credential)") as c:
         outcomes = {label: qgiskit.in_fresh_process("qgis_cells", "wfs_auth_probe", label)
                     for label in DENIED + ADMITTED}
@@ -500,9 +551,9 @@ def wms_operation() -> None:
         with qgiskit.recording() as recorder:
             layer = _wms(layers="No Such Layer")
             outcome = "invalid" if not layer.isValid() else qgiskit.render(layer, BROWSER_EXTENT_4326, "EPSG:4326")
-        exceptions = [(item.status, item.content_type) for item in recorder.matching("REQUEST=GetMap")]
         expect(outcome == "invalid" or outcome[0] == 0, outcome)
-        c.detail = f"outcome {outcome}; GetMap responses {exceptions}"
+        statuses = _assert_ows_negative(recorder, ("request=getmap",))
+        c.detail = f"outcome {outcome}; responses {statuses}"
     with cell.check("auth", "the protected WMS loads and renders only with a valid credential") as c:
         outcomes = {}
         for label in DENIED + ADMITTED:
@@ -563,9 +614,12 @@ def wmts_operation() -> None:
     cell.primary_request_url = WMTS + "?SERVICE=WMTS&REQUEST=GetCapabilities"
     _wmts_positive(cell)
     with cell.check("negative", "an unknown layer identifier is refused") as c:
-        layer = _wmts(layer="no-such-layer")
-        expect(not layer.isValid(), "unknown WMTS layer loaded")
-        c.detail = f"invalid: {layer.error().summary()[:160]!r}"
+        with qgiskit.recording() as recorder:
+            layer = _wmts(layer="no-such-layer")
+            valid = layer.isValid()
+        expect(not valid, "unknown WMTS layer loaded")
+        statuses = _assert_ows_negative(recorder, ("request=gettile", "/wmts/"))
+        c.detail = f"invalid: {layer.error().summary()[:160]!r}; responses {statuses}"
     with cell.check("auth", "the protected mirror's WMTS requires a valid credential") as c:
         outcomes = {}
         for label in DENIED + ADMITTED:
@@ -764,13 +818,28 @@ def maps_service() -> None:
     with cell.check("crs-axis", "the map is georeferenced over the fixture's lon/lat extent") as c:
         layer, _ = open_map()
         expect(layer.isValid(), layer.error().summary()[:200])
+        crs_authid = layer.crs().authid()
         extent = layer.extent()
-        c.detail = f"crs {layer.crs().authid()}; extent {extent.toString(4)}"
-        expect(extent.xMinimum() < -122.38 and extent.yMaximum() > 37.73, extent.toString())
+        c.detail = f"crs {crs_authid}; extent {extent.toString(4)}"
+        expect(crs_authid in GEOGRAPHIC_CRS_IDS, f"unexpected CRS {crs_authid}")
+        expect(
+            -180 <= extent.xMinimum() < -122.38
+            and extent.xMinimum() < extent.xMaximum() <= 180
+            and -90 <= extent.yMinimum() < extent.yMaximum() <= 90
+            and extent.yMaximum() > 37.73,
+            f"extent {extent.toString()} is not a bounded lon/lat extent over the fixture",
+        )
     with cell.check("media-schema", "map responses decode as PNG") as c:
         layer, fetched = open_map()
         expect(layer.isValid(), layer.error().summary()[:200])
-        c.detail = f"bands {layer.bandCount()}; fetched {fetched}"
+        bands = layer.bandCount()
+        expect(bands > 0, f"expected raster bands, got {bands}")
+        map_url = next((item for item in fetched if "/map" in item.split("?", 1)[0]), target + "/map?width=64&height=64&f=png")
+        content_type, payload = _fetch_bytes(map_url)
+        media_type = content_type.split(";", 1)[0].strip().lower()
+        expect(media_type == "image/png" and payload.startswith(PNG_SIGNATURE),
+               f"{map_url} returned {content_type!r} ({len(payload)} bytes)")
+        c.detail = f"bands {bands}; {map_url} -> {media_type} ({len(payload)} bytes); fetched {fetched}"
     cell.write()
 
 
