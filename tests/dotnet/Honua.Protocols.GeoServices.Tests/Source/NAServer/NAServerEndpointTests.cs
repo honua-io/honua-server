@@ -11,6 +11,7 @@ using Honua.TestKit.Attributes;
 using Honua.TestKit.Extensions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.NAServer;
 
@@ -1046,7 +1047,16 @@ public sealed class NAServerEndpointTestsFixture : IAsyncLifetime
         {
             services.RemoveAll<IRoutingProvider>();
             services.AddScoped<IRoutingProvider, TestRoutingProvider>();
+            services.RemoveAll<INetworkDatasetResolver>();
+            services.AddScoped(_ => ResolverOfTheDefaultNetwork());
         });
+
+    private static INetworkDatasetResolver ResolverOfTheDefaultNetwork()
+    {
+        var networks = Substitute.For<INetworkDatasetResolver>();
+        networks.ResolveAsync(NetworkDataset.DefaultId, Arg.Any<CancellationToken>()).Returns(NetworkDataset.Default);
+        return networks;
+    }
 
     public Task InitializeAsync() => App.InitializeAsync();
 
