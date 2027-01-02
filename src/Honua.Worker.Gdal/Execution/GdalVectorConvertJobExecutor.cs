@@ -222,10 +222,6 @@ internal sealed partial class GdalVectorConvertJobExecutor(
             "GDAL vector convert executor timed out job {OperationId} after {Timeout}")]
         public static partial void ToolTimedOut(ILogger logger, string operationId, TimeSpan timeout);
 
-        [LoggerMessage(9214, LogLevel.Warning,
-            "GDAL vector convert executor refused job {OperationId}: artifact size {ActualBytes} exceeds limit {MaxBytes}")]
-        public static partial void ArtifactTooLarge(ILogger logger, string operationId, long actualBytes, long maxBytes);
-
         [LoggerMessage(9215, LogLevel.Information,
             "GDAL vector convert executor completed job {OperationId}: format={Format}, bytes={Bytes}")]
         public static partial void ConversionCompleted(ILogger logger, string operationId, string format, long bytes);

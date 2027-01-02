@@ -6,6 +6,7 @@ using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
+using Honua.Infrastructure.Authentication;
 using Honua.Server.Features.Operations;
 using Honua.Server.Features.Admin;
 
@@ -52,7 +53,7 @@ internal static class FolderReplayRequest
     {
         var definition = AdminApiOperationCatalog.Definitions.Single(item => item.OperationId == operation.OperationId);
         request.Method = definition.Method.Method;
-        request.Path = "/api/v1/admin" + AdminApiOperationExecutor.BindPath(definition, operation);
+        request.Path = AdminApiKeyPermission.ReceivedPath("/api/v1/admin" + AdminApiOperationExecutor.BindPath(definition, operation));
         request.QueryString = operation.Parameters.TryGetValue("namespace", out var selection) && selection is not null
             ? QueryString.Create("namespace", selection) : QueryString.Empty;
     }

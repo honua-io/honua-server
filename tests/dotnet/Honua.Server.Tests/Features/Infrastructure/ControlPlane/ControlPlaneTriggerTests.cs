@@ -250,8 +250,6 @@ public sealed class ControlPlaneTriggerTests
 
     private sealed class CountingBatchBackend(ExecutionJobStatus observedStatus) : IBatchComputeBackend
     {
-        public int ObserveCount { get; private set; }
-
         public string BackendName => "aws-batch";
 
         public BatchComputeTargetKind TargetKind => BatchComputeTargetKind.AwsBatch;
@@ -264,7 +262,6 @@ public sealed class ControlPlaneTriggerTests
 
         public Task<BatchComputeObservation> ObserveAsync(ExecutionJobRecord job, CancellationToken cancellationToken = default)
         {
-            ObserveCount++;
             return Task.FromResult(new BatchComputeObservation
             {
                 Status = observedStatus,

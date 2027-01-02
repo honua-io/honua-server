@@ -16,6 +16,7 @@ using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Coordination;
+using Honua.Core.Features.Mcp.Provenance;
 using Honua.Core.Features.Tiles;
 using Honua.Server.Features.Admin.TileOperations;
 using Honua.Server.Features.Infrastructure.Caching;
@@ -108,6 +109,7 @@ internal static class PostgresSharedStateRegistration
 
         services.AddOAuthScopeCatalogue();
         services.AddFeatureLockStore();
+        services.AddMcpProvenanceReceiptStore();
         services.AddRetentionSweeps();
         services.AddRealtimeEventLog(configuration);
         return services;
@@ -143,6 +145,25 @@ internal static class PostgresSharedStateRegistration
             provider.GetService<NpgsqlDataSource>() is not null
                 ? provider.GetRequiredService<PostgresFeatureLockService>()
                 : new InMemoryFeatureLockService(provider.GetService<TimeProvider>()));
+    }
+
+    private static void AddMcpProvenanceReceiptStore(this IServiceCollection services)
+    {
+        foreach (var descriptor in services.Where(item =>
+            item.ServiceType == typeof(IMcpProvenanceReceiptStore) &&
+            item.ImplementationType == typeof(InMemoryMcpProvenanceReceiptStore)).ToArray())
+        {
+            services.Remove(descriptor);
+        }
+
+        services.TryAddSingleton<PostgresMcpProvenanceReceiptStore>(provider =>
+            new PostgresMcpProvenanceReceiptStore(
+                provider.GetRequiredService<JobStoreDatabase>(),
+                provider.GetService<TimeProvider>()));
+        services.TryAddSingleton<IMcpProvenanceReceiptStore>(provider =>
+            provider.GetService<NpgsqlDataSource>() is not null
+                ? provider.GetRequiredService<PostgresMcpProvenanceReceiptStore>()
+                : new InMemoryMcpProvenanceReceiptStore(timeProvider: provider.GetService<TimeProvider>()));
     }
 
     private static void AddSharedCacheCoordination(this IServiceCollection services)
@@ -221,6 +242,7 @@ internal static class PostgresSharedStateRegistration
         services.AddRetentionSweep<PostgresTokenReplayStore>();
         services.AddRetentionSweep<PostgresIdempotencyReservationStore>();
         services.AddRetentionSweep<PostgresMcpSessionStore>();
+        services.AddRetentionSweep<PostgresMcpProvenanceReceiptStore>();
         services.AddRetentionSweep<PostgresFeatureLockService>();
         services.TryAddSingleton<PostgresWorkflowRunStore>();
         services.AddRetentionSweep<PostgresWorkflowRunStore>();
