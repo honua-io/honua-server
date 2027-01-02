@@ -21,8 +21,13 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests
             var rasterId = await InsertFloatUnitRangeRasterAsync(connection);
             var window = new RasterTileWindow
             {
-                MinX = 1000, MinY = 1000, MaxX = 3000, MaxY = 3000,
-                Srid = 3857, TileWidth = 2, TileHeight = 2
+                MinX = 1000,
+                MinY = 1000,
+                MaxX = 3000,
+                MaxY = 3000,
+                Srid = 3857,
+                TileWidth = 2,
+                TileHeight = 2
             };
 
             var tile = await CreateStore(schemaName).GetImageTileAsync(LayerId, rasterId, window, RasterFormat.PNG);
