@@ -72,7 +72,7 @@ internal static partial class ZarrCfGeoreferencing
     {
         var (primary, x, y) = (axes.Primary, axes.X!, axes.Y!);
         var described = await WithTimeAxisAsync(
-            scan, axes.T, scan.Metadata with { PrimaryVariable = primary.Name }, cancellationToken).ConfigureAwait(false);
+            scan with { Metadata = scan.Metadata with { PrimaryVariable = primary.Name } }, axes.T, cancellationToken).ConfigureAwait(false);
         var xValues = await ReadValuesAsync(scan, x.Array, cancellationToken).ConfigureAwait(false);
         var yValues = await ReadValuesAsync(scan, y.Array, cancellationToken).ConfigureAwait(false);
         var srid = ResolveSrid(
@@ -100,13 +100,13 @@ internal static partial class ZarrCfGeoreferencing
     // The time axis is described even when the horizontal axes cannot be georeferenced, and one that
     // cannot be decoded is named without an extent, so it does not hide the data variable or the grid.
     private static async Task<ZarrStoreMetadata> WithTimeAxisAsync(
-        ZarrCfScan scan, CfCoordinate? time, ZarrStoreMetadata described, CancellationToken cancellationToken)
+        ZarrCfScan scan, CfCoordinate? time, CancellationToken cancellationToken)
     {
         var cfTemporal = time is null
             ? null
             : await ReadTemporalOrNullAsync(scan, time, cancellationToken).ConfigureAwait(false);
-        var (temporalDimension, temporal) = ResolveEffectiveTemporal(described, time, cfTemporal);
-        return described with { TemporalDimension = temporalDimension, Temporal = temporal };
+        var (temporalDimension, temporal) = ResolveEffectiveTemporal(scan.Metadata, time, cfTemporal);
+        return scan.Metadata with { TemporalDimension = temporalDimension, Temporal = temporal };
     }
 
     private static async Task<TemporalExtent?> ReadTemporalOrNullAsync(

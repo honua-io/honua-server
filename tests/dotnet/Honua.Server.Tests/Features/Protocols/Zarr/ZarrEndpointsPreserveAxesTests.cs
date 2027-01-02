@@ -341,26 +341,7 @@ public sealed class ZarrEndpointsPreserveAxesTests
     private static ICloudRangeReader CreateDerivedCubeReader(
         string arrayETag, Exception? arrayReadFailure = null, CoordinateVariable[]? coordinates = null)
     {
-        var objects = new Dictionary<string, (byte[] Body, string ETag)>(StringComparer.Ordinal)
-        {
-            ["derived/cube/.zgroup"] = (Encoding.UTF8.GetBytes("""{"zarr_format":2}"""), "\"group\""),
-            ["derived/cube/.zattrs"] = (Encoding.UTF8.GetBytes(JsonSerializer.Serialize(
-                new { variables = (string[])["temp", .. (coordinates ?? []).Select(coordinate => coordinate.Name)] })), "\"attrs\""),
-            ["derived/cube/temp/.zarray"] = (Encoding.UTF8.GetBytes("""
-                {"zarr_format":2,"shape":[2,3,2,2],"chunks":[2,3,2,2],"dtype":"<f4","compressor":null,"fill_value":null,"order":"C","filters":null}
-                """), arrayETag),
-            ["derived/cube/temp/.zattrs"] = (Encoding.UTF8.GetBytes("""{"_ARRAY_DIMENSIONS":["time","level","lat","lon"]}"""), "\"temp-attrs\""),
-        };
-        foreach (var coordinate in coordinates ?? [])
-        {
-            var path = $"derived/cube/{coordinate.Name}";
-            objects[$"{path}/.zarray"] = (Encoding.UTF8.GetBytes(
-                """{"zarr_format":2,"shape":[2],"chunks":[2],"dtype":"<f8","compressor":null,"fill_value":null,"order":"C","filters":null}"""), "\"coord\"");
-            objects[$"{path}/.zattrs"] = (JsonSerializer.SerializeToUtf8Bytes(
-                new { _ARRAY_DIMENSIONS = new[] { coordinate.Name }, units = coordinate.Units }), "\"coord-attrs\"");
-            objects[$"{path}/0"] = ([.. coordinate.Values.SelectMany(BitConverter.GetBytes)], "\"coord-values\"");
-        }
-
+        var objects = DerivedCubeObjects(arrayETag, coordinates ?? []);
         var reader = Substitute.For<ICloudRangeReader>();
         reader.Provider.Returns(CloudStorageProvider.AwsS3);
         reader.GetObjectSizeAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
@@ -385,6 +366,32 @@ public sealed class ZarrEndpointsPreserveAxesTests
                     : Task.FromException<byte[]>(new FileNotFoundException(key));
             });
         return reader;
+    }
+
+    private static Dictionary<string, (byte[] Body, string ETag)> DerivedCubeObjects(
+        string arrayETag, CoordinateVariable[] coordinates)
+    {
+        var objects = new Dictionary<string, (byte[] Body, string ETag)>(StringComparer.Ordinal)
+        {
+            ["derived/cube/.zgroup"] = (Encoding.UTF8.GetBytes("""{"zarr_format":2}"""), "\"group\""),
+            ["derived/cube/.zattrs"] = (Encoding.UTF8.GetBytes(JsonSerializer.Serialize(
+                new { variables = (string[])["temp", .. coordinates.Select(coordinate => coordinate.Name)] })), "\"attrs\""),
+            ["derived/cube/temp/.zarray"] = (Encoding.UTF8.GetBytes("""
+                {"zarr_format":2,"shape":[2,3,2,2],"chunks":[2,3,2,2],"dtype":"<f4","compressor":null,"fill_value":null,"order":"C","filters":null}
+                """), arrayETag),
+            ["derived/cube/temp/.zattrs"] = (Encoding.UTF8.GetBytes("""{"_ARRAY_DIMENSIONS":["time","level","lat","lon"]}"""), "\"temp-attrs\""),
+        };
+        foreach (var coordinate in coordinates)
+        {
+            var path = $"derived/cube/{coordinate.Name}";
+            objects[$"{path}/.zarray"] = (Encoding.UTF8.GetBytes(
+                """{"zarr_format":2,"shape":[2],"chunks":[2],"dtype":"<f8","compressor":null,"fill_value":null,"order":"C","filters":null}"""), "\"coord\"");
+            objects[$"{path}/.zattrs"] = (JsonSerializer.SerializeToUtf8Bytes(
+                new { _ARRAY_DIMENSIONS = new[] { coordinate.Name }, units = coordinate.Units }), "\"coord-attrs\"");
+            objects[$"{path}/0"] = ([.. coordinate.Values.SelectMany(BitConverter.GetBytes)], "\"coord-values\"");
+        }
+
+        return objects;
     }
 
     private sealed record CoordinateVariable(string Name, double[] Values)
