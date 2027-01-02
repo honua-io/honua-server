@@ -67,6 +67,58 @@ public sealed partial class AttachmentEndpointTests
         (await CountStoredAttachmentsAsync()).Should().Be(before);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.UpdateAttachment)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/{featureId}/updateAttachment")]
+    public async Task UpdateAttachment_WhenKeywordsOmitted_PreservesExistingKeywords_AndEmptyKeywordsClearsThem()
+    {
+        using var addResponse = await PostAttachmentAsync(new AttachmentUpload(BuildBinaryPayload(32), BinaryContentType, "initial,tag"));
+        addResponse.BeSuccessful();
+        var added = System.Text.Json.JsonSerializer.Deserialize(
+            await addResponse.Content.ReadAsStringAsync(),
+            FeatureServerJsonContext.Default.AddAttachmentResponse)!;
+        var attachmentId = added.AddAttachmentResult.ObjectId;
+
+        using (var replaceResponse = await PostUpdateAttachmentAsync(attachmentId, BuildBinaryPayload(48), keywords: null))
+        {
+            replaceResponse.BeSuccessful();
+        }
+        (await ListAttachmentInfosAsync()).Single(info => info.Id == attachmentId).Keywords.Should().Be("initial,tag");
+
+        using (var noOpResponse = await PostUpdateAttachmentAsync(attachmentId, replacementPayload: null, keywords: null))
+        {
+            noOpResponse.BeSuccessful();
+        }
+        (await ListAttachmentInfosAsync()).Single(info => info.Id == attachmentId).Keywords.Should().Be("initial,tag");
+
+        using (var clearResponse = await PostUpdateAttachmentAsync(attachmentId, replacementPayload: null, keywords: string.Empty))
+        {
+            clearResponse.BeSuccessful();
+        }
+        (await ListAttachmentInfosAsync()).Single(info => info.Id == attachmentId).Keywords.Should().BeNullOrEmpty();
+    }
+
+    private async Task<HttpResponseMessage> PostUpdateAttachmentAsync(long attachmentId, byte[]? replacementPayload, string? keywords)
+    {
+        using var form = new MultipartFormDataContent
+        {
+            { new StringContent(attachmentId.ToString(CultureInfo.InvariantCulture)), "attachmentId" }
+        };
+        if (replacementPayload is not null)
+        {
+            var body = new ByteArrayContent(replacementPayload);
+            body.Headers.ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse(BinaryContentType);
+            form.Add(body, "attachment", "replaced.png");
+        }
+        if (keywords is not null)
+        {
+            form.Add(new StringContent(keywords), "keywords");
+        }
+
+        return await _fixture.Client.PostAsync(
+            $"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/{TestFeatureId}/updateAttachment", form);
+    }
+
     private sealed record AttachmentUpload(byte[] Payload, string ContentType, string? Keywords = null);
 
     private async Task<HttpResponseMessage> PostAttachmentAsync(AttachmentUpload upload)

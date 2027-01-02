@@ -41,7 +41,7 @@ Optional facets: `attachmentTypes` (MIME list), `keywords`, `size` (inclusive `l
 
 To replace it, run `POST /rest/services/{service}/FeatureServer/{layerId}/{objectId}/updateAttachment` with `attachmentId`, `keywords=updated`, and `attachment=photo-v2.jpg`. To delete it, run the sibling `deleteAttachments` operation with `attachmentIds={attachmentId}`.
 
-`updateAttachment` replaces keywords and, when a file is supplied, the content. Use `multipart/form-data` to replace the file; form-urlencoded is sufficient for a keywords-only update. `deleteAttachments` takes a comma-separated `attachmentIds` list and accepts a form-urlencoded body.
+`updateAttachment` replaces keywords when `keywords` is supplied (send an empty value to clear them; omitting `keywords` preserves existing keywords) and, when a file is supplied, replaces the content. Use `multipart/form-data` to replace the file; form-urlencoded is sufficient for a keywords-only update. `deleteAttachments` takes a comma-separated `attachmentIds` list and accepts a form-urlencoded body.
 
 ### 6. Query related records
 

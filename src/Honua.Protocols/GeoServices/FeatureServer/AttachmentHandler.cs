@@ -266,7 +266,7 @@ internal static partial class AttachmentHandler
         }
     }
 
-    public static async Task<IResult> UpdateAttachmentAsync(
+    public static Task<IResult> UpdateAttachmentAsync(
         HttpContext context,
         int layerId,
         long featureId,
@@ -279,104 +279,82 @@ internal static partial class AttachmentHandler
         ILogger<AttachmentOperations> logger,
         CancellationToken cancellationToken,
         long? storageFeatureId = null)
+        => UpdateAttachmentAsync(
+            new UpdateAttachmentCall
+            {
+                Context = context,
+                LayerId = layerId,
+                FeatureId = featureId,
+                AttachmentId = attachmentId,
+                File = file,
+                Keywords = AttachmentKeywordChange.Set(keywords),
+                AttachmentStore = attachmentStore,
+                Limits = limits,
+                SecurityOptions = securityOptions,
+                Logger = logger,
+                StorageFeatureId = storageFeatureId,
+            },
+            cancellationToken);
+
+    public static async Task<IResult> UpdateAttachmentAsync(
+        UpdateAttachmentCall call,
+        CancellationToken cancellationToken)
     {
-        var storageId = storageFeatureId ?? featureId;
+        var storageId = call.StorageFeatureId ?? call.FeatureId;
         try
         {
             AgentFeatureWriteGuard.EnsureAllowed();
-            LogUpdateAttachment(logger, layerId, featureId, attachmentId);
-            if (IsKeywordsTooLong(keywords))
+            LogUpdateAttachment(call.Logger, call.LayerId, call.FeatureId, call.AttachmentId);
+            if (call.Keywords.ShouldUpdate && IsKeywordsTooLong(call.Keywords.Value))
             {
-                return KeywordsTooLong(context);
+                return KeywordsTooLong(call.Context);
             }
 
-            var existingAttachment = await attachmentStore.GetAsync(layerId, storageId, attachmentId, cancellationToken);
+            var existingAttachment = await call.AttachmentStore.GetAsync(call.LayerId, storageId, call.AttachmentId, cancellationToken);
             if (!existingAttachment.HasValue)
             {
-                return StandardErrorHelpers.CreateNotFound(context,
-                    $"Attachment {attachmentId} not found for feature {featureId}");
+                return StandardErrorHelpers.CreateNotFound(call.Context,
+                    $"Attachment {call.AttachmentId} not found for feature {call.FeatureId}");
             }
 
-            if (file != null)
+            if (call.File != null)
             {
-                var fileNameValidation = FileUploadSecurity.ValidateFileName(file.FileName);
-                if (!fileNameValidation.IsValid)
+                var replaceError = await ReplaceAttachmentFileAsync(call, storageId, cancellationToken);
+                if (replaceError is not null)
                 {
-                    LogSecurityValidationFailed(logger, layerId, featureId, "filename", fileNameValidation.ErrorMessage);
-                    return StandardErrorHelpers.CreateBadRequest(context,
-                        "Invalid file name",
-                        [fileNameValidation.ErrorMessage ?? "File name validation failed"]);
+                    return replaceError;
                 }
-
-                var (normalizedContentType, validationError) = await ValidateAttachmentFileAsync(
-                    context,
-                    new AttachmentFileValidationRequest
-                    {
-                        File = file,
-                        Limits = limits,
-                        SecurityOptions = securityOptions,
-                        Logger = logger,
-                        LayerId = layerId,
-                        FeatureId = featureId,
-                    },
-                    cancellationToken);
-                if (validationError is not null)
-                {
-                    return validationError;
-                }
-
-                var existingAttachments = await attachmentStore.ListAsync(layerId, storageId, cancellationToken);
-                var totalOtherAttachmentSize = existingAttachments
-                    .Where(existing => existing.Id != attachmentId)
-                    .Sum(existing => existing.Size);
-                if (totalOtherAttachmentSize + file.Length > limits.MaxTotalAttachmentSize)
-                {
-                    return StandardErrorHelpers.CreateBadRequest(context,
-                        $"Total attachment size would exceed maximum allowed ({limits.MaxTotalAttachmentSize:N0} bytes)");
-                }
-
-                await using var stream = file.OpenReadStream();
-                await attachmentStore.ReplaceAsync(
-                    layerId,
-                    storageId,
-                    attachmentId,
-                    FileUploadSecurity.SanitizeFileName(file.FileName),
-                    normalizedContentType,
-                    stream,
-                    keywords,
-                    cancellationToken);
             }
-            else
+            else if (call.Keywords.ShouldUpdate)
             {
-                // Only mutate keywords: the file may have been replaced since the existence check.
-                await attachmentStore.UpdateKeywordsAsync(layerId, storageId, attachmentId, keywords, cancellationToken);
+                await call.AttachmentStore.UpdateKeywordsAsync(call.LayerId, storageId, call.AttachmentId, call.Keywords.Value, cancellationToken);
             }
 
             var response = new UpdateAttachmentResponse
             {
                 UpdateAttachmentResult = new UpdateAttachmentResult
                 {
-                    ObjectId = attachmentId,
+                    ObjectId = call.AttachmentId,
                     Success = true
                 }
             };
 
-            LogUpdateAttachmentSuccess(logger, layerId, featureId, attachmentId);
+            LogUpdateAttachmentSuccess(call.Logger, call.LayerId, call.FeatureId, call.AttachmentId);
             return Results.Ok(response);
         }
         catch (AgentFeatureWriteApprovalRequiredException ex)
         {
-            return StandardErrorHelpers.CreateForbidden(context, ex.Message);
+            return StandardErrorHelpers.CreateForbidden(call.Context, ex.Message);
         }
         catch (ValidationException ex)
         {
-            return StandardErrorHelpers.CreateBadRequest(context, ex.Message);
+            return StandardErrorHelpers.CreateBadRequest(call.Context, ex.Message);
         }
         catch (ResourceNotFoundException ex)
         {
-            LogUpdateAttachmentError(logger, layerId, featureId, attachmentId, ex);
-            return StandardErrorHelpers.CreateNotFound(context,
-                $"Attachment {attachmentId} not found for feature {featureId}");
+            LogUpdateAttachmentError(call.Logger, call.LayerId, call.FeatureId, call.AttachmentId, ex);
+            return StandardErrorHelpers.CreateNotFound(call.Context,
+                $"Attachment {call.AttachmentId} not found for feature {call.FeatureId}");
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -386,9 +364,67 @@ internal static partial class AttachmentHandler
         // returns a GeoServices-format 500 for unexpected provider/store failures.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            LogUpdateAttachmentError(logger, layerId, featureId, attachmentId, ex);
-            return CreateStorageFailure(context, ex, "Failed to update attachment");
+            LogUpdateAttachmentError(call.Logger, call.LayerId, call.FeatureId, call.AttachmentId, ex);
+            return CreateStorageFailure(call.Context, ex, "Failed to update attachment");
         }
+    }
+
+    private static async Task<IResult?> ReplaceAttachmentFileAsync(
+        UpdateAttachmentCall call,
+        long storageId,
+        CancellationToken cancellationToken)
+    {
+        var file = call.File!;
+        var fileNameValidation = FileUploadSecurity.ValidateFileName(file.FileName);
+        if (!fileNameValidation.IsValid)
+        {
+            LogSecurityValidationFailed(call.Logger, call.LayerId, call.FeatureId, "filename", fileNameValidation.ErrorMessage);
+            return StandardErrorHelpers.CreateBadRequest(call.Context,
+                "Invalid file name",
+                [fileNameValidation.ErrorMessage ?? "File name validation failed"]);
+        }
+
+        var (normalizedContentType, validationError) = await ValidateAttachmentFileAsync(
+            call.Context,
+            new AttachmentFileValidationRequest
+            {
+                File = file,
+                Limits = call.Limits,
+                SecurityOptions = call.SecurityOptions,
+                Logger = call.Logger,
+                LayerId = call.LayerId,
+                FeatureId = call.FeatureId,
+            },
+            cancellationToken);
+        if (validationError is not null)
+        {
+            return validationError;
+        }
+
+        var existingAttachments = await call.AttachmentStore.ListAsync(call.LayerId, storageId, cancellationToken);
+        var totalOtherAttachmentSize = existingAttachments
+            .Where(existing => existing.Id != call.AttachmentId)
+            .Sum(existing => existing.Size);
+        if (totalOtherAttachmentSize + file.Length > call.Limits.MaxTotalAttachmentSize)
+        {
+            return StandardErrorHelpers.CreateBadRequest(call.Context,
+                $"Total attachment size would exceed maximum allowed ({call.Limits.MaxTotalAttachmentSize:N0} bytes)");
+        }
+
+        await using var stream = file.OpenReadStream();
+        var sanitizedName = FileUploadSecurity.SanitizeFileName(file.FileName);
+        if (call.Keywords.ShouldUpdate)
+        {
+            await call.AttachmentStore.ReplaceAsync(
+                call.LayerId, storageId, call.AttachmentId, sanitizedName, normalizedContentType, stream, call.Keywords.Value, cancellationToken);
+        }
+        else
+        {
+            await call.AttachmentStore.ReplaceAsync(
+                call.LayerId, storageId, call.AttachmentId, sanitizedName, normalizedContentType, stream, call.Keywords, cancellationToken);
+        }
+
+        return null;
     }
 
     public static async Task<IResult> DeleteAttachmentsAsync(
@@ -748,4 +784,19 @@ internal static partial class AttachmentHandler
     private static partial void LogSecurityValidationFailed(ILogger<AttachmentOperations> logger, int layerId, long featureId, string validationType, string? reason);
 
     #endregion
+}
+
+internal readonly record struct UpdateAttachmentCall
+{
+    public required HttpContext Context { get; init; }
+    public required int LayerId { get; init; }
+    public required long FeatureId { get; init; }
+    public required long AttachmentId { get; init; }
+    public IFormFile? File { get; init; }
+    public required AttachmentKeywordChange Keywords { get; init; }
+    public required IAttachmentStore AttachmentStore { get; init; }
+    public required AttachmentLimits Limits { get; init; }
+    public required FileUploadSecurityOptions SecurityOptions { get; init; }
+    public required ILogger<AttachmentOperations> Logger { get; init; }
+    public long? StorageFeatureId { get; init; }
 }

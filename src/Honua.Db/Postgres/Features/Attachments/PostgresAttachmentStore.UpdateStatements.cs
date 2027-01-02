@@ -11,7 +11,8 @@ internal sealed partial class PostgresAttachmentStore
                 WHERE layer_id = $1 AND feature_id = $2 AND id = $3 FOR UPDATE
             ), updated AS (
                 UPDATE {attachmentsTable} a
-                SET filename = $4, content_type = $5, size = $6, storage_path = $7, keywords = $8
+                SET filename = $4, content_type = $5, size = $6, storage_path = $7,
+                    keywords = CASE WHEN $10 THEN $8 ELSE a.keywords END
                 FROM previous p WHERE a.id = p.id AND a.layer_id = $1 AND a.feature_id = $2
                 RETURNING a.id, a.feature_id, a.layer_id, a.filename, a.content_type, a.size,
                     a.created_at, a.storage_path, a.keywords, p.keywords AS previous_keywords,

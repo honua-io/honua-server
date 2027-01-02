@@ -171,73 +171,71 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
             .ConfigureAwait(false);
     }
 
+    private readonly record struct AttachmentUpdateSpec(
+        int LayerId,
+        long FeatureId,
+        Attachment Attachment,
+        AttachmentKeywordChange Keywords);
+
     public async Task<Attachment> UpdateAsync(int layerId, long featureId, Attachment attachment, CancellationToken cancellationToken = default)
     {
         AgentFeatureWriteGuard.EnsureAllowed();
-        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var (updated, _) = await UpdateAttachmentRowAsync(connection, transaction: null, layerId, featureId, attachment, cancellationToken)
-            .ConfigureAwait(false);
+        var spec = new AttachmentUpdateSpec(layerId, featureId, attachment, AttachmentKeywordChange.Set(attachment.Keywords));
+        var (updated, _) = await UpdateAttachmentWithoutQuotaAsync(spec, cancellationToken).ConfigureAwait(false);
         return updated;
     }
 
     private async Task<(Attachment Updated, string PreviousStoragePath)> UpdateAttachmentRowAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction? transaction,
-        int layerId,
-        long featureId,
-        Attachment attachment,
+        AttachmentUpdateSpec spec,
         CancellationToken cancellationToken)
     {
         var tables = await ResolveTablesAsync(connection, transaction, false, cancellationToken).ConfigureAwait(false);
         var sql = CreateAttachmentUpdateSql(tables.Attachments);
 
         await using var command = new NpgsqlCommand(sql, connection, transaction);
-        command.Parameters.AddWithValue(layerId);
-        command.Parameters.AddWithValue(featureId);
-        command.Parameters.AddWithValue(attachment.Id);
-        command.Parameters.AddWithValue(attachment.Filename);
-        command.Parameters.AddWithValue(attachment.ContentType);
-        command.Parameters.AddWithValue(attachment.Size);
-        command.Parameters.AddWithValue(attachment.StoragePath);
-        command.Parameters.AddWithValue(NpgsqlTypes.NpgsqlDbType.Text, attachment.Keywords ?? (object)DBNull.Value);
+        command.Parameters.AddWithValue(spec.LayerId);
+        command.Parameters.AddWithValue(spec.FeatureId);
+        command.Parameters.AddWithValue(spec.Attachment.Id);
+        command.Parameters.AddWithValue(spec.Attachment.Filename);
+        command.Parameters.AddWithValue(spec.Attachment.ContentType);
+        command.Parameters.AddWithValue(spec.Attachment.Size);
+        command.Parameters.AddWithValue(spec.Attachment.StoragePath);
+        command.Parameters.AddWithValue(NpgsqlTypes.NpgsqlDbType.Text, spec.Keywords.Value ?? (object)DBNull.Value);
         command.Parameters.AddWithValue(tables.Attachments);
+        command.Parameters.AddWithValue(spec.Keywords.ShouldUpdate);
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            throw new ResourceNotFoundException($"Attachment {attachment.Id} not found for update");
+            throw new ResourceNotFoundException($"Attachment {spec.Attachment.Id} not found for update");
         }
 
         return (ReadAttachment(reader), reader.GetString(10));
     }
 
     private async Task<(Attachment Updated, string PreviousStoragePath)> UpdateWithinQuotaAsync(
-        int layerId,
-        long featureId,
-        Attachment attachment,
+        AttachmentUpdateSpec spec,
         CancellationToken cancellationToken)
     {
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         await EnforceUploadQuotaAsync(
             new AttachmentPublicationTransaction(connection, transaction, cancellationToken),
-            attachment,
-            excludedId: attachment.Id).ConfigureAwait(false);
-        var result = await UpdateAttachmentRowAsync(connection, transaction, layerId, featureId, attachment, cancellationToken)
-            .ConfigureAwait(false);
+            spec.Attachment,
+            excludedId: spec.Attachment.Id).ConfigureAwait(false);
+        var result = await UpdateAttachmentRowAsync(connection, transaction, spec, cancellationToken).ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         return result;
     }
 
     private async Task<(Attachment Updated, string PreviousStoragePath)> UpdateAttachmentWithoutQuotaAsync(
-        int layerId,
-        long featureId,
-        Attachment attachment,
+        AttachmentUpdateSpec spec,
         CancellationToken cancellationToken)
     {
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        return await UpdateAttachmentRowAsync(connection, transaction: null, layerId, featureId, attachment, cancellationToken)
-            .ConfigureAwait(false);
+        return await UpdateAttachmentRowAsync(connection, transaction: null, spec, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<Attachment> UpdateKeywordsAsync(
@@ -281,7 +279,7 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
         return ReadAttachment(reader);
     }
 
-    public async Task<Attachment> ReplaceAsync(
+    public Task<Attachment> ReplaceAsync(
         int layerId,
         long featureId,
         long attachmentId,
@@ -289,6 +287,25 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
         string contentType,
         Stream content,
         string? keywords = null,
+        CancellationToken cancellationToken = default)
+        => ReplaceAsync(
+            layerId,
+            featureId,
+            attachmentId,
+            filename,
+            contentType,
+            content,
+            AttachmentKeywordChange.Set(keywords),
+            cancellationToken);
+
+    public async Task<Attachment> ReplaceAsync(
+        int layerId,
+        long featureId,
+        long attachmentId,
+        string filename,
+        string contentType,
+        Stream content,
+        AttachmentKeywordChange keywords,
         CancellationToken cancellationToken = default)
     {
         AgentFeatureWriteGuard.EnsureAllowed();
@@ -328,15 +345,16 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
             uploadResult.File.SizeBytes,
             existing.CreatedAt,
             uploadResult.File.FileId,
-            keywords);
+            keywords.ShouldUpdate ? keywords.Value : existing.Keywords);
 
         Attachment updated;
         string previousStoragePath;
+        var updateSpec = new AttachmentUpdateSpec(layerId, featureId, updatedAttachment, keywords);
         try
         {
             (updated, previousStoragePath) = _attachmentLimits is null
-                ? await UpdateAttachmentWithoutQuotaAsync(layerId, featureId, updatedAttachment, cancellationToken).ConfigureAwait(false)
-                : await UpdateWithinQuotaAsync(layerId, featureId, updatedAttachment, cancellationToken).ConfigureAwait(false);
+                ? await UpdateAttachmentWithoutQuotaAsync(updateSpec, cancellationToken).ConfigureAwait(false)
+                : await UpdateWithinQuotaAsync(updateSpec, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception updateException) when (updateException is not OutOfMemoryException)
         {
