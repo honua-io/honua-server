@@ -99,19 +99,32 @@ def test_roundtrip_passes_for_equivalent_polygon_with_reversed_winding() -> None
     )
 
 
-def test_geometry_collection_explicitly_requires_rejection() -> None:
-    rejected_client = FakeHttpClient(
-        post_responses=[
-            FakeHttpResponse(
-                200,
-                {"addResults": [{"success": False, "error": {"code": 1000, "description": "Unsupported"}}]},
-            )
-        ]
-    )
-    accepted_client = FakeHttpClient(
-        post_responses=[FakeHttpResponse(200, {"addResults": [{"objectId": 10, "success": True}]})]
-    )
+def _geometry_collection_client(add_result: dict[str, object]) -> FakeHttpClient:
+    return FakeHttpClient(post_responses=[FakeHttpResponse(200, {"addResults": [add_result]})])
+
+
+def test_geometry_collection_accepts_only_a_validation_rejection() -> None:
     suite = test_geometry_types.TestGeometryTypes()
-    suite.test_add_geometry_collection(rejected_client, "svc", 1000, GeometryGenerator())
+    validation_rejection = {
+        "success": False,
+        "error": {"code": test_geometry_types.EDIT_VALIDATION_FAILED, "description": "Unsupported"},
+    }
+    suite.test_add_geometry_collection(
+        _geometry_collection_client(validation_rejection), "svc", 1000, GeometryGenerator()
+    )
+
+
+@pytest.mark.parametrize(
+    "add_result",
+    [
+        {"objectId": 10, "success": True},
+        {"success": False, "error": {"code": 1000, "description": "Failed to add feature"}},
+    ],
+    ids=["accepted", "generic-failure"],
+)
+def test_geometry_collection_rejects_other_outcomes(add_result: dict[str, object]) -> None:
+    suite = test_geometry_types.TestGeometryTypes()
     with pytest.raises(AssertionError):
-        suite.test_add_geometry_collection(accepted_client, "svc", 1000, GeometryGenerator())
+        suite.test_add_geometry_collection(
+            _geometry_collection_client(add_result), "svc", 1000, GeometryGenerator()
+        )

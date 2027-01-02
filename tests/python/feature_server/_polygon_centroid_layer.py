@@ -69,7 +69,7 @@ class PolygonCentroidLayer:
             VALUES (
                 %s, 'Polygon Centroid Test Layer', 'Polygon layer for returnCentroid test',
                 'honua', 'features', 'Polygon', 4326,
-                ST_MakeEnvelope(-180, -90, 180, 90, 4326), 'created_at', true
+                ST_MakeEnvelope(-180, -90, 180, 90, 4326), NULL, true
             )
             ON CONFLICT (layer_id) DO NOTHING;
             """,
