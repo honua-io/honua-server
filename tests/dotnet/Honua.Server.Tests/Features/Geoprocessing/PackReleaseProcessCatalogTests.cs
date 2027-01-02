@@ -115,7 +115,7 @@ public sealed class PackReleaseProcessCatalogTests
         fixture.Catalog = new PackReleaseProcessCatalog(fixture.Store, options, license)
         {
             Clock = fixture.Clock,
-            Logger = CreateSignaledLogger(fixture.Logged),
+            Logger = new SignaledLogger(fixture.Logged),
         };
         return fixture;
     }
@@ -157,19 +157,20 @@ public sealed class PackReleaseProcessCatalogTests
         });
     }
 
-    private static ILogger<PackReleaseProcessCatalog> CreateSignaledLogger(
-        TaskCompletionSource<(LogLevel Level, Exception? Exception)> logged)
+    private sealed class SignaledLogger(
+        TaskCompletionSource<(LogLevel Level, Exception? Exception)> logged) : ILogger<PackReleaseProcessCatalog>
     {
-        var logger = Substitute.For<ILogger<PackReleaseProcessCatalog>>();
-        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
-        logger.When(item => item.Log(
-                Arg.Any<LogLevel>(),
-                Arg.Any<EventId>(),
-                Arg.Any<Arg.AnyType>(),
-                Arg.Any<Exception?>(),
-                Arg.Any<Func<Arg.AnyType, Exception?, string>>()))
-            .Do(call => logged.TrySetResult(((LogLevel)call.Args()[0]!, call.Args()[3] as Exception)));
-        return logger;
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+            => logged.TrySetResult((logLevel, exception));
     }
 
     private static GpProcessReleaseLock CreatePackLock() => new()
