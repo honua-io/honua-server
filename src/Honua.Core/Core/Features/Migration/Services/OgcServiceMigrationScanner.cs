@@ -1015,12 +1015,11 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         var resourceId = $"wmts-layer:{stableLayerId}";
         var styleElements = Elements(layer, "Style").ToArray();
         var resolveStyleId = CreateStableIdResolver(
-            styleElements.Select(static style => ChildValue(style, "Identifier") ?? "default"));
+            styleElements.Select(WmtsStyleName));
         return styleElements
             .Select(style =>
             {
-                var styleName = ChildValue(style, "Identifier") ?? "default";
-                var isDefault = IsXmlBooleanTrue(AttributeValue(style, "isDefault"));
+                var styleName = WmtsStyleName(style);
                 return new MigrationInventoryStyle
                 {
                     Id = $"style:{stableLayerId}:{resolveStyleId(styleName)}",
@@ -1029,9 +1028,7 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
                     Name = styleName,
                     Format = "WMTS",
                     ResourceIds = [resourceId],
-                    Metadata = BuildOptionalMetadata(
-                        ("title", ChildValue(style, "Title")),
-                        (OgcWmtsMigrationPlanner.StyleIsDefaultMetadataKey, isDefault ? "true" : null)),
+                    Metadata = BuildWmtsStyleMetadata(style),
                     Compatibility = MigrationInventoryHelpers.Partial(
                         "WMTS style metadata was captured for manual tile-service migration planning.",
                         [],
@@ -1041,6 +1038,14 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
             })
             .ToArray();
     }
+
+    private static string WmtsStyleName(XElement style) => ChildValue(style, "Identifier") ?? "default";
+
+    private static Dictionary<string, string> BuildWmtsStyleMetadata(XElement style)
+        => BuildOptionalMetadata(
+            ("title", ChildValue(style, "Title")),
+            (OgcWmtsMigrationPlanner.StyleIsDefaultMetadataKey,
+                IsXmlBooleanTrue(AttributeValue(style, "isDefault")) ? "true" : null));
 
     private static MigrationExternalDependency[] BuildWmsOperationDependencies(
         string containerId,
