@@ -510,6 +510,38 @@ public class SpecApplyOrchestratorTests
 
     [Trait("Tier", "Fast")]
     [Fact]
+    public async Task Apply_DerivedNodeFromUnpinnedMutableSource_StampsTtlOnDownstreamPayload()
+    {
+        var fixture = new OrchestratorFixture();
+        var ttl = TimeSpan.FromMinutes(3);
+
+        var document = Document(
+            ComputeNode("a") with
+            {
+                Parameters = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["source.mutable"] = "true"
+                }
+            },
+            ComputeNode("b", ("src", "@a")));
+
+        var events = await CollectAsync(await fixture.Engine.StartAsync(
+            document,
+            new SpecApplyOptions { MutableSourceTtl = ttl },
+            CancellationToken.None));
+
+        var hashByNode = events
+            .Where(e => e.Kind == SpecApplyEventKind.Succeeded && e.NodeId is not null)
+            .ToDictionary(e => e.NodeId!, e => e.ContentHash!, StringComparer.Ordinal);
+
+        var payloadA = Assert.Single(fixture.Cache.PutPayloads, p => p.ContentHash == hashByNode["a"]);
+        var payloadB = Assert.Single(fixture.Cache.PutPayloads, p => p.ContentHash == hashByNode["b"]);
+        Assert.Equal(ttl, payloadA.Ttl);
+        Assert.Equal(ttl, payloadB.Ttl);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
     public async Task Apply_NonMutableNode_DoesNotStampTtl()
     {
         // Guardrail: TTL stamping must be scoped to nodes the planner flagged

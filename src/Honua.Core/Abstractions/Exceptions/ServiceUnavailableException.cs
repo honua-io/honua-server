@@ -5,6 +5,8 @@ namespace Honua.Core.Exceptions;
 
 public sealed class ServiceUnavailableException : InvalidOperationException
 {
+    public const int DefaultRetryAfterSeconds = 5;
+
     public int? RetryAfterSeconds { get; }
 
     public ServiceUnavailableException()
@@ -25,5 +27,11 @@ public sealed class ServiceUnavailableException : InvalidOperationException
     public ServiceUnavailableException(string message, Exception innerException)
         : base(message, innerException)
     {
+    }
+
+    public ServiceUnavailableException(string message, int retryAfterSeconds, Exception innerException)
+        : base(message, innerException)
+    {
+        RetryAfterSeconds = retryAfterSeconds;
     }
 }

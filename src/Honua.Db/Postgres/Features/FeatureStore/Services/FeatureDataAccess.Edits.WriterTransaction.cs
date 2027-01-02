@@ -367,7 +367,11 @@ internal sealed partial class FeatureDataAccess
             var updatedResult = EditOperationResult.Success(
                 updated.Value.Id,
                 feature.Attributes.GetValueOrDefault("globalId")?.ToString());
-            context.UpdateResults.Add(updatedResult with { OperationEvidence = updated.Evidence });
+            context.UpdateResults.Add(updatedResult with
+            {
+                OperationEvidence = updated.Evidence,
+                WrittenStateToken = WrittenStateTokenOf(updated.Value.Id, context.Preconditions)
+            });
             return true;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

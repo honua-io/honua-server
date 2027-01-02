@@ -337,6 +337,7 @@ The server rasterizes MapLibre `circle`, `line` and `fill` style layers with `fi
 A `circle` draws point geometry, a `line` draws line or polygon outlines, and a `fill` draws polygons. Anything else is reported as an unsupported construct, and `applied` is reported only when every construct was drawn. That includes:
 
 - any other paint or layout property, such as `fill-pattern`, `line-gradient`, `*-translate` or `circle-blur`;
+- an unsupported expression operator or interpolation curve in an honoured paint, layout or `filter` expression (including non-`literal` expressions in `line-dasharray`);
 - a style layer with no paint, which the server draws with its own default symbology;
 - other layer types: `symbol`, `heatmap`, `fill-extrusion`, `raster`, `hillshade` and `background`;
 - a style layer whose type does not draw the layer's geometry;

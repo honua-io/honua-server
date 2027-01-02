@@ -79,4 +79,48 @@ public sealed class OgcFeatureEditFailureMapperTests
         body.Should().Contain(denial);
         body.Should().NotContain("alice");
     }
+
+    [UnitTest]
+    public async Task ToResult_UnknownCommitOutcome_ReturnsProblemDetailStatingWriteMayHaveApplied()
+    {
+        await using var services = new ServiceCollection().AddLogging().BuildServiceProvider();
+        var context = new DefaultHttpContext { RequestServices = services };
+        context.Request.Path = "/ogc/features/collections/cities/items";
+        context.Response.Body = new MemoryStream();
+
+        var result = OgcFeatureEditFailureMapper.ToResult(
+            context,
+            EditOperationResult.FailureWithUnknownCommitOutcome("commit acknowledgement lost"),
+            "An error occurred while creating the feature.");
+        await result.ExecuteAsync(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status500InternalServerError);
+        context.Response.Body.Position = 0;
+        using var reader = new StreamReader(context.Response.Body);
+        var body = await reader.ReadToEndAsync();
+        body.Should().Contain("commit outcome is unknown");
+        body.Should().Contain("may have been applied");
+    }
+
+    [UnitTest]
+    public async Task MapDeleteFailure_UnknownCommitOutcome_ReturnsProblemDetailStatingWriteMayHaveApplied()
+    {
+        await using var services = new ServiceCollection().AddLogging().BuildServiceProvider();
+        var context = new DefaultHttpContext { RequestServices = services };
+        context.Request.Path = "/ogc/features/collections/cities/items/42";
+        context.Response.Body = new MemoryStream();
+
+        var result = Honua.Protocols.Ogc.Api.Features.OgcFeaturesCrudHandler.MapDeleteFailure(
+            context,
+            EditOperationResult.FailureWithUnknownCommitOutcome("commit acknowledgement lost", objectId: 42),
+            "42");
+        await result.ExecuteAsync(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status500InternalServerError);
+        context.Response.Body.Position = 0;
+        using var reader = new StreamReader(context.Response.Body);
+        var body = await reader.ReadToEndAsync();
+        body.Should().Contain("commit outcome is unknown");
+        body.Should().Contain("may have been applied");
+    }
 }

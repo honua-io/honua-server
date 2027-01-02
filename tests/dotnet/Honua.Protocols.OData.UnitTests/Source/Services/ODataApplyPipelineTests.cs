@@ -82,6 +82,27 @@ public sealed class ODataApplyPipelineTests
     }
 
     [Theory]
+    [InlineData("\u0928\u093e\u092e")]
+    [InlineData("\U00010400")]
+    [InlineData("2020_pop")]
+    public void ParseApplyExpression_AggregateNames_AcceptsEveryPublishedNameShape(string name)
+    {
+        var sum = Assert.Single(ODataAggregationHandler.ParseApplyExpression($"aggregate({name} with sum as {name})").Aggregates!.Value);
+        var count = Assert.Single(ODataAggregationHandler.ParseApplyExpression($"aggregate($count as {name})").Aggregates!.Value);
+
+        Assert.Equal((name, "sum", name), (sum.Field, sum.Function, sum.Alias));
+        Assert.Equal(("*", "count", name), (count.Field, count.Function, count.Alias));
+    }
+
+    [Theory]
+    [InlineData("pop-density with sum as Total")]
+    [InlineData("population with sum as Total;")]
+    [InlineData("\U0001F600 with sum as Total")]
+    [InlineData("$count as \U0001F600")]
+    public void ParseApplyExpression_AggregateNameOutsideTheIdentifierShape_ThrowsArgumentException(string aggregate)
+        => Assert.Throws<ArgumentException>(() => ODataAggregationHandler.ParseApplyExpression($"aggregate({aggregate})"));
+
+    [Theory]
     [InlineData("sum")]
     [InlineData("avg")]
     public async Task ProcessAggregationAsync_SumOrAvgOverflow_ReturnsNullInsteadOfInfinity(string function)

@@ -96,8 +96,14 @@ internal static partial class FeatureServerEndpoints
                 [error ?? "Invalid query parameter."]);
         }
 
+        var mergedValues = ToCaseInsensitiveDictionary(context.Request.Query);
+        foreach (var pair in values)
+        {
+            mergedValues[pair.Key] = pair.Value;
+        }
+
         var maxObjectIdCount = ResolveMaxRelatedRecordsObjectIdCount(context);
-        if (!TryParseRelatedRecordsParameters(values, maxObjectIdCount, out var queryParams, out var parseError))
+        if (!TryParseRelatedRecordsParameters(mergedValues, maxObjectIdCount, out var queryParams, out var parseError))
         {
             return StandardErrorHelpers.CreateBadRequest(context, parseError ?? "Invalid query parameters");
         }

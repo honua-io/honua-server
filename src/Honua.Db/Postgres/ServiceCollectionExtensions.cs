@@ -863,7 +863,7 @@ internal static partial class ServiceCollectionExtensions
         // Register GeoServices REST client for Geoservices service imports with resilience
         services.AddResilientHttpClient<GeoServicesRestClient>(
             "arcgis-rest",
-            HttpResiliencePolicies.SlowServiceDefaults,
+            GeoServicesRestClient.HttpHandlerResilienceOptions,
             configureClient: client =>
             {
                 client.DefaultRequestHeaders.Add("User-Agent", "HonuaServer/1.0");

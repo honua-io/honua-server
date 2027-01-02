@@ -16,7 +16,7 @@ using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Infrastructure.Caching;
 
-internal sealed partial class CachingDatabaseConnectionProvider : IPrimaryDatabaseConnectionProvider, ILookupConnectionProvider, IDisposable
+internal sealed partial class CachingDatabaseConnectionProvider : IPrimaryDatabaseConnectionProvider, ILookupConnectionProvider, IDirectHealthProbeConnectionProvider, IDisposable
 {
     private readonly NpgsqlDataSource _dataSource;
     private readonly ILogger<CachingDatabaseConnectionProvider> _logger;
@@ -64,6 +64,12 @@ internal sealed partial class CachingDatabaseConnectionProvider : IPrimaryDataba
 
     public Task<DbConnection> OpenConnectionAsync(CancellationToken cancellationToken = default)
         => OpenConnectionCoreAsync(_dataSource, null, applyPrimarySchema: true, cancellationToken);
+
+    public async Task<DirectHealthProbeLease> OpenHealthProbeConnectionAsync(CancellationToken cancellationToken = default)
+    {
+        var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return new DirectHealthProbeLease(connection, () => ResiliencePolicies.ResetConnectionCircuitBreaker(_dataSource));
+    }
 
     public async Task<DbConnection> OpenLookupConnectionAsync(CancellationToken cancellationToken = default)
     {

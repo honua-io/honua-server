@@ -16,6 +16,24 @@ public sealed class OgcApiFeaturesMigrationInventoryScannerTests
 {
     [Trait("Tier", "Fast")]
     [Fact]
+    public void BuildInventory_CollectionIdentifiersWithTheSameSlug_KeepDistinctResourceIds()
+    {
+        var artifact = OgcApiFeaturesMigrationInventoryScanner.BuildInventory(new OgcApiFeaturesMigrationSourceSnapshot
+        {
+            BaseUrl = "https://demo.example/ogcapi/",
+            Collections =
+            [
+                new OgcApiFeaturesCollectionSnapshot { Id = "roads.main" },
+                new OgcApiFeaturesCollectionSnapshot { Id = "roads_main" }
+            ]
+        });
+
+        artifact.Resources.Select(static resource => resource.Name).Should().BeEquivalentTo("roads.main", "roads_main");
+        artifact.Resources.Select(static resource => resource.Id).Should().OnlyHaveUniqueItems();
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
     public void BuildInventory_WithGeoJsonCollection_ModelsOgcApiFeaturesScanFacts()
     {
         var artifact = OgcApiFeaturesMigrationInventoryScanner.BuildInventory(new OgcApiFeaturesMigrationSourceSnapshot

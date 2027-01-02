@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.Spec.Abstractions;
 using Honua.Core.Features.Spec.Domain;
+using Honua.Core.Features.Spec.Operators;
 
 namespace Honua.Core.Features.Spec.Validation;
 
@@ -10,14 +11,16 @@ internal sealed class ReferenceResolver
 {
     private readonly SpecDocument _document;
     private readonly ISpecCatalogSnapshot _catalog;
+    private readonly IOperatorCatalog _operators;
     private readonly Dictionary<string, (TypeRef Type, SourceSpan Span)> _locals = new(StringComparer.Ordinal);
     private readonly List<SpecDiagnostic> _diagnostics = [];
     private bool _catalogWarned;
 
-    public ReferenceResolver(SpecDocument document, ISpecCatalogSnapshot catalog)
+    public ReferenceResolver(SpecDocument document, ISpecCatalogSnapshot catalog, IOperatorCatalog operators)
     {
         _document = document;
         _catalog = catalog;
+        _operators = operators;
     }
 
     public IReadOnlyList<SpecDiagnostic> Diagnostics => _diagnostics;
@@ -31,6 +34,17 @@ internal sealed class ReferenceResolver
         _locals.Clear();
         _catalogWarned = false;
 
+        RegisterSources();
+        RegisterComputeSteps();
+        RegisterOutputs();
+        ValidateScopeReferences();
+        ValidateComputeReferences();
+        ValidateMapReferences();
+        ValidateOutputReferences();
+    }
+
+    private void RegisterSources()
+    {
         foreach (var source in _document.Sources)
         {
             if (_locals.ContainsKey(source.Id))
@@ -42,9 +56,19 @@ internal sealed class ReferenceResolver
                 continue;
             }
 
-            var type = ResolveSource(source);
-            _locals[source.Id] = (type, source.Span);
+            _locals[source.Id] = (ResolveSource(source), source.Span);
         }
+    }
+
+    private void RegisterComputeSteps()
+    {
+        var computeById = new Dictionary<string, ComputeStep>(StringComparer.Ordinal);
+        foreach (var step in _document.Compute)
+        {
+            computeById.TryAdd(step.Id, step);
+        }
+
+        var stepTypes = new Dictionary<string, TypeRef>(StringComparer.Ordinal);
 
         foreach (var step in _document.Compute)
         {
@@ -57,9 +81,70 @@ internal sealed class ReferenceResolver
                 continue;
             }
 
-            _locals[step.Id] = (TypeRef.Intrinsic(SpecTypeKind.Dataset), step.Span);
+            _locals[step.Id] = (ResolveStepType(step, computeById, stepTypes), step.Span);
+        }
+    }
+
+    private TypeRef ResolveStepType(
+        ComputeStep step,
+        IReadOnlyDictionary<string, ComputeStep> computeById,
+        Dictionary<string, TypeRef> stepTypes)
+    {
+        var forwardingSteps = new HashSet<string>(StringComparer.Ordinal);
+        var type = TypeRef.Intrinsic(SpecTypeKind.Unknown);
+        ComputeStep? current = step;
+        while (current is not null && forwardingSteps.Add(current.Id))
+        {
+            if (FindSettledType(current, stepTypes) is { } settled)
+            {
+                type = settled;
+                break;
+            }
+
+            current = FindForwardedInput(current) is { } input ? computeById.GetValueOrDefault(input.Root) : null;
         }
 
+        foreach (var id in forwardingSteps)
+        {
+            stepTypes[id] = type;
+        }
+
+        return type;
+    }
+
+    // Null while the type still depends on another compute step.
+    private TypeRef? FindSettledType(ComputeStep step, Dictionary<string, TypeRef> stepTypes)
+    {
+        if (stepTypes.TryGetValue(step.Id, out var known))
+        {
+            return known;
+        }
+
+        var signature = _operators.Lookup(step.OperatorName);
+        if (signature is null)
+        {
+            return TypeRef.Intrinsic(SpecTypeKind.Unknown);
+        }
+
+        if (signature.Output.Kind != SpecTypeKind.Unknown)
+        {
+            return signature.Output;
+        }
+
+        return FindForwardedInput(step) is { } input && _locals.TryGetValue(input.Root, out var local)
+            ? local.Type
+            : null;
+    }
+
+    private static ReferenceNode? FindForwardedInput(ComputeStep step)
+        => step.Inputs?.Fields
+            .Where(static field => string.Equals(field.Key, "input", StringComparison.Ordinal))
+            .Select(static field => field.Value)
+            .OfType<ReferenceNode>()
+            .LastOrDefault();
+
+    private void RegisterOutputs()
+    {
         foreach (var output in _document.Outputs)
         {
             if (_locals.ContainsKey(output.Id))
@@ -68,18 +153,27 @@ internal sealed class ReferenceResolver
                     SpecDiagnosticCode.DuplicateIdentifier,
                     $"Duplicate output id '{output.Id}' — shadows an earlier source, compute, or output id.",
                     output.Span));
+                continue;
             }
-            else
-            {
-                _locals[output.Id] = (TypeRef.Intrinsic(SpecTypeKind.Unknown), output.Span);
-            }
-        }
 
+            _locals[output.Id] = (TypeRef.Intrinsic(SpecTypeKind.Unknown), output.Span);
+        }
+    }
+
+    private void ValidateScopeReferences()
+    {
         foreach (var scope in _document.Scopes)
         {
             ValidateReference(scope.Target, scope.Span);
+            if (scope.Where is not null)
+            {
+                ValidateReferencesInExpression(scope.Where);
+            }
         }
+    }
 
+    private void ValidateComputeReferences()
+    {
         foreach (var step in _document.Compute)
         {
             if (step.Inputs is not null)
@@ -92,20 +186,33 @@ internal sealed class ReferenceResolver
                 ValidateReferencesInExpression(step.Parameters);
             }
         }
+    }
 
-        if (_document.Map is not null)
+    private void ValidateMapReferences()
+    {
+        if (_document.Map is null)
         {
-            if (_document.Map.Layers is not null)
-            {
-                ValidateReferencesInExpression(_document.Map.Layers);
-            }
-
-            if (_document.Map.Viewport is not null)
-            {
-                ValidateReferencesInExpression(_document.Map.Viewport);
-            }
+            return;
         }
 
+        if (_document.Map.Layers is not null)
+        {
+            ValidateReferencesInExpression(_document.Map.Layers);
+        }
+
+        if (_document.Map.Viewport is not null)
+        {
+            ValidateReferencesInExpression(_document.Map.Viewport);
+        }
+
+        if (_document.Map.Legend is not null)
+        {
+            ValidateReferencesInExpression(_document.Map.Legend);
+        }
+    }
+
+    private void ValidateOutputReferences()
+    {
         foreach (var output in _document.Outputs)
         {
             ValidateReferencesInExpression(output.Expression);

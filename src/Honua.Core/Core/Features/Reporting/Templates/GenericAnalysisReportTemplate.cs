@@ -35,7 +35,9 @@ internal sealed class GenericAnalysisReportTemplate : IAnalysisReportTemplate
         {
             SlotId = "summary",
             Heading = "Summary",
-            DeterministicText = BuildDeterministicSummary(package, processId)
+            DeterministicText = package.Status == GeoprocessingWorkflowStatus.Completed
+                ? BuildDeterministicSummary(package, processId)
+                : TemplateBuildHelpers.BuildIncompleteSummary($"Process '{processId}'", package)
         };
 
         return new AnalysisReportDraft

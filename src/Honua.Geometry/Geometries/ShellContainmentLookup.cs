@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using NetTopologySuite.Algorithm;
 using NetTopologySuite.Geometries;
 
 namespace Honua.Core.Geometries;
@@ -37,6 +38,22 @@ internal sealed class ShellContainmentLookup
         }
 
         _index = new GrowingEnvelopeIndex<ShellEntry>(_entries, static entry => entry.Envelope);
+    }
+
+    // Some sources wind shells counter-clockwise and holes clockwise. Their largest ring is then marked as a hole
+    // and encloses a ring marked as a shell. Returns a lookup over the actual shells, or null for standard winding.
+    public static ShellContainmentLookup? CreateForReversedWinding(
+        (List<LinearRing> Shells, List<LinearRing> Holes) markedRings,
+        GeometryFactory factory,
+        RingCoverageTester coverage)
+    {
+        if (LargestArea(markedRings.Holes) <= LargestArea(markedRings.Shells))
+        {
+            return null;
+        }
+
+        var lookup = new ShellContainmentLookup(markedRings.Holes, factory, coverage);
+        return lookup.CoversAnySmallerRing(markedRings.Shells) ? lookup : null;
     }
 
     public void AssignHoles(List<LinearRing> holes)
@@ -86,7 +103,7 @@ internal sealed class ShellContainmentLookup
     public LinearRing? FindSmallestShellCovering(Polygon ring)
         => FindSmallestShell(ring.EnvelopeInternal, shell => _coverage.Covers(shell.Coverage, ring));
 
-    public bool CoversAnySmallerRing(IReadOnlyList<LinearRing> candidates)
+    private bool CoversAnySmallerRing(IReadOnlyList<LinearRing> candidates)
     {
         foreach (var candidate in candidates)
         {
@@ -121,6 +138,9 @@ internal sealed class ShellContainmentLookup
         => FindSmallestShell(
             new Envelope(point),
             shell => shell.Area > minArea && _coverage.Covers(shell.Coverage, point));
+
+    private static double LargestArea(List<LinearRing> rings)
+        => rings.Select(static ring => Area.OfRing(ring.CoordinateSequence)).DefaultIfEmpty().Max();
 
     private void AssignHole(LinearRing hole)
     {
