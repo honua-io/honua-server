@@ -178,7 +178,7 @@ public sealed class LayerSourceDriftProbeTests
         }
     }
 
-    private static async Task AssertReportedAsLockedAsync(ILayerSourceDriftProbe probe, int layerId)
+    private static async Task AssertReportedAsLockedAsync(LayerValidationSourceDriftProbe probe, int layerId)
     {
         var locked = Assert.Single((await probe.ScanAsync(CancellationToken.None)).DriftedLayers);
         Assert.Equal(layerId, locked.StorageLayerId);
