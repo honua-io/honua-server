@@ -68,7 +68,7 @@ internal sealed class ImageServerRasterFunctionPlanner
         new("Aspect", "Computes terrain aspect (downslope compass direction) from elevation."),
     ];
 
-    internal static readonly HashSet<string> SupportedFunctions = new(
+    private static readonly HashSet<string> SupportedFunctions = new(
         SupportedFunctionDescriptors.Select(static d => d.Name),
         StringComparer.OrdinalIgnoreCase);
 

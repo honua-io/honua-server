@@ -24,9 +24,6 @@ internal static class ImageServerPixelTypes
             _ => null,
         };
 
-    internal static string? ToEsriPixelType(string? storedPixelType)
-        => ToServicePixelType(storedPixelType);
-
     internal static bool IsNative(string? requestedPixelType, string? storedPixelType)
         => string.IsNullOrWhiteSpace(requestedPixelType)
            || string.Equals(requestedPixelType.Trim(), Unknown, StringComparison.OrdinalIgnoreCase)

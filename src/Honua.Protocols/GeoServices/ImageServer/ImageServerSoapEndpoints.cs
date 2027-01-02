@@ -1506,7 +1506,7 @@ internal static partial class ImageServerSoapEndpoints
         };
 
     private static string MapPixelType(string postgisPixelType)
-        => ImageServerPixelTypes.ToEsriPixelType(postgisPixelType) ?? "U8";
+        => ImageServerPixelTypes.ToServicePixelType(postgisPixelType) ?? "U8";
 
     private static string FormatDouble(double value)
         => value.ToString("R", CultureInfo.InvariantCulture);

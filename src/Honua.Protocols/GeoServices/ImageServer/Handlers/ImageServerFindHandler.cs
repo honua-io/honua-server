@@ -485,7 +485,7 @@ internal sealed class ImageServerFindHandler
 
         var dx = point.X - target.X;
         var dy = point.Y - target.Y;
-        return (dx * dx) + (dy * dy);
+        return Math.Hypot(dx, dy);
     }
 
     private static int? NormalizeSrid(int? srid)
