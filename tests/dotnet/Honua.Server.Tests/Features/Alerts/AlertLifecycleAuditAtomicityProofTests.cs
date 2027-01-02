@@ -251,6 +251,7 @@ public sealed partial class AlertLifecycleAuditAtomicityProofTests : IAsyncLifet
             CREATE TABLE IF NOT EXISTS "{_schema}".alert_rules (LIKE honua.alert_rules INCLUDING ALL);
             CREATE TABLE IF NOT EXISTS "{_schema}".alert_events (LIKE honua.alert_events INCLUDING ALL);
             CREATE TABLE IF NOT EXISTS "{_schema}".alert_event_lifecycle (LIKE honua.alert_event_lifecycle INCLUDING ALL);
+            CREATE TABLE IF NOT EXISTS "{_schema}".alert_dispatch (LIKE honua.alert_dispatch INCLUDING ALL);
             CREATE TABLE IF NOT EXISTS "{_schema}".alert_audit_outbox (LIKE honua.alert_audit_outbox INCLUDING ALL);
             CREATE TABLE IF NOT EXISTS "{_schema}".audit_log (LIKE honua.audit_log INCLUDING ALL);
             ALTER TABLE "{_schema}".alert_event_lifecycle ADD FOREIGN KEY (event_id)

@@ -72,6 +72,7 @@ public sealed class OgcApiFeaturesMigrationScannerTruncationAndTimeoutTests
             w.Contains("timed out", StringComparison.OrdinalIgnoreCase)
             && w.Contains("1 of 3", StringComparison.Ordinal));
         artifact.ScanCompleteness.MissingArtifacts.Should().Contain("collections:timed-out");
+        artifact.OverallCompatibility.ManualSteps.Should().Contain(step => step.Contains("maxCollections", StringComparison.Ordinal));
         artifact.ScanCompleteness.MissingArtifacts.Should().Contain("collection:c2");
         artifact.ScanCompleteness.MissingArtifacts.Should().Contain("collection:c3");
         artifact.OverallCompatibility.Level.Should().Be("partial");
@@ -100,6 +101,8 @@ public sealed class OgcApiFeaturesMigrationScannerTruncationAndTimeoutTests
             w.Contains("Timed out", StringComparison.OrdinalIgnoreCase)
             && w.Contains("roads", StringComparison.Ordinal));
         artifact.ScanCompleteness.MissingArtifacts.Should().Contain("items:roads");
+        artifact.OverallCompatibility.ManualSteps.Should().Contain(step => step.Contains("answers faster", StringComparison.Ordinal));
+        artifact.OverallCompatibility.ManualSteps.Should().NotContain(step => step.Contains("maxCollections", StringComparison.Ordinal));
     }
 
     [UnitTest]

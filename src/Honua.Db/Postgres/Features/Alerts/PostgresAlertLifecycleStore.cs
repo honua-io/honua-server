@@ -236,7 +236,7 @@ internal sealed class PostgresAlertLifecycleStore : IAlertLifecycleStore
     {
         command.Parameters.AddWithValue("status", NpgsqlDbType.Smallint,
             AlertLifecycleConversions.ToDbValue(AlertLifecycleStatus.Acknowledged));
-        command.Parameters.AddWithValue("acknowledged_at", NpgsqlDbType.TimestampTz, at);
+        command.Parameters.AddWithValue("acknowledged_at", NpgsqlDbType.TimestampTz, at.ToUniversalTime());
         command.Parameters.AddWithValue("acknowledged_by", NpgsqlDbType.Text, actor);
         command.Parameters.AddWithValue("note", NpgsqlDbType.Text, (object?)note ?? DBNull.Value);
     }
@@ -246,17 +246,17 @@ internal sealed class PostgresAlertLifecycleStore : IAlertLifecycleStore
     {
         command.Parameters.AddWithValue("status", NpgsqlDbType.Smallint,
             AlertLifecycleConversions.ToDbValue(AlertLifecycleStatus.Suppressed));
-        command.Parameters.AddWithValue("suppressed_until", NpgsqlDbType.TimestampTz, suppressUntil);
+        command.Parameters.AddWithValue("suppressed_until", NpgsqlDbType.TimestampTz, suppressUntil.ToUniversalTime());
         command.Parameters.AddWithValue("suppressed_by", NpgsqlDbType.Text, actor);
         command.Parameters.AddWithValue("note", NpgsqlDbType.Text, (object?)note ?? DBNull.Value);
-        command.Parameters.AddWithValue("updated_at", NpgsqlDbType.TimestampTz, at);
+        command.Parameters.AddWithValue("updated_at", NpgsqlDbType.TimestampTz, at.ToUniversalTime());
     }
 
     private static void BindResolve(NpgsqlCommand command, string actor, string? note, DateTimeOffset at)
     {
         command.Parameters.AddWithValue("status", NpgsqlDbType.Smallint,
             AlertLifecycleConversions.ToDbValue(AlertLifecycleStatus.Resolved));
-        command.Parameters.AddWithValue("resolved_at", NpgsqlDbType.TimestampTz, at);
+        command.Parameters.AddWithValue("resolved_at", NpgsqlDbType.TimestampTz, at.ToUniversalTime());
         command.Parameters.AddWithValue("resolved_by", NpgsqlDbType.Text, actor);
         command.Parameters.AddWithValue("note", NpgsqlDbType.Text, (object?)note ?? DBNull.Value);
     }
@@ -343,7 +343,8 @@ internal sealed class PostgresAlertLifecycleStore : IAlertLifecycleStore
         insert.Parameters.AddWithValue("details", NpgsqlDbType.Text, details);
         insert.Parameters.AddWithValue("correlation_id", NpgsqlDbType.Text, command.CorrelationId);
         insert.Parameters.AddWithValue("idempotency_key", NpgsqlDbType.Text, command.IdempotencyKey);
-        insert.Parameters.AddWithValue("occurred_at", NpgsqlDbType.TimestampTz, command.OccurredAt);
+        var occurredAtUtc = command.OccurredAt.ToUniversalTime();
+        insert.Parameters.AddWithValue("occurred_at", NpgsqlDbType.TimestampTz, occurredAtUtc);
 
         var outboxId = (long)(await insert.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
         return new AlertAuditOutboxEntry
@@ -356,7 +357,7 @@ internal sealed class PostgresAlertLifecycleStore : IAlertLifecycleStore
             Details = details,
             CorrelationId = command.CorrelationId,
             IdempotencyKey = command.IdempotencyKey,
-            OccurredAt = command.OccurredAt,
+            OccurredAt = occurredAtUtc,
         };
     }
 

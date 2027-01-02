@@ -57,12 +57,12 @@ public sealed partial class RateLimitingMiddlewareTests
         if (scenario == "spoofed")
         {
             inner.Response.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
-            await policies.Received(1).ListPoliciesAsync(Arg.Any<CancellationToken>());
+            await policies.Received(1).ListReadablePoliciesAsync(Arg.Any<CancellationToken>());
         }
         else
         {
             inner.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
-            await policies.Received(checks).ListPoliciesAsync(Arg.Any<CancellationToken>());
+            await policies.Received(checks).ListReadablePoliciesAsync(Arg.Any<CancellationToken>());
         }
 
         // The original caller still spent its sole permit, regardless of internal execution.
@@ -200,7 +200,7 @@ public sealed partial class RateLimitingMiddlewareTests
     public async Task InvokeAsync_WhenPolicyStoreFails_EnforcesGlobalLimit()
     {
         var policies = Substitute.For<IRateLimitPolicyStore>();
-        policies.ListPoliciesAsync(Arg.Any<CancellationToken>())
+        policies.ListReadablePoliciesAsync(Arg.Any<CancellationToken>())
             .Returns<Task<IReadOnlyList<RateLimitPolicy>>>(_ => throw new InvalidOperationException("store unavailable"));
         var middleware = CreateMiddleware(limit: 1, policyStore: policies);
 
@@ -607,7 +607,7 @@ public sealed partial class RateLimitingMiddlewareTests
         try
         {
             var policies = Substitute.For<IRateLimitPolicyStore>();
-            policies.ListPoliciesAsync(Arg.Any<CancellationToken>()).Returns(
+            policies.ListReadablePoliciesAsync(Arg.Any<CancellationToken>()).Returns(
                 Task.FromResult<IReadOnlyList<RateLimitPolicy>>([new RateLimitPolicy
                 {
                     Name = "capacity", Scope = "tenant", Key = "capacity-test",

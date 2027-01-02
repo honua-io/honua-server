@@ -22,7 +22,7 @@ namespace Honua.Server.Tests.Features.Protocols.GeoServices.MapServer;
 
 [Collection("Database.GeoServicesMapServer")]
 [Protocol(TestProtocols.MapServer)]
-public sealed class MapServerEndpointTests : MapServerEndpointTestBase
+public sealed partial class MapServerEndpointTests : MapServerEndpointTestBase
 {
     [IntegrationTest]
     [Operation(Operations.Metadata)]

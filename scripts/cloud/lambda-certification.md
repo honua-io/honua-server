@@ -314,16 +314,19 @@ start, admin authentication and the `client-compat-v1` fixture all passed — an
 `Scoped principal must receive an empty HTTP 403 (zero records)`.
 
 The key it sent came from `REALAWS_CERT_DENIED_KEY`, minted at bootstrap on 2026-09-06.
-Server-managed API keys live in Redis when an eligible multiplexer is registered; otherwise they
-live in process-local memory (`Program.cs`, `IAdminApiKeyStore` registration). They are not PostGIS
-rows. Loss of that store could cause a 401; run 23 did not log the returned status, so neither a
-missing key nor a 200 authorization leak is confirmed.
+Server-managed API keys are stored in PostgreSQL (`PostgresAdminApiKeyStore`, `admin_api_keys`
+table) on non-`Test` hosts with a configured database connection, falling back to
+`InMemoryAdminApiKeyStore` only on single-instance `Test` hosts or when no database is registered
+(`Program.cs`, `IAdminApiKeyStore` registration). Loss of that store or credential drift could
+cause a 401; run 23 did not log the returned status, so neither a missing key nor a 200
+authorization leak is confirmed.
 
-The default path requires Redis configuration on both standing `$LATEST` and the published alias.
-After minting, it also reads the exact active key and its effective permissions through the standing
-alias before serving assertions begin. This verifies shared visibility at runtime, including when
-Redis is configured but not eligible and the server falls back to an in-memory store. A visibility
-failure retires the candidate's key and leaves `noProof`.
+The default path requires `ConnectionStrings__DefaultConnection` on a non-`Test` host for both
+standing `$LATEST` and the published alias. After minting, it also reads the exact active key and
+its effective permissions through the standing alias before serving assertions begin. This verifies
+shared PostgreSQL database visibility at runtime, catching misconfiguration where the two targets
+point at different databases or fall back to process-local memory. A visibility failure retires the
+candidate's key and leaves `noProof`.
 
 For direct shell runs, the deprecated override requires both `HONUA_LAMBDA_CERT_DENIED_KEY` and
 `HONUA_LAMBDA_CERT_USE_DENIED_KEY_OVERRIDE=true`. Explicitly requesting an override without a key
@@ -337,7 +340,7 @@ earlier bootstrap left behind. It mints its own instead:
   non-admin principal of `AdminApiKeyEndpointsTests.GenuinelyScopedApiKey_IsDeniedAdminEndpoint` —
   and asserts the record came back active with those permissions and no others.
 - Every phase (`deployed`, `baseline`, `candidate`, `rollback`) sends that key for the denial
-  assertion. All four must share the Redis API-key store, so one record serves the whole run —
+  assertion. All four must share the PostgreSQL API-key store, so one record serves the whole run —
   including the baseline and rollback phases, which validate the candidate's key with the
   *previous* published version's code. A key that authenticates in one phase and not another is an
   API-key compatibility break between those two versions, and the diagnostic below names the phase.

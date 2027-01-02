@@ -50,6 +50,14 @@ public static class PrivateTempFile
         return Path.Join(directory, $"{prefix}{Guid.NewGuid():N}{extension}");
     }
 
+    // A lasting directory under the temp path. Accounts that share the temp path each get their own.
+    public static string UserDirectoryPath(string name)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        var user = string.Concat(Environment.UserName.Where(static letter => char.IsAsciiLetterOrDigit(letter) || letter is '-' or '_' or '.'));
+        return Path.Join(Path.GetTempPath(), user.Length == 0 ? name : $"{name}-{user}");
+    }
+
     public static FileStreamOptions ApplyPrivateCreateNew(FileStreamOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);

@@ -4,6 +4,7 @@
 using System.Buffers.Binary;
 using System.Text.Json;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Raster.ZarrParser;
 using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.Services;
 
@@ -11,12 +12,14 @@ namespace Honua.Protocols.Ogc.Api.Coverages.Services;
 
 internal sealed record CoverageJsonAxis(string Name, double Start, double Stop, int Count);
 
+internal readonly record struct CoverageJsonEncoding(string? Crs, object? FillValue = null);
+
 internal static class CoverageJsonWriter
 {
     public static byte[] Write(
         ZarrSubsetResult result,
         IReadOnlyList<CoverageJsonAxis> axes,
-        string? crs)
+        CoverageJsonEncoding encoding)
     {
         ArgumentNullException.ThrowIfNull(result);
         ArgumentNullException.ThrowIfNull(axes);
@@ -27,9 +30,9 @@ internal static class CoverageJsonWriter
             writer.WriteStartObject();
             writer.WriteString("type", "Coverage");
 
-            WriteDomain(writer, axes, crs);
+            WriteDomain(writer, axes, encoding.Crs);
             WriteParameters(writer, result.Variable);
-            WriteRanges(writer, result, axes);
+            WriteRanges(writer, result, (axes, encoding.FillValue));
 
             writer.WriteEndObject();
         }
@@ -108,7 +111,10 @@ internal static class CoverageJsonWriter
         writer.WriteEndObject();
     }
 
-    private static void WriteRanges(Utf8JsonWriter writer, ZarrSubsetResult result, IReadOnlyList<CoverageJsonAxis> axes)
+    private static void WriteRanges(
+        Utf8JsonWriter writer,
+        ZarrSubsetResult result,
+        (IReadOnlyList<CoverageJsonAxis> Axes, object? FillValue) range)
     {
         writer.WriteStartObject("ranges");
         writer.WriteStartObject(result.Variable);
@@ -116,7 +122,7 @@ internal static class CoverageJsonWriter
         writer.WriteString("dataType", ResolveCovJsonDataType(result.DataType));
 
         writer.WriteStartArray("axisNames");
-        foreach (var axis in axes)
+        foreach (var axis in range.Axes)
         {
             writer.WriteStringValue(axis.Name);
         }
@@ -130,7 +136,7 @@ internal static class CoverageJsonWriter
         writer.WriteEndArray();
 
         writer.WriteStartArray("values");
-        WriteValues(writer, result);
+        WriteValues(writer, result, range.FillValue);
         writer.WriteEndArray();
 
         writer.WriteEndObject();
@@ -140,71 +146,28 @@ internal static class CoverageJsonWriter
     private static string ResolveCovJsonDataType(string dtype)
         => NormalizeDataType(dtype) is ['f', ..] ? "float" : "integer";
 
-    private static void WriteValues(Utf8JsonWriter writer, ZarrSubsetResult result)
+    private static void WriteValues(Utf8JsonWriter writer, ZarrSubsetResult result, object? fillValue)
     {
         var data = result.Data.AsSpan();
-        switch (NormalizeDataType(result.DataType))
+        var dtype = NormalizeDataType(result.DataType);
+        switch (dtype)
         {
             case "f4":
-                for (var offset = 0; offset + 4 <= data.Length; offset += 4)
-                {
-                    WriteFloatingPoint(writer, BinaryPrimitives.ReadSingleLittleEndian(data[offset..]));
-                }
-                break;
             case "f8":
-                for (var offset = 0; offset + 8 <= data.Length; offset += 8)
-                {
-                    WriteFloatingPoint(writer, BinaryPrimitives.ReadDoubleLittleEndian(data[offset..]));
-                }
+                WriteFloatValues(writer, data, (dtype, fillValue));
                 break;
             case "i1":
-                foreach (var value in data)
-                {
-                    writer.WriteNumberValue((sbyte)value);
-                }
+            case "i2":
+            case "i4":
+            case "i8":
+                WriteSignedValues(writer, data, (dtype, fillValue));
                 break;
             case "u1":
             case "b1":
-                foreach (var value in data)
-                {
-                    writer.WriteNumberValue(value);
-                }
-                break;
-            case "i2":
-                for (var offset = 0; offset + 2 <= data.Length; offset += 2)
-                {
-                    writer.WriteNumberValue(BinaryPrimitives.ReadInt16LittleEndian(data[offset..]));
-                }
-                break;
             case "u2":
-                for (var offset = 0; offset + 2 <= data.Length; offset += 2)
-                {
-                    writer.WriteNumberValue(BinaryPrimitives.ReadUInt16LittleEndian(data[offset..]));
-                }
-                break;
-            case "i4":
-                for (var offset = 0; offset + 4 <= data.Length; offset += 4)
-                {
-                    writer.WriteNumberValue(BinaryPrimitives.ReadInt32LittleEndian(data[offset..]));
-                }
-                break;
             case "u4":
-                for (var offset = 0; offset + 4 <= data.Length; offset += 4)
-                {
-                    writer.WriteNumberValue(BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]));
-                }
-                break;
-            case "i8":
-                for (var offset = 0; offset + 8 <= data.Length; offset += 8)
-                {
-                    writer.WriteNumberValue(BinaryPrimitives.ReadInt64LittleEndian(data[offset..]));
-                }
-                break;
             case "u8":
-                for (var offset = 0; offset + 8 <= data.Length; offset += 8)
-                {
-                    writer.WriteNumberValue(BinaryPrimitives.ReadUInt64LittleEndian(data[offset..]));
-                }
+                WriteUnsignedValues(writer, data, (dtype, fillValue));
                 break;
             default:
                 throw new InvalidOperationException(
@@ -212,16 +175,80 @@ internal static class CoverageJsonWriter
         }
     }
 
-    private static void WriteFloatingPoint(Utf8JsonWriter writer, double value)
+    private static void WriteFloatValues(
+        Utf8JsonWriter writer,
+        ReadOnlySpan<byte> data,
+        (string Dtype, object? FillValue) spec)
     {
-        if (double.IsFinite(value))
+        var hasFill = ZarrValueDecoder.TryGetFiniteFillValue(spec.FillValue, out var fill);
+        var stride = spec.Dtype == "f4" ? 4 : 8;
+        for (var offset = 0; offset + stride <= data.Length; offset += stride)
         {
-            writer.WriteNumberValue(value);
+            double value = stride == 4
+                ? BinaryPrimitives.ReadSingleLittleEndian(data[offset..])
+                : BinaryPrimitives.ReadDoubleLittleEndian(data[offset..]);
+            if ((hasFill && value.CompareTo(fill) == 0) || !double.IsFinite(value))
+            {
+                writer.WriteNullValue();
+            }
+            else
+            {
+                writer.WriteNumberValue(value);
+            }
         }
-        else
+    }
+
+    private static void WriteSignedValues(
+        Utf8JsonWriter writer,
+        ReadOnlySpan<byte> data,
+        (string Dtype, object? FillValue) spec)
+    {
+        var fill = ZarrValueDecoder.GetSignedFillValue(spec.FillValue);
+        var stride = spec.Dtype switch { "i1" => 1, "i2" => 2, "i4" => 4, _ => 8 };
+        for (var offset = 0; offset + stride <= data.Length; offset += stride)
         {
-            // NaN / Infinity are not representable in JSON; CovJSON uses null for missing data.
-            writer.WriteNullValue();
+            long value = stride switch
+            {
+                1 => (sbyte)data[offset],
+                2 => BinaryPrimitives.ReadInt16LittleEndian(data[offset..]),
+                4 => BinaryPrimitives.ReadInt32LittleEndian(data[offset..]),
+                _ => BinaryPrimitives.ReadInt64LittleEndian(data[offset..]),
+            };
+            if (fill.HasValue && value == fill.Value)
+            {
+                writer.WriteNullValue();
+            }
+            else
+            {
+                writer.WriteNumberValue(value);
+            }
+        }
+    }
+
+    private static void WriteUnsignedValues(
+        Utf8JsonWriter writer,
+        ReadOnlySpan<byte> data,
+        (string Dtype, object? FillValue) spec)
+    {
+        var fill = ZarrValueDecoder.GetUnsignedFillValue(spec.FillValue);
+        var stride = spec.Dtype switch { "u1" or "b1" => 1, "u2" => 2, "u4" => 4, _ => 8 };
+        for (var offset = 0; offset + stride <= data.Length; offset += stride)
+        {
+            ulong value = stride switch
+            {
+                1 => data[offset],
+                2 => BinaryPrimitives.ReadUInt16LittleEndian(data[offset..]),
+                4 => BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]),
+                _ => BinaryPrimitives.ReadUInt64LittleEndian(data[offset..]),
+            };
+            if (fill.HasValue && value == fill.Value)
+            {
+                writer.WriteNullValue();
+            }
+            else
+            {
+                writer.WriteNumberValue(value);
+            }
         }
     }
 
