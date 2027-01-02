@@ -1,33 +1,19 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Concurrent;
-using System.Collections.Immutable;
-using System.IO.Compression;
-using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Configuration;
-using Honua.Core.Features.Authorization;
 using Honua.Core.Features.Authorization.Domain;
-using Honua.Core.Features.ControlPlane.Abstractions;
-using Honua.Core.Features.ControlPlane.Domain;
-using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit.Attributes;
-using Honua.TestKit.Formats;
 using Honua.TestKit.Infrastructure;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Tiles;
 using Honua.Core.Features.Tiles.PMTiles;
-using Honua.Server.Features.Admin.Services;
 using Honua.Server.Features.Admin.TileOperations;
-using Honua.Core.Queries.Filters;
-using Honua.Infrastructure.Authentication;
-using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Progress;
-using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;

@@ -5,14 +5,9 @@ using System.Net;
 using System.Text;
 using System.Xml.Linq;
 using FluentAssertions;
-using Honua.Core.Features.FeatureStore.Abstractions;
-using Honua.Core.Features.FeatureStore.Domain;
-using Honua.Protocols.Ogc.Classic.Wfs20.Models;
-using Honua.Protocols.Ogc.Classic.Wfs20.Services;
 using Honua.Protocols.OgcClassic.ComponentTests;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
-using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20;
 

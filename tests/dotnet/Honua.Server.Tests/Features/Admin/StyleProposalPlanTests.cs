@@ -12,7 +12,7 @@ using Microsoft.AspNetCore.Http;
 
 namespace Honua.Server.Tests.Features.Admin;
 
-public sealed class LayerStyleProposalPlanTests
+public sealed class StyleProposalPlanTests
 {
     private const string ApprovedStyle = """{"version":8,"layers":[]}""";
     private const string ApprovedSld = "<StyledLayerDescriptor/>";

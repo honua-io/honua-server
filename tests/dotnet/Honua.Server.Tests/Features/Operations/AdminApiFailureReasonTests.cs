@@ -1,7 +1,10 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Reflection;
 using System.Text.Json;
+using System.Text.RegularExpressions;
+using Honua.Core.Features.Infrastructure.Logging;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Operations;
@@ -31,6 +34,7 @@ public sealed class AdminApiFailureReasonTests
     [InlineData("Deploy operation '0f8fad5b-d9cb-469f-a165-70867728950e' was not found.")]
     [InlineData("Policy abcdefab-abcd-abcd-abcd-abcdefabcdef already exists.")]
     [InlineData("Table name is required")]
+    [InlineData("The key's owner was not found.")]
     public void ProblemDetail_IsShown(string detail)
         => Assert.Equal($"{StatusLine}: {detail}", Describe(Approved, detail));
 
@@ -79,6 +83,8 @@ public sealed class AdminApiFailureReasonTests
     [InlineData("The API key 'hk_live_abcdef' was refused")]
     [InlineData("The API key is 'hk_live_abcdef'.")]
     [InlineData("secret: 'abc_def123'")]
+    [InlineData("secret:'abc_def123'")]
+    [InlineData("The credential for crew: 'abc_def123'")]
     [InlineData("The token qwertyuiopasdf was refused")]
     [InlineData("permission denied for table parcels")]
     [InlineData("drop table parcels failed")]
@@ -101,6 +107,25 @@ public sealed class AdminApiFailureReasonTests
     {
         Assert.Equal($"{StatusLine}.", Describe(Approved, text));
         Assert.Equal($"{StatusLine}.", DescribeAnswer(ApiResponse<object>.Failure(text)));
+    }
+
+    [UnitTheory]
+    [InlineData(typeof(AdminApiFailureReason))]
+    [InlineData(typeof(DiagnosticTextRedactor))]
+    [InlineData(typeof(CredentialPathRedaction))]
+    public void RefusalTextPatterns_DependOnTheTextAndNotOnTheClock(Type owner)
+    {
+        var patterns = owner.GetMethods(BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)
+            .Where(method => method.ReturnType == typeof(Regex))
+            .Select(method => (Regex)method.Invoke(null, null)!)
+            .ToArray();
+
+        Assert.NotEmpty(patterns);
+        Assert.All(patterns, pattern =>
+        {
+            Assert.True(pattern.Options.HasFlag(RegexOptions.NonBacktracking), pattern.ToString());
+            Assert.Equal(Regex.InfiniteMatchTimeout, pattern.MatchTimeout);
+        });
     }
 
     [UnitTest]

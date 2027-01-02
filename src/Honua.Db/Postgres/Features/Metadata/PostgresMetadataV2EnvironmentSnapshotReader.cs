@@ -110,48 +110,6 @@ internal sealed class PostgresMetadataV2EnvironmentSnapshotReader : IMetadataV2E
             : null;
     }
 
-    public async IAsyncEnumerable<MetadataV2EnvironmentRevision> ListCurrentRevisionsAsync(
-        IReadOnlyList<string> environments,
-        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
-    {
-        if (environments.Count == 0)
-        {
-            yield break;
-        }
-
-        var normalized = environments
-            .Where(static environment => !string.IsNullOrWhiteSpace(environment))
-            .Select(static environment => environment.Trim())
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-        if (normalized.Length == 0)
-        {
-            yield break;
-        }
-
-        var sql = $"""
-            SELECT environment, revision, etag, activated_at
-            FROM {_currentTable}
-            WHERE environment = ANY(@environments)
-            ORDER BY environment
-            """;
-        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = new NpgsqlCommand(sql, connection);
-        command.Parameters.AddWithValue("@environments", normalized);
-
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-        {
-            yield return new MetadataV2EnvironmentRevision
-            {
-                Environment = reader.GetString(0),
-                Revision = reader.GetInt64(1),
-                ETag = reader.GetString(2),
-                ActivatedAt = reader.GetFieldValue<DateTimeOffset>(3),
-            };
-        }
-    }
-
     private static MetadataV2GraphSnapshot MaterializeSnapshot(string json, string etag)
     {
         var graph = JsonSerializer.Deserialize(json, MetadataV2JsonContext.Default.MetadataV2Graph)
