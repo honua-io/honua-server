@@ -18,6 +18,11 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Protocols.GeoServices.FeatureServer;
 
+internal readonly record struct AttachmentParentFilter(string? Where, SqlFragment? SqlFilter)
+{
+    internal static AttachmentParentFilter None => default;
+}
+
 internal static partial class AttachmentEndpoints
 {
     [RequiresPublishedLayerScope]
@@ -25,18 +30,22 @@ internal static partial class AttachmentEndpoints
         IFeatureReader reader,
         int layerId,
         long[] featureIds,
-        string? validatedDefinitionExpression,
+        AttachmentParentFilter filter,
         CancellationToken cancellationToken)
     {
         // Stay below Oracle's 1000-item IN limit, SQL Server's 2100 total parameters,
         // and the federated GSR reader's 2000-ID limit, with room for filter values.
         const int parentBatchSize = 500;
+        var useSqlFilter = filter.SqlFilter is not null && SupportsSqlFilter(reader);
+        var where = useSqlFilter || string.IsNullOrWhiteSpace(filter.Where) ? null : filter.Where;
+        var sqlFilter = useSqlFilter ? filter.SqlFilter : null;
+
         var allowed = new HashSet<long>();
         var queries = featureIds.Chunk(parentBatchSize).Select(batch => new FeatureQuery
         {
             ObjectIds = ImmutableArray.CreateRange(batch),
-            // Each provider translates the already validated canonical WHERE itself.
-            Where = string.IsNullOrWhiteSpace(validatedDefinitionExpression) ? null : validatedDefinitionExpression,
+            Where = where,
+            SqlFilter = sqlFilter,
             ExcludeAttributes = true
         });
         foreach (var query in queries)
@@ -46,6 +55,20 @@ internal static partial class AttachmentEndpoints
         }
 
         return Array.FindAll(featureIds, allowed.Contains);
+    }
+
+    private static bool SupportsSqlFilter(IFeatureReader reader)
+    {
+        if (reader is IFeatureDataProvider provider)
+        {
+            return DataProviderNames.Normalize(provider.ProviderName)
+                is DataProviderNames.Postgis or DataProviderNames.PostgreSql;
+        }
+
+        // Connection-bound PostGIS readers (PostgresStorageMappedFeatureReader) implement
+        // IStreamingFeatureStore without IFeatureDataProvider; non-PostGIS providers implement
+        // IFeatureDataProvider.
+        return reader is IStreamingFeatureStore;
     }
 
     internal static Dictionary<long, long> VisibleAttachmentStorageIds(
@@ -213,7 +236,7 @@ internal static partial class AttachmentEndpoints
                 featureReader,
                 storageLayerId,
                 [feature.Value.Id],
-                validatedDefinitionExpression: null,
+                AttachmentParentFilter.None,
                 cancellationToken).ConfigureAwait(false)).Length == 0)
         {
             feature = null;

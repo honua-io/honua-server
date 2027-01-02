@@ -561,6 +561,32 @@ public sealed partial class QueryRelatedRecordsEndpointTests : IClassFixture<Que
     [IntegrationTest]
     [Operation(Operations.QueryRelatedRecords)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/queryRelatedRecords")]
+    public async Task QueryRelatedRecordsPost_WithQueryStringParametersAndBodyOverrides_MergesParameters()
+    {
+        using var client = _fixture.CreateClient(c => c.Timeout = _requestTimeout);
+        using var content = new FormUrlEncodedContent([new KeyValuePair<string, string>("objectIds", "1")]);
+
+        var response = await client.PostAsync(
+            $"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/queryRelatedRecords?f=json&relationshipId={TestRelationshipId}&outSR=3857&objectIds=2",
+            content);
+
+        response.Be200Ok();
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/json");
+
+        var responseContent = await response.Content.ReadAsStringAsync();
+        var queryResponse = JsonSerializer.Deserialize<QueryRelatedRecordsResponse>(
+            responseContent, FeatureServerJsonContext.Default.QueryRelatedRecordsResponse);
+
+        queryResponse.Should().NotBeNull();
+        queryResponse!.SpatialReference.Should().NotBeNull();
+        queryResponse.SpatialReference!.Wkid.Should().Be(3857);
+        queryResponse.RelatedRecordGroups.Should().ContainSingle(group => group.ObjectId == 1L);
+        RelatedIds(queryResponse, originObjectId: 1L).Should().BeEquivalentTo(new long[] { 101, 102 });
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.QueryRelatedRecords)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/queryRelatedRecords")]
     public async Task QueryRelatedRecords_WithUnsupportedContentType_ReturnsUnsupportedMediaType()
     {
         await UseMutableFixtureAsync();

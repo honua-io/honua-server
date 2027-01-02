@@ -32242,7 +32242,9 @@
               "cancelled",
               "timed-out",
               "promoted",
-              "refused"
+              "refused",
+              "in-progress",
+              "unknown"
             ]
           },
           "reasonCode": {

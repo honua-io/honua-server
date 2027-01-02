@@ -15,14 +15,14 @@ internal static class RasterBatchSummaryMerger
     {
         if (batchTelemetry is null)
         {
-            return existingRasterExecutionJson;
+            return MergeTerminalStatusWithoutBatch(existingRasterExecutionJson, jobStatus);
         }
 
         var existing = RasterExecutionTelemetryJson.TryDeserialize(existingRasterExecutionJson);
         if (existing is not null)
         {
-            var mergedBatch = MergeBatchMetadata(existing.Batch, batchTelemetry);
-            return RasterExecutionTelemetryJson.Serialize(existing with { Batch = mergedBatch });
+            return RasterExecutionTelemetryJson.Serialize(
+                MergeExistingSummary(existing, jobStatus, batchTelemetry));
         }
 
         var outcome = MapJobOutcome(jobStatus, batchTelemetry.Status);
@@ -35,7 +35,7 @@ internal static class RasterBatchSummaryMerger
             Admission = RasterTelemetryAdmissionClass.Accepted,
             Outcome = outcome,
             ReasonCode = MapReasonCode(jobStatus, batchTelemetry.Status),
-            FailureClass = jobStatus == ExecutionJobStatus.Failed ? RasterTelemetryFailureClass.Other : null,
+            FailureClass = MapFailureClass(outcome),
             Estimate = new RasterExecutionEstimateSummary
             {
                 SourceCount = 0,
@@ -45,6 +45,52 @@ internal static class RasterBatchSummaryMerger
             Batch = batchTelemetry,
         };
         return RasterExecutionTelemetryJson.Serialize(summary);
+    }
+
+    private static string? MergeTerminalStatusWithoutBatch(
+        string? existingRasterExecutionJson,
+        ExecutionJobStatus jobStatus)
+    {
+        if (!jobStatus.IsTerminal())
+        {
+            return existingRasterExecutionJson;
+        }
+
+        var existing = RasterExecutionTelemetryJson.TryDeserialize(existingRasterExecutionJson);
+        if (existing is null || !IsServerSynthesizedSummary(existing))
+        {
+            return existingRasterExecutionJson;
+        }
+
+        var batchStatus = existing.Batch?.Status ?? RasterBatchJobStatus.Unknown;
+        var outcome = MapJobOutcome(jobStatus, batchStatus);
+        return RasterExecutionTelemetryJson.Serialize(existing with
+        {
+            Outcome = outcome,
+            ReasonCode = MapReasonCode(jobStatus, batchStatus),
+            FailureClass = MapFailureClass(outcome),
+        });
+    }
+
+    private static RasterExecutionTelemetrySummary MergeExistingSummary(
+        RasterExecutionTelemetrySummary existing,
+        ExecutionJobStatus jobStatus,
+        RasterBatchCostMetadata batchTelemetry)
+    {
+        var mergedBatch = MergeBatchMetadata(existing.Batch, batchTelemetry);
+        if (!IsServerSynthesizedSummary(existing))
+        {
+            return existing with { Batch = mergedBatch };
+        }
+
+        var outcome = MapJobOutcome(jobStatus, batchTelemetry.Status);
+        return existing with
+        {
+            Outcome = outcome,
+            ReasonCode = MapReasonCode(jobStatus, batchTelemetry.Status),
+            FailureClass = MapFailureClass(outcome),
+            Batch = mergedBatch,
+        };
     }
 
     internal static string PreserveBatchOnWorkerSummary(
@@ -109,6 +155,15 @@ internal static class RasterBatchSummaryMerger
             AttemptCount = incoming.AttemptCount ?? existing.AttemptCount,
         };
     }
+
+    private static bool IsServerSynthesizedSummary(RasterExecutionTelemetrySummary summary)
+        => string.Equals(summary.WorkerVersion, "unknown", StringComparison.Ordinal)
+            && summary.ReasonCode.StartsWith("batch-", StringComparison.Ordinal);
+
+    private static RasterTelemetryFailureClass? MapFailureClass(RasterTelemetryOutcome outcome)
+        => outcome == RasterTelemetryOutcome.Failed
+            ? RasterTelemetryFailureClass.Other
+            : null;
 
     private static RasterTelemetryOutcome MapJobOutcome(
         ExecutionJobStatus jobStatus,

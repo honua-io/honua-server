@@ -20,6 +20,7 @@ public sealed record BackgroundImportFailure(string? Code, string Message)
         ImportFailureCodes.TargetIdsExhausted,
         ImportFailureCodes.SourceUnreadable,
         ImportFailureCodes.ReplaceNotApplied,
+        ImportFailureCodes.TargetHasDependencies,
         ImportFailureCodes.PublishedLayerNotRefreshed,
         ImportValidationErrorCodes.DuplicateKey,
         ImportValidationErrorCodes.TargetExists,

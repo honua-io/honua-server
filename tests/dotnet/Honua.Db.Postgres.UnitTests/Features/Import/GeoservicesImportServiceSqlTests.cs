@@ -17,6 +17,8 @@ using Honua.Db.Postgres.Features.Migration;
 using Honua.Db.Postgres.Features.FileImport;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using NetTopologySuite.Geometries;
+using NetTopologySuite.IO;
 using Npgsql;
 using NpgsqlTypes;
 using NSubstitute;
@@ -357,13 +359,7 @@ public sealed class GeoservicesImportServiceSqlTests
             }
             """);
 
-        var method = typeof(GeoservicesImportService).GetMethod(
-            "ConvertEsriGeometryToGeoJson",
-            BindingFlags.NonPublic | BindingFlags.Static);
-
-        method.Should().NotBeNull();
-
-        var geoJson = (string?)method!.Invoke(null, [geometry.RootElement]);
+        var geoJson = ConvertGsrGeometryToGeoJson(geometry.RootElement);
 
         geoJson.Should().NotBeNull();
         using var converted = JsonDocument.Parse(geoJson!);
@@ -375,6 +371,109 @@ public sealed class GeoservicesImportServiceSqlTests
         polygons[0].GetArrayLength().Should().Be(2, "the first shell should retain its hole");
         polygons[1].GetArrayLength().Should().Be(1, "the disjoint shell should become a second polygon");
     }
+
+    [Fact]
+    public void ConvertGsrGeometryToGeoJson_HoleTouchingShellRightEdgeAtFirstVertex_RetainsHollowHole()
+    {
+        using var geometry = JsonDocument.Parse("""
+            {
+              "rings": [
+                [[0,0], [0,10], [10,10], [10,0], [0,0]],
+                [[10,5], [8,6], [8,4], [10,5]]
+              ]
+            }
+            """);
+
+        var geoJson = ConvertGsrGeometryToGeoJson(geometry.RootElement);
+        var ewkb = GeoservicesImportService.ConvertGsrGeometryToEwkb(
+            geometry.RootElement,
+            new GeoservicesImportService.GeometryDimensions(),
+            4326);
+
+        geoJson.Should().NotBeNull();
+        using var converted = JsonDocument.Parse(geoJson!);
+        var polygons = converted.RootElement.GetProperty("coordinates");
+        polygons.GetArrayLength().Should().Be(1);
+        polygons[0].GetArrayLength().Should().Be(2);
+
+        ewkb.Should().NotBeNull();
+        var multiPolygon = new WKBReader().Read(ewkb!).Should().BeOfType<MultiPolygon>().Subject;
+        multiPolygon.NumGeometries.Should().Be(1);
+        var polygon = (Polygon)multiPolygon.GetGeometryN(0);
+        polygon.NumInteriorRings.Should().Be(1);
+        polygon.Area.Should().BeApproximately(98d, 1e-9);
+    }
+
+    [Fact]
+    public void ConvertGsrGeometryToGeoJson_AdjacentPartTouchingShellLeftEdgeAtFirstVertex_PreservesBothParts()
+    {
+        using var geometry = JsonDocument.Parse("""
+            {
+              "rings": [
+                [[0,0], [0,10], [10,10], [10,0], [0,0]],
+                [[0,5], [-2,4], [-2,6], [0,5]]
+              ]
+            }
+            """);
+
+        var geoJson = ConvertGsrGeometryToGeoJson(geometry.RootElement);
+        var ewkb = GeoservicesImportService.ConvertGsrGeometryToEwkb(
+            geometry.RootElement,
+            new GeoservicesImportService.GeometryDimensions(),
+            4326);
+
+        geoJson.Should().NotBeNull();
+        using var converted = JsonDocument.Parse(geoJson!);
+        var polygons = converted.RootElement.GetProperty("coordinates");
+        polygons.GetArrayLength().Should().Be(2);
+        polygons[0].GetArrayLength().Should().Be(1);
+        polygons[1].GetArrayLength().Should().Be(1);
+
+        ewkb.Should().NotBeNull();
+        var multiPolygon = new WKBReader().Read(ewkb!).Should().BeOfType<MultiPolygon>().Subject;
+        multiPolygon.NumGeometries.Should().Be(2);
+        multiPolygon.Area.Should().BeApproximately(102d, 1e-9);
+    }
+
+    [Theory]
+    [InlineData(
+        "[[0,0],[10,0],[10,10],[0,10],[0,0]], [[4,4],[4,6],[6,6],[6,4],[4,4]]",
+        1,
+        96d)]
+    [InlineData(
+        "[[0,0],[10,0],[10,10],[0,10],[0,0]], [[20,0],[30,0],[30,10],[20,10],[20,0]], [[4,4],[4,6],[6,6],[6,4],[4,4]], [[24,4],[24,6],[26,6],[26,4],[24,4]]",
+        2,
+        192d)]
+    public void ConvertGsrGeometry_CounterClockwiseShellsWithClockwiseHoles_KeepsEveryHoleHollow(
+        string rings,
+        int expectedPolygons,
+        double expectedArea)
+    {
+        using var geometry = JsonDocument.Parse($$"""{"rings":[{{rings}}]}""");
+
+        var geoJson = ConvertGsrGeometryToGeoJson(geometry.RootElement);
+        var ewkb = GeoservicesImportService.ConvertGsrGeometryToEwkb(
+            geometry.RootElement,
+            new GeoservicesImportService.GeometryDimensions(),
+            4326);
+
+        geoJson.Should().NotBeNull();
+        using var converted = JsonDocument.Parse(geoJson!);
+        converted.RootElement.GetProperty("coordinates").EnumerateArray()
+            .Should().HaveCount(expectedPolygons)
+            .And.OnlyContain(polygon => polygon.GetArrayLength() == 2);
+
+        ewkb.Should().NotBeNull();
+        var multiPolygon = new WKBReader().Read(ewkb!).Should().BeOfType<MultiPolygon>().Subject;
+        multiPolygon.IsValid.Should().BeTrue();
+        multiPolygon.Geometries.Cast<Polygon>()
+            .Should().HaveCount(expectedPolygons)
+            .And.OnlyContain(polygon => polygon.NumInteriorRings == 1);
+        multiPolygon.Area.Should().BeApproximately(expectedArea, 1e-9);
+    }
+
+    private static string? ConvertGsrGeometryToGeoJson(JsonElement geometry)
+        => GeoservicesImportService.ConvertEsriGeometryToGeoJson(geometry);
 
     [Theory]
     [InlineData("99999999999999999")]

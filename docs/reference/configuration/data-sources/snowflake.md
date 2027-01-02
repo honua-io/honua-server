@@ -59,7 +59,7 @@ compared with Snowflake's `ST_*` relationship functions.
 | `QueryObjectIdsAsync` | Yes |
 | `GetAsync` (single feature by id) | Yes |
 | `GetEstimatesAsync` (count + extent) | Yes |
-| Spatial filters: Intersects, Within, Contains, Disjoint, EnvelopeIntersects | Yes |
+| Spatial filters: Intersects, Within, Contains, Disjoint, EnvelopeIntersects | Yes (`EnvelopeIntersects` compares bounding-box extents via `ST_XMIN`/`ST_XMAX`/`ST_YMIN`/`ST_YMAX`, evaluated per half for antimeridian-split filters, so it matches features whose bounding box overlaps the filter even when exact geometries do not) |
 | Attribute `Where` (Snowflake-aware parser), `ObjectIds` | Yes |
 | Pagination, `OrderBy` | Yes |
 | Distance / nearest-neighbor (KNN) filters | **No** |
@@ -172,8 +172,10 @@ configure them as `PARCELS`. Configured identifiers are restricted to the regula
 - **Read-only.** No edits, transactional outbox, replicas, or change tracking.
 - **No top features, bins, or H3.** Those aggregations are not supported in this slice.
   `outStatistics` (COUNT/SUM/MIN/MAX/AVG/STDDEV/VAR, optional GROUP BY) is supported.
-- **No distance/KNN filters.** Only Intersects/Within/Contains/Disjoint/EnvelopeIntersects map to
-  `ST_*` predicates; distance and nearest-neighbor filters are rejected.
+- **No distance/KNN filters.** Only Intersects/Within/Contains/Disjoint (`ST_*` exact predicates)
+  and EnvelopeIntersects (`ST_XMIN`/`ST_XMAX`/`ST_YMIN`/`ST_YMAX` bounding-box overlap, evaluated
+  per half for antimeridian-split filters) are supported; distance and nearest-neighbor filters are
+  rejected.
 - **No translated `SqlFilter`.** Only the canonical `Where` text is parsed (Snowflake-aware
   parser); the Postgres-flavored `ISqlFilterTranslator` output is rejected.
 - **Z/M dropped.** `ST_ASWKB` emits 2D WKB; higher dimensions are not surfaced.

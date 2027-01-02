@@ -28,6 +28,9 @@ internal static class DeploymentConnectionPoolSizing
     // Reserve the dedicated, non-pooled realtime listener even when a deployment disables it.
     internal const int ListenerConnectionsPerTask = 1;
 
+    // Rolling deployments temporarily run old and new tasks together (up to 200% of steady MaxTasks).
+    internal const int RolloutSurgeFactor = 2;
+
     internal const int IdleConnectionsPerPool = 2;
 
     // RDS sets max_connections to instance memory / 9531392 bytes (about 112 per GiB, less what the OS keeps), capped at 5000.
@@ -56,14 +59,15 @@ internal static class DeploymentConnectionPoolSizing
 
         if (IsUnset(section, nameof(ConnectionLimits.MaxConnectionPoolSize)))
         {
+            var peakTasks = (long)tasks * RolloutSurgeFactor;
             var applicationBudget = (long)((maxConnections ?? UnstatedMaxConnections) * ApplicationShare);
-            var listenerBudget = (long)tasks * ListenerConnectionsPerTask;
-            var perPool = (applicationBudget - listenerBudget) / ((long)tasks * PoolsPerTask);
+            var listenerBudget = peakTasks * ListenerConnectionsPerTask;
+            var perPool = (applicationBudget - listenerBudget) / (peakTasks * PoolsPerTask);
             if (perPool < 1)
             {
                 throw new InvalidOperationException(
-                    $"The database connection budget cannot support {tasks} server tasks with {PoolsPerTask} pools " +
-                    $"and {ListenerConnectionsPerTask} listener connection per task while retaining maintenance headroom. " +
+                    $"The database connection budget cannot support {tasks} server tasks (up to {peakTasks} during rolling deploys) " +
+                    $"with {PoolsPerTask} pools and {ListenerConnectionsPerTask} listener connection per task while retaining maintenance headroom. " +
                     "Reduce Deployment:MaxTasks or increase Database:MaxConnections to match available database capacity.");
             }
 

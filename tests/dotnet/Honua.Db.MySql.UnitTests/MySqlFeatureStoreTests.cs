@@ -2,7 +2,10 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Data.Common;
+using System.Net.Sockets;
 using System.Runtime.CompilerServices;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Catalog.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -12,6 +15,8 @@ using Honua.Db.MySql.Features.FeatureStore;
 using Honua.Db.MySql.Features.FeatureStore.Services;
 using Honua.Db.MySql.Features.Infrastructure;
 using Honua.Tests.ProviderUnitSupport;
+using Microsoft.Extensions.Logging.Abstractions;
+using MySqlConnector;
 
 namespace Honua.Db.MySql.Tests;
 
@@ -250,6 +255,148 @@ public class MySqlFeatureStoreTests
         Assert.NotNull(dataAccess.LastFeatureQuery!.Value.EnforcedSqlFilter);
         Assert.Contains("`name` =", dataAccess.LastSql, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task ExecuteSelectQueryAsync_Distinct_DoesNotInjectObjectIdAttribute()
+    {
+        var dataAccess = CreateDataAccess([[0L, DBNull.Value, "commercial"]]);
+        var query = new FeatureQuery { Distinct = true, OutFields = ImmutableArray.Create("name") };
+
+        var features = await dataAccess.ExecuteSelectQueryAsync(
+            new ParameterizedQuery("SELECT DISTINCT 0, NULL, `name`", []), query, LayerId, CancellationToken.None);
+
+        var feature = Assert.Single(features);
+        Assert.False(feature.Attributes.ContainsKey("objectid"));
+        Assert.Equal("commercial", feature.Attributes["c2"]);
+    }
+
+    [Fact]
+    public async Task ExecuteSelectQueryAsync_ExcludeAttributes_DoesNotInjectObjectIdAttribute()
+    {
+        var dataAccess = CreateDataAccess([[42L, DBNull.Value]]);
+        var query = new FeatureQuery { ExcludeAttributes = true };
+
+        var features = await dataAccess.ExecuteSelectQueryAsync(
+            new ParameterizedQuery("SELECT `id`, NULL", []), query, LayerId, CancellationToken.None);
+
+        var feature = Assert.Single(features);
+        Assert.Empty(feature.Attributes);
+    }
+
+    [Fact]
+    public async Task ExecuteSelectQueryAsync_OutFieldsOmittingObjectId_DoesNotInjectObjectIdAttribute()
+    {
+        var dataAccess = CreateDataAccess([[42L, DBNull.Value, "parcel-a"]]);
+        var query = new FeatureQuery { OutFields = ImmutableArray.Create("name") };
+
+        var features = await dataAccess.ExecuteSelectQueryAsync(
+            new ParameterizedQuery("SELECT `id`, NULL, `name`", []), query, LayerId, CancellationToken.None);
+
+        var feature = Assert.Single(features);
+        Assert.False(feature.Attributes.ContainsKey("objectid"));
+        Assert.Equal("parcel-a", feature.Attributes["c2"]);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("objectid")]
+    [InlineData("id")]
+    public async Task ExecuteSelectQueryAsync_DefaultOrKeyOutFields_IncludesObjectIdAttribute(string? requestedField)
+    {
+        var dataAccess = CreateDataAccess([[42L, DBNull.Value, "parcel-a"]]);
+        var query = requestedField is null
+            ? new FeatureQuery()
+            : new FeatureQuery { OutFields = ImmutableArray.Create(requestedField) };
+
+        var features = await dataAccess.ExecuteSelectQueryAsync(
+            new ParameterizedQuery("SELECT `id`, NULL, `name`", []), query, LayerId, CancellationToken.None);
+
+        var feature = Assert.Single(features);
+        Assert.Equal(42L, feature.Attributes["objectid"]);
+    }
+
+    [Fact]
+    public void CreateSafeException_TransientDbException_ReturnsServiceUnavailableException()
+    {
+        var inner = new TransientDbException("server restarting");
+
+        var mapped = MySqlFeatureDataAccess.CreateSafeException(LayerId, "select", inner);
+
+        var unavailable = Assert.IsType<ServiceUnavailableException>(mapped);
+        Assert.Same(inner, unavailable.InnerException);
+        Assert.Equal(ServiceUnavailableException.DefaultRetryAfterSeconds, unavailable.RetryAfterSeconds);
+    }
+
+    [Fact]
+    public void CreateSafeException_NonTransientDbExceptionWrappingNetworkFailure_ReturnsServiceUnavailable()
+    {
+        Exception[] networkFailures =
+        [
+            new SocketException((int)SocketError.ConnectionReset),
+            new IOException("Connection reset by peer"),
+            new NonTransientDbException("Failed to read the result set.", new EndOfStreamException()),
+        ];
+
+        Assert.All(networkFailures, networkFailure =>
+        {
+            var inner = new NonTransientDbException("Query interrupted", networkFailure);
+
+            var mapped = MySqlFeatureDataAccess.CreateSafeException(LayerId, "select", inner);
+
+            var unavailable = Assert.IsType<ServiceUnavailableException>(mapped);
+            Assert.Same(inner, unavailable.InnerException);
+        });
+    }
+
+    [Fact]
+    public void CreateSafeException_NonTransientDbExceptionWithoutNetworkCause_ReturnsInvalidOperation()
+    {
+        var inner = new NonTransientDbException("Unknown column", new FormatException("bad value"));
+
+        var mapped = MySqlFeatureDataAccess.CreateSafeException(LayerId, "select", inner);
+
+        Assert.IsType<InvalidOperationException>(mapped);
+    }
+
+    [Fact]
+    public void CreateSafeException_CommandTimeoutErrorCode_ReturnsTimeoutException()
+    {
+        var inner = new TimeoutCodeDbException("command timeout");
+
+        var mapped = MySqlFeatureDataAccess.CreateSafeException(LayerId, "select", inner);
+
+        var timeout = Assert.IsType<TimeoutException>(mapped);
+        Assert.Same(inner, timeout.InnerException);
+    }
+
+    [Fact]
+    public async Task ExecuteCountQueryAsync_TransientAndTimeoutErrors_PropagateMappedExceptionTypes()
+    {
+        var transientAccess = CreateDataAccess([], new TransientDbException("pool exhausted"));
+        await Assert.ThrowsAsync<ServiceUnavailableException>(() =>
+            transientAccess.ExecuteCountQueryAsync(new ParameterizedQuery("SELECT COUNT(*)", []), new FeatureQuery(), LayerId, CancellationToken.None));
+
+        var timeoutAccess = CreateDataAccess([], new TimeoutCodeDbException("query timed out"));
+        await Assert.ThrowsAsync<TimeoutException>(() =>
+            timeoutAccess.ExecuteCountQueryAsync(new ParameterizedQuery("SELECT COUNT(*)", []), new FeatureQuery(), LayerId, CancellationToken.None));
+    }
+
+    private static MySqlFeatureDataAccess CreateDataAccess(object[][] rows, Exception? throwOnExecute = null)
+    {
+        var provider = new ScriptedConnectionProvider(new ScriptedDbConnection(rows, throwOnExecute));
+        var registry = new MySqlLayerMappingRegistry([CreateMapping()]);
+        return new MySqlFeatureDataAccess(provider, registry, null, NullLogger<MySqlFeatureDataAccess>.Instance);
+    }
+
+    private sealed class TransientDbException(string message) : DbException(message)
+    {
+        public override bool IsTransient => true;
+    }
+
+    private sealed class NonTransientDbException(string message, Exception inner) : DbException(message, inner);
+
+    private sealed class TimeoutCodeDbException(string message)
+        : DbException(message, (int)MySqlErrorCode.CommandTimeoutExpired);
 
     private static LayerReadSecurityResolver CreateResolver(
         Honua.Core.Queries.Filters.SqlFragment? rowFilter = null,

@@ -91,13 +91,14 @@ internal sealed class DatabricksFeatureDataAccess : IDatabricksFeatureDataAccess
 
         var idIndex = IndexOf(resultSet.Columns, DatabricksFeatureQueryBuilder.IdColumn);
         var geomIndex = IndexOf(resultSet.Columns, DatabricksFeatureQueryBuilder.GeometryHexColumn);
+        var systemIndices = new SystemColumnIndices(idIndex, geomIndex);
 
         var builder = ImmutableArray.CreateBuilder<Feature>(resultSet.Rows.Count);
         foreach (var row in resultSet.Rows)
         {
             var id = idIndex >= 0 && idIndex < row.Length ? ReadId(row[idIndex]) : 0;
             var geometry = geomIndex >= 0 && geomIndex < row.Length ? DecodeWkbHex(row[geomIndex]) : null;
-            var attributes = ProjectAttributes(resultSet.Columns, row, idIndex, geomIndex);
+            var attributes = ProjectAttributes(resultSet, row, systemIndices);
             builder.Add(Feature.Create(id, geometry, attributes));
         }
 
@@ -202,7 +203,7 @@ internal sealed class DatabricksFeatureDataAccess : IDatabricksFeatureDataAccess
             var dict = ImmutableDictionary.CreateBuilder<string, object?>(StringComparer.Ordinal);
             for (var i = 0; i < resultSet.Columns.Count && i < row.Length; i++)
             {
-                dict[resultSet.Columns[i]] = ProjectValue(row[i]);
+                dict[resultSet.Columns[i]] = ProjectValue(row[i], GetColumnType(resultSet.ColumnTypes, i));
             }
 
             builder.Add(dict.ToImmutable());
@@ -211,12 +212,14 @@ internal sealed class DatabricksFeatureDataAccess : IDatabricksFeatureDataAccess
         return builder.ToImmutable();
     }
 
+    private readonly record struct SystemColumnIndices(int IdIndex, int GeomIndex);
+
     private static ImmutableDictionary<string, object?> ProjectAttributes(
-        IReadOnlyList<string> columns,
+        DatabricksResultSet resultSet,
         JsonElement[] row,
-        int idIndex,
-        int geomIndex)
+        SystemColumnIndices indices)
     {
+        var columns = resultSet.Columns;
         if (columns.Count == 0)
         {
             return ImmutableDictionary<string, object?>.Empty;
@@ -225,32 +228,69 @@ internal sealed class DatabricksFeatureDataAccess : IDatabricksFeatureDataAccess
         var builder = ImmutableDictionary.CreateBuilder<string, object?>(StringComparer.Ordinal);
         for (var i = 0; i < columns.Count && i < row.Length; i++)
         {
-            if (i == idIndex || i == geomIndex)
+            if (i == indices.IdIndex || i == indices.GeomIndex)
             {
                 continue;
             }
 
-            builder[columns[i]] = ProjectValue(row[i]);
+            builder[columns[i]] = ProjectValue(row[i], GetColumnType(resultSet.ColumnTypes, i));
         }
 
         return builder.ToImmutable();
     }
 
-    private static object? ProjectValue(JsonElement value)
+    private static string? GetColumnType(IReadOnlyList<string?>? columnTypes, int index)
+        => columnTypes is not null && index < columnTypes.Count ? columnTypes[index] : null;
+
+    private static object? ProjectValue(JsonElement value, string? typeName)
     {
-        // The Statement Execution API JSON_ARRAY disposition renders every cell as a
-        // JSON string (or null). Preserve the string form; numeric coercion is left to
-        // downstream formatters that know the layer's typed schema.
         return value.ValueKind switch
         {
             JsonValueKind.Null or JsonValueKind.Undefined => null,
-            JsonValueKind.String => value.GetString(),
+            JsonValueKind.String => CoerceStringValue(value.GetString(), typeName),
             JsonValueKind.Number when value.TryGetInt64(out var asLong) => asLong,
             JsonValueKind.Number when value.TryGetDouble(out var asDouble) => asDouble,
             JsonValueKind.True => true,
             JsonValueKind.False => false,
             _ => value.GetRawText(),
         };
+    }
+
+    private static object? CoerceStringValue(string? text, string? typeName)
+    {
+        if (text is null || string.IsNullOrWhiteSpace(typeName))
+        {
+            return text;
+        }
+
+        return NormalizeTypeName(typeName) switch
+        {
+            "BYTE" or "TINYINT" or "SHORT" or "SMALLINT" or "INT" or "INTEGER"
+                when int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var intValue) => intValue,
+            "LONG" or "BIGINT"
+                when long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var longValue) => longValue,
+            "FLOAT"
+                when float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var floatValue) && float.IsFinite(floatValue) => floatValue,
+            "DOUBLE"
+                when double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var doubleValue) && double.IsFinite(doubleValue) => doubleValue,
+            "DECIMAL"
+                when decimal.TryParse(text, NumberStyles.Number | NumberStyles.AllowExponent, CultureInfo.InvariantCulture, out var decimalValue) => decimalValue,
+            "BOOLEAN"
+                when bool.TryParse(text, out var boolValue) => boolValue,
+            _ => text,
+        };
+    }
+
+    private static string NormalizeTypeName(string typeName)
+    {
+        var trimmed = typeName.Trim();
+        var parenIndex = trimmed.IndexOf('(');
+        if (parenIndex > 0)
+        {
+            trimmed = trimmed[..parenIndex].TrimEnd();
+        }
+
+        return trimmed.ToUpperInvariant();
     }
 
     private static long ReadId(JsonElement value)

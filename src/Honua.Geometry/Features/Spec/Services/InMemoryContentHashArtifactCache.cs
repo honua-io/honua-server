@@ -15,6 +15,8 @@ internal sealed class InMemoryContentHashArtifactCache : IContentHashArtifactCac
 
     private readonly ConcurrentDictionary<string, CacheEntry> _entries = new(StringComparer.Ordinal);
     private readonly TimeProvider _timeProvider;
+    private readonly int _maxEntries;
+    private readonly long _maxTotalBytes;
 
     // Running total of resident bytes, maintained incrementally on every add/overwrite/
     // remove so EnforceBudget can check the byte budget in O(1) instead of re-summing
@@ -24,9 +26,25 @@ internal sealed class InMemoryContentHashArtifactCache : IContentHashArtifactCac
     private long _totalBytes;
 
     public InMemoryContentHashArtifactCache(TimeProvider? timeProvider = null)
+        : this(timeProvider, MaxEntries, MaxTotalBytes)
     {
-        _timeProvider = timeProvider ?? TimeProvider.System;
     }
+
+    internal InMemoryContentHashArtifactCache(TimeProvider? timeProvider, int maxEntries, long maxTotalBytes)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxEntries);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxTotalBytes);
+
+        _timeProvider = timeProvider ?? TimeProvider.System;
+        _maxEntries = maxEntries;
+        _maxTotalBytes = maxTotalBytes;
+    }
+
+    internal int EntryCount => _entries.Count;
+
+    internal long TotalBytes => Interlocked.Read(ref _totalBytes);
+
+    internal bool ContainsKey(string contentHash) => _entries.ContainsKey(contentHash);
 
     public Task<CachedArtifactRef?> TryGetAsync(string contentHash, CancellationToken cancellationToken = default)
     {
@@ -164,7 +182,7 @@ internal sealed class InMemoryContentHashArtifactCache : IContentHashArtifactCac
         // total (see _totalBytes) rather than a full re-sum of every entry, so
         // this check — and the loop below — no longer turn eviction into an
         // O(n^2) scan when heavily over budget.
-        if (_entries.Count <= MaxEntries && TotalBytes <= MaxTotalBytes)
+        if (_entries.Count <= _maxEntries && TotalBytes <= _maxTotalBytes)
         {
             return;
         }
@@ -173,7 +191,7 @@ internal sealed class InMemoryContentHashArtifactCache : IContentHashArtifactCac
         // the keys once so that the loop terminates even under concurrent writes.
         foreach (var kvp in _entries)
         {
-            if (_entries.Count <= MaxEntries && TotalBytes <= MaxTotalBytes)
+            if (_entries.Count <= _maxEntries && TotalBytes <= _maxTotalBytes)
             {
                 break;
             }
@@ -184,8 +202,6 @@ internal sealed class InMemoryContentHashArtifactCache : IContentHashArtifactCac
             }
         }
     }
-
-    private long TotalBytes => Interlocked.Read(ref _totalBytes);
 
     private void RemoveEntry(string contentHash, CacheEntry expected)
     {

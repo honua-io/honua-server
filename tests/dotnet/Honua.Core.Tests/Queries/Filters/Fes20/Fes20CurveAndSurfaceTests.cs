@@ -67,6 +67,30 @@ public sealed class Fes20CurveAndSurfaceTests
         ((Func<FilterExpression>)(() => Fes20Parser.ParseFilter(filter))).Should().Throw<Fes20ParseException>().WithMessage("*patches*");
     }
 
+    [UnitTest]
+    public void ParseFilter_CurveWithUnsupportedArcSegment_ThrowsReportableParseException()
+    {
+        const string arcCurve = """
+            <gml:Curve srsName="EPSG:3857"><gml:segments>
+              <gml:Arc><gml:posList>0 0 1 1 2 0</gml:posList></gml:Arc>
+            </gml:segments></gml:Curve>
+            """;
+
+        var act = () => ParseOperand(arcCurve);
+
+        act.Should().Throw<Fes20ParseException>()
+            .Which.ClientReason.Should().NotBeNull()
+            .And.Contain("Arc");
+    }
+
+    [UnitTest]
+    public void ParseFilter_EnvelopeCornersSplitAcrossLines_ReadsBothOrdinates()
+    {
+        var envelope = ParseOperand("<gml:Envelope srsName=\"EPSG:3857\"><gml:lowerCorner>\n  -10.5\n  20.25</gml:lowerCorner><gml:upperCorner>\n  10.5\n  40.75</gml:upperCorner></gml:Envelope>");
+
+        envelope.EnvelopeInternal.Should().Be(new Envelope(-10.5, 10.5, 20.25, 40.75));
+    }
+
     private static string CrossingPatches(int teeth)
     {
         var comb = Enumerable.Range(0, teeth)
