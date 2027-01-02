@@ -167,7 +167,7 @@ internal static partial class GeoServicesMigrationEvidenceEndpoints
             SourceUrl = request.SourceUrl.Trim(),
             SourceDisplayName = MigrationStringHelpers.TrimToNull(request.SourceDisplayName),
             SourceVersion = MigrationStringHelpers.TrimToNull(request.SourceVersion),
-            CreatedAt = request.CreatedAt ?? DateTimeOffset.UtcNow,
+            CreatedAt = (request.CreatedAt ?? DateTimeOffset.UtcNow).ToUniversalTime(),
             Actor = MigrationStringHelpers.TrimToNull(request.Actor)
         };
 

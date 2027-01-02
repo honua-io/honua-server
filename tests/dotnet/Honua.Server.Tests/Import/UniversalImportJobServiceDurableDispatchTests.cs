@@ -338,6 +338,46 @@ public sealed class UniversalImportJobServiceDurableDispatchTests
     }
 
     [UnitTest]
+    public async Task CancelJobAsync_RemoteJobWithConcurrentVersionBump_StampsBeforeCancelAndRetriesCas()
+    {
+        var jobStore = new InMemoryExecutionJobStore();
+        var progressStore = new AcceptingInMemoryProgressStore();
+        DateTimeOffset? stampedAtDuringCancel = null;
+        string? observedPhaseDuringCancel = null;
+        var backend = new StubBatchComputeBackend(BatchBackendName, BatchComputeTargetKind.AwsBatch)
+        {
+            OnCancelAsync = async job =>
+            {
+                stampedAtDuringCancel = job.CancellationRequestedAt;
+                var persisted = (await jobStore.GetAsync(job.OperationId))!;
+                persisted.CancellationRequestedAt.Should().NotBeNull(
+                    "CancellationRequestedAt must be persisted before invoking backend.CancelAsync");
+                // Simulate a concurrent worker heartbeat/phase update bumping Version while cancel is in flight.
+                (await jobStore.TrySetAsync(persisted with
+                {
+                    CurrentPhase = "Uploading batch",
+                    LastHeartbeatAt = DateTimeOffset.UtcNow,
+                    UpdatedAt = DateTimeOffset.UtcNow,
+                })).Should().BeTrue();
+                observedPhaseDuringCancel = (await jobStore.GetAsync(job.OperationId))!.CurrentPhase;
+            },
+        };
+        var service = CreateService(
+            BackgroundImportRunnerDecision.Decide(true, GpBatchWorkload(), frozenBetweenRequests: true),
+            new ProgressReadingImportJobService(progressStore), jobStore, progressStore, [backend]);
+        var jobId = await service.QueueImportAsync(StagedRequest(), 2048);
+
+        (await service.CancelJobAsync(jobId)).Should().BeTrue();
+
+        stampedAtDuringCancel.Should().NotBeNull();
+        observedPhaseDuringCancel.Should().Be("Uploading batch");
+        var finalJob = (await jobStore.GetAsync(jobId))!;
+        finalJob.Status.Should().Be(ExecutionJobStatus.Cancelled);
+        finalJob.CancellationRequestedAt.Should().Be(stampedAtDuringCancel);
+        (await service.GetProgressAsync(jobId))!.Status.Should().Be(ImportStatus.Cancelled);
+    }
+
+    [UnitTest]
     public async Task CancelJobAsync_AfterTheImportReceiptCompleted_IsRefused()
     {
         var jobStore = new InMemoryExecutionJobStore();
@@ -430,6 +470,7 @@ public sealed class UniversalImportJobServiceDurableDispatchTests
     private sealed class StubBatchComputeBackend(string name, BatchComputeTargetKind targetKind) : IBatchComputeBackend
     {
         public int StartCalls { get; private set; }
+        public Func<ExecutionJobRecord, Task>? OnCancelAsync { get; init; }
 
         public string BackendName => name;
 
@@ -451,30 +492,49 @@ public sealed class UniversalImportJobServiceDurableDispatchTests
         public Task<BatchComputeObservation> ObserveAsync(ExecutionJobRecord job, CancellationToken cancellationToken = default)
             => Task.FromResult(new BatchComputeObservation { Status = job.Status, ProviderOperationId = job.ProviderOperationId });
 
-        public Task<BatchComputeObservation> CancelAsync(ExecutionJobRecord job, CancellationToken cancellationToken = default)
-            => Task.FromResult(new BatchComputeObservation { Status = ExecutionJobStatus.Cancelled, ProviderOperationId = job.ProviderOperationId });
+        public async Task<BatchComputeObservation> CancelAsync(ExecutionJobRecord job, CancellationToken cancellationToken = default)
+        {
+            if (OnCancelAsync is not null)
+            {
+                await OnCancelAsync(job).ConfigureAwait(false);
+            }
+
+            return new BatchComputeObservation { Status = ExecutionJobStatus.Cancelled, ProviderOperationId = job.ProviderOperationId };
+        }
     }
 
     private sealed class InMemoryExecutionJobStore : IExecutionJobStore
     {
+        private readonly object _gate = new();
         private readonly ConcurrentDictionary<string, ExecutionJobRecord> _records = new(StringComparer.Ordinal);
 
         public Task<bool> TryCreateAsync(ExecutionJobRecord job, TimeSpan? ttl = null, CancellationToken cancellationToken = default)
-            => Task.FromResult(_records.TryAdd(job.OperationId, job));
+            => Task.FromResult(_records.TryAdd(job.OperationId, job with { Version = 1 }));
 
         public Task<ExecutionJobRecord?> GetAsync(string operationId, CancellationToken cancellationToken = default)
             => Task.FromResult(_records.TryGetValue(operationId, out var record) ? record : null);
 
         public Task SetAsync(ExecutionJobRecord job, TimeSpan? ttl = null, CancellationToken cancellationToken = default)
         {
-            _records[job.OperationId] = job;
+            lock (_gate)
+            {
+                _records[job.OperationId] = job with { Version = job.Version + 1 };
+            }
             return Task.CompletedTask;
         }
 
         public Task<bool> TrySetAsync(ExecutionJobRecord job, TimeSpan? ttl = null, CancellationToken cancellationToken = default)
         {
-            _records[job.OperationId] = job;
-            return Task.FromResult(true);
+            lock (_gate)
+            {
+                if (!_records.TryGetValue(job.OperationId, out var existing) || existing.Version != job.Version)
+                {
+                    return Task.FromResult(false);
+                }
+
+                _records[job.OperationId] = job with { Version = job.Version + 1 };
+                return Task.FromResult(true);
+            }
         }
 
         public Task<ExecutionJobPage> QueryAsync(ExecutionJobQuery query, CancellationToken cancellationToken = default)

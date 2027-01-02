@@ -5,11 +5,16 @@ using FluentAssertions;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Infrastructure.Coordination;
 using Honua.Migration;
+using Honua.Server.Startup;
 using Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Helpers;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Hosting.Internal;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 
@@ -20,17 +25,37 @@ public sealed class ImportLeaderLeaseUnitTests
     [UnitTest]
     public async Task TryAcquireLeadershipAsync_InProductionWithoutALeaseStore_NeverLeads()
     {
-        var manager = ImportManagers.Geoservices("Production", null);
+        await using var provider = BuildImportServices(Environments.Production);
+        var manager = provider.GetRequiredService<GeoservicesImportJobManager>();
 
         (await manager.LeaderElection.TryAcquireLeadershipAsync()).Should().BeFalse();
     }
 
-    [UnitTest]
-    public async Task TryAcquireLeadershipAsync_InDevelopmentWithoutALeaseStore_LeadsItsOwnNode()
+    [UnitTheory]
+    [InlineData("Development")]
+    [InlineData("Test")]
+    public async Task TryAcquireLeadershipAsync_InLocalEnvironmentWithoutALeaseStore_LeadsItsOwnNode(string environmentName)
     {
-        var manager = ImportManagers.Geoservices("Development", null);
+        await using var provider = BuildImportServices(environmentName);
+        var manager = provider.GetRequiredService<GeoservicesImportJobManager>();
 
         (await manager.LeaderElection.TryAcquireLeadershipAsync()).Should().BeTrue();
+    }
+
+    private static ServiceProvider BuildImportServices(string environmentName)
+    {
+        var configuration = new ConfigurationBuilder().Build();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<IConfiguration>(configuration);
+        services.AddSingleton<IHostEnvironment>(new HostingEnvironment
+        {
+            EnvironmentName = environmentName,
+            ApplicationName = "Honua.Server",
+            ContentRootPath = AppContext.BaseDirectory,
+        });
+        services.AddHonuaImportExportAndTileOperations(configuration);
+        return services.BuildServiceProvider();
     }
 }
 
@@ -83,23 +108,14 @@ public sealed class ImportLeaderLeaseTests(DatabaseFixtureAdapter database) : IC
         => ControlPlaneStateHarness.CreateAsync(database, nameof(ImportLeaderLeaseTests));
 
     private static IDistributedLeaderElection GeoservicesNode(ControlPlaneStateHarness harness)
-        => ImportManagers.Geoservices("Production", harness.Leases).LeaderElection;
+        => new GeoservicesImportJobManager(
+            new UniversalProgressStore(),
+            NullLogger<GeoservicesImportJobManager>.Instance,
+            leaderElection: new LeaseLeaderElection(harness.Leases, "geoservices:import:leader", LeaseLeaderElection.DefaultLeaseDuration))
+            .LeaderElection;
 
     private static Task ExpireAsync(ControlPlaneStateHarness harness, string leaseKey)
         => harness.ExecuteAsync(
             $"UPDATE {harness.Table("leases")} SET expires_at = now() - interval '1 second' WHERE lease_key = @lease_key",
             new NpgsqlParameter("lease_key", leaseKey));
-}
-
-internal static class ImportManagers
-{
-    public static GeoservicesImportJobManager Geoservices(string environmentName, ILeaseStore? leases)
-        => new(
-            new UniversalProgressStore(),
-            NullLogger<GeoservicesImportJobManager>.Instance,
-            leaderElection: leases is not null
-                ? new LeaseLeaderElection(leases, "geoservices:import:leader", LeaseLeaderElection.DefaultLeaseDuration)
-                : environmentName == "Development"
-                    ? new NodeLocalLeaderElection()
-                    : new UnelectedLeaderElection());
 }

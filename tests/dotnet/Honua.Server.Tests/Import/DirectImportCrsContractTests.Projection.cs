@@ -56,13 +56,31 @@ public sealed partial class DirectImportCrsContractTests
     public async Task ImportFile_TransformToUtmZoneOutsideOriginDomain_Succeeds(int targetSrid, double lon, double lat)
     {
         var tableName = NewImportFields()["TableName"];
+        var sourceEwkt = FormattableString.Invariant($"SRID=4326;POINT ({lon} {lat})");
         var result = await ImportCsvAsync(
             tableName,
-            FormattableString.Invariant($"SRID=4326;POINT ({lon} {lat})"),
+            sourceEwkt,
             new AppendImportOptions(ImportLoadMode.Replace, targetSrid));
 
         result.Success.Should().BeTrue(result.ErrorMessage);
         _importedTables.Add((result.Schema!, result.PhysicalTableName!));
         result.StoredSrid.Should().Be(targetSrid);
+
+        await using var connection = await _fixture.Postgres.GetConnectionAsync();
+        await using var command = new NpgsqlCommand(
+            $"""
+            SELECT ST_SRID(geometry),
+                   ST_Distance(geometry, ST_Transform(ST_GeomFromEWKT(@source), @targetSrid))
+            FROM {QualifiedTable(result.Schema!, result.PhysicalTableName!)}
+            """,
+            connection);
+        command.Parameters.AddWithValue("source", sourceEwkt);
+        command.Parameters.AddWithValue("targetSrid", targetSrid);
+
+        await using var reader = await command.ExecuteReaderAsync();
+        (await reader.ReadAsync()).Should().BeTrue();
+        reader.GetInt32(0).Should().Be(targetSrid);
+        reader.GetDouble(1).Should().BeLessThan(1e-6);
+        (await reader.ReadAsync()).Should().BeFalse();
     }
 }

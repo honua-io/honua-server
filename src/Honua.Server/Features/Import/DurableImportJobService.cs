@@ -180,18 +180,18 @@ internal sealed partial class DurableImportJobService : IImportJobService, IDisp
                 return false;
             }
 
-            var observation = await backend.CancelAsync(job, cancellationToken).ConfigureAwait(false);
-            var now = DateTimeOffset.UtcNow;
-            var cancelling = job with
+            var stamp = await ExecutionJobCancellationHelper.TryStampRemoteCancelRequestedAtAsync(
+                _jobStore!, job, cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (stamp.Outcome is not (RemoteCancelStampOutcome.Stamped or RemoteCancelStampOutcome.AlreadyStamped))
             {
-                CancellationRequestedAt = now,
-                UpdatedAt = now,
-                Status = observation.Status,
-                CompletedAt = observation.Status.IsTerminal() ? now : job.CompletedAt,
-                CurrentPhase = observation.Message ?? "Cancellation requested",
-            };
-            requested = await _jobStore!.TrySetAsync(cancelling, cancellationToken: cancellationToken).ConfigureAwait(false);
-            job = cancelling;
+                return false;
+            }
+
+            var observation = await backend.CancelAsync(stamp.Job!, cancellationToken).ConfigureAwait(false);
+            var applied = await ExecutionJobCancellationHelper.TryApplyBackendCancelAsync(
+                _jobStore!, (stamp.Job!, observation), cancellationToken).ConfigureAwait(false);
+            requested = applied.Outcome == BackendCancelApplyOutcome.Applied;
+            job = applied.Job ?? stamp.Job!;
         }
 
         if (requested)

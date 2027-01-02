@@ -96,11 +96,10 @@ public class CogImportEndpointTests : IAsyncLifetime
         // Act
         var response = await _client.PostAsync("/api/v1/admin/import/raster", content);
 
-        // Assert — format is recognized and reaches the import pipeline.
-        // Minimal synthetic TIFF data may cause PostGIS to fail (500) because the
-        // file has a valid header but no real raster content. The key verification
-        // is that the format is accepted (not rejected as unsupported).
-        response.StatusCode.Should().NotBe(HttpStatusCode.UnsupportedMediaType);
+        // Empty-IFD synthetic TIFF reaches PostGIS decode and is rejected as invalid raster data.
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        var body = await response.Content.ReadAsStringAsync();
+        body.Should().Contain("PostGIS could not process raster file");
     }
 
     [IntegrationTest]
@@ -123,10 +122,10 @@ public class CogImportEndpointTests : IAsyncLifetime
         // Act
         var response = await _client.PostAsync("/api/v1/admin/import/raster", content);
 
-        // Assert — format is recognized and reaches the import pipeline.
-        // Minimal synthetic BigTIFF data may cause PostGIS to fail (500) because
-        // the file has a valid header but no real raster content.
-        response.StatusCode.Should().NotBe(HttpStatusCode.UnsupportedMediaType);
+        // Empty-IFD synthetic BigTIFF reaches PostGIS decode and is rejected as invalid raster data.
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        var body = await response.Content.ReadAsStringAsync();
+        body.Should().Contain("PostGIS could not process raster file");
     }
 
     private static byte[] CreateMinimalGeoTiffBytes()

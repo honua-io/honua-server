@@ -607,6 +607,12 @@ public sealed partial class GeoParquetImportTests : IAsyncLifetime
         responseContent.Should().Contain("GeoParquet");
         responseContent.Should().Contain("\"success\":true");
         responseContent.Should().Contain("\"featureCount\":1");
+        var rows = await ReadImportedRowsAsync(responseContent);
+        var row = rows.Should().ContainSingle().Subject;
+        TimeOnly.Parse(row.Properties.GetProperty("event_time").GetString()!, System.Globalization.CultureInfo.InvariantCulture)
+            .Should().Be(new TimeOnly(14, 30, 0));
+        row.Properties.GetProperty("thumbnail").GetBytesFromBase64()
+            .Should().Equal(0xFF, 0xD8, 0xFF, 0xE0);
     }
 
     [IntegrationTest]
@@ -631,6 +637,9 @@ public sealed partial class GeoParquetImportTests : IAsyncLifetime
         responseContent.Should().Contain("GeoParquet");
         responseContent.Should().Contain("\"success\":true");
         responseContent.Should().Contain("\"featureCount\":1");
+        var rows = await ReadImportedRowsAsync(responseContent);
+        var row = rows.Should().ContainSingle().Subject;
+        row.Properties.GetProperty("priority").GetInt16().Should().Be(7);
     }
 
     [IntegrationTest]
