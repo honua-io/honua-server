@@ -6,6 +6,7 @@ using Honua.Core.Exceptions;
 using Honua.Core.Features.Observability.Abstractions;
 using Honua.Core.Features.Observability.Domain;
 using Honua.Core.Features.Operations.Domain;
+using Honua.Geoprocessing;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
@@ -50,6 +51,13 @@ internal static class OpsObservabilityEndpoints
             .WithDisplayName("Get Ops Findings")
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Get }))
             .Produces<OpsFindingsListResponse>();
+
+        group.MapGet("/ops-events", HandleListOpsEvents)
+            .WithDisplayName("List Stored Operations Events")
+            .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Get }))
+            .Produces<OpsStoredEventListResponse>()
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         group.MapPost("/findings/{findingId}/propose", HandleProposeFinding)
             .WithDisplayName("Propose Ops Finding Action")
@@ -135,6 +143,28 @@ internal static class OpsObservabilityEndpoints
         var response = await service.ListOpenAsync(
             context.RequestServices.GetService<IOpsFindingEpisodeReader>(), context.RequestAborted).ConfigureAwait(false);
         return Results.Json(response, OpsObservabilityJsonContext.Default.OpsFindingsListResponse);
+    }
+
+    private static async Task<IResult> HandleListOpsEvents(
+        [FromServices] OpsStoredEventReader reader,
+        HttpContext context,
+        [AsParameters] OpsStoredEventFilter filter)
+    {
+        try
+        {
+            var response = await reader.ListAsync(filter, context.RequestAborted).ConfigureAwait(false);
+            return Results.Json(response, OpsObservabilityJsonContext.Default.OpsStoredEventListResponse);
+        }
+        catch (GeoprocessingValidationException exception)
+        {
+            return ProblemDetailsHelpers.CreateAdminProblem(
+                StatusCodes.Status400BadRequest, ProblemDetailsHelpers.GetTitle(StatusCodes.Status400BadRequest), exception.Message);
+        }
+        catch (GeoprocessingPreconditionFailedException exception)
+        {
+            return ProblemDetailsHelpers.CreateAdminProblem(
+                StatusCodes.Status503ServiceUnavailable, ProblemDetailsHelpers.GetTitle(StatusCodes.Status503ServiceUnavailable), exception.Message);
+        }
     }
 
     // Acknowledging stops the reminders for the finding's current episode on every node; a new episode or a
@@ -443,16 +473,19 @@ internal static class OpsObservabilityEndpoints
         {
             return ConflictProblem(exception.Message);
         }
-        catch (NpgsqlException) when (writer is null)
+        catch (NpgsqlException exception) when (writer is null)
         {
-            return AutonomyStoreUnavailable();
+            return ProblemDetailsHelpers.CreateAdminUnavailable(
+                context,
+                exception,
+                "The durable control plane is unavailable; ops autonomy is inert and policy changes are read-only.");
         }
         catch (Exception exception) when (writer is not null
             && exception is IOException or TimeoutException or NpgsqlException)
         {
-            return ProblemDetailsHelpers.CreateAdminProblem(
-                StatusCodes.Status503ServiceUnavailable,
-                ProblemDetailsHelpers.GetTitle(StatusCodes.Status503ServiceUnavailable),
+            return ProblemDetailsHelpers.CreateAdminUnavailable(
+                context,
+                exception,
                 "The autonomy control update could not be completed. The stop may be partially applied; retry the requested setting.");
         }
     }

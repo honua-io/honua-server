@@ -308,15 +308,30 @@ internal static class ImageServerCogRasters
         IServiceProvider services, ImageServerCogLayer layer, CancellationToken cancellationToken)
     {
         var registrations = await ListScannedAsync(services, layer, cancellationToken).ConfigureAwait(false);
-        var rasterStore = services.GetService<IRasterStore>();
-        if (registrations.Length == 0 || rasterStore is null
-            || (layer.Snapshot.ResolveStorageLayerId(layer.Publication) ?? layer.Publication.LayerIndex) is not { } storageLayerId)
+        if (registrations.Length == 0)
         {
             return registrations;
         }
 
+        var rasterStore = services.GetService<IRasterStore>();
+        return await HasStoredRastersAsync(rasterStore, (layer.Snapshot, layer.Publication), cancellationToken).ConfigureAwait(false)
+            ? []
+            : registrations;
+    }
+
+    public static async Task<bool> HasStoredRastersAsync(
+        IRasterStore? rasterStore,
+        (MetadataV2GraphSnapshot Snapshot, MetadataV2Layer Publication) layer,
+        CancellationToken cancellationToken)
+    {
+        if (rasterStore is null
+            || (layer.Snapshot.ResolveStorageLayerId(layer.Publication) ?? layer.Publication.LayerIndex) is not { } storageLayerId)
+        {
+            return false;
+        }
+
         var primary = await rasterStore.GetPrimaryRasterInfoAsync(storageLayerId, cancellationToken).ConfigureAwait(false);
-        return primary is null ? registrations : [];
+        return primary is not null;
     }
 
     public static IResult PaymentRequired(HttpContext context)

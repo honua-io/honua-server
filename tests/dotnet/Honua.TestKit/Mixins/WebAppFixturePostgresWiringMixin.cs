@@ -64,8 +64,7 @@ internal static class WebAppFixturePostgresWiringMixin
             ["Limits:Connections:ConnectionIdleLifetimeSeconds"] = "15",
             ["Limits:Connections:ConnectionPruningIntervalSeconds"] = "5",
             ["Limits:Query:QueryTimeout"] = "00:02:00",
-            // The shipped default is the fixed /tmp/honua-temp, which another OS user on a shared
-            // CI host can own; each test process keeps temporary downloads in its own directory.
+            // The shipped default is one directory for each OS user, which parallel test processes would share.
             ["TemporaryFiles:StorageDirectory"] = _temporaryFilesDirectory.Value,
             ["FileStorage:Provider"] = "Local",
             ["FileStorage:LocalStorage:BasePath"] = _fileStorageDirectory.Value,

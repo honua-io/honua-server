@@ -1158,8 +1158,8 @@ class CogConsumerMetadataTests(unittest.TestCase):
         self.assertEqual(("pass", "fail"), (invalid_by["Rasterio"]["result"], invalid_by["GDAL"]["result"]))
         for label, override in (
             ("crs", {"coordinateSystem": {"projjson": {"id": {"authority": "EPSG", "code": 4326}}}}),
-            ("dimensions", {"size": [512, 512]}),
-            ("bounds", {"cornerCoordinates": {"upperLeft": [0.0, 10.0], "lowerLeft": [0.0, 0.0], "lowerRight": [10.0, 0.0], "upperRight": [10.0, 10.0]}}),
+            ("dimensions", {"size": [512, 512], "geoTransform": [-20037508.342789244, 39135.75848201024, 0.0, 20037508.342789244, 0.0, -39135.75848201024]}),
+            ("bounds", {"geoTransform": [-20037508.342784244, 78271.51696402048, 0.0, 20037508.342789244, 0.0, -78271.51696402048]}),
             ("nodata", {"bands": [{"band": 1, "type": "Float32", "noDataValue": 0.0, "overviews": []}]}),
         ):
             with self.subTest(mismatch=label):

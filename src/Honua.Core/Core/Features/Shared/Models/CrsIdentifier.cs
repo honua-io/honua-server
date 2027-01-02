@@ -125,6 +125,13 @@ public static partial class CrsIdentifier
             ? epsgCode
             : null;
 
+    // Storage coordinates in WGS84 are stored longitude/latitude, so CRS84 matches axis order.
+    public static string ToStorageCrsUri(int srid)
+        => srid == Wgs84EpsgCode ? Crs84Uri : ToEpsgCrsUri(srid);
+
+    public static string ToEpsgCrsUri(int srid)
+        => FormattableString.Invariant($"{EpsgUriPrefix}{srid}");
+
     private static string WithoutPrefix(string value, string prefix)
         => value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? value[prefix.Length..] : value;
 
