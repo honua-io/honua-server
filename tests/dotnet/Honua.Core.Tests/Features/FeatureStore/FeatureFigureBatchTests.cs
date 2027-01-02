@@ -276,7 +276,7 @@ public sealed class FeatureFigureBatchTests
 
         outcomes[0].Should().BeOfType<HistogramFigureOutcome>();
         captured.Should().NotBeNull();
-        var boundaries = captured!.Boundaries!.Value;
+        var boundaries = captured!.Value.Boundaries!.Value;
         boundaries.Length.Should().BeGreaterThanOrEqualTo(2);
         boundaries[0].Should().Be(min);
         boundaries[^1].Should().Be(max);
@@ -336,7 +336,7 @@ public sealed class FeatureFigureBatchTests
         var histogram = outcomes[0].Should().BeOfType<HistogramFigureOutcome>().Subject;
         histogram.Bins.Sum(bin => bin.Count).Should().Be(2L);
         captured.Should().NotBeNull();
-        var boundaries = captured!.Boundaries!.Value;
+        var boundaries = captured!.Value.Boundaries!.Value;
         boundaries[0].Should().Be(1d);
         boundaries[^1].Should().Be(Math.BitIncrement(9_007_199_254_740_992d));
     }
@@ -361,7 +361,7 @@ public sealed class FeatureFigureBatchTests
             new FeatureFigureRequest("ids", FeatureFigureKind.Histogram) { Field = "objectid", Bins = 2 });
 
         captured.Should().NotBeNull();
-        var boundaries = captured!.Boundaries!.Value;
+        var boundaries = captured!.Value.Boundaries!.Value;
         boundaries[0].Should().Be(Math.BitDecrement(9_007_199_254_740_996d));
         boundaries[^1].Should().Be(Math.BitIncrement(9_007_199_254_741_000d));
     }
