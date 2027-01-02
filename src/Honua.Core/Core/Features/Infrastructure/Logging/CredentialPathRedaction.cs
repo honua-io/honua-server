@@ -9,27 +9,12 @@ public static partial class CredentialPathRedaction
 {
     public const string Redacted = "[REDACTED]";
 
-    // A match that times out redacts the whole value.
     public static string Redact(string? value)
-    {
-        if (string.IsNullOrEmpty(value))
-        {
-            return value ?? string.Empty;
-        }
+        => string.IsNullOrEmpty(value) ? value ?? string.Empty : CredentialRoute().Replace(value, "$1" + Redacted);
 
-        try
-        {
-            return CredentialRoute().Replace(value, "$1" + Redacted);
-        }
-        catch (RegexMatchTimeoutException)
-        {
-            return Redacted;
-        }
-    }
-
+    // Linear-time pattern: a regex timeout here could only be met by redacting the whole value.
     [GeneratedRegex(
         @"((?:/api/v[0-9]+(?:\.[0-9]+)?/(?:console/share/(?:link|embed)|attachments/downloads)|/wps/conformance/results)/)[^/?#\s]+",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
-        100)]
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex CredentialRoute();
 }

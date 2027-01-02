@@ -9,8 +9,6 @@ using Honua.Core.Features.Federation.Services;
 using Honua.Core.Features.Infrastructure.Logging;
 using Honua.Core.Features.Infrastructure.Monitoring;
 using Honua.Core.Features.Raster.Admission;
-using Microsoft.AspNetCore.Diagnostics.HealthChecks;
-using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Npgsql;
@@ -26,9 +24,6 @@ namespace Honua.ServiceDefaults;
 
 public static partial class Extensions
 {
-    // Performance monitoring constants
-    private const double DefaultSlowRequestThresholdMs = 1000.0;
-    private const int DefaultMemorySamplingIntervalMs = 100;
     private const int DefaultHttpErrorStatusCode = 400;
     private const string SpanEventCountLimitKey = "OTEL_SPAN_EVENT_COUNT_LIMIT";
     private static readonly string[] _meterNames =
@@ -218,10 +213,7 @@ public static partial class Extensions
                     .AddHttpClientInstrumentation()
                     .AddNpgsql();
 
-                if (ShouldAddSpanSanitizer(tracingOptions))
-                {
-                    tracing.AddProcessor(new SpanSanitizingProcessor(tracingOptions));
-                }
+                tracing.AddProcessor(new SpanSanitizingProcessor(tracingOptions));
 
                 if (useOtlp)
                 {
@@ -409,11 +401,6 @@ public static partial class Extensions
         {
             [SpanEventCountLimitKey] = tracingOptions.MaxEventsPerSpan.ToString(CultureInfo.InvariantCulture),
         });
-    }
-
-    private static bool ShouldAddSpanSanitizer(TracingOptions tracingOptions)
-    {
-        return true;
     }
 
     private static string NormalizePrometheusPath(string? path)
@@ -632,102 +619,6 @@ public static partial class Extensions
                 activity.SetTag(excessKeys[i], null);
             }
         }
-    }
-
-    public static IHostApplicationBuilder AddPerformanceMonitoring(this IHostApplicationBuilder builder)
-    {
-        // Add performance monitoring services
-        builder.Services.AddDefaultPerformanceMonitor();
-
-        // Configure performance monitoring options
-        builder.Services.Configure<PerformanceMonitoringOptions>(options =>
-        {
-            options.EnableMemoryTracking = true;
-            options.SlowRequestThreshold = TimeSpan.FromMilliseconds(DefaultSlowRequestThresholdMs);
-            options.MemorySamplingInterval = DefaultMemorySamplingIntervalMs;
-            options.EnableDetailedRequestTracking = true;
-        });
-
-        // Add memory monitoring background service
-        builder.Services.AddHostedService<MemoryMonitoringService>();
-
-        return builder;
-    }
-
-    internal sealed class MemoryMonitoringService : BackgroundService
-    {
-        private readonly IPerformanceMonitor _performanceMonitor;
-        private readonly ILogger<MemoryMonitoringService> _logger;
-        private readonly TimeSpan _interval = TimeSpan.FromSeconds(30);
-
-        public MemoryMonitoringService(
-            IPerformanceMonitor performanceMonitor,
-            ILogger<MemoryMonitoringService> logger)
-        {
-            _performanceMonitor = performanceMonitor;
-            _logger = logger;
-        }
-
-        protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-        {
-            while (!stoppingToken.IsCancellationRequested)
-            {
-                // Intentionally generic: this is a long-running background monitoring
-                // loop. A single failed iteration (e.g. transient GC-info read failure)
-                // must not kill the host's background service; log and keep polling.
-                try
-                {
-                    RecordMemoryUsage();
-                }
-                catch (Exception ex) when (ex is not OutOfMemoryException)
-                {
-                    MemoryMonitoringLog.MemoryMonitoringServiceFailed(_logger, ex);
-                }
-
-                try
-                {
-                    await Task.Delay(_interval, stoppingToken).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                    break;
-                }
-            }
-        }
-
-        private void RecordMemoryUsage()
-        {
-            var memoryUsage = MemoryMonitor.GetMemoryUsage();
-
-            _performanceMonitor.RecordMemoryUsage(
-                memoryUsage.AllocatedBytes,
-                memoryUsage.Gen0Collections,
-                memoryUsage.Gen1Collections,
-                memoryUsage.Gen2Collections);
-
-            if (memoryUsage.IsHighMemoryPressure)
-            {
-                MemoryMonitoringLog.HighMemoryPressureDetected(
-                    _logger,
-                    memoryUsage.MemoryPressurePercentage,
-                    memoryUsage.AllocatedBytes / (1024.0 * 1024.0));
-            }
-        }
-    }
-
-    private static partial class MemoryMonitoringLog
-    {
-        [LoggerMessage(
-            EventId = 8501,
-            Level = LogLevel.Warning,
-            Message = "High memory pressure detected: {Pressure:F1}% ({AllocatedMB:F0}MB allocated)")]
-        public static partial void HighMemoryPressureDetected(ILogger logger, double pressure, double allocatedMB);
-
-        [LoggerMessage(
-            EventId = 8502,
-            Level = LogLevel.Error,
-            Message = "Error in memory monitoring service")]
-        public static partial void MemoryMonitoringServiceFailed(ILogger logger, Exception exception);
     }
 
     private static IHostApplicationBuilder AddAdaptiveSampling(this IHostApplicationBuilder builder)

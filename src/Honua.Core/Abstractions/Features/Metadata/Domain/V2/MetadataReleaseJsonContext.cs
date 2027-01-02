@@ -34,7 +34,6 @@ namespace Honua.Core.Features.Metadata.Domain.V2;
 [JsonSerializable(typeof(GitOpsMetadataReleaseSource))]
 [JsonSerializable(typeof(GitOpsMetadataReleaseTarget))]
 [JsonSerializable(typeof(GitOpsMetadataReleaseEntry))]
-[JsonSerializable(typeof(MetadataV2EnvironmentRevision))]
 [JsonSerializable(typeof(MetadataV2ObjectMetadata))]
 [JsonSerializable(typeof(MetadataV2Status))]
 [JsonSerializable(typeof(MetadataV2Condition))]

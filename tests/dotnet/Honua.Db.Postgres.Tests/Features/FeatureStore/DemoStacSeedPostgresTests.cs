@@ -812,15 +812,6 @@ public sealed class DemoStacSeedPostgresTests(PostgresFixture fixture)
            AND document->'resources' @> '[{"metadata":{"id":"res-canonical"}}]'::jsonb
         """;
 
-    private const string CanonicalAndSeedPublicationCountSql =
-        """
-        SELECT ((document->'resources') @> '[{"metadata":{"id":"res-canonical"}}]'::jsonb)::int
-             + ((document->'services') @> '[{"metadata":{"id":"svc-demo-stac"}}]'::jsonb)::int
-          FROM honua.metadata_v2_snapshots s
-          JOIN honua.metadata_v2_current c USING (environment, revision)
-         WHERE c.environment = 'seed-regression'
-        """;
-
     private const string RegisteredReplicaCursorSql =
         "SELECT replica_id || ':' || last_sync_generation::text FROM honua.replicas WHERE replica_id = 'concurrent-replica'";
 

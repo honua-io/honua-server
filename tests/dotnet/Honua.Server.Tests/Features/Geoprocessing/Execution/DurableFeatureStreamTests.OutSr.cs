@@ -32,7 +32,7 @@ public sealed partial class DurableFeatureStreamTests
     [UnitTest]
     public async Task GPServerAsyncResult_LargeFeatureStreamWithOutSr3857_ReturnsLinkedUrlAndDownloadsInEpsg3857()
     {
-        var produced = await Produce();
+        await Produce();
         var store = NewStore();
         var gpJob = BuildGpServerOutSrJob(_records["producer"], outSr: "3857", workingSr: "4326");
         _records[gpJob.OperationId] = gpJob;
@@ -53,7 +53,7 @@ public sealed partial class DurableFeatureStreamTests
     [UnitTest]
     public async Task ContentRoute_LargeFeatureStreamWithJobOutSr_HonorsJobOutSrAndRejectsInvalidQueryOutSr()
     {
-        var produced = await Produce();
+        await Produce();
         var store = NewStore();
         var gpJob = BuildGpServerOutSrJob(_records["producer"], outSr: "3857", workingSr: "4326");
         _records[gpJob.OperationId] = gpJob;

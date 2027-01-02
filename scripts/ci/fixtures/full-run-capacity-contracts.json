@@ -550,15 +550,7 @@
       "Core and Cloud Contracts 5",
       "Core and Cloud Contracts 6",
       "Core and Cloud Contracts 4"
-    ],
-    "estimatedRanks": {
-      "basis": "Unmeasured children: TRX run 43580101834, 15.38 job minutes, 19.50 summed class-span minutes; 4.00 min overhead = max(4, job minus class spans), plus child class spans (method spans for classes above 5.5 min), rounded up to 0.1 min. Refresh after the first passing full run. Core and Cloud Contracts 3 and its split Core and Cloud Contracts 5: hosted job time of run 52352651735, with the test step divided by the class spans of run 52408145070. Core and Cloud Contracts 5 and its split Core and Cloud Contracts 6: the former rank of 5, with its test step divided by the method spans of PR Gate run 52608519009.",
-      "ranks": {
-        "Core and Cloud Contracts 3": 2.0,
-        "Core and Cloud Contracts 5": 2.3,
-        "Core and Cloud Contracts 6": 2.5
-      }
-    }
+    ]
   },
   {
     "originalShard": {
@@ -1134,14 +1126,7 @@
       "Server Features Miscellaneous 7",
       "Server Features Miscellaneous 8",
       "Server Features Miscellaneous 9"
-    ],
-    "estimatedRanks": {
-      "basis": "Unmeasured children: TRX run 43580101834, 25.1 median job minutes, 21.30 summed class-span minutes; 4.00 min overhead = max(4, job minus class spans), plus child class spans (method spans plus class fixture time for classes above 5.50 min), rounded up to 0.1 min. Refresh after the first passing full run. Server Features Miscellaneous 8 and its split Server Features Miscellaneous 9: hosted job time of run 52352651735, with the test step divided by the class spans of run 52408145070.",
-      "ranks": {
-        "Server Features Miscellaneous 8": 3.5,
-        "Server Features Miscellaneous 9": 3.4
-      }
-    }
+    ]
   },
   {
     "originalShard": {

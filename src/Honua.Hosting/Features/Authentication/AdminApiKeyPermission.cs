@@ -160,6 +160,10 @@ internal static class AdminApiKeyPermission
             FullAdminGrants.Any(full => string.Equals(grant, full, StringComparison.OrdinalIgnoreCase)));
     }
 
+    // Grants are compared with the path the server receives, which it decodes once (an encoded
+    // slash stays encoded), so an escaped path is decoded the same way before a grant names it.
+    internal static string ReceivedPath(string escapedPath) => PathString.FromUriComponent(escapedPath).Value!;
+
     internal static string CreateApprovedOperationGrant(string httpMethod, string requestPath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(httpMethod);

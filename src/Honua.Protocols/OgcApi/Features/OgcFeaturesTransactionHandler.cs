@@ -2232,23 +2232,6 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         }
     }
 
-    private static bool TryReadLong(JsonElement value, out long result)
-    {
-        if (value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out result))
-        {
-            return true;
-        }
-
-        if (value.ValueKind == JsonValueKind.String &&
-            long.TryParse(value.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out result))
-        {
-            return true;
-        }
-
-        result = 0;
-        return false;
-    }
-
     private static bool TryGetBatchEventOperation(
         BatchOperationModel operation,
         BatchOperationResult result,
