@@ -261,7 +261,7 @@ SELECTED_RUNNER = (
     "${{ (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository)"
     " && needs.runner-select.outputs.runner || 'ubuntu-latest' }}"
 )
-PR_GATE_CONTROL_JOBS = {"runner-select", "affected-shards-select", "affected-shards", "ci-router-validation", "required"}
+PR_GATE_CONTROL_JOBS = {"affected-shards-select", "affected-shards", "ci-router-validation", "required"}
 PR_GATE_LIGHT_ONLY_JOBS = {"flake-quarantine", "js-typecheck", "serving-smoke-verdict"}
 # Jobs on the heavy pool, with the runner-select output that admits each of them.
 PR_GATE_HEAVY_JOBS = {
@@ -272,7 +272,7 @@ PR_GATE_HEAVY_JOBS = {
 PR_GATE_HOSTED_ONLY_JOBS = {
     "protocol-client-tests", "postgres-compat", "aot-publish-smoke", "protocol-profiles",
 }
-PR_GATE_LIGHT_JOBS = PR_GATE_CONTROL_JOBS | PR_GATE_LIGHT_ONLY_JOBS | {"format"}
+PR_GATE_LIGHT_JOBS = PR_GATE_CONTROL_JOBS | PR_GATE_LIGHT_ONLY_JOBS | {"runner-select", "format"}
 # All analyzer rows use fork-guarded HONUA_HEAVY_RUNNER when the heavy pool has room
 # for them, keeping trunk qualify_build override and hosted fallback.
 FORMAT_HEAVY_RUNNER = (
@@ -281,14 +281,12 @@ FORMAT_HEAVY_RUNNER = (
     " || matrix.format != 'true' && needs.runner-select.outputs.start_heavy == 'true' && " + TRUSTED_HEAVY_RUNNER
     + " || 'ubuntu-latest' }}"
 )
-CONTROL_LIGHT_RUNNER = (
-    "${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/trunk'"
+QUALIFY_BUILD_RUNNER = (
+    "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/trunk'"
     " && inputs.qualify_build && fromJSON('{\"group\":\"honua-server-gate\",\"labels\":[\"honua-build\"]}')"
-    " || vars.HONUA_LIGHT_RUNNER"
-    " && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository)"
-    " && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository)"
-    " && fromJSON(vars.HONUA_LIGHT_RUNNER) || 'ubuntu-latest' }}"
 )
+CONTROL_LIGHT_RUNNER = "${{ " + QUALIFY_BUILD_RUNNER + " || " + TRUSTED_LIGHT_RUNNER + " || 'ubuntu-latest' }}"
+RUNNER_SELECT_RUNNER = "${{ " + QUALIFY_BUILD_RUNNER + " || 'ubuntu-latest' }}"
 READY_ONLY = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
 DRAFT_FORMAT_ADMISSION = ("always() && !cancelled() && (needs.runner-select.result == 'success' "
                           "|| github.event.pull_request.draft == true)")
@@ -336,9 +334,7 @@ process.stdout.write(JSON.stringify(new Function('context', `const {github, inpu
             [False, True], [False, True], ["all", "source", "tests"],
         ):
             is_format = "true" if partition == "all" else "false"
-            if name == "runner-select":
-                expected = light_pool if light and not fork else "ubuntu-latest"
-            elif name == "format" and is_format == "true":
+            if name == "runner-select" or (name == "format" and is_format == "true"):
                 expected = "ubuntu-latest"
             else:
                 expected = heavy_pool if ready == "true" and heavy and not fork else "ubuntu-latest"
@@ -372,6 +368,9 @@ process.stdout.write(JSON.stringify(new Function('context', `const {github, inpu
         for name in PR_GATE_LIGHT_ONLY_JOBS:
             with self.subTest(job=name):
                 self.assertEqual(self.jobs[name]["runs-on"], LIGHT_ONLY_RUNNER)
+
+    def test_runner_select_never_waits_for_the_host_it_wakes(self):
+        self.assertEqual(self.jobs["runner-select"]["runs-on"], RUNNER_SELECT_RUNNER)
 
     def test_light_qualification_is_a_default_off_boolean(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/pr-gate.yml").read_text())

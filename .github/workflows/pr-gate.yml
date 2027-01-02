@@ -63,9 +63,9 @@ jobs:
   # vars.HONUA_PR_GATE_RUNNER whenever the host heartbeat is fresh and online
   # (letting GitHub Actions queue dispatch onto the host as slots free up), else
   # ubuntu-latest. With the variable unset every step skips and the output stays
-  # ubuntu-latest. Light control jobs (runner-select, flake-quarantine,
-  # affected-shards-select, affected-shards, ci-router-validation, js-typecheck,
-  # serving-smoke-verdict, required) use fork-guarded vars.HONUA_LIGHT_RUNNER
+  # ubuntu-latest. Light control jobs (flake-quarantine, affected-shards-select,
+  # affected-shards, ci-router-validation, js-typecheck, serving-smoke-verdict,
+  # required) use fork-guarded vars.HONUA_LIGHT_RUNNER
   # (falling back to ubuntu-latest when unset or for forks), while shards and
   # compatibility/build lanes use fork-guarded vars.HONUA_HEAVY_RUNNER (and optional
   # vars.HONUA_PR_OVERFLOW_RUNNER for shard fan-out) whenever heavy_ready is true.
@@ -79,7 +79,9 @@ jobs:
   runner-select:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     name: PR Gate / Runner select
-    runs-on: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/trunk' && inputs.qualify_build && fromJSON('{"group":"honua-server-gate","labels":["honua-build"]}') || vars.HONUA_LIGHT_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_LIGHT_RUNNER) || 'ubuntu-latest' }}
+    # Must stay GitHub-hosted: HONUA_LIGHT_RUNNER lives on the scale-to-zero build host,
+    # so a pull request could not wake a stopped host from there.
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/trunk' && inputs.qualify_build && fromJSON('{"group":"honua-server-gate","labels":["honua-build"]}') || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read
