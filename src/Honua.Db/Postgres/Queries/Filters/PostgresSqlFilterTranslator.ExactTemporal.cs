@@ -107,7 +107,7 @@ internal partial class PostgresSqlFilterTranslator
     private string TranslateOppositeTimeOperand(FilterExpression operand, FilterTranslationContext context)
     {
         var kind = ClassifyTemporal(operand, context);
-        if (kind is TemporalKind.Date or TemporalKind.Timestamp)
+        if (kind is ComparisonTemporalKind.Date or ComparisonTemporalKind.Timestamp)
         {
             throw new ArgumentException("Time-only fields cannot be compared with date or timestamp expressions.");
         }
@@ -117,7 +117,7 @@ internal partial class PostgresSqlFilterTranslator
             return TranslateExactLiteral(MetadataV2FieldType.Time, literal);
         }
 
-        return kind == TemporalKind.Time
+        return kind == ComparisonTemporalKind.Time
             ? $"EXTRACT(EPOCH FROM ({TranslateExpression(operand, context)})::time)"
             : TranslateExpression(operand, context);
     }
@@ -125,7 +125,7 @@ internal partial class PostgresSqlFilterTranslator
     private string TranslateOppositeTimestampOffsetOperand(FilterExpression operand, FilterTranslationContext context)
     {
         var kind = ClassifyTemporal(operand, context);
-        if (kind == TemporalKind.Time)
+        if (kind == ComparisonTemporalKind.Time)
         {
             throw new ArgumentException("Time-only fields cannot be compared with date or timestamp expressions.");
         }
@@ -135,7 +135,7 @@ internal partial class PostgresSqlFilterTranslator
             return TranslateExactLiteral(MetadataV2FieldType.TimestampOffset, literal);
         }
 
-        return kind is TemporalKind.Date or TemporalKind.Timestamp
+        return kind is ComparisonTemporalKind.Date or ComparisonTemporalKind.Timestamp
             ? $"EXTRACT(EPOCH FROM ({TranslateExpression(operand, context)})::timestamptz)"
             : TranslateExpression(operand, context);
     }
@@ -181,7 +181,7 @@ internal partial class PostgresSqlFilterTranslator
         => _useJsonAttributes && expression is PropertyReference property
             && context.TryGetField(property.PropertyName)?.Type == MetadataV2FieldType.TimestampOffset;
 
-    private enum TemporalKind
+    private enum ComparisonTemporalKind
     {
         None,
         Date,
@@ -191,9 +191,9 @@ internal partial class PostgresSqlFilterTranslator
     }
 
     private static bool IsInterval(FilterExpression expression, FilterTranslationContext context)
-        => ClassifyTemporal(expression, context) == TemporalKind.Interval;
+        => ClassifyTemporal(expression, context) == ComparisonTemporalKind.Interval;
 
-    private static TemporalKind ClassifyTemporal(FilterExpression expression, FilterTranslationContext context)
+    private static ComparisonTemporalKind ClassifyTemporal(FilterExpression expression, FilterTranslationContext context)
         => expression switch
         {
             PropertyReference property => ClassifyField(context.TryGetField(property.PropertyName)?.Type),
@@ -203,60 +203,60 @@ internal partial class PostgresSqlFilterTranslator
                 ClassifySum(ClassifyTemporal(add.Left, context), ClassifyTemporal(add.Right, context)),
             BinaryExpression { Operator: BinaryOperator.Subtract } subtract =>
                 ClassifyDifference(ClassifyTemporal(subtract.Left, context), ClassifyTemporal(subtract.Right, context)),
-            _ => TemporalKind.None
+            _ => ComparisonTemporalKind.None
         };
 
-    private static TemporalKind ClassifyField(MetadataV2FieldType? type)
+    private static ComparisonTemporalKind ClassifyField(MetadataV2FieldType? type)
         => type switch
         {
-            MetadataV2FieldType.Date => TemporalKind.Date,
-            MetadataV2FieldType.DateTime or MetadataV2FieldType.TimestampOffset => TemporalKind.Timestamp,
-            MetadataV2FieldType.Time => TemporalKind.Time,
-            _ => TemporalKind.None
+            MetadataV2FieldType.Date => ComparisonTemporalKind.Date,
+            MetadataV2FieldType.DateTime or MetadataV2FieldType.TimestampOffset => ComparisonTemporalKind.Timestamp,
+            MetadataV2FieldType.Time => ComparisonTemporalKind.Time,
+            _ => ComparisonTemporalKind.None
         };
 
-    private static TemporalKind ClassifyLiteral(Literal literal)
+    private static ComparisonTemporalKind ClassifyLiteral(Literal literal)
         => literal switch
         {
-            { Value: null } => TemporalKind.None,
-            { Value: TimeOnly } => TemporalKind.Time,
-            { Type: LiteralType.Date } or { Value: DateOnly } => TemporalKind.Date,
-            { Type: LiteralType.DateTime } or { Value: DateTimeOffset or DateTime } => TemporalKind.Timestamp,
-            _ => TemporalKind.None
+            { Value: null } => ComparisonTemporalKind.None,
+            { Value: TimeOnly } => ComparisonTemporalKind.Time,
+            { Type: LiteralType.Date } or { Value: DateOnly } => ComparisonTemporalKind.Date,
+            { Type: LiteralType.DateTime } or { Value: DateTimeOffset or DateTime } => ComparisonTemporalKind.Timestamp,
+            _ => ComparisonTemporalKind.None
         };
 
-    private static TemporalKind ClassifyFunction(FunctionCall function, FilterTranslationContext context)
+    private static ComparisonTemporalKind ClassifyFunction(FunctionCall function, FilterTranslationContext context)
         => function.FunctionName.ToUpperInvariant() switch
         {
-            "NOW" or "CURRENT_TIMESTAMP" or "MINDATETIME" or "MAXDATETIME" => TemporalKind.Timestamp,
-            "CURRENT_DATE" or "DATE" => TemporalKind.Date,
-            "CURRENT_TIME" or "TIME" => TemporalKind.Time,
-            "INTERVAL" => TemporalKind.Interval,
+            "NOW" or "CURRENT_TIMESTAMP" or "MINDATETIME" or "MAXDATETIME" => ComparisonTemporalKind.Timestamp,
+            "CURRENT_DATE" or "DATE" => ComparisonTemporalKind.Date,
+            "CURRENT_TIME" or "TIME" => ComparisonTemporalKind.Time,
+            "INTERVAL" => ComparisonTemporalKind.Interval,
             "CAST" => ClassifyCast(function),
             "COALESCE" => ClassifyResults(function.Arguments, context),
             "NULLIF" => ClassifyResults(function.Arguments.Take(1), context),
             "IIF" => ClassifyResults(function.Arguments.Skip(1), context),
             "CASE" => ClassifyResults(CaseResults(function.Arguments), context),
-            _ => TemporalKind.None
+            _ => ComparisonTemporalKind.None
         };
 
-    private static TemporalKind ClassifyCast(FunctionCall function)
+    private static ComparisonTemporalKind ClassifyCast(FunctionCall function)
         => function.Arguments.Count == 2
             && function.Arguments[1] is Literal { Type: LiteralType.Text, Value: string targetType }
             ? SplitCastType(targetType.Trim('\'', '"').ToUpperInvariant()).BaseType switch
             {
-                "DATE" => TemporalKind.Date,
-                "TIMESTAMP" => TemporalKind.Timestamp,
-                "TIME" => TemporalKind.Time,
-                _ => TemporalKind.None
+                "DATE" => ComparisonTemporalKind.Date,
+                "TIMESTAMP" => ComparisonTemporalKind.Timestamp,
+                "TIME" => ComparisonTemporalKind.Time,
+                _ => ComparisonTemporalKind.None
             }
-            : TemporalKind.None;
+            : ComparisonTemporalKind.None;
 
     private static IEnumerable<FilterExpression> CaseResults(IReadOnlyList<FilterExpression> arguments)
         => arguments.Where((_, index) => index % 2 == 1 || (index == arguments.Count - 1 && arguments.Count % 2 == 1));
 
     // PostgreSQL widens a mix of dates and timestamps to a timestamp.
-    private static TemporalKind ClassifyResults(IEnumerable<FilterExpression> results, FilterTranslationContext context)
+    private static ComparisonTemporalKind ClassifyResults(IEnumerable<FilterExpression> results, FilterTranslationContext context)
     {
         var kinds = results
             .Where(static result => result is not Literal { Value: null })
@@ -266,29 +266,29 @@ internal partial class PostgresSqlFilterTranslator
         return kinds switch
         {
             [var only] => only,
-            [TemporalKind.Date, TemporalKind.Timestamp] or [TemporalKind.Timestamp, TemporalKind.Date] => TemporalKind.Timestamp,
-            _ => TemporalKind.None
+            [ComparisonTemporalKind.Date, ComparisonTemporalKind.Timestamp] or [ComparisonTemporalKind.Timestamp, ComparisonTemporalKind.Date] => ComparisonTemporalKind.Timestamp,
+            _ => ComparisonTemporalKind.None
         };
     }
 
-    private static TemporalKind ClassifySum(TemporalKind left, TemporalKind right)
-        => right == TemporalKind.Interval
+    private static ComparisonTemporalKind ClassifySum(ComparisonTemporalKind left, ComparisonTemporalKind right)
+        => right == ComparisonTemporalKind.Interval
             ? ShiftByInterval(left)
-            : left == TemporalKind.Interval ? ShiftByInterval(right) : TemporalKind.None;
+            : left == ComparisonTemporalKind.Interval ? ShiftByInterval(right) : ComparisonTemporalKind.None;
 
     // Two dates differ by an integer number of days, not by an interval.
-    private static TemporalKind ClassifyDifference(TemporalKind left, TemporalKind right)
+    private static ComparisonTemporalKind ClassifyDifference(ComparisonTemporalKind left, ComparisonTemporalKind right)
         => (left, right) switch
         {
-            (_, TemporalKind.Interval) => ShiftByInterval(left),
-            (TemporalKind.Date, TemporalKind.Date) => TemporalKind.None,
-            (TemporalKind.Date or TemporalKind.Timestamp, TemporalKind.Date or TemporalKind.Timestamp) => TemporalKind.Interval,
-            (TemporalKind.Time, TemporalKind.Time) => TemporalKind.Interval,
-            _ => TemporalKind.None
+            (_, ComparisonTemporalKind.Interval) => ShiftByInterval(left),
+            (ComparisonTemporalKind.Date, ComparisonTemporalKind.Date) => ComparisonTemporalKind.None,
+            (ComparisonTemporalKind.Date or ComparisonTemporalKind.Timestamp, ComparisonTemporalKind.Date or ComparisonTemporalKind.Timestamp) => ComparisonTemporalKind.Interval,
+            (ComparisonTemporalKind.Time, ComparisonTemporalKind.Time) => ComparisonTemporalKind.Interval,
+            _ => ComparisonTemporalKind.None
         };
 
-    private static TemporalKind ShiftByInterval(TemporalKind kind)
-        => kind == TemporalKind.Date ? TemporalKind.Timestamp : kind;
+    private static ComparisonTemporalKind ShiftByInterval(ComparisonTemporalKind kind)
+        => kind == ComparisonTemporalKind.Date ? ComparisonTemporalKind.Timestamp : kind;
 
     private static bool IsCompatibleSubtractOperand(
         MetadataV2FieldType exactType,
@@ -297,7 +297,7 @@ internal partial class PostgresSqlFilterTranslator
     {
         var kind = ClassifyTemporal(operand, context);
         return exactType == MetadataV2FieldType.Time
-            ? kind == TemporalKind.Time
-            : kind is TemporalKind.Date or TemporalKind.Timestamp;
+            ? kind == ComparisonTemporalKind.Time
+            : kind is ComparisonTemporalKind.Date or ComparisonTemporalKind.Timestamp;
     }
 }
