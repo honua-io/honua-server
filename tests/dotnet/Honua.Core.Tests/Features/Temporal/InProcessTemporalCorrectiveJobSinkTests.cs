@@ -12,6 +12,7 @@ using Honua.Core.Features.Temporal.Domain;
 using Honua.Core.Features.Temporal.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 
@@ -225,6 +226,22 @@ public sealed class InProcessTemporalCorrectiveJobSinkTests
         final.CompletedAt.Should().NotBeNull();
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task StopAsync_WhenShutdownDeadlinePasses_WarnsHowManyJobsAreStillRunning()
+    {
+        var logger = new CapturingLogger();
+        var sink = new InProcessTemporalCorrectiveJobSink(logger, new RecordingProgressStore());
+        var finishWork = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await sink.SubmitAsync(Job(5, _ => finishWork.Task));
+        await sink.SubmitAsync(Job(6, _ => finishWork.Task));
+
+        await sink.StopAsync(new CancellationToken(canceled: true));
+        finishWork.SetResult();
+
+        logger.Warnings.Should().ContainSingle().Which.Should().Contain("2 temporal corrective job(s) still running");
+    }
+
     private static ServiceProvider BuildHostedServiceProvider(
         RecordingProgressStore store,
         CancellationToken stoppingToken)
@@ -263,6 +280,24 @@ public sealed class InProcessTemporalCorrectiveJobSinkTests
         }
 
         throw new TimeoutException($"Job '{jobId}' did not reach status '{status}' within {WaitTimeout}.");
+    }
+
+    private sealed class CapturingLogger : ILogger<InProcessTemporalCorrectiveJobSink>
+    {
+        public ConcurrentQueue<string> Warnings { get; } = new();
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == LogLevel.Warning)
+            {
+                Warnings.Enqueue(formatter(state, exception));
+            }
+        }
     }
 
     private sealed class RecordingProgressStore : IUniversalProgressStore

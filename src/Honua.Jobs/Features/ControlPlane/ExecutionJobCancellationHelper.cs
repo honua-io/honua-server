@@ -219,7 +219,9 @@ internal static class ExecutionJobCancellationHelper
                     Status = ExecutionJobStatus.Cancelled,
                     UpdatedAt = now,
                     CompletedAt = now,
-                    CurrentPhase = cancelledPhase
+                    CurrentPhase = cancelledPhase,
+                    RasterExecutionJson = RasterBatchSummaryMerger.Merge(
+                        current.RasterExecutionJson, ExecutionJobStatus.Cancelled, null)
                 };
 
                 if (await jobStore.TrySetAsync(cancelled, cancellationToken: cancellationToken).ConfigureAwait(false))

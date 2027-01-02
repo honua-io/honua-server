@@ -82,6 +82,7 @@ public sealed partial class InProcessTemporalCorrectiveJobSink : ITemporalCorrec
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            LogCorrectiveJobsAbandonedAtShutdown(pending.Count(static task => !task.IsCompleted));
         }
     }
 
@@ -241,4 +242,7 @@ public sealed partial class InProcessTemporalCorrectiveJobSink : ITemporalCorrec
 
     [LoggerMessage(12135, LogLevel.Warning, "Temporal corrective job {JobId} ({Operation}) progress write failed; job status may be stale")]
     private partial void LogCorrectiveJobProgressWriteFailed(string jobId, string operation, Exception exception);
+
+    [LoggerMessage(12136, LogLevel.Warning, "Host shutdown deadline reached with {RunningJobCount} temporal corrective job(s) still running; their job status may be stale")]
+    private partial void LogCorrectiveJobsAbandonedAtShutdown(int runningJobCount);
 }

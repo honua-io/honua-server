@@ -20,6 +20,9 @@ internal readonly record struct ExactRuleNumber
     // A quotient with more decimals than a double can show is treated as non-terminating.
     private const int MaxTerminatingQuotientScale = 15;
 
+    // A value below this, cut off at 28 decimals, keeps fewer significant digits than a double does.
+    private const decimal SmallestPreciseRoundedValue = 0.000000000001m;
+
     // Dividing by one at full scale drops trailing fractional zeros.
     private const decimal OneAtFullScale = 1.0000000000000000000000000000m;
 
@@ -82,13 +85,8 @@ internal readonly record struct ExactRuleNumber
             return new(Value * right.Value);
         }
 
-        if (mode != RuleNumberMode.ExactDecimal)
-        {
-            return null;
-        }
-
         var product = Value * right.Value;
-        return Value != 0m && right.Value != 0m && product == 0m ? null : new(product);
+        return mode == RuleNumberMode.ExactDecimal && IsPreciseWhenRounded(product) ? new(product) : null;
     }
 
     private ExactRuleNumber? Quotient(ExactRuleNumber right, RuleNumberMode mode)
@@ -96,13 +94,15 @@ internal readonly record struct ExactRuleNumber
         var quotient = new ExactRuleNumber(Value / right.Value);
         if (mode == RuleNumberMode.ExactDecimal)
         {
-            return Value != 0m && quotient.Value == 0m ? null : quotient;
+            return IsPreciseWhenRounded(quotient.Value) || quotient.Value * right.Value == Value ? quotient : null;
         }
 
         return quotient.Value.Scale <= MaxTerminatingQuotientScale && quotient.Value * right.Value == Value
             ? quotient
             : null;
     }
+
+    private static bool IsPreciseWhenRounded(decimal rounded) => Math.Abs(rounded) >= SmallestPreciseRoundedValue;
 
     private static bool KeepsSourceDigits(decimal parsed, object? source)
         => (parsed != 0m && parsed.Scale < MaxDecimalScale)
