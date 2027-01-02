@@ -4,6 +4,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using Honua.Core.Configuration;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
@@ -297,19 +298,8 @@ internal static class NAServerEndpoints
         var datasetId = string.IsNullOrWhiteSpace(configuration.NetworkDatasetId)
             ? NetworkDataset.DefaultId
             : configuration.NetworkDatasetId;
-        NetworkDataset? dataset = null;
-        try
-        {
-            dataset = await datasets.ResolveAsync(datasetId, ct).ConfigureAwait(false);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            // A registry that cannot be read (no Postgres, no table yet) must not take
-            // the metadata down with it; the default topology description still holds.
-            Activity.Current?.SetTag("honua.routing.dataset_resolution_failed", exception.GetType().Name);
-        }
-
-        return dataset ?? NetworkDataset.Default;
+        return await datasets.ResolveAsync(datasetId, ct).ConfigureAwait(false)
+            ?? throw new ServiceUnavailableException($"Network dataset '{datasetId}' is not registered or not active.");
     }
 
     private static async Task<IResult> HandleRouteSolve(

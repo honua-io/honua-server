@@ -75,7 +75,8 @@ While a network dataset, `default` included, is not active, topology edits
 (`POST /api/v1/admin/network-datasets/{id}/generations/{generation}/edits`) return `404`, "Network dataset not found."
 
 When the server cannot read the list of network datasets, it logs the failure and does not solve over another
-network. Drive-time areas then return `501`, and the NAServer routes answer with an error. This includes the dataset `default`:
+network. Drive-time areas and routes then return a retryable `503` while the failure can pass, for example during a short
+database outage, and the NAServer routes, layer descriptions and network analysis tools answer with an error. This includes the dataset `default`:
 the built-in tables are used only when the list can be read and has no `default` dataset, or when the installation
 has no such list.
 
