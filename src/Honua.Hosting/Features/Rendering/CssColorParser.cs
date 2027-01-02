@@ -12,7 +12,6 @@ internal static class CssColorParser
     private enum ChannelScale
     {
         Number,
-        FractionalNumber,
         Percent
     }
 
@@ -253,11 +252,7 @@ internal static class CssColorParser
             return null;
         }
 
-        var scale = isPercent
-            ? ChannelScale.Percent
-            : trimmed.Contains('.', StringComparison.Ordinal)
-                ? ChannelScale.FractionalNumber
-                : ChannelScale.Number;
+        var scale = isPercent ? ChannelScale.Percent : ChannelScale.Number;
         return new CssChannelToken(parsed, scale);
     }
 
@@ -268,13 +263,10 @@ internal static class CssColorParser
             return null;
         }
 
-        var scaled = token.Scale switch
-        {
-            ChannelScale.Percent => (token.Value / 100d) * 255d,
-            ChannelScale.FractionalNumber when token.Value <= 1d => token.Value * 255d,
-            _ => token.Value
-        };
-        return (byte)Math.Clamp(scaled, 0d, 255d);
+        var scaled = token.Scale == ChannelScale.Percent
+            ? (token.Value / 100d) * 255d
+            : token.Value;
+        return (byte)Math.Round(Math.Clamp(scaled, 0d, 255d), MidpointRounding.AwayFromZero);
     }
 
     private static byte? ParseAlphaChannel(string input)
