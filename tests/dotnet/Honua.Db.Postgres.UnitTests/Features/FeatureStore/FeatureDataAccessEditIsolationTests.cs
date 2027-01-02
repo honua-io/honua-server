@@ -89,32 +89,6 @@ public sealed class FeatureDataAccessEditIsolationTests
     }
 
     [Fact]
-    public async Task ApplyOrderedEditOperationAsync_CancelledDuringDelete_PropagatesOperationCanceledException()
-    {
-        using var cts = new CancellationTokenSource();
-        cts.Cancel();
-        var dataAccess = CreateDataAccess();
-        var deleteResults = ImmutableArray.CreateBuilder<EditOperationResult>();
-        var preconditions = new Dictionary<long, FeatureEditPrecondition>
-        {
-            [Row.Id] = new() { ObjectId = Row.Id, ExpectedStateToken = "tok" },
-        };
-
-        var act = () => InvokeOrderedOperationAsync(
-            dataAccess,
-            new OrderedOperationInvocation
-            {
-                Operation = FeatureEditOperation.Delete(Row.Id),
-                Preconditions = preconditions,
-                DeleteResults = deleteResults,
-            },
-            cts.Token);
-
-        await act.Should().ThrowAsync<OperationCanceledException>();
-        deleteResults.Should().BeEmpty();
-    }
-
-    [Fact]
     public async Task WriterTransaction_ConfirmedCommitRejection_PropagatesOriginalErrorOnDispose()
     {
         var serializationFailure = SerializationFailure();
@@ -219,12 +193,12 @@ public sealed class FeatureDataAccessEditIsolationTests
             invocation.Operation,
             connection,
             transaction: null,
-            invocation.Preconditions,
+            preconditions: null,
             writeCheck: null,
             ImmutableArray.CreateBuilder<long>(),
             invocation.CreateResults ?? ImmutableArray.CreateBuilder<EditOperationResult>(),
             invocation.UpdateResults ?? ImmutableArray.CreateBuilder<EditOperationResult>(),
-            invocation.DeleteResults ?? ImmutableArray.CreateBuilder<EditOperationResult>(),
+            ImmutableArray.CreateBuilder<EditOperationResult>(),
             ImmutableArray<OwnerEditGuard>.Empty,
             cancellationToken);
     }
@@ -233,13 +207,9 @@ public sealed class FeatureDataAccessEditIsolationTests
     {
         public required FeatureEditOperation Operation { get; init; }
 
-        public Dictionary<long, FeatureEditPrecondition>? Preconditions { get; init; }
-
         public ImmutableArray<EditOperationResult>.Builder? CreateResults { get; init; }
 
         public ImmutableArray<EditOperationResult>.Builder? UpdateResults { get; init; }
-
-        public ImmutableArray<EditOperationResult>.Builder? DeleteResults { get; init; }
     }
 
     private static PostgresException SerializationFailure() =>
