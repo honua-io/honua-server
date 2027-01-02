@@ -60,6 +60,8 @@ for approval, and so does every agent publication proposal.
 whole class. `Guardrails__Overrides__StudioDraftMutation=RequiresApproval` puts
 composition behind approval too. `DirectExecute` on that class removes the approval
 step from Studio publication and rollback; agent publication proposals keep theirs.
+Unrecognized override operation classes or tier values fail startup validation, and
+unparseable runtime overrides log a warning and fail closed to `RequiresApproval`.
 
 Honua does not meter usage or capacity. A signed license that carries capacity terms
 is accepted and those terms are ignored. The edition and signed-license behavior below applies

@@ -749,16 +749,24 @@ builder.Services.AddProductionHealthChecks(builder.Configuration);
 
 // Edition guardrail ladder: resolves DirectExecute/RequiresApproval/Blocked
 // per (operation class x edition). Fails closed for unknown classes outside dev.
-builder.Services.Configure<Honua.Core.Features.Guardrails.GuardrailLadderOptions>(
-    builder.Configuration.GetSection(Honua.Core.Features.Guardrails.GuardrailLadderOptions.SectionName));
+builder.Services.AddOptions<Honua.Core.Features.Guardrails.GuardrailLadderOptions>()
+    .Bind(builder.Configuration.GetSection(Honua.Core.Features.Guardrails.GuardrailLadderOptions.SectionName))
+    .ValidateOnStart();
+builder.Services.AddSingleton<IValidateOptions<Honua.Core.Features.Guardrails.GuardrailLadderOptions>,
+    Honua.Core.Features.Guardrails.GuardrailLadderOptionsValidator>();
 if (!builder.Environment.IsDevelopment())
 {
     builder.Services.PostConfigure<Honua.Core.Features.Guardrails.GuardrailLadderOptions>(
         options => options.FailClosed = true);
 }
 
-builder.Services.AddSingleton<Honua.Core.Features.Guardrails.Abstractions.IGuardrailLadder,
-    Honua.Core.Features.Guardrails.DefaultGuardrailLadder>();
+builder.Services.AddSingleton<Honua.Core.Features.Guardrails.Abstractions.IGuardrailLadder>(sp =>
+    new Honua.Core.Features.Guardrails.DefaultGuardrailLadder(
+        sp.GetRequiredService<Honua.Core.Features.Licensing.Abstractions.ILicenseEntitlementService>(),
+        sp.GetRequiredService<IOptions<Honua.Core.Features.Guardrails.GuardrailLadderOptions>>(),
+        new Honua.Core.Features.Guardrails.GuardrailLadderServices(
+            sp.GetService<Honua.Core.Features.Guardrails.Abstractions.IOpsActionGuardrailCatalog>(),
+            sp.GetService<ILogger<Honua.Core.Features.Guardrails.DefaultGuardrailLadder>>())));
 
 // Register configuration documentation service for self-documenting admin endpoint
 // Admin startup connectivity diagnostics require the shared secret provider even when
