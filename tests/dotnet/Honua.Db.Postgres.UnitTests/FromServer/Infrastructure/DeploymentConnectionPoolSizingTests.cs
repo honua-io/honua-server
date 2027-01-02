@@ -25,12 +25,12 @@ public sealed class DeploymentConnectionPoolSizingTests
     }
 
     [UnitTheory]
-    [InlineData("db.t4g.small", 1, 71)]
-    [InlineData("db.t4g.small", 2, 35)]
-    [InlineData("db.t4g.small", 10, 6)]
-    [InlineData("db.t4g.medium", 2, 71)]
-    [InlineData("db.m7g.large", 10, 28)]
-    [InlineData(null, 2, 19)]
+    [InlineData("db.t4g.small", 1, 35)]
+    [InlineData("db.t4g.small", 2, 17)]
+    [InlineData("db.t4g.small", 10, 3)]
+    [InlineData("db.t4g.medium", 2, 35)]
+    [InlineData("db.m7g.large", 10, 13)]
+    [InlineData(null, 2, 9)]
     public void ResolveConnectionLimits_TasksAndInstanceClass_SizesEachPoolFromTheDatabaseLimit(
         string? instanceClass, int tasks, int expectedMaxPool)
     {
@@ -44,11 +44,11 @@ public sealed class DeploymentConnectionPoolSizingTests
     }
 
     [UnitTheory]
-    [InlineData(1, 100, 39)]
-    [InlineData(2, 100, 19)]
-    [InlineData(12, 100, 2)]
-    [InlineData(26, 100, 1)]
-    [InlineData(1, 4, 1)]
+    [InlineData(1, 100, 19)]
+    [InlineData(2, 100, 9)]
+    [InlineData(12, 100, 1)]
+    [InlineData(13, 100, 1)]
+    [InlineData(1, 8, 1)]
     public void ResolveConnectionLimits_AutoSizedPoolsAndListeners_PreserveMaintenanceHeadroom(
         int tasks, int databaseMax, int expectedPoolMax)
     {
@@ -60,13 +60,15 @@ public sealed class DeploymentConnectionPoolSizingTests
 
         limits.MaxConnectionPoolSize.Should().Be(expectedPoolMax);
         limits.MinConnectionPoolSize.Should().BeLessThanOrEqualTo(expectedPoolMax);
-        var configuredPeak = (long)tasks * (2 * limits.MaxConnectionPoolSize + 1);
+        var configuredPeak = (long)tasks * DeploymentConnectionPoolSizing.RolloutSurgeFactor *
+            ((DeploymentConnectionPoolSizing.PoolsPerTask * limits.MaxConnectionPoolSize) +
+             DeploymentConnectionPoolSizing.ListenerConnectionsPerTask);
         configuredPeak.Should().BeLessThanOrEqualTo(databaseMax * 4L / 5);
     }
 
     [UnitTheory]
-    [InlineData(27, 100)]
-    [InlineData(1, 3)]
+    [InlineData(14, 100)]
+    [InlineData(1, 7)]
     [InlineData(int.MaxValue, int.MaxValue)]
     public void ResolveConnectionLimits_InsufficientAutomaticBudget_RefusesBeforeOpeningPools(int tasks, int databaseMax)
     {
@@ -103,7 +105,7 @@ public sealed class DeploymentConnectionPoolSizingTests
             (DeploymentConnectionPoolSizing.DatabaseInstanceClassKey, "db.t4g.small"),
             (DeploymentConnectionPoolSizing.DatabaseMaxConnectionsKey, "1000")));
 
-        limits.MaxConnectionPoolSize.Should().Be(199);
+        limits.MaxConnectionPoolSize.Should().Be(99);
     }
 
     [UnitTest]
@@ -130,6 +132,23 @@ public sealed class DeploymentConnectionPoolSizingTests
     [InlineData("", null)]
     public void MemoryGibibytes_InstanceClass_ReadsSize(string instanceClass, int? expected)
         => DeploymentConnectionPoolSizing.MemoryGibibytes(instanceClass).Should().Be(expected);
+
+    [UnitTheory]
+    [InlineData("db.t4g.small", 2, 180)]
+    [InlineData("db.t4g.medium", 2, 360)]
+    [InlineData("db.m7g.large", 4, 720)]
+    public void ResolveConnectionLimits_RollingDeployDoubleTasks_StaysWithinApplicationBudget(
+        string instanceClass, int tasks, int expectedMaxConnections)
+    {
+        var limits = PostgresDataSourceFactory.ResolveConnectionLimits(Configuration(
+            (DeploymentTaskCount.MaxTasksKey, tasks.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            (DeploymentConnectionPoolSizing.DatabaseInstanceClassKey, instanceClass)));
+
+        var rolloutPeak = (long)2 * tasks *
+            ((DeploymentConnectionPoolSizing.PoolsPerTask * limits.MaxConnectionPoolSize) +
+             DeploymentConnectionPoolSizing.ListenerConnectionsPerTask);
+        rolloutPeak.Should().BeLessThanOrEqualTo((long)(expectedMaxConnections * DeploymentConnectionPoolSizing.ApplicationShare));
+    }
 
     private static IConfiguration Configuration(params (string Key, string? Value)[] settings)
         => new ConfigurationBuilder()

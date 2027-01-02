@@ -7,7 +7,7 @@ description: "Review and approve a bounded update, follow server-owned progress,
 
 Follow one deployment/readiness failure through the bounded loop:
 
-`observe → diagnose → sealed proposal → separate approval → stage → validate → activate → observe → complete or restore and verify`
+`observe → diagnose → sealed proposal → human approval → stage → validate → activate → observe → complete or restore and verify`
 
 The server owns evidence and governed operations. The terminal DevOps client
 owns the model session. Console provides the separate verified human review flow;
@@ -15,8 +15,9 @@ terminal and MCP clients cannot approve with an API key or bearer token.
 The infrastructure control plane provisions the placement; the server control
 plane configures resources and governs registered operations.
 
-Review the proposed service change and its protection limits, then obtain a
-separate approval. Follow progress in the terminal or Console. Ordinary users
+Review the proposed service change and its protection limits, then obtain
+approval from one authorized human (a second principal is required only when
+`Operations:Approval:AllowSelfApproval` is set to `false`). Follow progress in the terminal or Console. Ordinary users
 do not need to manage Git branches, PRs or telemetry queries. The numbered
 sections below provide the advanced API/MCP procedure for operators and replay.
 

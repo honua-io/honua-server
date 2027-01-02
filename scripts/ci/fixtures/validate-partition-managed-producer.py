@@ -15,6 +15,8 @@ sys.modules[spec.name] = partition
 spec.loader.exec_module(partition)
 SERVER = partition.SERVER
 OTHER = 'src/Other/Other.csproj'
+HEAVY_POLICY = {'pr_heavy_placement': {'unmeasured_slowdown': 2.0, 'p90_test_minutes': {}},
+                'shard_budget_policy': {'target_utilization': 0.7}}
 
 
 class ProducerTests(unittest.TestCase):
@@ -98,7 +100,7 @@ class ProducerTests(unittest.TestCase):
         proj_b = 'tests/dotnet/Honua.B.Tests/Honua.B.Tests.csproj'
         proj_c = 'tests/dotnet/Honua.C.Tests/Honua.C.Tests.csproj'
         proj_shared = 'tests/dotnet/Honua.Shared.Tests/Honua.Shared.Tests.csproj'
-        config = {'pr_heavy_placement': {'heavy_slowdown': 2.0}, 'shards': [
+        config = {**HEAVY_POLICY, 'shards': [
             {'name': 'Server Shard', 'csproj': SERVER, 'dispatch_rank': 9.0},
             {'name': 'Held 0', 'csprojs': [proj_a, proj_shared], 'dispatch_rank': 5.0},
             {'name': 'Held 1', 'csprojs': [proj_b, proj_shared], 'dispatch_rank': 4.0},
@@ -125,10 +127,22 @@ class ProducerTests(unittest.TestCase):
             heavy_ready=True, heavy_runner_configured=True, same_repo_pr=True,
             overflow_runner_configured=True)))
 
+    def test_a_held_shard_too_slow_for_the_build_host_gets_an_uploaded_artifact(self):
+        slow = 'tests/dotnet/Honua.A.Tests/Honua.A.Tests.csproj'
+        quick = 'tests/dotnet/Honua.B.Tests/Honua.B.Tests.csproj'
+        config = {**HEAVY_POLICY,
+                  'pr_heavy_placement': {'unmeasured_slowdown': 2.0, 'p90_test_minutes': {'Slow': 8.0, 'Quick': 1.0}},
+                  'shards': [
+                      {'name': name, 'shard_name': name, 'csproj': project, 'dispatch_rank': 2.0, 'test_timeout_minutes': 8}
+                      for name, project in (('Slow', slow), ('Quick', quick))]}
+        self.assertEqual([quick], partition.local_only_projects(partition.LocalOnlyRequest(
+            projects=[slow, quick], matrix_result={'skip': False, 'shards': ['Slow', 'Quick']}, config=config,
+            heavy_ready=True, heavy_runner_configured=True, same_repo_pr=True)))
+
     def test_local_only_projects_excludes_overflow_consumers_for_large_lanes(self):
         # > 8 held shards split 80/20 overflow/heavy; only projects whose consumers
         # are all heavy (indices 4 and 9) remain local-only when overflow is configured.
-        ten_config = {'pr_heavy_placement': {'heavy_slowdown': 2.0}, 'shards': [
+        ten_config = {**HEAVY_POLICY, 'shards': [
             {'name': f'Held {i}', 'csproj': f'tests/dotnet/Honua.H{i}.Tests/Honua.H{i}.Tests.csproj', 'dispatch_rank': float(10 - i)}
             for i in range(10)
         ]}
@@ -152,7 +166,7 @@ class ProducerTests(unittest.TestCase):
             result = {'skip': False, 'shards': selected_names}
             affected = partition.affected_shards
             entries = affected.place_heavy_shards(
-                affected.matrix_include(result, config), affected.time_budget.load_heavy_slowdown(config))
+                affected.matrix_include(result, config), affected.time_budget.load_heavy_placement(config))
             _, held = affected.partition_producer_matrices(entries)
             consumers = {}
             for entry in held:

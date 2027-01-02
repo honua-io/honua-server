@@ -45,5 +45,32 @@ public sealed record ResiliencePolicyOptions
         return TimeSpan.FromMilliseconds(delayMs);
     }
 
+    public TimeSpan GetCircuitBreakDuration()
+    {
+        if (CircuitBreakDuration <= TimeSpan.Zero)
+        {
+            return TimeSpan.Zero;
+        }
+
+        var breakMs = CircuitBreakDuration.TotalMilliseconds;
+        if (JitterPercentage > 0)
+        {
+            var jitterMultiplier = 1.0 + ((Random.Shared.NextDouble() * 2) - 1) * JitterPercentage;
+            breakMs *= jitterMultiplier;
+        }
+
+        if (double.IsNaN(breakMs) || breakMs <= 0)
+        {
+            return TimeSpan.FromMilliseconds(1);
+        }
+
+        if (double.IsPositiveInfinity(breakMs) || breakMs > MaxDelayMilliseconds)
+        {
+            return TimeSpan.FromMilliseconds(MaxDelayMilliseconds);
+        }
+
+        return TimeSpan.FromMilliseconds(breakMs);
+    }
+
     public int RetryAfterSeconds => (int)Math.Ceiling(CircuitBreakDuration.TotalSeconds);
 }

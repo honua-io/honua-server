@@ -6,7 +6,9 @@ using System.Data.Common;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Net.Sockets;
 using System.Runtime.CompilerServices;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -16,6 +18,7 @@ using Honua.Core.Features.Shared.Models;
 using Honua.Db.MySql;
 using Honua.Db.MySql.Features.Infrastructure;
 using Microsoft.Extensions.Logging;
+using MySqlConnector;
 
 namespace Honua.Db.MySql.Features.FeatureStore.Services;
 
@@ -74,7 +77,7 @@ internal sealed class MySqlFeatureDataAccess : IFeatureDataAccess
             var features = ImmutableArray.CreateBuilder<Feature>();
             while (await reader.ReadAsync(ct).ConfigureAwait(false))
             {
-                features.Add(ReadFeature(reader, mapping));
+                features.Add(ReadFeature(reader, mapping, featureQuery));
             }
 
             sw.Stop();
@@ -166,8 +169,6 @@ internal sealed class MySqlFeatureDataAccess : IFeatureDataAccess
         }, cancellationToken).ConfigureAwait(false);
     }
 
-    #region Unsupported paths
-
     public Task<ImmutableArray<ProjectedPoint>> ExecuteSelectProjectedPointsAsync(
         ParameterizedQuery query, FeatureQuery featureQuery, int layerId, CancellationToken cancellationToken)
         => throw NotSupported(nameof(ExecuteSelectProjectedPointsAsync));
@@ -244,8 +245,6 @@ internal sealed class MySqlFeatureDataAccess : IFeatureDataAccess
     public Task<FeatureEditResult> ApplyEditsAsync(int layerId, FeatureEditBatch editBatch, CancellationToken cancellationToken)
         => throw NotSupported(nameof(ApplyEditsAsync));
 
-    #endregion
-
     private static NotSupportedException NotSupported(string operation)
         => MySqlUnsupportedFeature.Operation(operation);
 
@@ -268,11 +267,11 @@ internal sealed class MySqlFeatureDataAccess : IFeatureDataAccess
         return cmd;
     }
 
-    private static Feature ReadFeature(DbDataReader reader, MySqlLayerMapping mapping)
+    private static Feature ReadFeature(DbDataReader reader, MySqlLayerMapping mapping, FeatureQuery? featureQuery = null)
     {
         var id = reader.GetInt64(0);
         var geometry = reader.IsDBNull(1) ? null : ReadBinaryValue(reader, 1);
-        var attributes = ReadAttributes(reader, mapping, startIndex: 2);
+        var attributes = ReadAttributes(reader, mapping, featureQuery);
         return Feature.Create(id, geometry, attributes);
     }
 
@@ -296,18 +295,38 @@ internal sealed class MySqlFeatureDataAccess : IFeatureDataAccess
     }
 
     private static ImmutableDictionary<string, object?> ReadAttributes(
-        DbDataReader reader, MySqlLayerMapping mapping, int startIndex)
+        DbDataReader reader, MySqlLayerMapping mapping, FeatureQuery? featureQuery)
     {
         var builder = ImmutableDictionary.CreateBuilder<string, object?>(StringComparer.OrdinalIgnoreCase);
-        builder[FieldNames.ObjectId] = reader.GetInt64(0);
+        if (featureQuery is null || ShouldIncludeObjectIdAttribute(mapping, featureQuery.Value))
+        {
+            builder[FieldNames.ObjectId] = reader.GetInt64(0);
+        }
 
-        for (var i = startIndex; i < reader.FieldCount; i++)
+        for (var i = 2; i < reader.FieldCount; i++)
         {
             var fieldName = reader.GetName(i);
             builder[fieldName] = reader.IsDBNull(i) ? null : ConvertValue(reader.GetValue(i));
         }
 
         return builder.ToImmutable();
+    }
+
+    internal static bool ShouldIncludeObjectIdAttribute(MySqlLayerMapping mapping, FeatureQuery query)
+    {
+        if (query.Distinct || query.ExcludeAttributes)
+        {
+            return false;
+        }
+
+        if (!query.OutFields.HasValue || query.OutFields.Value.IsDefault)
+        {
+            return true;
+        }
+
+        return query.OutFields.Value.Any(field =>
+            field.Equals(FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase)
+            || field.Equals(mapping.PrimaryKeyColumn, StringComparison.OrdinalIgnoreCase));
     }
 
     private static object? ConvertValue(object value) => value switch
@@ -356,15 +375,28 @@ internal sealed class MySqlFeatureDataAccess : IFeatureDataAccess
         => ex is DbException or IOException or TimeoutException or InvalidOperationException;
 
     internal static Exception CreateSafeException(int layerId, string operationType, Exception ex)
-    {
-        return ex switch
+        => ex switch
         {
-            TimeoutException => new TimeoutException(
-                $"MySQL/MariaDB {operationType} query timed out for layer {layerId}.", ex),
-            _ => new InvalidOperationException(
-                $"MySQL/MariaDB {operationType} query failed for layer {layerId}.", ex)
+            TimeoutException
+                or MySqlException { ErrorCode: MySqlErrorCode.CommandTimeoutExpired }
+                or DbException { ErrorCode: (int)MySqlErrorCode.CommandTimeoutExpired } =>
+                new TimeoutException($"MySQL/MariaDB {operationType} query timed out for layer {layerId}.", ex),
+            ServiceUnavailableException => ex,
+            _ when IsConnectivityFailure(ex) =>
+                new ServiceUnavailableException(
+                    $"MySQL/MariaDB {operationType} query is temporarily unavailable for layer {layerId}.",
+                    ServiceUnavailableException.DefaultRetryAfterSeconds,
+                    ex),
+            _ => new InvalidOperationException($"MySQL/MariaDB {operationType} query failed for layer {layerId}.", ex)
         };
-    }
+
+    private static bool IsConnectivityFailure(Exception? exception)
+        => exception switch
+        {
+            IOException or SocketException or DbException { IsTransient: true } => true,
+            DbException => IsConnectivityFailure(exception.InnerException),
+            _ => false
+        };
 
     private void RecordQueryMetrics(string operationType, int layerId, TimeSpan elapsed, int recordCount)
     {

@@ -129,14 +129,18 @@ public sealed class AuditFixServer_Batch4ServerOpsGrpcTests
             ProjectName = "honua-test",
         };
 
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var serverTask = ComposeExecutorCommand.ServeAsync(options, ioTimeout: TimeSpan.FromMilliseconds(400), cts.Token);
+        // The server holds the stalled client for longer than the test waits, so an answer to the
+        // second client proves that it did not queue behind the first.
+        var stalledClientHold = TimeSpan.FromMinutes(5);
+        var responseLimit = TimeSpan.FromSeconds(60);
+        using var cts = new CancellationTokenSource();
+        var serverTask = ComposeExecutorCommand.ServeAsync(options, ioTimeout: stalledClientHold, cts.Token);
 
         try
         {
             // Wait until Unix domain socket is bound.
-            var deadline = DateTime.UtcNow.AddSeconds(3);
-            while (!File.Exists(socketPath) && DateTime.UtcNow < deadline)
+            var deadline = DateTime.UtcNow.Add(responseLimit);
+            while (!File.Exists(socketPath) && !serverTask.IsCompleted && DateTime.UtcNow < deadline)
             {
                 await Task.Delay(25);
             }
@@ -148,7 +152,7 @@ public sealed class AuditFixServer_Batch4ServerOpsGrpcTests
             await stalledClient.SendAsync(Encoding.UTF8.GetBytes("{\"partial\":"), SocketFlags.None, cts.Token);
 
             // Client 2 connects while Client 1 is still stalled and sends a complete (invalid JSON) line.
-            // It must get an immediate response without blocking behind Client 1.
+            // It must get a response without blocking behind Client 1.
             using var healthyClient = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
             await healthyClient.ConnectAsync(new UnixDomainSocketEndPoint(socketPath), cts.Token);
             await healthyClient.SendAsync(Encoding.UTF8.GetBytes("{invalid}\n"), SocketFlags.None, cts.Token);
@@ -157,7 +161,7 @@ public sealed class AuditFixServer_Batch4ServerOpsGrpcTests
             var received = await healthyClient
                 .ReceiveAsync(responseBuffer, SocketFlags.None, cts.Token)
                 .AsTask()
-                .WaitAsync(TimeSpan.FromSeconds(2));
+                .WaitAsync(responseLimit);
 
             received.Should().BeGreaterThan(0, "healthy client must receive a response while client 1 is stalled");
             var responseText = Encoding.UTF8.GetString(responseBuffer, 0, received);
@@ -166,7 +170,7 @@ public sealed class AuditFixServer_Batch4ServerOpsGrpcTests
         finally
         {
             await cts.CancelAsync();
-            await serverTask.WaitAsync(TimeSpan.FromSeconds(5));
+            await serverTask.WaitAsync(responseLimit);
             try
             {
                 Directory.Delete(tempDir, recursive: true);

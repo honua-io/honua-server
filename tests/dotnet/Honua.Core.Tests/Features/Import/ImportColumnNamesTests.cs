@@ -105,6 +105,38 @@ public sealed class ImportColumnNamesTests
         feature.Attributes.GetNames().Should().Equal(new string('a', 63), "Parcel ID");
     }
 
+    [UnitTest]
+    [Operation(Operations.Import)]
+    public async Task Publish_CrossFeatureCollisionBeyond1000Columns_AssignsDistinctPublishedNames()
+    {
+        var names = new ImportColumnNames();
+        var sharedColumns = Enumerable.Range(0, 1_000).Select(i => ($"c_{i}", (object)i)).ToArray();
+
+        var first = await PublishOneAsync(names, [.. sharedColumns, ("Site Address", "1 Main St")]);
+        var second = await PublishOneAsync(names, [.. sharedColumns, ("Site-Address", "2 Oak Ave")]);
+
+        first.Attributes.GetNames()[^1].Should().Be("site_address");
+        second.Attributes.GetNames()[^1].Should().Be("site_address_2");
+        names.PublishedNameOf("Site Address").Should().Be("site_address");
+        names.PublishedNameOf("Site-Address").Should().Be("site_address_2");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Import)]
+    public async Task Publish_SingleFeatureBeyond1000AttributesSharingStem_DisambiguatesEveryColumn()
+    {
+        const int count = 1_005;
+        var names = new ImportColumnNames();
+        var prefix = new string('a', 63);
+        var attributes = Enumerable.Range(0, count).Select(i => ($"{prefix}!{i}", (object)i)).ToArray();
+
+        var feature = await PublishOneAsync(names, attributes);
+        var published = feature.Attributes.GetNames();
+
+        published.Should().HaveCount(count).And.OnlyHaveUniqueItems();
+        published.Should().OnlyContain(name => name.Length <= 63 && !name.Contains('!'));
+    }
+
     private static async Task<IFeature> PublishOneAsync(ImportColumnNames names, params (string Name, object Value)[] attributes)
     {
         var table = new AttributesTable();

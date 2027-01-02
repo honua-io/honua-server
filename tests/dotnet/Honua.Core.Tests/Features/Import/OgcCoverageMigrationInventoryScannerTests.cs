@@ -320,6 +320,39 @@ public sealed class OgcCoverageMigrationInventoryScannerTests
         artifact.ExternalDependencies.Select(static dependency => dependency.Id).Should().BeInAscendingOrder(StringComparer.Ordinal);
     }
 
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("道路", "河川")]
+    [InlineData("dem:north", "dem_north")]
+    public async Task ScanAsync_CoverageIdentifiersWithTheSameSlug_KeepTheirOwnAxes(string firstId, string secondId)
+    {
+        var artifact = await CreateScanner().ScanAsync(new OgcCoverageServiceScanRequest
+        {
+            ServiceType = "WCS",
+            ServiceUrl = "https://example.com/wcs",
+            Coverages = [WithUpperBound(firstId, "10"), WithUpperBound(secondId, "20")]
+        });
+
+        artifact.Resources.Select(static resource => resource.Id).Should().HaveCount(2).And.OnlyHaveUniqueItems();
+        artifact.ExternalDependencies.Select(static dependency => dependency.Id).Should().OnlyHaveUniqueItems();
+        UpperBoundsOf(firstId).Should().Equal("10");
+        UpperBoundsOf(secondId).Should().Equal("20");
+
+        IEnumerable<string> UpperBoundsOf(string coverageId)
+        {
+            var resourceId = artifact.Resources.Single(resource => resource.Name == coverageId).Id;
+            return artifact.ExternalDependencies
+                .Where(dependency => dependency.Kind == "coverage-axis" && dependency.ResourceId == resourceId)
+                .Select(static dependency => dependency.Metadata["upperBound"]);
+        }
+    }
+
+    private static OgcCoverageDescription WithUpperBound(string coverageId, string upperBound)
+        => BuildGeoTiffCoverage(coverageId) with
+        {
+            Axes = [new OgcCoverageAxisMetadata { Name = "Long", AxisType = "x", LowerBound = "0", UpperBound = upperBound }]
+        };
+
     private static OgcCoverageDescription BuildGeoTiffCoverage(string coverageId)
         => new()
         {

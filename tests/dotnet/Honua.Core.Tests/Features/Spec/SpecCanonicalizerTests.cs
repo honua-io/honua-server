@@ -246,4 +246,46 @@ public sealed class SpecCanonicalizerTests
 
         System.Text.Encoding.UTF8.GetString(bytes).Should().Be(text);
     }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("POINT Z(1 2 3)", 3d, double.NaN)]
+    [InlineData("POINT M(1 2 4)", double.NaN, 4d)]
+    [InlineData("POINT ZM(1 2 3 4)", 3d, 4d)]
+    public void Canonicalize_GeometryWithZAndMOrdinates_PreservesOrdinates(
+        string wkt,
+        double expectedZ,
+        double expectedM)
+    {
+        var inputJson = $$"""
+            {
+              "grammar": "v1.0",
+              "outputs": [
+                {
+                  "id": "g",
+                  "expr": {
+                    "type": "geometry",
+                    "crs": "EPSG:4979",
+                    "wkt": "{{wkt}}"
+                  }
+                }
+              ]
+            }
+            """;
+
+        var document = SpecJsonReader.Read(inputJson);
+        var canonicalJson = new SpecCanonicalizer().ToJson(document);
+
+        var reparsed = SpecJsonReader.Read(canonicalJson);
+        var coordinate = reparsed.Outputs[0].Expression.Should().BeOfType<GeometryLiteral>().Subject.Geometry.Coordinate;
+        if (!double.IsNaN(expectedZ))
+        {
+            coordinate.Z.Should().Be(expectedZ);
+        }
+
+        if (!double.IsNaN(expectedM))
+        {
+            coordinate.M.Should().Be(expectedM);
+        }
+    }
 }

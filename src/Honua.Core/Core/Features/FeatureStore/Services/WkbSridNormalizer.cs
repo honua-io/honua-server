@@ -5,7 +5,7 @@ using System.Buffers.Binary;
 
 namespace Honua.Core.Features.FeatureStore.Services;
 
-public static class WkbSridNormalizer
+public static partial class WkbSridNormalizer
 {
     private const uint EwkbZFlag = 0x80000000;
     private const uint EwkbMFlag = 0x40000000;
