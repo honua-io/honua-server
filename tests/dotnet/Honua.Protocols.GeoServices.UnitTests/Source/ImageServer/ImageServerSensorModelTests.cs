@@ -375,4 +375,155 @@ public class ImageServerSensorModelTests
         recoveredLon.Should().BeApproximately(testLon, 1e-9);
         recoveredLat.Should().BeApproximately(testLat, 1e-9);
     }
+
+    [UnitTest]
+    public void TryReadRpc_WithOffsetScaleTerms_MapsNorthUpCornerCorrectly()
+    {
+        var metadata = new RasterSensorMetadata
+        {
+            RasterDataId = 1,
+            RpcJson = """
+            {
+                "sampleOffset": 1000, "lineOffset": 800,
+                "longOffset": -120.0, "latOffset": 35.0,
+                "sampleScale": 1000, "lineScale": 800,
+                "longScale": 0.05, "latScale": 0.04
+            }
+            """,
+        };
+
+        var model = ImageServerSensorModel.TryReadRpc(metadata)
+            ?? throw new InvalidOperationException("Expected RPC metadata.");
+
+        var (lon, lat) = model.ImageToGround(1000, 0);
+        lon.Should().BeApproximately(-120.0, 1e-9);
+        lat.Should().BeApproximately(35.04, 1e-9);
+
+        var (sample, line) = model.GroundToImage(lon, lat);
+        sample.Should().BeApproximately(1000, 1e-6);
+        line.Should().BeApproximately(0, 1e-6);
+    }
+
+    [UnitTheory]
+    [InlineData("""
+        {
+            "sampleOffset": 1000, "lineOffset": 800, "longOffset": -120.0, "latOffset": 35.0,
+            "sampleScale": 1000, "lineScale": 800, "longScale": 0.05, "latScale": 0.04,
+            "sampNumCoeff": [0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+            "sampDenCoeff": [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+            "lineNumCoeff": [0,0,-1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+            "lineDenCoeff": [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
+        }
+        """)]
+    [InlineData("""
+        {
+            "sampleOffset": 1000, "lineOffset": 800, "longOffset": -120.0, "latOffset": 35.0,
+            "sampleScale": 1000, "lineScale": 800, "longScale": 0.05, "latScale": 0.04,
+            "sampNumCoeff": [0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+            "sampDenCoeff": [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+            "lineNumCoeff": [0,0,-1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
+        }
+        """)]
+    public void TryReadRpc_WithMalformedOrPartialCoefficientArrays_ReturnsNull(string rpcJson)
+    {
+        var metadata = new RasterSensorMetadata { RasterDataId = 1, RpcJson = rpcJson };
+        ImageServerSensorModel.TryReadRpc(metadata).Should().BeNull();
+    }
+
+    public static TheoryData<string, double, double> UnconvergedOrSingularRpcCases => new()
+    {
+        {
+            """
+            {
+                "sampleOffset": 0, "lineOffset": 0, "longOffset": 0, "latOffset": 0,
+                "sampleScale": 1, "lineScale": 1, "longScale": 1, "latScale": 1,
+                "sampNumCoeff": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+                "sampDenCoeff": [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+                "lineNumCoeff": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+                "lineDenCoeff": [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
+            }
+            """,
+            10d,
+            10d
+        },
+        {
+            """
+            {
+                "sampleOffset": 0, "lineOffset": 0, "longOffset": 0, "latOffset": 0,
+                "sampleScale": 1, "lineScale": 1, "longScale": 1, "latScale": 1,
+                "sampNumCoeff": [0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+                "sampDenCoeff": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+                "lineNumCoeff": [0,0,-1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+                "lineDenCoeff": [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
+            }
+            """,
+            0.5d,
+            0.5d
+        },
+        {
+            """
+            {
+                "sampleOffset": 0, "lineOffset": 0, "longOffset": 0, "latOffset": 0,
+                "sampleScale": 1, "lineScale": 1, "longScale": 1, "latScale": 1,
+                "sampNumCoeff": [0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+                "sampDenCoeff": [1,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0],
+                "lineNumCoeff": [0,0,-1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+                "lineDenCoeff": [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
+            }
+            """,
+            10d,
+            0d
+        },
+        {
+            """
+            {
+                "sampleOffset": 0, "lineOffset": 0, "longOffset": 0, "latOffset": 0,
+                "sampleScale": 1, "lineScale": 1, "longScale": 1, "latScale": 1,
+                "sampNumCoeff": [0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+                "sampDenCoeff": [1,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0],
+                "lineNumCoeff": [0,0,-1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+                "lineDenCoeff": [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
+            }
+            """,
+            0.55d,
+            0d
+        },
+    };
+
+    [UnitTheory]
+    [MemberData(nameof(UnconvergedOrSingularRpcCases))]
+    public void TryImageToGround_SingularZeroDenominatorOrNonConvergent_ReturnsNull(
+        string rpcJson,
+        double sample,
+        double line)
+    {
+        var model = ImageServerSensorModel.TryReadRpc(new RasterSensorMetadata { RasterDataId = 1, RpcJson = rpcJson })
+            ?? throw new InvalidOperationException("Expected RPC metadata.");
+
+        model.TryImageToGround(sample, line).Should().BeNull();
+    }
+
+    [UnitTest]
+    public void TryGroundToImage_ZeroRationalDenominator_ReturnsNull()
+    {
+        var metadata = new RasterSensorMetadata
+        {
+            RasterDataId = 1,
+            RpcJson = """
+            {
+                "sampleOffset": 0, "lineOffset": 0, "longOffset": 0, "latOffset": 0,
+                "sampleScale": 1, "lineScale": 1, "longScale": 1, "latScale": 1,
+                "sampNumCoeff": [0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+                "sampDenCoeff": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+                "lineNumCoeff": [0,0,-1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+                "lineDenCoeff": [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
+            }
+            """,
+        };
+
+        var model = ImageServerSensorModel.TryReadRpc(metadata)
+            ?? throw new InvalidOperationException("Expected RPC metadata.");
+
+        model.TryGroundToImage(0.5, 0.5).Should().BeNull();
+    }
 }

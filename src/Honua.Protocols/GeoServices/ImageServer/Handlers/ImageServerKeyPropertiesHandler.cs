@@ -5,6 +5,7 @@ using System.Globalization;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Protocols.GeoServices.ImageServer.Models;
+using Honua.Protocols.GeoServices.ImageServer.Raster;
 using Honua.Protocols.GeoServices.ImageServer.Services;
 using Honua.Infrastructure.Models;
 using Honua.ServiceDefaults;
@@ -121,7 +122,7 @@ internal sealed class ImageServerKeyPropertiesHandler
             MaxCellSize = highCellSize,
             ConfigKeyword = string.Empty,
             BandDefinitionKeyword = string.Empty,
-            DataType = MapPixelType(raster.PixelType),
+            DataType = ImageServerPixelTypes.ToServicePixelType(raster.PixelType) ?? "U8",
             BandCount = raster.BandCount,
             NoDataValue = raster.NoDataValue is { } noData && double.IsFinite(noData) ? noData : null,
         };
@@ -179,18 +180,4 @@ internal sealed class ImageServerKeyPropertiesHandler
         var scale = Math.Max(Math.Abs(x), Math.Abs(y));
         return scale == 0 ? 0 : scale * Math.Sqrt(Math.Pow(x / scale, 2) + Math.Pow(y / scale, 2));
     }
-
-    internal static string MapPixelType(string postgisPixelType)
-        => postgisPixelType.ToUpperInvariant() switch
-        {
-            "8BUI" => "U8",
-            "8BSI" => "S8",
-            "16BUI" => "U16",
-            "16BSI" => "S16",
-            "32BUI" => "U32",
-            "32BSI" => "S32",
-            "32BF" => "F32",
-            "64BF" => "F64",
-            _ => "U8",
-        };
 }

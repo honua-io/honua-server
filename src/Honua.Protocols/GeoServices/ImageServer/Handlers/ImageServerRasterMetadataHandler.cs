@@ -167,54 +167,25 @@ internal sealed class ImageServerRasterMetadataHandler
         => ExecuteAsync(new MetadataOperationRequest(context, layerId, "raster-function-infos"), _ =>
         {
             // "None" is the GSR-conventional identity entry advertised by every image
-            // service; the remaining names are the functions the planner walks. Advertising
-            // exactly the planner's supported set keeps the resource honest — clients see
-            // only functions the service can actually validate/plan.
-            var entries = new[]
+            // service; the remaining names come directly from the planner's descriptor
+            // table so advertised and executable functions cannot drift.
+            var descriptors = ImageServerRasterFunctionPlanner.SupportedFunctionDescriptors;
+            var entries = new RasterFunctionInfoEntry[descriptors.Length + 1];
+            entries[0] = new RasterFunctionInfoEntry
             {
-                new RasterFunctionInfoEntry
-                {
-                    Name = "None",
-                    Description = "No raster function is applied; pixels are returned as stored.",
-                    Help = string.Empty,
-                },
-                new RasterFunctionInfoEntry
-                {
-                    Name = "Identity",
-                    Description = "Passes the source raster through unchanged.",
-                    Help = string.Empty,
-                },
-                new RasterFunctionInfoEntry
-                {
-                    Name = "Stretch",
-                    Description = "Applies a stretch (esriRasterStretchType) to enhance contrast.",
-                    Help = string.Empty,
-                },
-                new RasterFunctionInfoEntry
-                {
-                    Name = "Colormap",
-                    Description = "Maps single-band pixel values to RGBA using explicit [value, r, g, b] stops, a named ColorrampName, or an inline algorithmic/multipart Colorramp object.",
-                    Help = string.Empty,
-                },
-                new RasterFunctionInfoEntry
-                {
-                    Name = "Clip",
-                    Description = "Clips the raster to a clipping geometry or extent.",
-                    Help = string.Empty,
-                },
-                new RasterFunctionInfoEntry
-                {
-                    Name = "ExtractBand",
-                    Description = "Selects and reorders output bands by 0-based band index (BandIds).",
-                    Help = string.Empty,
-                },
-                new RasterFunctionInfoEntry
-                {
-                    Name = "BandArithmetic",
-                    Description = "Derives an analytic band from two source bands: Method 1 (NDVI), 2 (SAVI) or 18 (NDWI), with 1-based BandIndexes such as \"4 3\".",
-                    Help = string.Empty,
-                },
+                Name = "None",
+                Description = "No raster function is applied; pixels are returned as stored.",
+                Help = string.Empty,
             };
+            for (var i = 0; i < descriptors.Length; i++)
+            {
+                entries[i + 1] = new RasterFunctionInfoEntry
+                {
+                    Name = descriptors[i].Name,
+                    Description = descriptors[i].Description,
+                    Help = string.Empty,
+                };
+            }
 
             var result = Results.Json(
                 new RasterFunctionInfosResponse { RasterFunctionInfos = entries },

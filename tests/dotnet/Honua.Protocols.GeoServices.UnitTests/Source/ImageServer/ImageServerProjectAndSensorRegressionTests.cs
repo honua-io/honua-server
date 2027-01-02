@@ -79,11 +79,21 @@ public sealed class ImageServerProjectAndSensorRegressionTests
         ImageServerSensorModel.TryReadRpc(metadata).Should().BeNull();
     }
 
-    [UnitTest]
-    public void TryReadRpc_NonFiniteCoefficients_DropsInvalidCoefficientArrays()
+    [UnitTheory]
+    [InlineData("sampNumCoeff", """["NaN",0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""")]
+    [InlineData("sampNumCoeff", """["Infinity",0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""")]
+    [InlineData("lineNumCoeff", "\"Infinity 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\"")]
+    [InlineData("lineDenCoeff", "\"-Infinity 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\"")]
+    public void TryReadRpc_NonFiniteCoefficients_ReturnsNull(string badFieldName, string badFieldValue)
     {
-        var coeffsArray = """["NaN",0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""";
-        var coeffsString = "Infinity 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0";
+        var fields = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["sampNumCoeff"] = """[0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""",
+            ["sampDenCoeff"] = """[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""",
+            ["lineNumCoeff"] = """[0,0,-1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""",
+            ["lineDenCoeff"] = """[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]""",
+            [badFieldName] = badFieldValue,
+        };
         var metadata = new RasterSensorMetadata
         {
             RasterDataId = 1,
@@ -91,17 +101,17 @@ public sealed class ImageServerProjectAndSensorRegressionTests
             {
                 "sampleOffset": 0, "lineOffset": 0, "longOffset": 0, "latOffset": 0,
                 "sampleScale": 1, "lineScale": 1, "longScale": 1, "latScale": 1,
-                "sampNumCoeff": {{coeffsArray}},
-                "lineNumCoeff": "{{coeffsString}}"
+                "sampNumCoeff": {{fields["sampNumCoeff"]}},
+                "sampDenCoeff": {{fields["sampDenCoeff"]}},
+                "lineNumCoeff": {{fields["lineNumCoeff"]}},
+                "lineDenCoeff": {{fields["lineDenCoeff"]}}
             }
             """,
         };
 
-        var rpc = ImageServerSensorModel.TryReadRpc(metadata);
-        rpc.Should().NotBeNull();
-        rpc!.Value.SampNumCoeff.Should().BeNull();
-        rpc.Value.LineNumCoeff.Should().BeNull();
-        rpc.Value.HasPolynomialCoefficients.Should().BeFalse();
+        var (rpc, error) = ImageServerSensorModel.ParseRpc(metadata);
+        rpc.Should().BeNull();
+        error.Should().Contain("malformed");
     }
 
     [UnitTheory]
@@ -162,5 +172,53 @@ public sealed class ImageServerProjectAndSensorRegressionTests
         var point = doc.RootElement.GetProperty("geometries")[0];
         point.GetProperty("x").GetDouble().Should().BeApproximately(-120d, 1e-9);
         point.GetProperty("y").GetDouble().Should().BeApproximately(35d, 1e-9);
+    }
+
+    [UnitTheory]
+    [InlineData("""[{"x":"abc","y":1}]""")]
+    [InlineData("""{"geometryType":"esriGeometryPolygon","geometries":[{"rings":"bad"}]}""")]
+    public async Task ProjectHandler_GeometryFieldWithWrongJsonType_ReturnsBadRequest(string geometries)
+    {
+        var handler = ImageServerProjectTestFixtures.CreateWgs84ProjectHandler(
+            ImageServerProjectTestFixtures.CreateMeasureStore(srid: 4326));
+        var context = ImageServerTestFixtures.CreateContext("/rest/services/1/ImageServer/project");
+        var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["inSR"] = "4326",
+            ["outSR"] = "4326",
+            ["geometries"] = geometries,
+        };
+
+        var result = await handler.ProjectAsync(context, 1, values, CancellationToken.None);
+        await result.ExecuteAsync(context);
+        context.Response.Body.Position = 0;
+        using var reader = new StreamReader(context.Response.Body);
+        var body = await reader.ReadToEndAsync();
+        using var doc = JsonDocument.Parse(body);
+        doc.RootElement.TryGetProperty("error", out var error).Should().BeTrue(body);
+        error.GetProperty("code").GetInt32().Should().Be(StatusCodes.Status400BadRequest, body);
+        body.Should().Contain("Invalid geometry input.");
+    }
+
+    [UnitTheory]
+    [MemberData(nameof(ImageServerSensorModelTests.UnconvergedOrSingularRpcCases), MemberType = typeof(ImageServerSensorModelTests))]
+    public async Task ProjectHandler_UnconvergedOrSingularRpcInversion_ReturnsBadRequest(
+        string rpcJson,
+        double sample,
+        double line)
+    {
+        var metadata = new RasterSensorMetadata { RasterDataId = 1, RpcJson = rpcJson };
+        var handler = ImageServerProjectTestFixtures.CreateWgs84ProjectHandler(
+            ImageServerProjectTestFixtures.CreateMeasureStore(srid: 4326, metadata));
+        var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["transformation"] = "image",
+            ["outSR"] = "4326",
+            ["geometries"] = $$"""{"geometryType":"esriGeometryPoint","geometries":[{"x":{{sample}},"y":{{line}}}]}""",
+        };
+
+        var result = await handler.ProjectAsync(new DefaultHttpContext(), 1, values, CancellationToken.None);
+        result.Should().BeAssignableTo<IStatusCodeHttpResult>()
+            .Which.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
     }
 }

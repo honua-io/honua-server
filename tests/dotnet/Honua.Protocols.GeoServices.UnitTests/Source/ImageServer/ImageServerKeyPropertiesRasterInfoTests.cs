@@ -418,6 +418,17 @@ public sealed class ImageServerKeyPropertiesRasterInfoTests
     }
 
     [UnitTheory]
+    [InlineData("1BB", "U1")]
+    [InlineData("2BUI", "U2")]
+    [InlineData("4BUI", "U4")]
+    public void BuildResponse_SubBytePixelTypes_MapToCanonicalPixelType(string storedPixelType, string expectedPixelType)
+    {
+        var response = ImageServerKeyPropertiesHandler.BuildResponse(Raster with { PixelType = storedPixelType });
+
+        response.DataType.Should().Be(expectedPixelType);
+    }
+
+    [UnitTheory]
     [InlineData(double.NaN)]
     [InlineData(double.PositiveInfinity)]
     [InlineData(double.NegativeInfinity)]
