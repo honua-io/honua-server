@@ -1111,7 +1111,7 @@
         "WCS 2.0.1 KVP",
         "image coordinate system transformation warps for project (composed with datumTransformation)",
         "spatial WHERE pushdown for raster catalog query (provider-side)",
-        "transformed multidimensional/Zarr slice exports (reprojection, JPEG/TIFF, interpolation, renderingRule) via exportImage and classic WCS GetCoverage",
+        "transformed multidimensional/Zarr slice exports (reprojection, JPEG/TIFF, interpolation, renderingRule) via exportImage",
         "richer image child resources (imageSupportData, thumbnail, rasterFile)",
         "KML resource (kml/image.kmz GroundOverlay over the WGS84 service extent)"
       ],
@@ -1281,7 +1281,7 @@
           "geoServicesPaths": [
             "/ImageServer/query"
           ],
-          "notes": "Returns GeoServices REST raster catalog features (OBJECTID, footprint polygon, MinPS/MaxPS/LowPS/HighPS/CenterX/CenterY/ZOrder/Shape_Length/Shape_Area/BandCount/PixelType/AcquisitionDate/CreatedAt). Pushes objectIds, single-instant time filtering (to the newest layer-wide effective acquisition batch), and spatial predicates to the provider (envelope pre-filter refined with ST_Intersects, ST_Contains, ST_Within, or ST_Overlaps between the request geometry and each raster footprint rectangle; unsupported spatialRel values return 400). Supports where (parsed via the GeoServices SQL filter parser, applied in-memory over the provider-filtered set; max 2000 chars), outFields projection, orderByFields (applied in-memory), outSR (footprint rings and the aggregate extent are reprojected when a transform is available), resultOffset, resultRecordCount (default 100, capped at 1000), and the returnGeometry/returnIdsOnly/returnCountOnly/returnExtentOnly shaping flags. Spatial WHERE pushdown to the database and pixelSize are not yet honoured."
+          "notes": "Returns GeoServices REST raster catalog features (OBJECTID, footprint polygon, MinPS/MaxPS/LowPS/HighPS/CenterX/CenterY/ZOrder/Shape_Length/Shape_Area/BandCount/PixelType/AcquisitionDate/CreatedAt). Pushes objectIds, time filtering (a single instant or a start,end window, selecting the newest layer-wide effective acquisition batch within the bounds), and spatial predicates to the provider (envelope pre-filter refined with ST_Intersects, ST_Contains, ST_Within, or ST_Overlaps between the request geometry and each raster footprint rectangle; unsupported spatialRel values return 400). Supports where (parsed via the GeoServices SQL filter parser, applied in-memory over the provider-filtered set; max 2000 chars), outFields projection, orderByFields (applied in-memory), outSR (footprint rings and the aggregate extent are reprojected when a transform is available), resultOffset, resultRecordCount (default 100, capped at 1000), and the returnGeometry/returnIdsOnly/returnCountOnly/returnExtentOnly shaping flags. Attribute WHERE pushdown to the database and pixelSize are not yet honoured."
         },
         {
           "name": "Find",
@@ -1589,7 +1589,7 @@
           {
             "name": "where",
             "status": "partial",
-            "notes": "Parsed via the shared GeoServices SQL filter parser and applied in-memory against catalog metadata fields (OBJECTID, Name, MinPS, MaxPS, LowPS, HighPS, CenterX, CenterY, ZOrder, Shape_Length, Shape_Area, BandCount, PixelType, AcquisitionDate, CreatedAt). Limited to 2000 characters; spatial WHERE pushdown is not yet supported."
+            "notes": "Parsed via the shared GeoServices SQL filter parser and applied in-memory against catalog metadata fields (OBJECTID, Name, MinPS, MaxPS, LowPS, HighPS, CenterX, CenterY, ZOrder, Shape_Length, Shape_Area, BandCount, PixelType, AcquisitionDate, CreatedAt). Limited to 2000 characters; attribute WHERE pushdown is not yet supported (spatial predicates are pushed down separately)."
           },
           {
             "name": "objectIds",
@@ -1634,7 +1634,7 @@
           {
             "name": "time",
             "status": "partial",
-            "notes": "Accepts a single ISO 8601 instant and filters the catalog to rasters in the newest layer-wide effective acquisition batch (AcquisitionDate, falling back to CreatedAt) at or before the timestamp with the active raster.temporal-mosaic entitlement."
+            "notes": "Accepts a single epoch-millisecond or ISO 8601 instant or a start,end window and filters the catalog to rasters in the newest layer-wide effective acquisition batch (AcquisitionDate, falling back to CreatedAt) within the bounds with the active raster.temporal-mosaic entitlement."
           }
         ],
         "computeStatisticsHistograms": [

@@ -238,6 +238,32 @@ public sealed class GeoServicesDocumentationTruthTests
         parity.Should().Contain("while `where` and `orderByFields` finish in memory");
     }
 
+    [ArchitectureTest]
+    public void ImageServerQueryPushdownTimeAndZarrExportDocs_MatchRuntimeBehavior()
+    {
+        var root = ArchitectureTestHelpers.ResolveRepositoryRoot();
+        var cloudNative = File.ReadAllText(ArchitectureTestHelpers.CombinePath(root, "docs", "reference", "protocols", "cloud-native-formats.md"));
+
+        foreach (var file in new[] { "geoservices-parity-judgment.json", "geoservices-rest-parity.json" })
+        {
+            var text = File.ReadAllText(ArchitectureTestHelpers.CombinePath(root, "docs", "gis", "data", file));
+            text.Should().NotContain("Spatial WHERE pushdown to the database and pixelSize are not yet honoured");
+            text.Should().NotContain("spatial WHERE pushdown is not yet supported");
+            text.Should().NotContain("via exportImage and classic WCS GetCoverage");
+            text.Should().NotContain("Accepts a single ISO 8601 instant and filters the catalog to rasters");
+            text.Should().Contain("Attribute WHERE pushdown to the database and pixelSize are not yet honoured");
+            text.Should().Contain("attribute WHERE pushdown is not yet supported (spatial predicates are pushed down separately)");
+            text.Should().Contain("a single instant or a start,end window");
+            text.Should().Contain("Accepts a single epoch-millisecond or ISO 8601 instant or a start,end window");
+            text.Should().Contain("transformed multidimensional/Zarr slice exports (reprojection, JPEG/TIFF, interpolation, renderingRule) via exportImage\"");
+        }
+
+        cloudNative.Should().NotContain("for the native-CRS grayscale PNG combination");
+        cloudNative.Should().NotContain("unsupported format, reprojection, interpolation, and raster-function combinations are rejected explicitly");
+        cloudNative.Should().Contain("supporting PNG, JPEG, and TIFF output, reprojection via `bboxSR`/`imageSR`");
+        cloudNative.Should().Contain("Classic WCS `GetCoverage` uses the same bounded native-CRS PNG slice reader");
+    }
+
     private static string ReadBundledGlyphRangePhrase(string root)
     {
         var glyphDir = ArchitectureTestHelpers.CombinePath(root, "src", "Honua.Hosting", "Features", "Rendering", "Glyphs");
