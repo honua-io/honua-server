@@ -106,6 +106,43 @@ public sealed class DeployReleaseTimelineTests : IAsyncLifetime
         scoped.Should().OnlyContain(e => e.GetProperty("operationId").GetString() == operationOne);
     }
 
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/observability/events")]
+    public async Task DeployLifecycle_WhenOperationTransitionsToFailed_EmitsErrorReleaseTimelineEvent()
+    {
+        var desiredRevision = $"sha256:failed-{Guid.NewGuid():N}";
+        var createResponse = await _client.PostAsJsonAsync("/api/v1/admin/deploy/operations", new
+        {
+            targetId = "timeline-target",
+            desiredRevision,
+            submitImmediately = false
+        });
+        createResponse.StatusCode.Should().Be(HttpStatusCode.Created);
+        using var createDocument = JsonDocument.Parse(await createResponse.Content.ReadAsStringAsync());
+        var operationId = createDocument.RootElement.GetProperty("operationId").GetString()!;
+
+        var submitResponse = await _client.PostAsJsonAsync(
+            $"/api/v1/admin/deploy/operations/{operationId}/submit", new { reason = "Approved" });
+        submitResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var store = _fixture.Services.GetRequiredService<IWorkflowOperationStore>();
+        var current = await store.GetAsync(operationId);
+        current.Should().NotBeNull();
+        var failed = current! with
+        {
+            Status = WorkflowOperationStatus.Failed,
+            CurrentPhase = "Backend deploy failed",
+            UpdatedAt = current.UpdatedAt.AddSeconds(5)
+        };
+        (await store.TrySetAsync(failed)).Should().BeTrue();
+
+        var events = await GetReleaseEventsAsync($"releaseId={Uri.EscapeDataString(desiredRevision)}&pageSize=200");
+        events.Should().Contain(e =>
+            e.GetProperty("operationId").GetString() == operationId
+            && e.GetProperty("severity").GetString() == "error"
+            && e.GetProperty("title").GetString()!.StartsWith("Deploy failed", StringComparison.Ordinal));
+    }
+
     private async Task<string> CreateAndDriveAsync(string desiredRevision, bool rollbackToManualIntervention)
     {
         var createResponse = await _client.PostAsJsonAsync("/api/v1/admin/deploy/operations", new
