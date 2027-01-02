@@ -108,20 +108,12 @@ public sealed class IngestJobArtifactToolTests
         importedData.EnsureConnectionIdAsync(Arg.Any<CancellationToken>()).Returns(builtInId);
 
         var tool = CreateTool();
-        var receipt = new ServerJobArtifactImportReceipt(
-            IntentId: "intent-1",
-            Schema: "public",
-            Table: "imported_parcels",
-            PhysicalTable: "imported_parcels",
-            FeatureCount: 5,
-            SourceSrid: 4326,
-            TargetSrid: 4326,
-            ContentSha256: ContentDigest,
-            CrsState: "declared");
-        var httpContext = CreateAdminHttpContext(
-            tenantId: "tenant-a",
-            receipt: receipt,
-            configureServices: services => services.AddSingleton(importedData));
+        var httpContext = CreateAdminHttpContext(new AdminContextOptions
+        {
+            TenantId = "tenant-a",
+            Receipt = SampleReceipt(featureCount: 5),
+            ConfigureServices = services => services.AddSingleton(importedData),
+        });
         using var document = JsonDocument.Parse(ValidArgumentsJson());
 
         var result = await tool.InvokeAsync(httpContext, document.RootElement, CancellationToken.None);
@@ -150,9 +142,11 @@ public sealed class IngestJobArtifactToolTests
                 UpdatedAt = DateTimeOffset.UtcNow,
             });
         var tool = CreateTool();
-        var httpContext = CreateAdminHttpContext(
-            tenantId: "tenant-a",
-            configureServices: services => services.AddSingleton(invoker));
+        var httpContext = CreateAdminHttpContext(new AdminContextOptions
+        {
+            TenantId = "tenant-a",
+            ConfigureServices = services => services.AddSingleton(invoker),
+        });
         var json = variant == "missing_srid"
             ? $$"""
                 {
@@ -180,44 +174,46 @@ public sealed class IngestJobArtifactToolTests
     public async Task InvokeAsync_ApprovedReplayByDifferentApprovers_UsesProposerActorIdInLedgerScope()
     {
         var capturedScopes = new List<ServerJobArtifactImportScope>();
-        var receipt = new ServerJobArtifactImportReceipt(
-            IntentId: "intent-1",
-            Schema: "public",
-            Table: "imported_parcels",
-            PhysicalTable: "imported_parcels",
-            FeatureCount: 12,
-            SourceSrid: 4326,
-            TargetSrid: 4326,
-            ContentSha256: ContentDigest,
-            CrsState: "declared");
         var ledger = Substitute.For<IServerJobArtifactImportLedger>();
         ledger.GetOrImportAsync(
                 Arg.Do<ServerJobArtifactImportScope>(scope => capturedScopes.Add(scope)),
                 Arg.Any<Func<IServerJobArtifactImportAttempt, CancellationToken, Task<ServerJobArtifactImportReceipt>>>(),
                 Arg.Any<CancellationToken>())
-            .Returns(Task.FromResult(receipt));
+            .Returns(Task.FromResult(SampleReceipt(featureCount: 12)));
 
         var tool = CreateTool();
         using var document = JsonDocument.Parse(ValidArgumentsJson());
         var coverage = new OperationApprovalCoverage("prop-1", "op-1", "hash-1");
 
-        var firstContext = CreateAdminHttpContext(tenantId: "tenant-a", actorId: "approver-a", ledger: ledger);
-        using (McpApprovedToolCall.BeginApprovedReplay(firstContext, coverage, proposerActorId: "agent-proposer"))
+        foreach (var approver in new[] { "approver-a", "approver-b" })
         {
-            await tool.InvokeAsync(firstContext, document.RootElement, CancellationToken.None);
-        }
-
-        var secondContext = CreateAdminHttpContext(tenantId: "tenant-a", actorId: "approver-b", ledger: ledger);
-        using (McpApprovedToolCall.BeginApprovedReplay(secondContext, coverage, proposerActorId: "agent-proposer"))
-        {
-            await tool.InvokeAsync(secondContext, document.RootElement, CancellationToken.None);
+            var context = CreateAdminHttpContext(new AdminContextOptions
+            {
+                TenantId = "tenant-a",
+                ActorId = approver,
+                Ledger = ledger,
+            });
+            using (McpApprovedToolCall.BeginApprovedReplay(context, coverage, proposerActorId: "agent-proposer"))
+            {
+                await tool.InvokeAsync(context, document.RootElement, CancellationToken.None);
+            }
         }
 
         capturedScopes.Should().HaveCount(2);
-        capturedScopes[0].ActorId.Should().Be("agent-proposer");
-        capturedScopes[1].ActorId.Should().Be("agent-proposer");
+        capturedScopes.Should().OnlyContain(scope => scope.ActorId == "agent-proposer");
         capturedScopes[1].Should().Be(capturedScopes[0]);
     }
+
+    private static ServerJobArtifactImportReceipt SampleReceipt(int featureCount) => new(
+        IntentId: "intent-1",
+        Schema: "public",
+        Table: "imported_parcels",
+        PhysicalTable: "imported_parcels",
+        FeatureCount: featureCount,
+        SourceSrid: 4326,
+        TargetSrid: 4326,
+        ContentSha256: ContentDigest,
+        CrsState: "declared");
 
     private static IngestJobArtifactTool CreateTool()
         => new(NullLogger<IngestJobArtifactTool>.Instance);
@@ -237,27 +233,40 @@ public sealed class IngestJobArtifactToolTests
         }
         """;
 
+    private sealed record AdminContextOptions
+    {
+        public string? TenantId { get; init; }
+
+        public ServerJobArtifactImportReceipt? Receipt { get; init; }
+
+        public string ActorId { get; init; } = "admin-1";
+
+        public IServerJobArtifactImportLedger? Ledger { get; init; }
+
+        public Action<IServiceCollection>? ConfigureServices { get; init; }
+    }
+
     private static DefaultHttpContext CreateAdminHttpContext(
         string? tenantId,
-        ServerJobArtifactImportReceipt? receipt = null,
-        string actorId = "admin-1",
-        IServerJobArtifactImportLedger? ledger = null,
-        Action<IServiceCollection>? configureServices = null)
+        ServerJobArtifactImportReceipt? receipt = null)
+        => CreateAdminHttpContext(new AdminContextOptions { TenantId = tenantId, Receipt = receipt });
+
+    private static DefaultHttpContext CreateAdminHttpContext(AdminContextOptions options)
     {
         var services = new ServiceCollection();
         AddAdminAuthorization(services);
         services.AddSingleton(Substitute.For<IFileImportService>());
         services.AddSingleton(Substitute.For<IGeoprocessingJobService>());
-        services.AddSingleton(ledger ?? CreateLedger(receipt));
-        services.AddSingleton(CreateTenantContext(tenantId));
-        configureServices?.Invoke(services);
+        services.AddSingleton(options.Ledger ?? CreateLedger(options.Receipt));
+        services.AddSingleton(CreateTenantContext(options.TenantId));
+        options.ConfigureServices?.Invoke(services);
 
         return new DefaultHttpContext
         {
             RequestServices = services.BuildServiceProvider(),
             User = new ClaimsPrincipal(new ClaimsIdentity(
                 [
-                    new Claim(ClaimTypes.NameIdentifier, actorId),
+                    new Claim(ClaimTypes.NameIdentifier, options.ActorId),
                     new Claim(ClaimTypes.Role, "admin"),
                 ],
                 "Test")),

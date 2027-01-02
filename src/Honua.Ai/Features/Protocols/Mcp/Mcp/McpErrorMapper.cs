@@ -77,7 +77,7 @@ internal static class McpErrorMapper
     {
         if (response.Error?.Data is { } errorData)
         {
-            return MapServerErrorCode(errorData.Code, errorData.ApprovalRequired == true);
+            return errorData.ApprovalRequired == true ? null : MapServerErrorCode(errorData.Code);
         }
 
         return ResolveToolResultServerErrorStatusCode(response.Result);
@@ -96,16 +96,20 @@ internal static class McpErrorMapper
             return null;
         }
 
-        var approvalRequired = structured.TryGetProperty("approvalRequired", out var approval)
-            && approval.ValueKind == JsonValueKind.True;
-        return MapServerErrorCode(codeElement.GetString(), approvalRequired);
+        if (structured.TryGetProperty("approvalRequired", out var approval)
+            && approval.ValueKind == JsonValueKind.True)
+        {
+            return null;
+        }
+
+        return MapServerErrorCode(codeElement.GetString());
     }
 
-    private static int? MapServerErrorCode(string? code, bool approvalRequired) => code switch
+    private static int? MapServerErrorCode(string? code) => code switch
     {
         Codes.Unavailable => StatusCodes.Status503ServiceUnavailable,
         Codes.Internal => StatusCodes.Status500InternalServerError,
-        Codes.FailedPrecondition when !approvalRequired => StatusCodes.Status500InternalServerError,
+        Codes.FailedPrecondition => StatusCodes.Status500InternalServerError,
         _ => null,
     };
 

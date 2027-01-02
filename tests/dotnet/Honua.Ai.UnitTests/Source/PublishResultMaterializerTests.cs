@@ -77,29 +77,43 @@ public sealed class PublishResultMaterializerTests
         await importedData.Received(1).EnsureConnectionIdAsync(Arg.Any<CancellationToken>());
     }
 
-    [UnitTheory]
-    [InlineData(true)]
-    [InlineData(false)]
+    [UnitTest]
     [Operation(Operations.StudioLifecycle)]
-    public async Task ResolveConnectionIdAsync_SecretStoreOrRegistryFailure_ThrowsStoreUnavailableNotPreconditionFailed(
-        bool failRegistry)
+    public async Task ResolveConnectionIdAsync_RegistryFailure_ThrowsStoreUnavailableNotPreconditionFailed()
     {
         var registry = Substitute.For<ISecureConnectionRegistry>();
-        var resolver = Substitute.For<ISecureConnectionResolver>();
-        if (failRegistry)
-        {
-            registry.GetActiveConnectionsAsync(Arg.Any<CancellationToken>())
-                .ThrowsAsync(new InvalidOperationException("registry unavailable"));
-        }
-        else
-        {
-            registry.GetActiveConnectionsAsync(Arg.Any<CancellationToken>())
-                .Returns([new DataConnection { Name = "catalog", IsActive = true }]);
-            resolver.ResolveConnectionStringAsync("catalog", Arg.Any<CancellationToken>())
-                .ThrowsAsync(new InvalidOperationException("secret store offline"));
-        }
+        registry.GetActiveConnectionsAsync(Arg.Any<CancellationToken>())
+            .ThrowsAsync(new InvalidOperationException("registry unavailable"));
+        var services = BuildCatalogDiscoveryServices(registry, Substitute.For<ISecureConnectionResolver>());
 
-        var services = new ServiceCollection()
+        var act = () => PublishResultMaterializer.ResolveConnectionIdAsync(
+            services, requested: null, CancellationToken.None);
+
+        await act.Should().ThrowAsync<GeoprocessingStoreUnavailableException>();
+    }
+
+    [UnitTest]
+    [Operation(Operations.StudioLifecycle)]
+    public async Task ResolveConnectionIdAsync_SecretStoreFailure_ThrowsStoreUnavailableNotPreconditionFailed()
+    {
+        var registry = Substitute.For<ISecureConnectionRegistry>();
+        registry.GetActiveConnectionsAsync(Arg.Any<CancellationToken>())
+            .Returns([new DataConnection { Name = "catalog", IsActive = true }]);
+        var resolver = Substitute.For<ISecureConnectionResolver>();
+        resolver.ResolveConnectionStringAsync("catalog", Arg.Any<CancellationToken>())
+            .ThrowsAsync(new InvalidOperationException("secret store offline"));
+        var services = BuildCatalogDiscoveryServices(registry, resolver);
+
+        var act = () => PublishResultMaterializer.ResolveConnectionIdAsync(
+            services, requested: null, CancellationToken.None);
+
+        await act.Should().ThrowAsync<GeoprocessingStoreUnavailableException>();
+    }
+
+    private static ServiceProvider BuildCatalogDiscoveryServices(
+        ISecureConnectionRegistry registry,
+        ISecureConnectionResolver resolver)
+        => new ServiceCollection()
             .AddSingleton<IConfiguration>(new ConfigurationBuilder()
                 .AddInMemoryCollection(new Dictionary<string, string?>
                 {
@@ -110,12 +124,6 @@ public sealed class PublishResultMaterializerTests
             .AddSingleton(resolver)
             .AddSingleton(Substitute.For<ICatalogConnectionIdentityMatcher>())
             .BuildServiceProvider();
-
-        var act = () => PublishResultMaterializer.ResolveConnectionIdAsync(
-            services, requested: null, CancellationToken.None);
-
-        await act.Should().ThrowAsync<GeoprocessingStoreUnavailableException>();
-    }
 
     private static Microsoft.AspNetCore.Http.DefaultHttpContext ApproverContext(string approver)
         => McpTestFactory.AuthenticatedHttpContextWithServices(

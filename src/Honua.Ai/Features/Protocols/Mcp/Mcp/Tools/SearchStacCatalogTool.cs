@@ -137,33 +137,7 @@ internal sealed partial class SearchStacCatalogTool : IMcpTool
         }
 
         var args = McpToolHelpers.ParseArguments(arguments, McpJsonContext.Default.McpSearchStacArgument);
-        if (args.Bbox is not { Length: 4 }
-            || args.Bbox[0] < -180 || args.Bbox[2] > 180 || args.Bbox[1] < -90 || args.Bbox[3] > 90
-            || args.Bbox[2] <= args.Bbox[0] || args.Bbox[3] <= args.Bbox[1])
-        {
-            throw new GeoprocessingValidationException("bbox must be a valid WGS84 [minLon, minLat, maxLon, maxLat] array.");
-        }
-
-        var trimmedDatetime = ValidateDatetime(args.Datetime);
-
-        if (args.MaxCloudCover is < 0 or > 100)
-        {
-            throw new GeoprocessingValidationException("maxCloudCover must be between 0 and 100.");
-        }
-
-        if (args.Limit is < 1 or > MaxLimit)
-        {
-            throw new GeoprocessingValidationException(
-                $"limit must be between 1 and {MaxLimit.ToString(CultureInfo.InvariantCulture)}.");
-        }
-
-        if (args.Collections is { Length: > MaxCollections })
-        {
-            throw new GeoprocessingValidationException(
-                $"collections must contain at most {MaxCollections.ToString(CultureInfo.InvariantCulture)} entries.");
-        }
-
-        var limit = args.Limit ?? 10;
+        var (trimmedDatetime, limit) = ValidateSearchArguments(args);
         var allowedHosts = options.AllowedStacHosts;
         if (allowedHosts is null || allowedHosts.Length == 0)
         {
@@ -236,6 +210,36 @@ internal sealed partial class SearchStacCatalogTool : IMcpTool
         };
 
         return McpToolHelpers.SuccessResult(output, McpJsonContext.Default.McpSearchStacOutput);
+    }
+
+    private static (string TrimmedDatetime, int Limit) ValidateSearchArguments(McpSearchStacArgument args)
+    {
+        if (args.Bbox is not { Length: 4 }
+            || args.Bbox[0] < -180 || args.Bbox[2] > 180 || args.Bbox[1] < -90 || args.Bbox[3] > 90
+            || args.Bbox[2] <= args.Bbox[0] || args.Bbox[3] <= args.Bbox[1])
+        {
+            throw new GeoprocessingValidationException("bbox must be a valid WGS84 [minLon, minLat, maxLon, maxLat] array.");
+        }
+
+        var trimmedDatetime = ValidateDatetime(args.Datetime);
+        if (args.MaxCloudCover is < 0 or > 100)
+        {
+            throw new GeoprocessingValidationException("maxCloudCover must be between 0 and 100.");
+        }
+
+        if (args.Limit is < 1 or > MaxLimit)
+        {
+            throw new GeoprocessingValidationException(
+                $"limit must be between 1 and {MaxLimit.ToString(CultureInfo.InvariantCulture)}.");
+        }
+
+        if (args.Collections is { Length: > MaxCollections })
+        {
+            throw new GeoprocessingValidationException(
+                $"collections must contain at most {MaxCollections.ToString(CultureInfo.InvariantCulture)} entries.");
+        }
+
+        return (trimmedDatetime, args.Limit ?? 10);
     }
 
     internal static string ValidateDatetime(string? datetime)

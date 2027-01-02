@@ -43,28 +43,7 @@ public sealed partial class QueryFeaturesToolTests
     {
         var reader = Substitute.For<IFeatureReader>();
         reader.QueryAsync(StorageLayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
-            .Returns(new QueryResult<Feature>
-            {
-                TotalCount = 1,
-                Items =
-                [
-                    new Feature
-                    {
-                        Id = 1,
-                        Geometry = null,
-                        Attributes = ImmutableDictionary<string, object?>.Empty
-                            .Add("name", "Sensor")
-                            .Add("nan_double", double.NaN)
-                            .Add("pos_inf_double", double.PositiveInfinity)
-                            .Add("neg_inf_double", double.NegativeInfinity)
-                            .Add("nan_float", float.NaN)
-                            .Add("valid_double", 12.5d)
-                            .Add("raw_bytes", new byte[] { 1, 2, 3 })
-                            .Add("obs_date", new DateOnly(2026, 12, 30))
-                            .Add("obs_time", new TimeOnly(14, 30, 0))
-                    }
-                ]
-            });
+            .Returns(BuildNonFiniteFeatureResult());
 
         var response = await DispatchAsync(
             reader,
@@ -82,4 +61,27 @@ public sealed partial class QueryFeaturesToolTests
         attributes.GetProperty("obs_date").GetString().Should().Be("2026-12-30");
         attributes.GetProperty("obs_time").GetString().Should().Be("14:30:00.0000000");
     }
+
+    private static QueryResult<Feature> BuildNonFiniteFeatureResult() => new()
+    {
+        TotalCount = 1,
+        Items =
+        [
+            new Feature
+            {
+                Id = 1,
+                Geometry = null,
+                Attributes = ImmutableDictionary<string, object?>.Empty
+                    .Add("name", "Sensor")
+                    .Add("nan_double", double.NaN)
+                    .Add("pos_inf_double", double.PositiveInfinity)
+                    .Add("neg_inf_double", double.NegativeInfinity)
+                    .Add("nan_float", float.NaN)
+                    .Add("valid_double", 12.5d)
+                    .Add("raw_bytes", new byte[] { 1, 2, 3 })
+                    .Add("obs_date", new DateOnly(2026, 12, 30))
+                    .Add("obs_time", new TimeOnly(14, 30, 0))
+            }
+        ]
+    };
 }

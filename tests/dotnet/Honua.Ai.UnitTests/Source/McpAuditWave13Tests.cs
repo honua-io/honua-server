@@ -227,7 +227,7 @@ public sealed class McpAuditWave13Tests
     {
         var tool = CreateStacTool(_ => new HttpResponseMessage(HttpStatusCode.OK)
         {
-            Content = new StalledHttpContent()
+            Content = new StreamContent(new StalledReadStream())
         });
         var context = McpTestFactory.AuthenticatedHttpContext();
         using var args = JsonDocument.Parse("""{"bbox":[-1,-1,1,1],"datetime":"2026-01-01T00:00:00Z"}""");
@@ -238,20 +238,6 @@ public sealed class McpAuditWave13Tests
 
         ex.Retryable.Should().BeTrue();
         ex.Message.Should().Contain("timed out");
-    }
-
-    private sealed class StalledHttpContent : HttpContent
-    {
-        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) => Task.CompletedTask;
-
-        protected override Task<Stream> CreateContentReadStreamAsync(CancellationToken cancellationToken)
-            => Task.FromResult<Stream>(new StalledReadStream());
-
-        protected override bool TryComputeLength(out long length)
-        {
-            length = 0;
-            return false;
-        }
     }
 
     private sealed class StalledReadStream : Stream

@@ -5,7 +5,6 @@ using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Ai.Protocols.Mcp;
-using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Infrastructure.Middleware;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -29,11 +28,9 @@ public sealed partial class McpRequestCancellationTests
         {
             OnCancel = _ => throw new TimeoutException("cancel timed out")
         };
-        var loggerProvider = new CapturingLoggerProvider();
-        await using var services = BuildEndpointServices(store, loggerProvider);
-        var manager = services.GetRequiredService<McpSessionManager>();
-        var principalKey = McpAuthorizationHelper.ResolvePrincipalKey(McpTestFactory.AuthenticatedHttpContext().User);
-        var session = (await manager.TryCreateSessionAsync(principalKey, false, null, CancellationToken.None))!;
+        var logger = CreateEnabledLogger();
+        await using var services = BuildEndpointServices(store, logger);
+        var session = await CreateAuthenticatedSessionAsync(services);
 
         var singleContext = CreatePostContext(services, session,
             """{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"r1"}}""");
@@ -49,57 +46,65 @@ public sealed partial class McpRequestCancellationTests
         batchDoc.RootElement.GetArrayLength().Should().Be(1);
         batchDoc.RootElement[0].GetProperty("id").GetString().Should().Be("p1");
 
-        loggerProvider.Entries.Should().Contain(entry =>
-            entry.Level == LogLevel.Warning
-            && entry.EventId.Id == 8192
-            && entry.Exception is TimeoutException);
+        AssertSessionStoreUnavailableLogged(logger, ex => ex is TimeoutException);
     }
 
     [UnitTest]
     [Operation(Operations.Query)]
     [Endpoint("POST /mcp")]
     [InterfaceOperation(TestProtocols.Mcp, "ping")]
-    public async Task ProcessMessageAsync_AdmissionCapacityAndMissingAndOutage_ClassifiesAndLogsCorrectly()
+    public async Task ProcessMessageAsync_AdmissionCapacityAndMissing_ClassifiesCorrectly()
     {
         var store = new ConfigurableRequestStore(TimeProvider.System);
-        var loggerProvider = new CapturingLoggerProvider();
-        await using var services = BuildEndpointServices(store, loggerProvider);
-        var manager = services.GetRequiredService<McpSessionManager>();
+        var logger = CreateEnabledLogger();
+        await using var services = BuildEndpointServices(store, logger);
         var surface = services.GetRequiredService<McpDataAccessSurface>();
         var principalKey = McpAuthorizationHelper.ResolvePrincipalKey(McpTestFactory.AuthenticatedHttpContext().User);
-        var session = (await manager.TryCreateSessionAsync(principalKey, false, null, CancellationToken.None))!;
+        var session = await CreateAuthenticatedSessionAsync(services);
+        var context = CreatePostContext(services, session, "{}");
 
         store.OnRegister = _ => Task.FromResult(McpRequestState.Capacity);
-        var capacityContext = CreatePostContext(services, session, """{"jsonrpc":"2.0","id":"cap","method":"ping"}""");
         using var capMsg = JsonDocument.Parse("""{"jsonrpc":"2.0","id":"cap","method":"ping"}""");
         var capacityResponse = await McpEndpointExtensions.ProcessMessageAsync(
-            capacityContext, surface, capMsg.RootElement, principalKey, CancellationToken.None);
+            context, surface, capMsg.RootElement, principalKey, CancellationToken.None);
 
-        capacityResponse!.Error.Should().NotBeNull();
-        capacityResponse.Error!.Data!.Code.Should().Be(McpErrorMapper.Codes.Unavailable);
+        capacityResponse!.Error!.Data!.Code.Should().Be(McpErrorMapper.Codes.Unavailable);
         capacityResponse.Error.Data.Retryable.Should().BeTrue();
         capacityResponse.Error.Data.RetryAfterSeconds.Should().BeGreaterThan(0);
 
         store.OnRegister = _ => Task.FromResult(McpRequestState.Missing);
         using var missMsg = JsonDocument.Parse("""{"jsonrpc":"2.0","id":"miss","method":"ping"}""");
         var missingResponse = await McpEndpointExtensions.ProcessMessageAsync(
-            capacityContext, surface, missMsg.RootElement, principalKey, CancellationToken.None);
+            context, surface, missMsg.RootElement, principalKey, CancellationToken.None);
 
-        missingResponse!.Error.Should().NotBeNull();
-        missingResponse.Error!.Message.Should().ContainEquivalentOf("initialize");
+        missingResponse!.Error!.Message.Should().ContainEquivalentOf("initialize");
         missingResponse.Error.Message.Should().NotContainEquivalentOf("admit another active request");
+    }
 
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /mcp")]
+    [InterfaceOperation(TestProtocols.Mcp, "ping")]
+    public async Task ProcessMessageAsync_AdmissionOutage_ReturnsUnavailableAndLogsException()
+    {
         var outage = new TimeoutException("register store timeout");
-        store.OnRegister = _ => throw outage;
+        var store = new ConfigurableRequestStore(TimeProvider.System)
+        {
+            OnRegister = _ => throw outage
+        };
+        var logger = CreateEnabledLogger();
+        await using var services = BuildEndpointServices(store, logger);
+        var surface = services.GetRequiredService<McpDataAccessSurface>();
+        var principalKey = McpAuthorizationHelper.ResolvePrincipalKey(McpTestFactory.AuthenticatedHttpContext().User);
+        var session = await CreateAuthenticatedSessionAsync(services);
+        var context = CreatePostContext(services, session, "{}");
+
         using var errMsg = JsonDocument.Parse("""{"jsonrpc":"2.0","id":"err","method":"ping"}""");
         var outageResponse = await McpEndpointExtensions.ProcessMessageAsync(
-            capacityContext, surface, errMsg.RootElement, principalKey, CancellationToken.None);
+            context, surface, errMsg.RootElement, principalKey, CancellationToken.None);
 
         outageResponse!.Error!.Data!.Code.Should().Be(McpErrorMapper.Codes.Unavailable);
-        loggerProvider.Entries.Should().Contain(entry =>
-            entry.Level == LogLevel.Warning
-            && entry.EventId.Id == 8192
-            && ReferenceEquals(entry.Exception, outage));
+        AssertSessionStoreUnavailableLogged(logger, ex => ReferenceEquals(ex, outage));
     }
 
     [UnitTest]
@@ -112,11 +117,8 @@ public sealed partial class McpRequestCancellationTests
         {
             OnRegister = _ => throw new TimeoutException("batch register outage")
         };
-        var loggerProvider = new CapturingLoggerProvider();
-        await using var services = BuildEndpointServices(store, loggerProvider);
-        var manager = services.GetRequiredService<McpSessionManager>();
-        var principalKey = McpAuthorizationHelper.ResolvePrincipalKey(McpTestFactory.AuthenticatedHttpContext().User);
-        var session = (await manager.TryCreateSessionAsync(principalKey, false, null, CancellationToken.None))!;
+        await using var services = BuildEndpointServices(store, CreateEnabledLogger());
+        var session = await CreateAuthenticatedSessionAsync(services);
 
         var batchContext = CreatePostContext(services, session,
             """[{"jsonrpc":"2.0","id":"b1","method":"ping"}]""");
@@ -126,10 +128,37 @@ public sealed partial class McpRequestCancellationTests
         ServedOutcome.ResolveStatusCode(batchContext).Should().Be(StatusCodes.Status503ServiceUnavailable);
     }
 
-    private static ServiceProvider BuildEndpointServices(IMcpSessionStore store, CapturingLoggerProvider loggerProvider)
+    private static ILogger CreateEnabledLogger()
     {
+        var logger = Substitute.For<ILogger>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        return logger;
+    }
+
+    private static void AssertSessionStoreUnavailableLogged(ILogger logger, Func<Exception?, bool> matchException)
+    {
+        logger.ReceivedCalls().Should().Contain(call =>
+            call.GetMethodInfo().Name == nameof(ILogger.Log)
+            && Equals(call.GetArguments()[0], LogLevel.Warning)
+            && call.GetArguments()[1] is EventId eventId
+            && eventId.Id == 8192
+            && matchException(call.GetArguments()[3] as Exception));
+    }
+
+    private static async Task<string> CreateAuthenticatedSessionAsync(IServiceProvider services)
+    {
+        var manager = services.GetRequiredService<McpSessionManager>();
+        var principalKey = McpAuthorizationHelper.ResolvePrincipalKey(McpTestFactory.AuthenticatedHttpContext().User);
+        return (await manager.TryCreateSessionAsync(principalKey, false, null, CancellationToken.None))!;
+    }
+
+    private static ServiceProvider BuildEndpointServices(IMcpSessionStore store, ILogger sinkLogger)
+    {
+        var provider = Substitute.For<ILoggerProvider>();
+        provider.CreateLogger(Arg.Any<string>()).Returns(sinkLogger);
+
         var services = new ServiceCollection();
-        services.AddLogging(builder => builder.AddProvider(loggerProvider));
+        services.AddLogging(builder => builder.AddProvider(provider));
         services.AddSingleton(store);
         services.AddSingleton(sp => new McpSessionManager(
             store: store,
@@ -196,30 +225,6 @@ public sealed partial class McpRequestCancellationTests
             }
 
             return _inner.UpdateRequestAsync(request, operation, cancellationToken);
-        }
-    }
-
-    private sealed class CapturingLoggerProvider : ILoggerProvider
-    {
-        public List<(LogLevel Level, EventId EventId, Exception? Exception, string Message)> Entries { get; } = [];
-
-        public ILogger CreateLogger(string categoryName) => new SinkLogger(Entries);
-
-        public void Dispose() { }
-
-        private sealed class SinkLogger(List<(LogLevel, EventId, Exception?, string)> entries) : ILogger
-        {
-            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-            public bool IsEnabled(LogLevel logLevel) => true;
-
-            public void Log<TState>(
-                LogLevel logLevel,
-                EventId eventId,
-                TState state,
-                Exception? exception,
-                Func<TState, Exception?, string> formatter)
-                => entries.Add((logLevel, eventId, exception, formatter(state, exception)));
         }
     }
 }

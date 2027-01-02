@@ -5,6 +5,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Mcp.Provenance;
 using Microsoft.Extensions.Logging;
+using NSubstitute;
 
 namespace Honua.Core.Tests.Features.Mcp;
 
@@ -271,7 +272,8 @@ public sealed class McpProvenanceContractTests
     [Fact]
     public void DefaultCandidateIdentityProvider_WhenValuesMalformedOrMissing_EmitsWarnings()
     {
-        var logger = new CapturingLogger();
+        var logger = Substitute.For<ILogger>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
         var provider = new DefaultMcpCandidateIdentityProvider(
             name => name switch
             {
@@ -286,27 +288,14 @@ public sealed class McpProvenanceContractTests
 
         candidate.SourceSha.Should().Be(SampleSha);
         candidate.ImageDigest.Should().Be(McpAnswerProvenanceConstants.DefaultFallbackImageDigest);
-        logger.Entries.Should().Contain(entry =>
-            entry.Level == LogLevel.Warning && entry.Message.Contains("HONUA_CANDIDATE_SOURCE_SHA", StringComparison.Ordinal));
-        logger.Entries.Should().Contain(entry =>
-            entry.Level == LogLevel.Warning && entry.Message.Contains("HONUA_CANDIDATE_IMAGE_DIGEST", StringComparison.Ordinal));
-    }
-
-    private sealed class CapturingLogger : ILogger
-    {
-        public List<(LogLevel Level, string Message)> Entries { get; } = [];
-
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter)
-            => Entries.Add((logLevel, formatter(state, exception)));
+        logger.ReceivedCalls().Should().Contain(call =>
+            call.GetMethodInfo().Name == nameof(ILogger.Log)
+            && Equals(call.GetArguments()[0], LogLevel.Warning)
+            && (call.GetArguments()[2]?.ToString() ?? string.Empty).Contains("HONUA_CANDIDATE_SOURCE_SHA", StringComparison.Ordinal));
+        logger.ReceivedCalls().Should().Contain(call =>
+            call.GetMethodInfo().Name == nameof(ILogger.Log)
+            && Equals(call.GetArguments()[0], LogLevel.Warning)
+            && (call.GetArguments()[2]?.ToString() ?? string.Empty).Contains("HONUA_CANDIDATE_IMAGE_DIGEST", StringComparison.Ordinal));
     }
 
     private static Task SaveSampleAsync(

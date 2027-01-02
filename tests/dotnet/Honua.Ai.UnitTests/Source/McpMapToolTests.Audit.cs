@@ -32,7 +32,8 @@ public sealed partial class McpMapToolTests
         var reader = Substitute.For<IFeatureReader>();
         reader.CountAsync(StorageLayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
             .ThrowsAsync(failure);
-        var logger = new CapturingLogger<DescribeLayerTool>();
+        var logger = Substitute.For<ILogger<DescribeLayerTool>>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
         var surface = new McpDataAccessSurface(
             [new DescribeLayerTool(logger)],
             [],
@@ -50,11 +51,13 @@ public sealed partial class McpMapToolTests
         structured.TryGetProperty("rowCount", out var rowCount).Should().BeTrue();
         rowCount.ValueKind.Should().Be(JsonValueKind.Null);
 
-        logger.Entries.Should().Contain(entry =>
-            entry.Level == LogLevel.Warning
-            && ReferenceEquals(entry.Exception, failure)
-            && entry.Message.Contains(ServiceId, StringComparison.Ordinal)
-            && entry.Message.Contains(LayerIndex.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal));
+        logger.ReceivedCalls().Should().Contain(call =>
+            call.GetMethodInfo().Name == nameof(ILogger.Log)
+            && Equals(call.GetArguments()[0], LogLevel.Warning)
+            && ReferenceEquals(call.GetArguments()[3], failure)
+            && (call.GetArguments()[2]?.ToString() ?? string.Empty).Contains(ServiceId, StringComparison.Ordinal)
+            && (call.GetArguments()[2]?.ToString() ?? string.Empty).Contains(
+                LayerIndex.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal));
     }
 
     [UnitTest]
@@ -128,22 +131,5 @@ public sealed partial class McpMapToolTests
         result.GetProperty("isError").GetBoolean().Should().BeTrue();
         result.GetProperty("structuredContent").GetProperty("code").GetString()
             .Should().Be(McpErrorMapper.Codes.InvalidArgument);
-    }
-
-    private sealed class CapturingLogger<T> : ILogger<T>
-    {
-        public List<(LogLevel Level, Exception? Exception, string Message)> Entries { get; } = [];
-
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter)
-            => Entries.Add((logLevel, exception, formatter(state, exception)));
     }
 }
