@@ -138,7 +138,8 @@ public sealed class MetadataCompatibilityPrevalidationService(
 
         if (hasInline)
         {
-            return new PackageResolution(request.ReleasePackage, null);
+            ValidateInlinePackage(request.ReleasePackage!);
+            return ResolveAllowedTarget(request.ReleasePackage!, targetEnvironment, scriptCount);
         }
 
         // hasInline is false here, and hasId != hasInline was already enforced
@@ -152,7 +153,7 @@ public sealed class MetadataCompatibilityPrevalidationService(
         var persisted = await packageStore.GetAsync(releasePackageId, cancellationToken).ConfigureAwait(false);
         if (persisted is not null)
         {
-            return new PackageResolution(persisted, null);
+            return ResolveAllowedTarget(persisted, targetEnvironment, scriptCount);
         }
 
         MetadataCompatibilityPrevalidationLog.StateUnavailable(
@@ -173,14 +174,67 @@ public sealed class MetadataCompatibilityPrevalidationService(
         return new PackageResolution(null, report);
     }
 
-    private static string NormalizeTargetEnvironment(string targetEnvironment)
+    private PackageResolution ResolveAllowedTarget(
+        MetadataReleasePackage package,
+        string targetEnvironment,
+        int scriptCount)
     {
-        if (string.IsNullOrWhiteSpace(targetEnvironment))
+        if (IsDeclaredTargetEnvironment(package, targetEnvironment))
         {
-            throw new ArgumentException("TargetEnvironment is required.", nameof(targetEnvironment));
+            return new PackageResolution(package, null);
         }
 
-        return targetEnvironment.Trim();
+        var report = MetadataCompatibilityAnalyzer.CreateDisallowedTargetReport(
+            package,
+            targetEnvironment,
+            (_timeProvider.GetUtcNow(), scriptCount));
+        MetadataCompatibilityPrevalidationLog.Completed(
+            logger,
+            package.PackageId,
+            targetEnvironment,
+            report.Status,
+            report.Findings.Count,
+            report.UncoveredErrorCount,
+            report.CoveredErrorCount,
+            report.AffectedDependents.Count);
+        return new PackageResolution(null, report);
+    }
+
+    private static bool IsDeclaredTargetEnvironment(MetadataReleasePackage package, string targetEnvironment)
+        => package.TargetEnvironments is not null
+            && package.TargetEnvironments.Any(target =>
+                !string.IsNullOrWhiteSpace(target)
+                && string.Equals(target.Trim(), targetEnvironment, StringComparison.OrdinalIgnoreCase));
+
+    private static string NormalizeTargetEnvironment(string targetEnvironment)
+        => string.IsNullOrWhiteSpace(targetEnvironment)
+            ? throw new ArgumentException("TargetEnvironment is required.", nameof(targetEnvironment))
+            : targetEnvironment.Trim();
+
+    private static void ValidateInlinePackage(MetadataReleasePackage package)
+    {
+        if (package.Metadata is null)
+            throw new ArgumentException("ReleasePackage.Metadata is required.");
+        if (string.IsNullOrWhiteSpace(package.Metadata.Name))
+            throw new ArgumentException("ReleasePackage.Metadata.Name is required.");
+        if (string.IsNullOrWhiteSpace(package.SourceEnvironment))
+            throw new ArgumentException("ReleasePackage.SourceEnvironment is required.");
+        if (package.Entries is null)
+            throw new ArgumentException("ReleasePackage.Entries must be an array.");
+        ValidatePackageEntries(package.Entries);
+    }
+
+    private static void ValidatePackageEntries(IReadOnlyList<MetadataReleaseEntry> entries)
+    {
+        foreach (var entry in entries)
+        {
+            if (entry is null)
+                throw new ArgumentException("ReleasePackage.Entries cannot contain null entries.");
+            if (string.IsNullOrWhiteSpace(entry.SemanticId))
+                throw new ArgumentException("ReleasePackage.Entries cannot contain an entry with a blank semanticId.");
+            if (entry.SourceField is not null && string.IsNullOrWhiteSpace(entry.SourceField.ParentResourceId))
+                throw new ArgumentException("ReleasePackage.Entries cannot contain a sourceField with a blank parentResourceId.");
+        }
     }
 
     private static IReadOnlyList<MetadataDataScriptEntry> ValidateDataScripts(

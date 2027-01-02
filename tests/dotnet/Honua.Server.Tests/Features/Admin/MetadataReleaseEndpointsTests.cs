@@ -732,7 +732,7 @@ public sealed class MetadataReleaseEndpointsTests(MetadataReleaseEndpointsTests.
         var body = JsonSerializer.Serialize(
             new MetadataPrevalidateRequest
             {
-                ReleasePackage = BuildInlinePackage(),
+                ReleasePackage = BuildInlinePackage() with { TargetEnvironments = ["staging", "prod"] },
                 TargetEnvironment = "prod",
             },
             MetadataPrevalidationJsonContext.Default.MetadataPrevalidateRequest);
