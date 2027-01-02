@@ -24,6 +24,7 @@ internal sealed class AnalyticsBufferAggregateReportTemplate : IAnalysisReportTe
 
         var sections = new List<AnalysisReportSection>();
         sections.AddRange(TemplateBuildHelpers.BuildHeader(package));
+        sections.AddRange(TemplateBuildHelpers.BuildErrorsSection(package));
 
         var distance = TemplateBuildHelpers.TryGetMetadataDouble(package, "distance");
         var unit = TemplateBuildHelpers.FirstArtifactMetadata(package, "unit");
@@ -87,7 +88,9 @@ internal sealed class AnalyticsBufferAggregateReportTemplate : IAnalysisReportTe
         {
             SlotId = "summary",
             Heading = "Summary",
-            DeterministicText = BuildDeterministicSummary(new() { Distance = distance, Unit = unit, Dissolve = dissolve, BufferedCount = bufferedCount, DissolvedCount = dissolvedCount, TotalArea = totalArea })
+            DeterministicText = package.Status == GeoprocessingWorkflowStatus.Completed
+                ? BuildDeterministicSummary(new() { Distance = distance, Unit = unit, Dissolve = dissolve, BufferedCount = bufferedCount, DissolvedCount = dissolvedCount, TotalArea = totalArea })
+                : TemplateBuildHelpers.BuildIncompleteSummary("Buffer aggregate analysis", package)
         };
 
         return new AnalysisReportDraft
