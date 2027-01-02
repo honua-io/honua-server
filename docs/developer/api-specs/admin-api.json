@@ -45733,11 +45733,11 @@
           },
           "findingId": {
             "type": "string",
-            "description": "Id of the finding this event opens or updates, when it leads to one."
+            "description": "Id of the open finding that shows this event. Absent when no open finding includes it."
           },
           "findingTitle": {
             "type": "string",
-            "description": "Title of that finding."
+            "description": "Title of that finding, or what the event reported when no open finding includes it."
           }
         }
       },
