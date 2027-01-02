@@ -152,7 +152,8 @@ def test_missing_metric_is_not_defaulted_to_zero(field):
     source = observations()
     source["metrics"][5][field] = None
     result, _ = emit(source)
-    assert result["status"] == "incomplete"
+    expected_status = "completed" if field == "queueAgeSeconds" else "incomplete"
+    assert result["status"] == expected_status
     signal = result["signals"]["queueAgeSeconds" if field == "queueAgeSeconds" else "saturationRatio"]
     assert signal["value"] is None
     assert signal["status"] == "unobserved"
@@ -421,7 +422,49 @@ def test_captured_gp_errors_invalidate_observations_without_task_exception():
     assert collector.failures == ["GP sampling: submitJob: HTTP 500", "GP sampling: jobStatus job-1: timeout"]
     source = observations()
     source["samplingFailures"] = collector.failures
+    result, _ = emit(source)
+    assert result["status"] == "completed"
+    assert result["ruledEvaluation"]["previewSamplingFailures"] == 2
+    source["samplingFailures"] = ["missed database sample"]
     assert emit(source)[0]["status"] == "incomplete"
+
+
+def test_2026_10_28_ruling_matches_release_gate_scoring():
+    source = observations()
+    # Replace 200 ok requests in minute 0 with expected HTTP 413 OGC-API-Tiles problem+json refusals.
+    source["requests"][0]["buckets"][0]["count"] -= 5000
+    source["requests"][0]["buckets"].append(
+        dict(count=5000, durationMs=150, httpStatus=413, inBandError=True, protocol="OGC-API-Tiles")
+    )
+    # Spiky database pool utilization peaking at 1.0 with a trapezoid time-mean below 0.85.
+    for index, row in enumerate(source["metrics"]):
+        row["database"] = 1.0 if index in (10, 20) else 0.65
+        row["queueAgeSeconds"] = None
+    source["samplingFailures"] = ["GP sampling: submitJob: HTTP 500"]
+
+    result, _ = emit(source)
+    assert result["status"] == "completed"
+
+    # Raw signal values and thresholdVerdict stay raw for check_capacity_soak.py compatibility.
+    assert result["signals"]["availability"]["value"] == (4320000 - 5002) / 4320000
+    assert result["signals"]["availability"]["thresholdVerdict"]["passed"] is False
+    assert result["signals"]["errorRate"]["value"] == 5002 / 4320000
+    assert result["signals"]["saturationRatio"]["value"] == 1.0
+    assert result["signals"]["saturationRatio"]["thresholdVerdict"]["passed"] is False
+    assert result["signals"]["queueAgeSeconds"]["value"] is None
+    assert result["signals"]["queueAgeSeconds"]["status"] == "unobserved"
+
+    # Ruled evaluation matches honua-release/tools/capacity_observations.py gate_values().
+    ruled = result["ruledEvaluation"]
+    assert ruled["expectedRefusals"] == 5000
+    assert ruled["availability"] == (4320000 - 2) / 4320000
+    assert ruled["errorRate"] == 2 / 4320000
+    assert ruled["previewSignals"] == ["queueAgeSeconds"]
+    assert ruled["previewSamplingFailures"] == 1
+    assert ruled["saturation"]["worker"] == 0.2
+    expected_db_mean = (2 * 60 * (0.65 + 1.0) + 56 * 60 * 0.65) / 3600
+    assert ruled["saturation"]["databaseMean"] == pytest.approx(expected_db_mean)
+    assert ruled["saturation"]["databaseMean"] <= LOCK["thresholds"]["saturationRatio"]["value"]
 
 
 def test_queue_age_uses_the_time_of_the_observed_status_response(monkeypatch):

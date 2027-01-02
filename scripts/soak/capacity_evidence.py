@@ -38,6 +38,38 @@ def assert_candidate(candidate: str, source: str, checkout: str) -> None:
         raise ValueError("workflow source and checkout must both equal the manifest candidate commit")
 
 
+def _ruling_values(lock: dict, field: str) -> list:
+    return [value for ruling in lock.get("rulings", []) if isinstance(ruling, dict)
+            for value in ruling.get(field, [])]
+
+
+def expected_refusals(lock: dict) -> set[tuple[str, int]]:
+    return {(row["protocol"], row["httpStatus"]) for row in _ruling_values(lock, "expectedRefusals")}
+
+
+def preview_signals(lock: dict) -> set[str]:
+    return set(_ruling_values(lock, "previewSignals"))
+
+
+def preview_sampling_failure_prefixes(lock: dict) -> tuple[str, ...]:
+    return tuple(_ruling_values(lock, "previewSamplingFailurePrefixes"))
+
+
+def database_mean_ruling(lock: dict) -> bool:
+    return any(isinstance(ruling, dict) and ruling.get("databaseSaturation") == "time-mean"
+               for ruling in lock.get("rulings", []))
+
+
+def time_mean(rows, key: str, duration: float):
+    values = [row.get(key) for row in rows]
+    if not values or any(not isinstance(v, (float, int)) or isinstance(v, bool) or not math.isfinite(v) for v in values):
+        return None
+    samples = [(timestamp(row["at"]), row[key]) for row in rows]
+    if len(samples) == 1:
+        return samples[0][1]
+    return sum((b[0] - a[0]).total_seconds() * (a[1] + b[1]) / 2 for a, b in zip(samples, samples[1:])) / duration
+
+
 def failed(buckets) -> int:
     return sum(bucket["count"] for bucket in buckets if bucket["httpStatus"] >= 500 or bucket["inBandError"])
 
@@ -81,6 +113,13 @@ def receipt(lock: dict, lock_hash: str, source: dict, payload: bytes, artifact_u
     if count <= 0:
         raise ValueError("empty GA request population")
     errors = failed(buckets)
+    refusals = expected_refusals(lock)
+    refused = sum(
+        bucket["count"]
+        for bucket in buckets
+        if (bucket["httpStatus"] >= 500 or bucket["inBandError"])
+        and (bucket["protocol"], bucket["httpStatus"]) in refusals
+    )
 
     def percentile(fraction):
         return nearest_rank(buckets, fraction)
@@ -138,10 +177,39 @@ def receipt(lock: dict, lock_hash: str, source: dict, payload: bytes, artifact_u
                                observationPopulation=dict(kind="ratio", numerator=sum(v == target for v in observed), denominator=len(observed), sampleCount=len(observed)),
                                rawArtifactIds=references)
     ga_dimensions_exercised = all(w["status"] == "exercised" for name, w in exercised.items() if name not in PREVIEW_DIMENSIONS)
-    complete = (not source["samplingFailures"] and all(v is not None for v in values.values())
+    preview_sigs = preview_signals(lock)
+    failure_prefixes = preview_sampling_failure_prefixes(lock)
+    sampling_failures = source["samplingFailures"]
+    if isinstance(sampling_failures, list):
+        preview_failures = [
+            failure for failure in sampling_failures
+            if isinstance(failure, str) and failure_prefixes and failure.startswith(failure_prefixes)
+        ]
+        non_preview_failures = [
+            failure for failure in sampling_failures
+            if not (isinstance(failure, str) and failure_prefixes and failure.startswith(failure_prefixes))
+        ]
+    else:
+        preview_failures, non_preview_failures = [], [sampling_failures]
+    required_signals_observed = all(value is not None for name, value in values.items() if name not in preview_sigs)
+    complete = (not non_preview_failures and required_signals_observed
                 and ga_dimensions_exercised
                 and {event["dependency"] for event in recoveries} == {"worker", "database"}
                 and (drill is None or drill.get("passed") is True))
+    use_db_mean = database_mean_ruling(lock)
+    saturation_ruled = {
+        name: value for name, value in components.items() if not (use_db_mean and name == "database")
+    }
+    if use_db_mean:
+        saturation_ruled["databaseMean"] = time_mean(metrics, "database", duration)
+    ruled_evaluation = dict(
+        availability=(count - errors + refused) / count,
+        errorRate=(errors - refused) / count,
+        expectedRefusals=refused,
+        saturation=saturation_ruled,
+        previewSignals=sorted(preview_sigs),
+        previewSamplingFailures=len(preview_failures),
+    )
     preview_count = sum(bucket["count"] for bucket in preview_buckets)
     preview = dict(gp=dict(
         tier="preview", protocols=sorted(PREVIEW_PROTOCOLS), rawArtifactIds=references,
@@ -153,6 +221,7 @@ def receipt(lock: dict, lock_hash: str, source: dict, payload: bytes, artifact_u
                 lockSha256=lock_hash, observedRevision=source["observedRevision"], steadyStateSeconds=duration,
                 envelope=lock["supportedEnvelope"], producer=source["producer"], signals=signals, workloads=exercised,
                 gaPopulation=dict(excludedProtocols=sorted(PREVIEW_PROTOCOLS), requestCount=count, totalRequestCount=source["requestCount"]),
+                ruledEvaluation=ruled_evaluation,
                 previewEvidence=preview, faultDrill=drill,
                 signingIdentity="https://github.com/"+source["producer"]["workflowRef"],
                 signature="external:slsa-v1:capacity-evidence.zip",
