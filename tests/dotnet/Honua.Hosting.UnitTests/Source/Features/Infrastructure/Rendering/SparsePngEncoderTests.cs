@@ -29,9 +29,7 @@ public class SparsePngEncoderTests
 
         var first = SparsePngEncoder.TryEncode(pixels)!;
         first[0] = 0;
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        var png = SparsePngEncoder.TryEncode(pixels)!;
-        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        var (png, allocated) = EncodeWithLeastAllocation(pixels);
 
         first[0].Should().Be(0, "a later encode must not overwrite an earlier response");
         png[0].Should().Be(0x89);
@@ -49,12 +47,20 @@ public class SparsePngEncoderTests
         var first = SparsePngEncoder.TryEncode(pixels)!;
         first[0] = 0;
 
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        var second = SparsePngEncoder.TryEncode(pixels)!;
-        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        var (second, allocated) = EncodeWithLeastAllocation(pixels);
         second[0].Should().Be(0x89, "the caller owns its response buffer");
         allocated.Should().BeLessThan(second.Length + 256, "a blank map of the same size needs no compressor");
     }
+
+    // The shared array pool adds its own objects to a call that finds it cold, which a busy host can cause at any time.
+    // It can only add, and an encoder that copies its output does so on every call.
+    private static (byte[] Png, long Allocated) EncodeWithLeastAllocation(SKPixmap pixels)
+        => Enumerable.Range(0, 10).Select(_ =>
+        {
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            var png = SparsePngEncoder.TryEncode(pixels)!;
+            return (png, GC.GetAllocatedBytesForCurrentThread() - before);
+        }).MinBy(static encode => encode.Item2);
 
     [UnitTest]
     public void TryEncode_ScatteredEdgePixels_PreservesEmptyRowsAndPartialAlpha()

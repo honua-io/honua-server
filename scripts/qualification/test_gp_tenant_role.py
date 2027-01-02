@@ -100,7 +100,9 @@ mint_tenant_token tenant-a''', [])
 
     def test_tenant_scenario_provisions_the_role_before_submitting(self):
         source = HARNESS.read_text(encoding="utf-8")
-        body = re.search(r"^run_tenant_limits\(\) \{\n.*?^\}", source, re.M | re.S).group(0)
+        wrapper = re.search(r"^run_tenant_limits\(\) \{\n.*?^\}", source, re.M | re.S).group(0)
+        self.assertIn("run_tenant_limits_checks", wrapper)
+        body = re.search(r"^run_tenant_limits_checks\(\) \{\n.*?^\}", source, re.M | re.S).group(0)
         self.assertLess(body.index("provision_tenant_role"), body.index("tenant_curl"))
 
 

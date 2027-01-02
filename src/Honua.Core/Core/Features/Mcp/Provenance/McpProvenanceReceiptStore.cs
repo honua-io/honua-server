@@ -41,6 +41,21 @@ public sealed record McpProvenanceReceiptRecord
         ExpiresAt = ExpiresAt,
         Provenance = Envelope,
     };
+
+    public void EnsureValidForStorage()
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(ReceiptId);
+        ArgumentNullException.ThrowIfNull(TenantId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(ActorId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(ToolName);
+        McpProvenanceEnvelopeValidator.EnsureValid(Envelope);
+        if (!string.Equals(ReceiptId, Envelope.ReceiptId, StringComparison.Ordinal))
+        {
+            throw new ArgumentException(
+                $"ReceiptId '{ReceiptId}' must match envelope receipt_id '{Envelope.ReceiptId}'.",
+                nameof(ReceiptId));
+        }
+    }
 }
 
 public sealed record McpProvenanceReceiptAccessContext
@@ -263,7 +278,7 @@ public sealed class InMemoryMcpProvenanceReceiptStore : IMcpProvenanceReceiptSto
     {
         ArgumentNullException.ThrowIfNull(record);
         cancellationToken.ThrowIfCancellationRequested();
-        McpProvenanceEnvelopeValidator.EnsureValid(record.Envelope);
+        record.EnsureValidForStorage();
 
         lock (_gate)
         {

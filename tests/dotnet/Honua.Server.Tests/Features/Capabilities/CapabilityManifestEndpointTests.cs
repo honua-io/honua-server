@@ -1588,25 +1588,6 @@ public sealed partial class CapabilityManifestEndpointTests
             return snapshot is not null && string.Equals(snapshot.Etag, etag, StringComparison.Ordinal) ? snapshot : null;
         }
 
-        public async IAsyncEnumerable<MetadataV2EnvironmentRevision> ListCurrentRevisionsAsync(
-            IReadOnlyList<string> environments,
-            [EnumeratorCancellation] CancellationToken cancellationToken = default)
-        {
-            await Task.CompletedTask.ConfigureAwait(false);
-            if (!environments.Any(Matches))
-            {
-                yield break;
-            }
-
-            yield return new MetadataV2EnvironmentRevision
-            {
-                Environment = _snapshot.Graph.Environment,
-                Revision = _snapshot.Revision,
-                ETag = _snapshot.Etag,
-                ActivatedAt = _snapshot.LoadedAt
-            };
-        }
-
         private bool Matches(string environment)
             => string.Equals(environment, _snapshot.Graph.Environment, StringComparison.OrdinalIgnoreCase);
     }
