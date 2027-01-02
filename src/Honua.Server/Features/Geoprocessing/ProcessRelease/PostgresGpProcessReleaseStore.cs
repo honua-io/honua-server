@@ -255,7 +255,7 @@ internal sealed class PostgresGpProcessReleaseStore(
         => new()
         {
             Digest = reader.GetString(0),
-            Lock = GpProcessReleaseLock.Parse(reader.GetString(1)),
+            Lock = GpProcessReleaseLock.ParseStored(reader.GetString(1)),
             PublishedBy = reader.GetString(2),
             PublishedAt = new DateTimeOffset(DateTime.SpecifyKind(reader.GetFieldValue<DateTime>(3), DateTimeKind.Utc)),
         };

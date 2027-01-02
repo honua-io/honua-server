@@ -7,6 +7,7 @@ using System.Text;
 using FluentAssertions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
@@ -138,6 +139,66 @@ public sealed class GeoprocessingOutputArtifactDownloadHardeningTests
             && entry.Message.Contains(jobId, StringComparison.Ordinal)
             && entry.Message.Contains("artifact 0 ", StringComparison.Ordinal));
     }
+
+    [UnitTest]
+    public async Task DurableFeatureStream_SizeMismatch_ThrowsIntegrityExceptionNotUnavailable()
+    {
+        const string jobId = "job-size-mismatch";
+        var options = new GeoprocessingOutputStagingOptions { Enabled = true, StoreReference = "gp-outputs", KeyPrefix = "gp/outputs" };
+        var objectKey = GeoprocessingOutputObjectKeys.Build(options.KeyPrefix, jobId, 1, "features", "features.ndjson");
+        var streamRef = new DurableFeatureStream
+        {
+            JobId = jobId,
+            Attempt = 1,
+            ObjectKey = objectKey,
+            StoreReference = options.StoreReference,
+            Provider = CloudStorageProvider.Local,
+            Count = 1,
+            Bytes = 32,
+            Sha256 = new string('a', 64),
+        }.Serialize();
+        var job = CreateOwnedStreamJob(jobId, streamRef);
+        var jobs = Substitute.For<IExecutionJobStore>();
+        jobs.GetAsync(jobId, Arg.Any<CancellationToken>()).Returns(job);
+        var store = Substitute.For<IGeoprocessingOutputObjectStore>();
+        store.Provider.Returns(CloudStorageProvider.Local);
+        store.StoreReference.Returns(options.StoreReference);
+        store.GetInfoAsync(objectKey, Arg.Any<CancellationToken>())
+            .Returns(new GeoprocessingStagedObjectInfo(objectKey, 33, DateTimeOffset.UtcNow));
+
+        var act = async () =>
+        {
+            await foreach (var _ in DurableFeatureStream.ReadAsync(streamRef, job, jobs, store, options))
+            {
+            }
+        };
+
+        var thrown = await act.Should().ThrowAsync<InvalidOperationException>();
+        thrown.Which.Should().NotBeOfType<FeatureStreamUnavailableException>();
+        thrown.Which.Message.Should().Contain("size");
+    }
+
+    private static ExecutionJobRecord CreateOwnedStreamJob(string jobId, string streamRef) => new()
+    {
+        OperationId = jobId,
+        Status = ExecutionJobStatus.Succeeded,
+        AttemptCount = 1,
+        CreatedAt = DateTimeOffset.UtcNow,
+        UpdatedAt = DateTimeOffset.UtcNow,
+        ArtifactReferences = [streamRef],
+        Audit = new OperationAuditInfo
+        {
+            RequestedBy = "actor-1",
+            SubmitterSecurityContext = new JobSecurityContext("actor-1", "tenant-1", []),
+        },
+        Spec = new ExecutionJobSpec
+        {
+            Kind = ExecutionJobKind.Geoprocessing,
+            TargetKind = BatchComputeTargetKind.LocalProcess,
+            Backend = "local",
+            WorkloadName = "geometry.buffer",
+        },
+    };
 
     private static async Task<DefaultHttpContext> ExecuteFailingStreamDownloadAsync(
         string jobId,

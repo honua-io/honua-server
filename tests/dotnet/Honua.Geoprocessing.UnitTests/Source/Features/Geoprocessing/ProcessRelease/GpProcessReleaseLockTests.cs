@@ -386,6 +386,43 @@ public sealed class GpProcessReleaseLockTests
             .Which.Errors.Should().Contain($"managedPack.admissionLimits.{field} must be written as a JSON float");
     }
 
+    [Fact]
+    public void ParseStoredV2_AcceptsLegacyIntegerSpellingOfFloatAdmissionLimits()
+    {
+        var root = JsonNode.Parse(CommittedV2Lock)!.AsObject();
+        var limits = root["managedPack"]!["admissionLimits"]!.AsObject();
+        limits["maxAoiAreaKm2"] = JsonNode.Parse("500");
+        limits["fixedStartupOverheadSeconds"] = JsonNode.Parse("180");
+        limits["pixelResolutionM"] = JsonNode.Parse("10");
+        limits["estimatedSecondsPerTile"] = JsonNode.Parse("0");
+        var legacyJson = root.ToJsonString();
+
+        var strictParse = () => GpProcessReleaseLock.Parse(legacyJson);
+        strictParse.Should().Throw<GpProcessReleaseLockException>();
+
+        var stored = GpProcessReleaseLock.ParseStored(legacyJson);
+        stored.ManagedPack!.AdmissionLimits.MaxAoiAreaKm2.Should().Be(500.0);
+        stored.ManagedPack.AdmissionLimits.FixedStartupOverheadSeconds.Should().Be(180.0);
+        stored.ManagedPack.AdmissionLimits.PixelResolutionM.Should().Be(10.0);
+        stored.ManagedPack.AdmissionLimits.EstimatedSecondsPerTile.Should().Be(0.0);
+    }
+
+    [Theory]
+    [InlineData("estimatedSecondsPerTile", "-0.0")]
+    [InlineData("fixedStartupOverheadSeconds", "-0.0")]
+    [InlineData("estimatedSecondsPerTile", "-0.0e0")]
+    public void ParseV2_RejectsNegativeZeroInFloatAdmissionLimits(string field, string negativeZeroJson)
+    {
+        var root = JsonNode.Parse(CommittedV2Lock)!.AsObject();
+        root["managedPack"]!["admissionLimits"]!.AsObject()[field] = JsonNode.Parse(negativeZeroJson);
+        var json = root.ToJsonString();
+
+        var parse = () => GpProcessReleaseLock.Parse(json);
+
+        parse.Should().Throw<GpProcessReleaseLockException>()
+            .Which.Errors.Should().Contain($"managedPack.admissionLimits.{field} must not be negative zero");
+    }
+
     [Theory]
     [InlineData("maxAoiAreaKm2")]
     [InlineData("pixelResolutionM")]

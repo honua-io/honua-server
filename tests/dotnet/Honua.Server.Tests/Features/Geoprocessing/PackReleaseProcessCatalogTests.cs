@@ -49,11 +49,11 @@ public sealed class PackReleaseProcessCatalogTests
 
         fixture.Clock.Advance(TimeSpan.FromSeconds(16));
         fixture.NextFailure = null;
-        fixture.Catalog.GetProcess("honua.gpu.raster_ops").Should().NotBeNull();
         var deadline = DateTime.UtcNow.AddSeconds(5);
         while (fixture.Store.ReceivedCalls().Count(static c => c.GetMethodInfo().Name == nameof(IGpProcessReleaseStore.ListBindingsAsync)) < 2
             && DateTime.UtcNow < deadline)
         {
+            fixture.Catalog.GetProcess("honua.gpu.raster_ops").Should().NotBeNull();
             await Task.Delay(10);
         }
 

@@ -52,7 +52,11 @@ public sealed record GpProcessReleaseLock
 
     public string ToIndentedJson() => Encoding.UTF8.GetString(Serialize(indented: true)) + "\n";
 
-    public static GpProcessReleaseLock Parse(string json)
+    public static GpProcessReleaseLock Parse(string json) => ParseCore(json, FloatSpelling.StrictJsonFloat);
+
+    public static GpProcessReleaseLock ParseStored(string json) => ParseCore(json, FloatSpelling.AllowLegacyInteger);
+
+    private static GpProcessReleaseLock ParseCore(string json, FloatSpelling floatSpelling)
     {
         ArgumentNullException.ThrowIfNull(json);
         JsonDocument document;
@@ -74,7 +78,7 @@ public sealed record GpProcessReleaseLock
             }
 
             var errors = new List<string>();
-            var result = new LockReader(errors).Read(root);
+            var result = new LockReader(errors, floatSpelling).Read(root);
             if (errors.Count > 0 || result is null)
             {
                 throw new GpProcessReleaseLockException(errors);
@@ -407,7 +411,13 @@ public sealed record GpProcessReleaseLock
         writer.WriteRawValue(formatted, skipInputValidation: true);
     }
 
-    private sealed class LockReader(List<string> errors)
+    private enum FloatSpelling
+    {
+        StrictJsonFloat,
+        AllowLegacyInteger,
+    }
+
+    private sealed class LockReader(List<string> errors, FloatSpelling floatSpelling)
     {
         private static readonly string[] RootKeys =
         [
@@ -785,11 +795,20 @@ public sealed record GpProcessReleaseLock
                 return 0.0;
             }
 
-            var raw = value.GetRawText();
-            if (!raw.Contains('.', StringComparison.Ordinal) && !raw.Contains('e', StringComparison.OrdinalIgnoreCase))
+            if (floatSpelling == FloatSpelling.StrictJsonFloat)
             {
-                errors.Add($"{Join(path, name)} must be written as a JSON float");
-                return 0.0;
+                var raw = value.GetRawText();
+                if (!raw.Contains('.', StringComparison.Ordinal) && !raw.Contains('e', StringComparison.OrdinalIgnoreCase))
+                {
+                    errors.Add($"{Join(path, name)} must be written as a JSON float");
+                    return 0.0;
+                }
+
+                if (parsed == 0.0 && double.IsNegative(parsed))
+                {
+                    errors.Add($"{Join(path, name)} must not be negative zero");
+                    return 0.0;
+                }
             }
 
             return parsed;

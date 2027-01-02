@@ -163,13 +163,16 @@ For `honua.gp-process-release-lock/v2` locks:
   (`estimatedSecondsPerTile`, `fixedStartupOverheadSeconds`, `maxAoiAreaKm2`, `pixelResolutionM`)
   must be written as JSON floats (containing `.` or an exponent) below `1e15` and use Python's
   `json.dumps(float(x))` format: whole-valued numbers keep `.0` (for example `180.0`, `500.0`,
-  `10.0`), scientific notation uses lowercase `e` (for example `1e-05`), and `-0.0` is normalized
-  to `0.0`. Both .NET and Python implementations must serialize those four fields as JSON floats
-  so their digests match byte-for-byte.
-- Previously published `v2` releases keep their stored `lock_digest` and continue to load because
-  stored canonical JSON already contains every required field; republishing the same `v2` lock
-  under these canonicalization rules produces a new release digest, and `GpReproduceCommand` will
-  report a mismatch against evidence recorded before the change.
+  `10.0`), scientific notation uses lowercase `e` (for example `1e-05`), and negative zero
+  (`-0.0`) is rejected when parsing a lock (normalized to `0.0` only if constructed in code). Both
+  .NET and Python implementations must serialize those four fields as JSON floats so their digests
+  match byte-for-byte.
+- Previously published `v2` releases keep their stored `lock_digest` and continue to load from the
+  release store via `GpProcessReleaseLock.ParseStored`, which still accepts the legacy integer
+  spelling for those four fields. Republishing the same `v2` lock with float spelling produces a
+  new release digest; `GpReproduceCommand` reports that an old lock file with integer spelling
+  could not be read, whereas a lock file rewritten with float spelling fails with a digest mismatch
+  against evidence recorded before the change.
 
 ## Command
 

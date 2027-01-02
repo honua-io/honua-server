@@ -135,8 +135,17 @@ internal sealed record DurableFeatureStream
     {
         var descriptor = await AuthorizeDescriptorAsync(request, cancellationToken).ConfigureAwait(false);
         var info = await request.Store.GetInfoAsync(descriptor.ObjectKey, cancellationToken).ConfigureAwait(false);
-        if (info is null || info.SizeBytes != descriptor.Bytes
-            || !await request.Store.TryAcquireReadLeaseAsync(descriptor.ObjectKey, request.Options.ReadLeaseDuration, cancellationToken).ConfigureAwait(false))
+        if (info is null)
+        {
+            throw new FeatureStreamUnavailableException("The shared feature stream is unavailable.");
+        }
+
+        if (info.SizeBytes != descriptor.Bytes)
+        {
+            throw new InvalidOperationException("The feature stream size does not match the published immutable receipt.");
+        }
+
+        if (!await request.Store.TryAcquireReadLeaseAsync(descriptor.ObjectKey, request.Options.ReadLeaseDuration, cancellationToken).ConfigureAwait(false))
         {
             throw new FeatureStreamUnavailableException("The shared feature stream is unavailable.");
         }
