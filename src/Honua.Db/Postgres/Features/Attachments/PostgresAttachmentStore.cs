@@ -175,11 +175,12 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
     {
         AgentFeatureWriteGuard.EnsureAllowed();
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        return await UpdateAttachmentRowAsync(connection, transaction: null, layerId, featureId, attachment, cancellationToken)
+        var (updated, _) = await UpdateAttachmentRowAsync(connection, transaction: null, layerId, featureId, attachment, cancellationToken)
             .ConfigureAwait(false);
+        return updated;
     }
 
-    private async Task<Attachment> UpdateAttachmentRowAsync(
+    private async Task<(Attachment Updated, string PreviousStoragePath)> UpdateAttachmentRowAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction? transaction,
         int layerId,
@@ -207,10 +208,10 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
             throw new ResourceNotFoundException($"Attachment {attachment.Id} not found for update");
         }
 
-        return ReadAttachment(reader);
+        return (ReadAttachment(reader), reader.GetString(10));
     }
 
-    private async Task<Attachment> UpdateWithinQuotaAsync(
+    private async Task<(Attachment Updated, string PreviousStoragePath)> UpdateWithinQuotaAsync(
         int layerId,
         long featureId,
         Attachment attachment,
@@ -222,10 +223,21 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
             new AttachmentPublicationTransaction(connection, transaction, cancellationToken),
             attachment,
             excludedId: attachment.Id).ConfigureAwait(false);
-        var updated = await UpdateAttachmentRowAsync(connection, transaction, layerId, featureId, attachment, cancellationToken)
+        var result = await UpdateAttachmentRowAsync(connection, transaction, layerId, featureId, attachment, cancellationToken)
             .ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
-        return updated;
+        return result;
+    }
+
+    private async Task<(Attachment Updated, string PreviousStoragePath)> UpdateAttachmentWithoutQuotaAsync(
+        int layerId,
+        long featureId,
+        Attachment attachment,
+        CancellationToken cancellationToken)
+    {
+        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return await UpdateAttachmentRowAsync(connection, transaction: null, layerId, featureId, attachment, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     public async Task<Attachment> UpdateKeywordsAsync(
@@ -319,10 +331,11 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
             keywords);
 
         Attachment updated;
+        string previousStoragePath;
         try
         {
-            updated = _attachmentLimits is null
-                ? await UpdateAsync(layerId, featureId, updatedAttachment, cancellationToken).ConfigureAwait(false)
+            (updated, previousStoragePath) = _attachmentLimits is null
+                ? await UpdateAttachmentWithoutQuotaAsync(layerId, featureId, updatedAttachment, cancellationToken).ConfigureAwait(false)
                 : await UpdateWithinQuotaAsync(layerId, featureId, updatedAttachment, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception updateException) when (updateException is not OutOfMemoryException)
@@ -340,20 +353,20 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
 
         // Delete the superseded blob outside the update catch block so a timeout or cancellation
         // here cannot trigger compensating deletion of the newly committed object.
-        if (!string.Equals(existing.StoragePath, updated.StoragePath, StringComparison.Ordinal))
+        if (!string.Equals(previousStoragePath, updated.StoragePath, StringComparison.Ordinal))
         {
             try
             {
-                var deleted = await RequireFileStorage().DeleteAsync(existing.StoragePath, cancellationToken).ConfigureAwait(false);
+                var deleted = await RequireFileStorage().DeleteAsync(previousStoragePath, cancellationToken).ConfigureAwait(false);
                 if (!deleted)
                 {
-                    AttachmentLog.AttachmentFileMissing(_logger, existing.StoragePath, layerId, featureId);
+                    AttachmentLog.AttachmentFileMissing(_logger, previousStoragePath, layerId, featureId);
                 }
             }
             catch (OperationCanceledException ex)
             {
                 await RecordOrphanAsync(
-                    existing.StoragePath,
+                    previousStoragePath,
                     layerId,
                     featureId,
                     AttachmentOrphanKind.UndeletedObject,
@@ -363,9 +376,9 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
             // codeql[cs/catch-of-all-exceptions]: any storage failure becomes an orphan record so the committed metadata update is not rolled back
             catch (Exception ex)
             {
-                AttachmentLog.AttachmentFileDeleteFailed(_logger, ex, existing.StoragePath);
+                AttachmentLog.AttachmentFileDeleteFailed(_logger, ex, previousStoragePath);
                 await RecordOrphanAsync(
-                    existing.StoragePath,
+                    previousStoragePath,
                     layerId,
                     featureId,
                     AttachmentOrphanKind.UndeletedObject,
