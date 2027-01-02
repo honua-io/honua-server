@@ -1,9 +1,15 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.SharedCaching;
 using Honua.TestKit.Attributes;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
 using static Honua.Hosting.UnitTests.Features.SharedCaching.PurgeBackedFixtures;
 
 namespace Honua.Hosting.UnitTests.Features.SharedCaching;
@@ -24,6 +30,38 @@ public sealed class TileGenerationTests
     [UnitTest]
     public void Address_LayerWithoutGeneration_KeepsTheTemplate()
         => TileGeneration.Address("tile/{z}/{y}/{x}.pbf", null).Should().Be("tile/{z}/{y}/{x}.pbf");
+
+    [UnitTheory]
+    [InlineData("acme", "3-12")]
+    [InlineData("honua", null)]
+    public async Task Advertise_CustomManagedSchema_AddressesOnlyTheTableInThatSchema(string bindingSchema, string? expected)
+    {
+        var changes = Substitute.For<IChangeTracker>();
+        changes.GetLayerGenerationAsync(7, Arg.Any<CancellationToken>()).Returns(12L);
+        var context = new DefaultHttpContext
+        {
+            RequestServices = new ServiceCollection().AddSingleton(changes).BuildServiceProvider()
+        };
+
+        var generation = await TileGeneration.AdvertiseAsync(context, FeaturesTableIn(bindingSchema), CancellationToken.None);
+
+        generation.Should().Be(expected);
+    }
+
+    private static TileGenerationTarget FeaturesTableIn(string schema)
+    {
+        var graph = JsonSerializer.Deserialize($$$"""
+            {"revision":3,
+             "services":[{"metadata":{"id":"svc","name":"svc"}}],
+             "resources":[{"metadata":{"id":"res","name":"res"},"storageBindingIds":["bind"]}],
+             "storageBindings":[{"metadata":{"id":"bind"},"resourceId":"res","storageType":"relational-table",
+               "locator":"{{{schema}}}.features","storageLayerId":7,
+               "options":{"attributesColumn":"attributes","layerDiscriminatorColumn":"layer_id"}}],
+             "publications":[{"metadata":{"id":"pub"},"resourceId":"res","serviceId":"svc"}]}
+            """, MetadataV2JsonContext.Default.MetadataV2Graph)!;
+        var snapshot = new MetadataV2GraphSnapshot(graph, "etag", DateTimeOffset.UnixEpoch).WithManagedFeatureSchema("acme");
+        return new TileGenerationTarget(snapshot, snapshot.Graph.Publications[0], StorageLayerId: 7);
+    }
 
     [UnitTest]
     public async Task Apply_TileAtCurrentGenerationWhilePurgesReachTheCdn_GetsTheGenerationLifetimeAndStaysOutOfProcessCaches()

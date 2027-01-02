@@ -16,6 +16,7 @@ public sealed class CachingMetadataV2GraphProvider : IMetadataV2GraphProvider
     private readonly Func<CancellationToken, ValueTask<MetadataV2GraphSnapshot>> _loadCurrent;
     private readonly IConfigurationGenerationSource? _generationSource;
     private readonly CatalogRevisionLagTracker? _revisionLagTracker;
+    private readonly string? _managedFeatureSchema;
 
     public CachingMetadataV2GraphProvider(
         IMetadataV2GraphProvider inner,
@@ -58,6 +59,7 @@ public sealed class CachingMetadataV2GraphProvider : IMetadataV2GraphProvider
     {
         _generationSource = configuration.GenerationSource;
         _revisionLagTracker = configuration.RevisionLagTracker;
+        _managedFeatureSchema = configuration.ManagedFeatureSchema;
     }
 
     public async ValueTask<MetadataV2GraphSnapshot> GetCurrentAsync(CancellationToken cancellationToken = default)
@@ -81,7 +83,8 @@ public sealed class CachingMetadataV2GraphProvider : IMetadataV2GraphProvider
             GeneratedAt = snapshot.Graph.GeneratedAt,
             LoadedAt = snapshot.LoadedAt,
         });
-        return snapshot;
+        // The cached snapshot is shared, and the request that loaded it may have used another feature schema.
+        return _managedFeatureSchema is null ? snapshot : snapshot.WithManagedFeatureSchema(_managedFeatureSchema);
     }
 
     public ValueTask<MetadataV2GraphSnapshot?> GetByRevisionAsync(long revision, CancellationToken cancellationToken = default)

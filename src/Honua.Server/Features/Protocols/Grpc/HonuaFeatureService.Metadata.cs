@@ -258,8 +258,9 @@ internal sealed partial class HonuaFeatureService
             result.UploadAttachments = await MetadataEditAllowedAsync(layer, context, AuthorizationOperation.Update).ConfigureAwait(false);
             result.DeleteAttachments = await MetadataEditAllowedAsync(layer, context, AuthorizationOperation.Delete).ConfigureAwait(false);
         }
-        var binding = layer.Snapshot?.ResolveStorageBinding(layer.Publication);
-        if (binding is null || !FeatureStorageMapping.FromMetadata(layer.Resource, binding).SupportsManagedWrites)
+        if (layer.Snapshot is not { } snapshot
+            || snapshot.ResolveStorageBinding(layer.Publication) is not { } binding
+            || !FeatureStorageMapping.FromMetadata(layer.Resource, binding).SupportsManagedWritesInSchema(snapshot.ManagedFeatureSchema))
         {
             return result;
         }

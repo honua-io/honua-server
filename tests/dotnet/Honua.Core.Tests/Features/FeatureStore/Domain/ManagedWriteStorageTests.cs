@@ -84,10 +84,33 @@ public sealed class ManagedWriteStorageTests
             {"sourceBacked":true,"schemaName":"external_schema","tableName":"features",
              "attributesColumn":"attributes","layerDiscriminatorColumn":"layer_id"}
             """);
-        var snapshot = Snapshot(node);
+        var snapshot = Snapshot(node).WithManagedFeatureSchema("honua");
 
         ManagedWriteStorage.SourceTableOf(snapshot, Publication(snapshot, "p-src"))
             .Should().Be("external_schema.features");
+    }
+
+    [UnitTheory]
+    [Operation(Operations.Create)]
+    [InlineData("acme", null)]
+    [InlineData("honua", "honua.features")]
+    public void SourceTableOf_CustomManagedSchema_ServesOnlyTheTableInThatSchema(string bindingSchema, string? expected)
+    {
+        var node = JsonNode.Parse(Graph)!;
+        var binding = node["storageBindings"]![0]!;
+        binding["connectionId"] = null;
+        binding["locator"] = $"{bindingSchema}.features";
+        binding["options"] = new JsonObject
+        {
+            ["sourceBacked"] = true,
+            ["schemaName"] = bindingSchema,
+            ["tableName"] = "features",
+            ["attributesColumn"] = "attributes",
+            ["layerDiscriminatorColumn"] = "layer_id"
+        };
+        var snapshot = Snapshot(node).WithManagedFeatureSchema("acme");
+
+        ManagedWriteStorage.SourceTableOf(snapshot, Publication(snapshot, "p-src")).Should().Be(expected);
     }
 
     [UnitTest]

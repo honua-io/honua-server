@@ -38,23 +38,20 @@ public sealed record FeatureStorageMapping(
         && sourceBacked);
 
     public const string ManagedFeaturesTableName = "features";
-    public const string DefaultManagedFeatureSchema = "honua";
 
-    // The shared feature table the server writes, keyed by layer.
-    public bool IsManagedFeatureTable => IsManagedFeatureTableInSchema(DefaultManagedFeatureSchema);
-
+    // The shared feature table the server writes, keyed by layer. Another schema can hold a table of the same name
+    // and shape, which is a source table; quoted PostgreSQL schemas are case-distinct. Without a known managed
+    // schema the name and shape decide.
     public bool IsManagedFeatureTableInSchema(string? managedSchema) =>
         !IsSqlQuery
         && ManagedFeaturesTableName.Equals(TableName, StringComparison.OrdinalIgnoreCase)
         && string.Equals(AttributesColumn, "attributes", StringComparison.OrdinalIgnoreCase)
         && string.Equals(LayerDiscriminatorColumn, "layer_id", StringComparison.OrdinalIgnoreCase)
         && (string.IsNullOrWhiteSpace(SchemaName)
-            || (!string.IsNullOrWhiteSpace(managedSchema)
-                && string.Equals(SchemaName.Trim(), managedSchema.Trim(), StringComparison.OrdinalIgnoreCase)));
+            || string.IsNullOrWhiteSpace(managedSchema)
+            || string.Equals(SchemaName.Trim(), managedSchema.Trim(), StringComparison.Ordinal));
 
     // A managed write against a layer published over an arbitrary source table is not readable back, so the protocols must refuse it.
-    public bool SupportsManagedWrites => SupportsManagedWritesInSchema(DefaultManagedFeatureSchema);
-
     public bool SupportsManagedWritesInSchema(string? managedSchema) =>
         !IsSqlQuery && (!IsSourceBacked || (IsManagedFeatureTableInSchema(managedSchema) && LayerDiscriminatorValue.HasValue));
 
