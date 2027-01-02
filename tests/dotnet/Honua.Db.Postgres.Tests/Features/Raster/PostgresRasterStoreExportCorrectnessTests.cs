@@ -194,6 +194,46 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
     }
 
     [IntegrationTest]
+    public async Task ExportImageAsync_ClipInTwoPartsAcrossTheAntimeridian_KeepsTheGapBetweenTheParts()
+    {
+        var schemaName = await CreateIsolatedRasterSchemaAsync();
+        try
+        {
+            var rasterId = await InsertGridRasterAsync(
+                schemaName,
+                "global-two-part-clip",
+                new RasterGrid(
+                    "'16BSI'::text, 0, -1",
+                    "ARRAY[[0,1,2,3],[4,5,6,7],[8,9,10,11],[12,13,14,15]]::double precision[][]")
+                {
+                    Side = 4,
+                    Georeference = "-180, 90, 90, -45, 0, 0, 4326"
+                });
+            var eastAndWest = new GeometryFactory().BuildGeometry(
+            [
+                new WKBReader().Read(CreateEnvelopeWkb((90, 0, 180, 90))),
+                new WKBReader().Read(CreateEnvelopeWkb((-180, 0, -90, 90)))
+            ]);
+
+            var exported = await CreateStore(schemaName).ExportImageAsync(
+                LayerId,
+                rasterId,
+                new RasterQuery
+                {
+                    OutputFormat = RasterFormat.TIFF,
+                    ClipRegion = new RasterClipRegion { Geometry = new WKBWriter().Write(eastAndWest), Srid = 4326 }
+                });
+
+            var (_, values) = await ReadBandValuesAsync(schemaName, exported.Data);
+            values.Should().Be("{{0,-1,-1,3},{4,-1,-1,7}}");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
     public async Task ExportImageAsync_WholeCellTrimBesideTheRaster_ReturnsNoData()
     {
         var schemaName = await CreateIsolatedRasterSchemaAsync();

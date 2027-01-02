@@ -103,19 +103,76 @@ public sealed partial class OgcCoveragesEndpointsTests
         count.Should().Be((long)width * height);
     }
 
-    [IntegrationTest]
+    // The store exports a window across the antimeridian at the width of the whole globe.
+    [IntegrationTheory]
+    [InlineData("subset=Lon(170:-170),Lat(0:10)&resolution=0.04")]
+    [InlineData("subset=Lon(170:-170),Lat(0:10)&scale-factor=1")]
+    [InlineData("subset=Lon(170:-170),Lat(0:10)")]
+    [InlineData("bbox=170,0,-170,10&resolution=0.04")]
+    [InlineData("bbox=170,0,-170,10")]
     [Operation(Operations.Export)]
     [Endpoint("GET /ogc/coverages/collections/{collectionId}/coverage")]
-    public async Task Coverages_GetCoverage_AntimeridianSubsetWithResolution_ComputesWrappedWidth()
+    public async Task Coverages_GetCoverage_AntimeridianWindowExportedOverTheSizeLimit_IsRefusedBeforeExport(string window)
     {
-        var globalRaster = CreateRasterInfo() with
+        UseGlobalRasterWiderThanTheSizeLimit();
+
+        using var response = await _fixture.Client.GetAsync(
+            $"/ogc/coverages/collections/{WebAppFixture.TestLayerId}/coverage?{window}");
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
+        body.Should().Contain("8192");
+        _exportQueries.Should().BeEmpty();
+    }
+
+    [IntegrationTheory]
+    [InlineData("subset=Lon(170:-170),Lat(0:10)&resolution=0.05", 2)]
+    [InlineData("bbox=170,0,-170,10&resolution=0.05", 2)]
+    [InlineData("subset=Lon(160:180),Lat(0:10)&resolution=0.04", 1)]
+    [InlineData("subset=Lon(160:180),Lat(0:10)", 1)]
+    [Operation(Operations.Export)]
+    [Endpoint("GET /ogc/coverages/collections/{collectionId}/coverage")]
+    public async Task Coverages_GetCoverage_WindowExportedWithinTheSizeLimit_IsExported(string window, int clipParts)
+    {
+        UseGlobalRasterWiderThanTheSizeLimit();
+
+        using var response = await _fixture.Client.GetAsync(
+            $"/ogc/coverages/collections/{WebAppFixture.TestLayerId}/coverage?{window}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        var clip = _exportQueries.Should().ContainSingle().Subject.ClipRegion;
+        new WKBReader().Read(clip!.Value.Geometry).NumGeometries.Should().Be(clipParts);
+    }
+
+    [IntegrationTheory]
+    [InlineData("subset=Lon(170:-170),Lat(0:10)&resolution=0.04")]
+    [InlineData("bbox=170,0,-170,10&resolution=0.04")]
+    [Operation(Operations.Export)]
+    [Endpoint("GET /ogc/coverages/collections/{collectionId}/coverage")]
+    public async Task Coverages_GetCoverage_AntimeridianWindowOnARegionalRaster_IsSizedByTheRaster(string window)
+    {
+        UseRasterFromLongitude(160);
+
+        using var response = await _fixture.Client.GetAsync(
+            $"/ogc/coverages/collections/{WebAppFixture.TestLayerId}/coverage?{window}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        _exportQueries.Should().ContainSingle();
+    }
+
+    private void UseGlobalRasterWiderThanTheSizeLimit() => UseRasterFromLongitude(-180);
+
+    private void UseRasterFromLongitude(int west)
+    {
+        const int cellsPerDegree = 25;
+        var raster = CreateRasterInfo() with
         {
-            Width = 9000,
+            Width = (180 - west) * cellsPerDegree,
             Height = 4500,
-            GeoTransform = [-180.0, 0.04, 0, 90.0, 0, -0.04],
+            GeoTransform = [west, 0.04, 0, 90.0, 0, -0.04],
             Extent = new RasterExtent
             {
-                XMin = -180.0,
+                XMin = west,
                 YMin = -90.0,
                 XMax = 180.0,
                 YMax = 90.0,
@@ -123,20 +180,7 @@ public sealed partial class OgcCoveragesEndpointsTests
             }
         };
         _rasterStore.GetPrimaryRasterInfoAsync(WebAppFixture.TestLayerId, Arg.Any<CancellationToken>())
-            .Returns(Task.FromResult<RasterInfo?>(globalRaster));
-
-        using var response = await _fixture.Client.GetAsync(
-            $"/ogc/coverages/collections/{WebAppFixture.TestLayerId}/coverage?subset=Lon(170:-170),Lat(0:10)&resolution=0.04");
-
-        var content = await response.Content.ReadAsStringAsync();
-        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
-        var query = _exportQueries.Should().ContainSingle().Subject;
-        query.PixelSize.Should().NotBeNull();
-        query.PixelSize!.Value.Width.Should().BeApproximately(0.04, 1e-9);
-        query.ClipRegion.Should().NotBeNull();
-        var geometry = new WKBReader().Read(query.ClipRegion!.Value.Geometry);
-        geometry.GeometryType.Should().Be("MultiPolygon");
-        geometry.NumGeometries.Should().Be(2);
+            .Returns(Task.FromResult<RasterInfo?>(raster));
     }
 
     [IntegrationTest]

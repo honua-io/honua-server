@@ -13,7 +13,6 @@ using Honua.Protocols.Ogc.Api.Coverages.Models;
 using Honua.Protocols.Ogc.Common;
 using Honua.ServiceDefaults;
 using Microsoft.Extensions.DependencyInjection;
-using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
 
 namespace Honua.Protocols.Ogc.Api.Coverages.Handlers;
@@ -24,10 +23,8 @@ internal sealed partial class OgcCoveragesHandler
     {
         public required string CollectionId { get; init; }
         public required RasterInfo Raster { get; init; }
-        public required IReadOnlyDictionary<string, CrsDefinition> SupportedCrs { get; init; }
         public required int StorageSrid { get; init; }
         public required RasterQuery Query { get; init; }
-        public OgcCoverageSpatialSubset.Bounds? SpatialSubset { get; init; }
     }
 
     private async Task<IResult> ServeZarrCoverageAsync(
@@ -175,26 +172,15 @@ internal sealed partial class OgcCoveragesHandler
             return null;
         }
 
-        var geometry = new WKBReader().Read(clip.Geometry);
-        var clipSrid = clip.Srid ?? storageSrid;
-        var totalWidth = 0.0;
-        var maxHeight = 0.0;
-        for (var i = 0; i < geometry.NumGeometries; i++)
+        if (await ResolveExportedClipBoundsAsync(clip, storageSrid, cancellationToken).ConfigureAwait(false) is not { } bounds)
         {
-            var part = await EstimateGeometryGridPartAsync(
-                (raster, storageSrid, clipSrid),
-                geometry.GetGeometryN(i).EnvelopeInternal,
-                cancellationToken).ConfigureAwait(false);
-            if (!part.HasValue)
-            {
-                return null;
-            }
-
-            totalWidth += part.Value.Width;
-            maxHeight = Math.Max(maxHeight, part.Value.Height);
+            return null;
         }
 
-        return double.IsFinite(totalWidth) && double.IsFinite(maxHeight) ? (totalWidth, maxHeight) : null;
+        var extent = raster.Extent!.Value;
+        var width = CountNativeCells((bounds.MinX, bounds.MaxX), (extent.XMin, extent.XMax), raster.Width);
+        var height = CountNativeCells((bounds.MinY, bounds.MaxY), (extent.YMin, extent.YMax), raster.Height);
+        return double.IsFinite(width) && double.IsFinite(height) ? (width, height) : null;
     }
 
     private static bool HasAxisAlignedNativeGrid(RasterInfo raster, int storageSrid)
@@ -207,35 +193,70 @@ internal sealed partial class OgcCoveragesHandler
            // codeql[cs/equality-on-floats]: exact zero shear means an axis-aligned grid; a tolerance would serve a rotated grid as north-up
            (raster.GeoTransform is not { Length: >= 6 } transform || (transform[2] == 0 && transform[4] == 0));
 
-    private async ValueTask<(double Width, double Height)?> EstimateGeometryGridPartAsync(
-        (RasterInfo Raster, int StorageSrid, int ClipSrid) target,
-        Envelope envelope,
+    private static double CountNativeCells((double Min, double Max) window, (double Min, double Max) extent, int cells)
+    {
+        var span = extent.Max - extent.Min;
+        return Math.Ceiling((Math.Clamp(window.Max, extent.Min, extent.Max) - extent.Min) / span * cells) -
+               Math.Floor((Math.Clamp(window.Min, extent.Min, extent.Max) - extent.Min) / span * cells);
+    }
+
+    private async ValueTask<(double Width, double Height)?> ResolveExportedClipSizeAsync(
+        CoverageScalingInput input,
+        RasterClipRegion clip,
         CancellationToken cancellationToken)
     {
-        var extent = target.Raster.Extent!.Value;
-        var bounds = target.ClipSrid == target.StorageSrid
-            ? (MinX: envelope.MinX, MinY: envelope.MinY, MaxX: envelope.MaxX, MaxY: envelope.MaxY)
-            : await _coordinateTransformService.TransformExtentAsync(
-                envelope.MinX, envelope.MinY, envelope.MaxX, envelope.MaxY,
-                target.ClipSrid, target.StorageSrid, cancellationToken).ConfigureAwait(false);
-        if (!bounds.HasValue)
+        if (await ResolveExportedClipBoundsAsync(clip, input.StorageSrid, cancellationToken).ConfigureAwait(false) is not { } bounds)
         {
             return null;
         }
 
-        if (bounds.Value.MaxX <= extent.XMin || bounds.Value.MinX >= extent.XMax ||
-            bounds.Value.MaxY <= extent.YMin || bounds.Value.MinY >= extent.YMax)
+        var (width, height) = (bounds.Width, bounds.Height);
+        if (bounds.IsSplit && HasAxisAlignedNativeGrid(input.Raster, input.StorageSrid))
         {
-            return (0.0, 0.0);
+            // The box around both halves spans the globe; the export is no larger than the raster it is cut from.
+            var extent = input.Raster.Extent!.Value;
+            width = Math.Min(width, extent.XMax - extent.XMin);
+            height = Math.Min(height, extent.YMax - extent.YMin);
         }
 
-        var nativeWidth = extent.XMax - extent.XMin;
-        var nativeHeight = extent.YMax - extent.YMin;
-        var width = Math.Ceiling((Math.Clamp(bounds.Value.MaxX, extent.XMin, extent.XMax) - extent.XMin) / nativeWidth * target.Raster.Width) -
-                    Math.Floor((Math.Clamp(bounds.Value.MinX, extent.XMin, extent.XMax) - extent.XMin) / nativeWidth * target.Raster.Width);
-        var height = Math.Ceiling((Math.Clamp(bounds.Value.MaxY, extent.YMin, extent.YMax) - extent.YMin) / nativeHeight * target.Raster.Height) -
-                     Math.Floor((Math.Clamp(bounds.Value.MinY, extent.YMin, extent.YMax) - extent.YMin) / nativeHeight * target.Raster.Height);
-        return double.IsFinite(width) && double.IsFinite(height) ? (width, height) : null;
+        return IsFinitePositive(width) && IsFinitePositive(height) ? (width, height) : null;
+    }
+
+    private readonly record struct ClipBounds(double MinX, double MinY, double MaxX, double MaxY)
+    {
+        public bool IsSplit { get; init; }
+        public double Width => MaxX - MinX;
+        public double Height => MaxY - MinY;
+    }
+
+    // The store crops the output to one box around every clip part, so a window across the antimeridian
+    // is exported with the gap between its two halves and must be sized with it.
+    private async ValueTask<ClipBounds?> ResolveExportedClipBoundsAsync(
+        RasterClipRegion clip,
+        int storageSrid,
+        CancellationToken cancellationToken)
+    {
+        var geometry = new WKBReader().Read(clip.Geometry);
+        ClipBounds? exported = null;
+        for (var i = 0; i < geometry.NumGeometries; i++)
+        {
+            var part = geometry.GetGeometryN(i).EnvelopeInternal;
+            var transformed = await _coordinateTransformService.TransformExtentAsync(
+                part.MinX, part.MinY, part.MaxX, part.MaxY,
+                clip.Srid ?? storageSrid, storageSrid, cancellationToken).ConfigureAwait(false);
+            if (transformed is not { } box)
+            {
+                return null;
+            }
+
+            exported = exported is { } known
+                ? new ClipBounds(
+                    Math.Min(known.MinX, box.MinX), Math.Min(known.MinY, box.MinY),
+                    Math.Max(known.MaxX, box.MaxX), Math.Max(known.MaxY, box.MaxY)) { IsSplit = true }
+                : new ClipBounds(box.MinX, box.MinY, box.MaxX, box.MaxY);
+        }
+
+        return exported;
     }
 
     private async ValueTask<(double Width, double Height)> ResolveDerivedOutputDimensionsAsync(
