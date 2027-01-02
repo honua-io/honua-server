@@ -147,6 +147,69 @@ public sealed class TenantLifecycleServiceTests
             .Outcome.Should().Be(TenantLifecycleOutcome.Invalid);
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task LifecycleTransitions_WhenCallerTokenCancelsAfterCatalogCommit_StillRecordsAuditEvent()
+    {
+        using var createCts = new CancellationTokenSource();
+        using var suspendCts = new CancellationTokenSource();
+        CancellationTokenSource? activeCts = createCts;
+        var catalog = new CancelOnCommitCatalog(new InMemoryCatalog(), () => activeCts?.Cancel());
+        var audit = new CancellationHonoringAuditLog();
+        var service = new TenantLifecycleService(catalog, audit);
+
+        var created = await service.CreateAsync("acme", "Acme", "pro", Actor, createCts.Token);
+        activeCts = suspendCts;
+        var suspended = await service.SuspendAsync("acme", Actor, suspendCts.Token);
+
+        created.Outcome.Should().Be(TenantLifecycleOutcome.Created);
+        suspended.Outcome.Should().Be(TenantLifecycleOutcome.Updated);
+        audit.Events.Select(e => e.Action).Should().ContainInOrder("tenant.create", "tenant.suspend");
+    }
+
+    private sealed class CancelOnCommitCatalog(ITenantCatalog inner, Action onCommit) : ITenantCatalog
+    {
+        public Task<TenantRecord?> GetAsync(string tenantId, CancellationToken cancellationToken = default)
+            => inner.GetAsync(tenantId, cancellationToken);
+
+        public Task<IReadOnlyList<TenantRecord>> ListAsync(CancellationToken cancellationToken = default)
+            => inner.ListAsync(cancellationToken);
+
+        public async Task<bool> TryAddAsync(TenantRecord tenant, CancellationToken cancellationToken = default)
+        {
+            var added = await inner.TryAddAsync(tenant, cancellationToken);
+            if (added)
+            {
+                onCommit();
+            }
+
+            return added;
+        }
+
+        public async Task<TenantRecord?> UpdateAsync(TenantRecord tenant, CancellationToken cancellationToken = default)
+        {
+            var updated = await inner.UpdateAsync(tenant, cancellationToken);
+            if (updated is not null)
+            {
+                onCommit();
+            }
+
+            return updated;
+        }
+    }
+
+    private sealed class CancellationHonoringAuditLog : IAuditLog
+    {
+        public List<AuditEvent> Events { get; } = [];
+
+        public Task<string?> RecordAsync(AuditEvent auditEvent, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Events.Add(auditEvent);
+            return Task.FromResult<string?>("audit-bounded");
+        }
+    }
+
     private sealed class InMemoryCatalog : ITenantCatalog
     {
         private readonly ConcurrentDictionary<string, TenantRecord> _tenants =
