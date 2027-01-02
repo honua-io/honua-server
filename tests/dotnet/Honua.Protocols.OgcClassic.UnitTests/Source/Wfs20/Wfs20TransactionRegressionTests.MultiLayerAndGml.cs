@@ -46,10 +46,14 @@ public sealed partial class Wfs20TransactionRegressionTests
         </wfs:Update>
         """;
 
-    [UnitTest]
-    public async Task HandleTransactionAsync_InsertWithGmlPointProperty_PopulatesPrimaryGeometryField()
+    [UnitTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task HandleTransactionAsync_InsertWithGmlPointProperty_StoresGeometry(bool layerDeclaresGeometryField)
     {
-        var provider = CreateSpatialSingleLayerProvider();
+        var provider = layerDeclaresGeometryField
+            ? CreateSpatialSingleLayerProvider()
+            : CreateSpatialAttributeOnlyProvider();
         var reader = CreateFeatureReader(new Dictionary<(int, long), Feature>());
         FeatureEditBatch? captured = null;
         var writer = new OutboxCapableRecordingWriter((_, batch) =>
@@ -79,38 +83,6 @@ public sealed partial class Wfs20TransactionRegressionTests
         var geom = new WKBReader().Read(wkb);
         geom.Coordinate.X.Should().BeApproximately(-122.4, 1e-6);
         geom.Coordinate.Y.Should().BeApproximately(37.8, 1e-6);
-    }
-
-    [UnitTest]
-    public async Task HandleTransactionAsync_GmlPointPropertyWithoutDeclaredGeometryField_StoresGeometry()
-    {
-        var provider = CreateSpatialAttributeOnlyProvider();
-        var reader = CreateFeatureReader(new Dictionary<(int, long), Feature>());
-        FeatureEditBatch? captured = null;
-        var writer = new OutboxCapableRecordingWriter((_, batch) =>
-        {
-            captured = batch;
-            return FeatureEditResult.Success(1, 0, 0, [101L], [EditOperationResult.Success(101)]);
-        });
-        var handler = CreateLoggedHandler((provider, writer, reader), NullLogger<Wfs20Handler>.Instance);
-
-        const string action = """
-            <wfs:Insert xmlns:gml="http://www.opengis.net/gml/3.2">
-              <cities:cities>
-                <cities:name>spatial-row</cities:name>
-                <gml:pointProperty>
-                  <gml:Point srsName="urn:ogc:def:crs:EPSG::4326"><gml:pos>37.8 -122.4</gml:pos></gml:Point>
-                </gml:pointProperty>
-              </cities:cities>
-            </wfs:Insert>
-            """;
-
-        var (status, response) = await ExecuteAsync(action, provider, handler);
-
-        status.Should().Be(StatusCodes.Status200OK, response);
-        var geometry = new WKBReader().Read(captured!.Value.Operations.Single().Feature!.Value.Geometry);
-        geometry.Coordinate.X.Should().BeApproximately(-122.4, 1e-6);
-        geometry.Coordinate.Y.Should().BeApproximately(37.8, 1e-6);
     }
 
     [UnitTest]

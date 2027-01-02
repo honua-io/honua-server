@@ -157,14 +157,7 @@ internal static partial class Wfs20DispatcherEndpoint
             }
 
             var requestParam = parameters.Get(Wfs20Utilities.ParameterNames.Request);
-            if (!string.IsNullOrWhiteSpace(requestParam))
-            {
-                context.Items[RequestTelemetryClassifier.OperationItemKey] =
-                    requestParam.AsSpan().Trim().Length > 32
-                        ? "wfs.unsupported"
-                        : RequestTelemetryClassifier.ResolveBoundedOgcOperation("wfs", requestParam);
-            }
-
+            RecordOperationForTelemetry(context, requestParam);
             if (string.IsNullOrEmpty(requestParam))
             {
                 var malformedLegacyVersion = GetLegacyVersionForMalformedRequest(parameters);
@@ -230,6 +223,17 @@ internal static partial class Wfs20DispatcherEndpoint
             // Already logged (with exception) and mapped to a WFS ExceptionReport.
             Wfs20DispatcherLog.WfsRequestFailed(logger, ex);
             return StandardErrorHelpers.CreateReadFailure(context, ex, "Failed to process WFS request");
+        }
+    }
+
+    private static void RecordOperationForTelemetry(HttpContext context, string? operation)
+    {
+        if (!string.IsNullOrWhiteSpace(operation))
+        {
+            context.Items[RequestTelemetryClassifier.OperationItemKey] =
+                operation.AsSpan().Trim().Length > 32
+                    ? "wfs.unsupported"
+                    : RequestTelemetryClassifier.ResolveBoundedOgcOperation("wfs", operation);
         }
     }
 
