@@ -85,7 +85,7 @@ public sealed class GeoServicesMigrationEvidenceEndpointTests : IAsyncLifetime
             "/api/v1/admin/import/geoservices-rest/migrations/run-offset/manifest",
             new
             {
-                sourceUrl = "https://example.com/arcgis/rest/services/Offset/FeatureServer",
+                sourceUrl = "https://example.com/geoservices/rest/services/Offset/FeatureServer",
                 sourceDisplayName = "Offset Source",
                 sourceVersion = "11.2",
                 createdAt = "2026-12-28T10:00:00-05:00",
