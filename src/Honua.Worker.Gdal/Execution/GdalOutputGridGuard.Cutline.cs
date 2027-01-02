@@ -154,13 +154,13 @@ internal static partial class GdalOutputGridGuard
                     scaleX = bounds.ScaleX;
                     scaleY = bounds.ScaleY;
                     rasterEpsg = bounds.EpsgCode;
-                    rasterHasCrs = bounds.EpsgCode.HasValue;
+                    rasterHasCrs = bounds.EpsgCode.HasValue || GdalGeoTiffBoundsReader.HasGeoKeyDirectory(inlineBytes);
                 }
                 else
                 {
                     GdalRasterDimensionGuard.ReadGeoTiffPixelScale(inlineBytes, out scaleX, out scaleY);
                     rasterEpsg = GdalGeoTiffBoundsReader.ReadEpsgCode(inlineBytes);
-                    rasterHasCrs = rasterEpsg.HasValue;
+                    rasterHasCrs = rasterEpsg.HasValue || GdalGeoTiffBoundsReader.HasGeoKeyDirectory(inlineBytes);
                 }
             }
         }
@@ -246,22 +246,13 @@ internal static partial class GdalOutputGridGuard
                     "derived output grid for polar-to-WebMercator cutline clip is unbounded when cutline covers a pole");
             }
 
-            var maxRadius = Math.Max(
-                Math.Max(double.Hypot(envelope.MinX, envelope.MinY), double.Hypot(envelope.MaxX, envelope.MinY)),
-                Math.Max(double.Hypot(envelope.MinX, envelope.MaxY), double.Hypot(envelope.MaxX, envelope.MaxY)));
-            var maxAbsLat = PolarRadiusToLatitude(minRadius);
-            var minAbsLat = PolarRadiusToLatitude(maxRadius);
-            if (maxAbsLat >= 90d)
+            if (PolarRadiusToLatitude(minRadius) >= 90d)
             {
                 return EnvelopeExtentOutcome.Failed(
                     "derived output grid for polar-to-WebMercator cutline clip is unbounded near a pole");
             }
 
-            var extentX = Math.Min(
-                2d * Math.PI * EarthRadiusMeters,
-                Math.Max(envelope.MaxX - envelope.MinX, envelope.MaxY - envelope.MinY));
-            var extentY = Math.Abs(MercatorY(maxAbsLat) - MercatorY(minAbsLat));
-            return EnvelopeExtentOutcome.FromExtent(extentX, extentY);
+            return EnvelopeExtentOutcome.Unsupported;
         }
 
         return EnvelopeExtentOutcome.Unsupported;

@@ -228,29 +228,13 @@ internal static partial class GdalOutputGridGuard
                 "derived output grid for polar-to-WebMercator reprojection is unbounded when source extent covers a pole");
         }
 
-        var maxRadius = MaxCornerRadius(bounds);
-        var maxAbsLat = PolarRadiusToLatitude(minRadius);
-        var minAbsLat = PolarRadiusToLatitude(maxRadius);
-        if (maxAbsLat >= 90d)
+        if (PolarRadiusToLatitude(minRadius) >= 90d)
         {
             return ProjectedBoundsOutcome.Failed(
                 "derived output grid for polar-to-WebMercator reprojection is unbounded near a pole");
         }
 
-        var minY = MercatorY(minAbsLat);
-        var maxY = MercatorY(maxAbsLat);
-        var cornerCellSize = PolarCornerDiagonalCellSize(bounds, request.Dimensions);
-        var extentX = Math.Min(2d * Math.PI * EarthRadiusMeters, Math.Max(bounds.MaxX - bounds.MinX, bounds.MaxY - bounds.MinY));
-        return ProjectedBoundsOutcome.FromBounds(new GeoTiffBounds
-        {
-            MinX = -extentX / 2d,
-            MinY = minY,
-            MaxX = extentX / 2d,
-            MaxY = maxY,
-            ScaleX = cornerCellSize,
-            ScaleY = cornerCellSize,
-            EpsgCode = request.TargetEpsg,
-        });
+        return ProjectedBoundsOutcome.Unsupported;
     }
 
     private static ProjectedBoundsOutcome TransformWebMercatorToGeographic(CrsTransformRequest request)
@@ -283,35 +267,6 @@ internal static partial class GdalOutputGridGuard
         var targetDiagonal = double.Hypot(Math.Abs(extentX), Math.Abs(extentY));
         return sourceDiagonal > 0d && targetDiagonal > 0d ? targetDiagonal / sourceDiagonal : 1d;
     }
-
-    private static double PolarCornerDiagonalCellSize(
-        GeoTiffBounds bounds,
-        GdalRasterDimensionGuard.RasterDimensions dims)
-    {
-        var c0 = ProjectPolarPointToWebMercator(bounds.MinX, bounds.MinY);
-        var c1 = ProjectPolarPointToWebMercator(bounds.MaxX, bounds.MinY);
-        var c2 = ProjectPolarPointToWebMercator(bounds.MinX, bounds.MaxY);
-        var c3 = ProjectPolarPointToWebMercator(bounds.MaxX, bounds.MaxY);
-        var diag1 = double.Hypot(c3.X - c0.X, c3.Y - c0.Y);
-        var diag2 = double.Hypot(c2.X - c1.X, c2.Y - c1.Y);
-        var sourceDiagonal = double.Hypot(dims.Width, dims.Height);
-        var minDiagonal = Math.Min(diag1, diag2);
-        return sourceDiagonal > 0d && double.IsFinite(minDiagonal) && minDiagonal > 0d
-            ? minDiagonal / sourceDiagonal
-            : Math.Min(bounds.ScaleX, bounds.ScaleY);
-    }
-
-    private static (double X, double Y) ProjectPolarPointToWebMercator(double x, double y)
-    {
-        var lonDeg = Math.Atan2(x, -y) / DegreesToRadians;
-        var latDeg = PolarRadiusToLatitude(double.Hypot(x, y));
-        return (MercatorX(lonDeg), MercatorY(latDeg));
-    }
-
-    private static double MaxCornerRadius(GeoTiffBounds bounds)
-        => Math.Max(
-            Math.Max(double.Hypot(bounds.MinX, bounds.MinY), double.Hypot(bounds.MaxX, bounds.MinY)),
-            Math.Max(double.Hypot(bounds.MinX, bounds.MaxY), double.Hypot(bounds.MaxX, bounds.MaxY)));
 
     private static int? NormalizeEpsg(int? epsg)
         => epsg.HasValue ? SpatialReferenceExtensions.NormalizeWebMercatorSrid(epsg.Value) : null;
