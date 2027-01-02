@@ -322,7 +322,7 @@ internal sealed partial class PostgresTerrainTileService : ITerrainTileService
                 ["px", "py"],
                 "CASE WHEN r.srid = 3857 THEN p.geom WHEN ST_Intersects(r.hull_env, p.geom) THEN ST_Transform(p.geom, r.srid) ELSE NULL END")
         {
-            HullEnvelopeExpression = $"CASE WHEN r.srid = 3857 THEN NULL ELSE ST_Envelope({RasterGridFrameSql.FootprintInCrs("r.convex_hull", "3857")}) END"
+            HullEnvelopeExpression = $"CASE WHEN r.srid = 3857 THEN NULL ELSE {RasterGridFrameSql.FootprintInCrs("r.convex_hull", "3857")} END"
         })}
             SELECT p.px,
                    p.py,

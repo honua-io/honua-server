@@ -56,18 +56,29 @@ internal static class RasterGridFrameSql
         => $"({rasterSrid} IN (0, {windowSrid}) OR {windowSrid} = 0 OR {rasterSrid} IN ({DatumTransformSql.GeographicSridListLiteral}))";
 
     // Projects a raster footprint into targetSrid, splitting at the antimeridian when a densified
-    // projected footprint wraps across +-180 degrees.
+    // projected footprint wraps across +-180 degrees and clipping latitudes before Web Mercator transforms.
     internal static string FootprintInCrs(string footprintExpression, string targetSridExpression)
-        => $"""
+    {
+        var mercatorBox = DatumTransformSql.BuildWebMercatorClipEnvelope(4326);
+        var maxLat = DatumTransformSql.WebMercatorMaxLatitudeLiteral;
+        return $"""
             (SELECT CASE
+                 WHEN ST_SRID(d) = t THEN d
+                 WHEN t = 3857 THEN CASE
+                     WHEN w IS NOT NULL THEN ST_Transform(ST_ClipByBox2D(w, {mercatorBox}), 3857)
+                     WHEN ST_XMax(g) - ST_XMin(g) > 180 THEN ST_Transform(ST_ClipByBox2D(ST_Envelope(g), {mercatorBox}), 3857)
+                     WHEN ST_YMin(g) < -{maxLat} OR ST_YMax(g) > {maxLat} THEN ST_Transform(ST_ClipByBox2D(g, {mercatorBox}), 3857)
+                     ELSE ST_Transform(d, 3857)
+                 END
+                 WHEN t = gs THEN CASE
+                     WHEN w IS NOT NULL THEN w
+                     WHEN ST_XMax(g) - ST_XMin(g) > 180 THEN ST_Envelope(g)
+                     ELSE g
+                 END
                  WHEN w IS NULL THEN ST_Transform(d, t)
-                 WHEN t = gs THEN w
-                 WHEN t = 3857 THEN ST_Transform(
-                     ST_CollectionExtract(ST_Intersection(w, {DatumTransformSql.BuildWebMercatorClipEnvelope(4326)}), 3),
-                     3857)
                  ELSE ST_Transform(w, t)
              END
-             FROM (SELECT d, t, gs,
+             FROM (SELECT d, t, gs, g,
                           CASE WHEN ST_XMax(g) - ST_XMin(g) > 180 AND ST_XMax(s) - ST_XMin(s) <= 180
                                THEN ST_WrapX(s, 180.0, -360.0) END AS w
                    FROM (SELECT d, t, gs, g, ST_ShiftLongitude(g) AS s
@@ -77,6 +88,7 @@ internal static class RasterGridFrameSql
                                      FROM (SELECT {footprintExpression} AS e, {targetSridExpression} AS t) a
                                      WHERE e IS NOT NULL AND NOT ST_IsEmpty(e)) b) c) x) q)
             """;
+    }
 
     // Antimeridian-split Web Mercator bounding boxes used to bound tile generation without full-zoom SQL scans.
     internal static string MercatorEnvelopeParts(string envelopeExpression, int sourceSrid)
