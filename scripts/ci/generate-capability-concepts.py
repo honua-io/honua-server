@@ -195,6 +195,18 @@ def documented_in(root: pathlib.Path) -> dict[str, list[tuple[str, str]]]:
     return found
 
 
+def shipped_without_route_lines(reason: str) -> list[str]:
+    return [
+        "## Where to look",
+        "",
+        "This capability ships, and the proving tests counted above cover it. It has no route "
+        f"of its own. {reason}",
+        "",
+        "- [All capabilities](README.md) — the full index with editions and status",
+        "- [Editions and licensing](../../concepts/editions-and-licensing.md) — what each edition includes",
+    ]
+
+
 def render(entry: dict, facts: dict, documented: list[tuple[str, str]] | None = None) -> str:
     key = entry["key"]
     title = entry.get("displayName") or key
@@ -307,15 +319,7 @@ def render(entry: dict, facts: dict, documented: list[tuple[str, str]] | None = 
         lines.append("- [All capabilities](README.md) — the full index, with what each edition includes")
         lines.append("- [Editions and licensing](../../concepts/editions-and-licensing.md)")
     elif status in SUPPORTED_STATUS and no_surface:
-        lines += [
-            "## Where to look",
-            "",
-            "This capability ships, and the proving tests counted above cover it. It has no route "
-            f"of its own. {no_surface['reason']}",
-            "",
-            "- [All capabilities](README.md) — the full index with editions and status",
-            "- [Editions and licensing](../../concepts/editions-and-licensing.md) — what each edition includes",
-        ]
+        lines += shipped_without_route_lines(no_surface["reason"])
     elif status in PREVIEW_STATUS or not (facts.get("maturity") or {}).get("implemented"):
         # It has routes and tests, but none of those routes is `implemented`
         # maturity - they are all preview or experimental - or the capability

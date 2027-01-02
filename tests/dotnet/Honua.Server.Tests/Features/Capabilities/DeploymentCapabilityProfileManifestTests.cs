@@ -55,11 +55,7 @@ public sealed class DeploymentCapabilityProfileManifestTests
             "the feature-lock routes resolve to collaboration.map-sessions, which this profile omits");
         locks.GetProperty("reasonCode").GetString().Should().Be("deployment-profile-excluded");
 
-        foreach (var operationId in new[] { "ops.findings", "ops.autonomy", "deploy.rollback" })
-        {
-            Capability(root, operationId).GetProperty("reasonCode").GetString().Should().Be(
-                "deployment-profile-excluded", "{0} is served by admin.control-plane, which this profile omits", operationId);
-        }
+        AssertExcludedWithAdminControlPlane(root, "ops.findings", "ops.autonomy", "deploy.rollback");
 
         var filtering = Capability(root, "temporal.filtering");
         filtering.GetProperty("available").GetBoolean().Should().BeTrue(
@@ -111,6 +107,15 @@ public sealed class DeploymentCapabilityProfileManifestTests
         var locks = Capability(root, "collaboration.feature-locks");
         locks.GetProperty("available").GetBoolean().Should().BeFalse();
         locks.GetProperty("reasonCode").GetString().Should().Be("deployment-profile-excluded");
+    }
+
+    private static void AssertExcludedWithAdminControlPlane(JsonElement root, params string[] capabilityIds)
+    {
+        foreach (var id in capabilityIds)
+        {
+            Capability(root, id).GetProperty("reasonCode").GetString().Should().Be(
+                "deployment-profile-excluded", "the routes of {0} belong to admin.control-plane", id);
+        }
     }
 
     private static JsonElement Capability(JsonElement root, string id)

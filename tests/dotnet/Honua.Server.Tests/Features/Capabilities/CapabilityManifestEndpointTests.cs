@@ -964,16 +964,16 @@ public sealed partial class CapabilityManifestEndpointTests
         }
 
         [IntegrationTheory]
-        [InlineData(false)]
-        [InlineData(true)]
+        [InlineData("false")]
+        [InlineData("true")]
         [Endpoint("GET /api/v1/capabilities/manifest")]
-        public async Task GetManifest_RollbackWithoutPriorRevision_IsNotAvailable(bool fromRegistry)
+        public async Task GetManifest_RollbackWithoutPriorRevision_IsNotAvailable(string fromRegistry)
         {
             var automatic = RollbackBackend("rollback-auto", supportsRollback: true);
             var store = Substitute.For<IWorkflowOperationStore>();
             store.GetMostRecentSucceededDeployByTargetAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
                 .Returns((WorkflowOperationRecord?)null);
-            var fixture = CreateManifestFixture(manifestFromRegistry: fromRegistry)
+            var fixture = CreateManifestFixture(manifestFromRegistry: bool.Parse(fromRegistry))
                 .ConfigureServices(services =>
                 {
                     services.RemoveAll<IDeployBackend>();
