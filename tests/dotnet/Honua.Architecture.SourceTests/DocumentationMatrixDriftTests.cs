@@ -106,9 +106,17 @@ public sealed class DocumentationMatrixDriftTests
             .Select(value => value.GetString()).Should().BeEquivalentTo("fixture_revision", "server_config_revision");
         fixturePolicy.GetProperty("exceptions").EnumerateArray()
             .Select(item => item.GetProperty("laneFamily").GetString()).Should().Contain("ogc-cite");
+    }
 
+    [ArchitectureTest]
+    public void ClientCertificationMatrix_FixturePolicy_MatchesFixtureManifest()
+    {
+        var root = ArchitectureTestHelpers.ResolveRepositoryRoot();
+        using var matrix = ReadJson(root, "docs", "gis", "data", "client-certification-matrix.v1.json");
         using var fixture = ReadJson(root, "docs", "gis", "data", "client-certification-fixture.v1.json");
+        var fixturePolicy = matrix.RootElement.GetProperty("fixturePolicy");
         var fixtureDoc = fixture.RootElement;
+
         foreach (var revision in new[] { "fixtureRevision", "serverConfigRevision", "authPolicyRevision" })
         {
             fixturePolicy.GetProperty(revision).GetString().Should().Be(
