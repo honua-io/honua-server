@@ -12,7 +12,7 @@ using Xunit;
 namespace Honua.Server.Tests.Features.Infrastructure.Rendering;
 
 [Trait("Component", "MapServer")]
-public class ExpressionEvaluatorTests
+public partial class ExpressionEvaluatorTests
 {
     private static readonly ImmutableDictionary<string, object?> _emptyProps =
         ImmutableDictionary<string, object?>.Empty;
