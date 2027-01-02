@@ -227,11 +227,13 @@ jobs:
         if: steps.subject.outputs.superseded != 'true'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
+          retries: 3
           script: |
             const { evaluateCodexEvidence, isAttestingReviewer } = require('./scripts/ci/review-gate-evidence');
             const { fetchPullRequestSnapshot } = require('./scripts/ci/review-gate-snapshot');
             const {
               evaluateReviewFirstDispatch,
+              isTransientApiError,
               selectExactAdmissionRun,
               stabilizeReviewFirstEvaluation,
             } = require('./scripts/ci/review-first-dispatch');
@@ -475,6 +477,11 @@ jobs:
                 return { review, admission: await evaluateCurrentAdmission(review) };
               });
             } catch (error) {
+              if (isTransientApiError(error)) {
+                core.setFailed(
+                  `Transient API error during final revalidation (preserving existing Review Gate status): ${error.message}`);
+                return;
+              }
               await failFinalRevalidation(error.message);
               return;
             }

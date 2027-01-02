@@ -323,6 +323,16 @@ def main() -> None:
         "const { review: finalReview, admission: finalAdmission } = finalState;",
         "only the stabilized joint snapshot may cross the irreversible boundary",
     )
+    require(
+        review_gate,
+        "retries: 3",
+        "review attestation github-script step must retry transient API errors",
+    )
+    require(
+        review_gate,
+        "if (isTransientApiError(error))",
+        "final revalidation must not overwrite a passing Review Gate status on transient API errors",
+    )
     final_state_read = review_gate.index(
         "finalState = await stabilizeReviewFirstEvaluation(async () => {"
     )
