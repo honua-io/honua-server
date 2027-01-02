@@ -368,6 +368,10 @@ internal static partial class AttachmentHandler
         {
             return StandardErrorHelpers.CreateForbidden(context, ex.Message);
         }
+        catch (ValidationException ex)
+        {
+            return StandardErrorHelpers.CreateBadRequest(context, ex.Message);
+        }
         catch (ResourceNotFoundException ex)
         {
             LogUpdateAttachmentError(logger, layerId, featureId, attachmentId, ex);

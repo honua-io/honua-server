@@ -4,6 +4,7 @@
 using System.Buffers;
 using System.Collections.Frozen;
 using System.Text.RegularExpressions;
+using Honua.Core.Features.Security;
 
 namespace Honua.Infrastructure.Security;
 
@@ -482,51 +483,7 @@ internal static class FileUploadSecurity
         return lastSeparator >= 0 ? fileName[(lastSeparator + 1)..] : fileName;
     }
 
-    public static string SanitizeFileName(string fileName)
-    {
-        if (string.IsNullOrWhiteSpace(fileName))
-        {
-            return "unnamed_file";
-        }
-
-        var cleanedName = fileName.Replace("\0", string.Empty, StringComparison.Ordinal);
-        cleanedName = new string(cleanedName.Where(c => !char.IsControl(c)).ToArray());
-        var baseName = GetBaseFileName(cleanedName);
-
-        // Remove dangerous characters
-        var invalidChars = Path.GetInvalidFileNameChars();
-        var sanitized = new string(baseName.Where(c => !invalidChars.Contains(c)
-            && c >= 32
-            && c != '<'
-            && c != '>'
-            && c != '"'
-            && c != '\''
-            && c != ':'
-            && c != '|'
-            && c != '?'
-            && c != '*').ToArray());
-        sanitized = sanitized.Replace("\0", string.Empty, StringComparison.Ordinal);
-
-        // Collapse path traversal patterns
-        while (sanitized.Contains("..", StringComparison.Ordinal))
-        {
-            sanitized = sanitized.Replace("..", ".", StringComparison.Ordinal);
-        }
-
-        // Trim leading/trailing dots that can hide names or imply traversal
-        sanitized = sanitized.Trim('.');
-
-        // Ensure it's not too long
-        if (sanitized.Length > 200)
-        {
-            var extension = Path.GetExtension(sanitized);
-            var nameWithoutExtension = Path.GetFileNameWithoutExtension(sanitized);
-            sanitized = nameWithoutExtension[..Math.Max(0, Math.Min(200 - extension.Length, nameWithoutExtension.Length))] + extension;
-        }
-
-        // Ensure it's not empty after sanitization
-        return string.IsNullOrWhiteSpace(sanitized) ? "sanitized_file" : sanitized;
-    }
+    public static string SanitizeFileName(string fileName) => UploadFileNameSanitizer.Sanitize(fileName);
 }
 
 internal sealed class FileValidationResult

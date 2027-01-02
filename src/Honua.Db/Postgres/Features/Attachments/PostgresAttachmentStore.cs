@@ -9,6 +9,7 @@ using Honua.Core.Features.Attachments.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Security;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Db.Postgres.Features.Infrastructure.Migrations;
 using Microsoft.Extensions.Logging;
@@ -174,10 +175,22 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
     {
         AgentFeatureWriteGuard.EnsureAllowed();
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var tables = await ResolveTablesAsync(connection, null, false, cancellationToken).ConfigureAwait(false);
+        return await UpdateAttachmentRowAsync(connection, transaction: null, layerId, featureId, attachment, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private async Task<Attachment> UpdateAttachmentRowAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction? transaction,
+        int layerId,
+        long featureId,
+        Attachment attachment,
+        CancellationToken cancellationToken)
+    {
+        var tables = await ResolveTablesAsync(connection, transaction, false, cancellationToken).ConfigureAwait(false);
         var sql = CreateAttachmentUpdateSql(tables.Attachments);
 
-        await using var command = new NpgsqlCommand(sql, connection);
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
         command.Parameters.AddWithValue(layerId);
         command.Parameters.AddWithValue(featureId);
         command.Parameters.AddWithValue(attachment.Id);
@@ -188,13 +201,31 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
         command.Parameters.AddWithValue(NpgsqlTypes.NpgsqlDbType.Text, attachment.Keywords ?? (object)DBNull.Value);
         command.Parameters.AddWithValue(tables.Attachments);
 
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        if (!await reader.ReadAsync(cancellationToken))
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             throw new ResourceNotFoundException($"Attachment {attachment.Id} not found for update");
         }
 
         return ReadAttachment(reader);
+    }
+
+    private async Task<Attachment> UpdateWithinQuotaAsync(
+        int layerId,
+        long featureId,
+        Attachment attachment,
+        CancellationToken cancellationToken)
+    {
+        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        await EnforceUploadQuotaAsync(
+            new AttachmentPublicationTransaction(connection, transaction, cancellationToken),
+            attachment,
+            excludedId: attachment.Id).ConfigureAwait(false);
+        var updated = await UpdateAttachmentRowAsync(connection, transaction, layerId, featureId, attachment, cancellationToken)
+            .ConfigureAwait(false);
+        await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
+        return updated;
     }
 
     public async Task<Attachment> UpdateKeywordsAsync(
@@ -290,7 +321,9 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
         Attachment updated;
         try
         {
-            updated = await UpdateAsync(layerId, featureId, updatedAttachment, cancellationToken).ConfigureAwait(false);
+            updated = _attachmentLimits is null
+                ? await UpdateAsync(layerId, featureId, updatedAttachment, cancellationToken).ConfigureAwait(false)
+                : await UpdateWithinQuotaAsync(layerId, featureId, updatedAttachment, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception updateException) when (updateException is not OutOfMemoryException)
         {
@@ -478,44 +511,7 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
         return AttachmentContent.Create(attachment.Value, fileStream);
     }
 
-    private static string SanitizeFileName(string filename)
-    {
-        if (string.IsNullOrWhiteSpace(filename))
-        {
-            return "unnamed_file";
-        }
-
-        // Remove null bytes and control characters
-        var cleanedName = new string(filename.Where(c => c >= 32 && c != 127).ToArray());
-
-        // Get just the filename, not any path components
-        var baseName = Path.GetFileName(cleanedName);
-
-        // Remove dangerous characters
-        var invalidChars = Path.GetInvalidFileNameChars();
-        var sanitized = new string(baseName
-            .Where(c => !invalidChars.Contains(c) && c != '<' && c != '>' && c != '"' && c != '\'')
-            .ToArray());
-
-        // Collapse path traversal patterns
-        while (sanitized.Contains("..", StringComparison.Ordinal))
-        {
-            sanitized = sanitized.Replace("..", ".", StringComparison.Ordinal);
-        }
-
-        // Trim leading/trailing dots
-        sanitized = sanitized.Trim('.');
-
-        // Ensure filename is not too long (preserve extension)
-        if (sanitized.Length > 200)
-        {
-            var extension = Path.GetExtension(sanitized);
-            var nameWithoutExtension = Path.GetFileNameWithoutExtension(sanitized);
-            sanitized = nameWithoutExtension[..Math.Min(200 - extension.Length, nameWithoutExtension.Length)] + extension;
-        }
-
-        return string.IsNullOrWhiteSpace(sanitized) ? "sanitized_file" : sanitized;
-    }
+    private static string SanitizeFileName(string filename) => UploadFileNameSanitizer.Sanitize(filename);
 
     private static string BuildAttachmentFolder(int layerId, long featureId)
     {
