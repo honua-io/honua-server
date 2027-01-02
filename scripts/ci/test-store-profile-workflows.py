@@ -312,7 +312,7 @@ class StoreProfileWorkflowTests(unittest.TestCase):
         self.assertIn('StoreProfileWritePolicyTests', verify['run'])
         self.assertIn('RunConfiguration.TreatNoTestsAsError=true', verify['run'])
         self.assertEqual(verify['env']['HONUA_EXPECTED_STORE_PROFILE'], 'postgis')
-        self.assertNotIn('if', verify)
+        self.assertEqual(verify['if'], "${{ !cancelled() && steps.runtime-proofs-ready.outcome == 'success' }}")
 
     def test_store_measurement_keeps_native_compiles_hosted_and_a_read_only_profile_cache(self):
         jobs = workflow('store-image-size.yml')['jobs']
