@@ -605,10 +605,14 @@ public sealed partial class OgcApiFeaturesMigrationScanner : IOgcApiFeaturesMigr
         IEnumerable<OgcApiFeaturesLink> candidates,
         Uri baseUri,
         string preferredMediaType)
-        => candidates
-            .OrderBy(link => GetJsonLinkPreference(link.Type, preferredMediaType))
+        => OrderByMediaTypePreference(candidates, preferredMediaType)
             .Select(link => MigrationSourceUrls.ResolveUri(link.Href, baseUri))
             .FirstOrDefault(static uri => uri != null);
+
+    private static IEnumerable<OgcApiFeaturesLink> OrderByMediaTypePreference(
+        IEnumerable<OgcApiFeaturesLink> links,
+        string preferredMediaType)
+        => links.OrderBy(link => GetJsonLinkPreference(link.Type, preferredMediaType));
 
     private static bool IsRel(OgcApiFeaturesLink link, string rel)
         => string.Equals(link.Rel, rel, StringComparison.OrdinalIgnoreCase);
