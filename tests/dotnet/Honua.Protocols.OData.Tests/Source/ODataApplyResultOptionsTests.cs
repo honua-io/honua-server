@@ -136,6 +136,14 @@ public sealed class ODataApplyResultOptionsTests : IClassFixture<ODataProHost>
     [InlineData("$apply=groupby((nope))", "Unknown field 'nope' in $apply.")]
     [InlineData("$apply=aggregate(population with median as m)", "Unsupported aggregate function 'median'")]
     [InlineData("$apply=groupby((state))&$orderby=population", "$orderby names 'population', which is not a property of the $apply result.")]
+    [InlineData("$apply=compute(population plus 2 as x)", "Invalid $compute expression segment 'population plus 2 as x'.")]
+    [InlineData("$apply=compute(population add 1 as dup,population mul 2 as dup)", "Duplicate $compute alias 'dup'.")]
+    [InlineData("$apply=compute(population div 1000 as Population)", "$compute alias 'Population' conflicts with an existing field or reserved property.")]
+    [InlineData("$apply=compute(population add 1 as objectid)", "$compute alias 'objectid' conflicts with an existing field or reserved property.")]
+    [InlineData("$apply=aggregate(geometry with count as n)", "Unknown field 'geometry' in $apply.")]
+    [InlineData("$apply=groupby((geometry))", "Unknown field 'geometry' in $apply.")]
+    [InlineData("$apply=groupby((state),aggregate(population with sum as STATE))", "Duplicate or colliding alias 'STATE' in $apply.")]
+    [InlineData("$apply=aggregate(population with sum as X,area_sq_km with sum as X)", "Duplicate or colliding alias 'X' in $apply.")]
     public async Task Apply_WithRefusedRequest_NamesTheCause(string query, string expectedMessage)
     {
         var response = await _client.GetAsync($"{Features}?{query}");

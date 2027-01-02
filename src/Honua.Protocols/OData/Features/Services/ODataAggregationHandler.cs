@@ -84,6 +84,7 @@ internal sealed partial class ODataAggregationHandler
         }
 
         var decimalInputs = DecimalInputFields(terminal, resource);
+        var resolvedPublicLayerId = publicLayerId ?? layerId;
         object[] aggregatedValues;
         if (await TryExecuteStatisticsAsync(BuildStatisticsRequest((layerId, query), (terminal, resource)), cancellationToken).ConfigureAwait(false) is { } pushedDown)
         {
@@ -92,7 +93,7 @@ internal sealed partial class ODataAggregationHandler
         else if (_streamingFeatureStore != null && terminal.Type is AggregationType.Aggregate or AggregationType.GroupBy)
         {
             var stream = BoundInputAsync(_streamingFeatureStore.StreamFeaturesAsync(layerId, query, cancellationToken), cancellationToken);
-            aggregatedValues = await ApplyAggregationStreamingAsync(WithCanonicalDecimalsAsync(stream, decimalInputs), terminal);
+            aggregatedValues = await ApplyAggregationStreamingAsync(WithCanonicalDecimalsAsync(stream, decimalInputs), terminal, resolvedPublicLayerId);
         }
         else
         {
@@ -102,7 +103,10 @@ internal sealed partial class ODataAggregationHandler
             {
                 throw InputLimitExceeded();
             }
-            aggregatedValues = ApplyAggregation(result.Items.Select(feature => WithCanonicalDecimals(feature, decimalInputs)), terminal, hiddenFields);
+            aggregatedValues = ApplyAggregation(
+                result.Items.Select(feature => WithCanonicalDecimals(feature, decimalInputs)),
+                terminal,
+                (hiddenFields, resolvedPublicLayerId, resource));
         }
 
         return new ODataAggregationResult
@@ -363,8 +367,9 @@ internal sealed partial class ODataAggregationHandler
     private static object[] ApplyAggregation(
         IEnumerable<Feature> features,
         ParsedAggregation aggregation,
-        IReadOnlySet<string> hiddenFields)
+        (IReadOnlySet<string> HiddenFields, int PublicLayerId, MetadataV2Object Resource) options)
     {
+        var (hiddenFields, publicLayerId, resource) = options;
         var aggregates = aggregation.Aggregates ?? ImmutableArray<AggregateExpression>.Empty;
         switch (aggregation.Type)
         {
@@ -372,13 +377,13 @@ internal sealed partial class ODataAggregationHandler
                 var accumulators = CreateAccumulators(aggregates);
                 foreach (var feature in features)
                 {
-                    UpdateAccumulators(accumulators, feature);
+                    UpdateAccumulators(accumulators, feature, publicLayerId);
                 }
 
                 return new object[] { AccumulatorResults(accumulators) };
 
             case AggregationType.GroupBy:
-                var groups = new GroupAggregation(aggregation.GroupByFields ?? ImmutableArray<string>.Empty, aggregates);
+                var groups = new GroupAggregation(aggregation.GroupByFields ?? ImmutableArray<string>.Empty, aggregates, publicLayerId);
                 foreach (var feature in features)
                 {
                     groups.Add(feature);
@@ -387,10 +392,10 @@ internal sealed partial class ODataAggregationHandler
                 return groups.ToResults();
 
             case AggregationType.Filter:
-                return features.Select(f => (object)FeatureToDictionary(f, hiddenFields)).ToArray();
+                return features.Select(f => (object)FeatureToDictionary(f, publicLayerId, hiddenFields)).ToArray();
 
             case AggregationType.Compute:
-                return ApplyCompute(features.ToList(), aggregation.FilterExpression ?? "", hiddenFields);
+                return ApplyCompute(features.ToList(), aggregation.FilterExpression ?? "", (hiddenFields, publicLayerId, resource));
 
             default:
                 throw new ArgumentException($"Unsupported aggregation type: {aggregation.Type}");
@@ -399,7 +404,8 @@ internal sealed partial class ODataAggregationHandler
 
     private static async Task<object[]> ApplyAggregationStreamingAsync(
         IAsyncEnumerable<Feature> features,
-        ParsedAggregation aggregation)
+        ParsedAggregation aggregation,
+        int publicLayerId)
     {
         var aggregates = aggregation.Aggregates ?? ImmutableArray<AggregateExpression>.Empty;
         switch (aggregation.Type)
@@ -408,13 +414,13 @@ internal sealed partial class ODataAggregationHandler
                 var accumulators = CreateAccumulators(aggregates);
                 await foreach (var feature in features)
                 {
-                    UpdateAccumulators(accumulators, feature);
+                    UpdateAccumulators(accumulators, feature, publicLayerId);
                 }
 
                 return new object[] { AccumulatorResults(accumulators) };
 
             case AggregationType.GroupBy:
-                var groups = new GroupAggregation(aggregation.GroupByFields ?? ImmutableArray<string>.Empty, aggregates);
+                var groups = new GroupAggregation(aggregation.GroupByFields ?? ImmutableArray<string>.Empty, aggregates, publicLayerId);
                 await foreach (var feature in features)
                 {
                     groups.Add(feature);
@@ -430,11 +436,11 @@ internal sealed partial class ODataAggregationHandler
     private static List<AggregateAccumulator> CreateAccumulators(ImmutableArray<AggregateExpression> aggregates)
         => aggregates.Select(aggregate => new AggregateAccumulator(aggregate)).ToList();
 
-    private static void UpdateAccumulators(List<AggregateAccumulator> accumulators, Feature feature)
+    private static void UpdateAccumulators(List<AggregateAccumulator> accumulators, Feature feature, int publicLayerId)
     {
         foreach (var accumulator in accumulators)
         {
-            accumulator.Add(accumulator.Field == "*" ? _everyRow : GetFieldValue(feature, accumulator.Field));
+            accumulator.Add(accumulator.Field == "*" ? _everyRow : GetFieldValue(feature, accumulator.Field, publicLayerId));
         }
     }
 
@@ -456,20 +462,13 @@ internal sealed partial class ODataAggregationHandler
     private static object[] ApplyCompute(
         List<Feature> features,
         string computeExpression,
-        IReadOnlySet<string> hiddenFields)
+        (IReadOnlySet<string> HiddenFields, int PublicLayerId, MetadataV2Object Resource) options)
     {
-        // Delegate to the shared compute grammar so $apply=compute(...) and the $compute
-        // query option behave identically (including floor()/ceiling()/round() and the
-        // mod operator used for histogram binning). On an unparseable expression we fall
-        // back to returning the raw features, preserving the previous lenient behavior.
-        if (!ODataComputeService.TryParse(computeExpression, out var expressions, out _) || expressions.IsDefaultOrEmpty)
-        {
-            return features.Select(f => (object)FeatureToDictionary(f, hiddenFields)).ToArray();
-        }
+        var expressions = ODataApplyFieldRules.ValidateCompute(computeExpression, options.Resource);
 
         return features.Select(f =>
         {
-            var dict = FeatureToDictionary(f, hiddenFields);
+            var dict = FeatureToDictionary(f, options.PublicLayerId, options.HiddenFields);
             ODataComputeService.ApplyCompute(dict, expressions);
             return (object)dict;
         }).ToArray();
@@ -482,22 +481,27 @@ internal sealed partial class ODataAggregationHandler
         return builder.ToString();
     }
 
-    private static string GetGroupKey(Feature feature, ImmutableArray<string> fields)
+    private static string GetGroupKey(Feature feature, ImmutableArray<string> fields, int publicLayerId)
     {
         var builder = new StringBuilder(fields.Length * 16);
         foreach (var field in fields)
         {
-            AppendKeyPart(builder, GetFieldValue(feature, field));
+            AppendKeyPart(builder, GetFieldValue(feature, field, publicLayerId));
         }
 
         return builder.ToString();
     }
 
-    private static object? GetFieldValue(Feature feature, string field)
+    private static object? GetFieldValue(Feature feature, string field, int publicLayerId)
     {
         if (field.Equals(FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase))
         {
             return feature.Id;
+        }
+
+        if (field.Equals(ODataApplyFieldRules.LayerIdPseudoField, StringComparison.OrdinalIgnoreCase))
+        {
+            return publicLayerId;
         }
 
         if (feature.Attributes.TryGetValue(field, out var value))
@@ -633,26 +637,29 @@ internal sealed partial class ODataAggregationHandler
         builder.Append('|');
     }
 
-    private sealed class GroupAggregation(ImmutableArray<string> groupByFields, ImmutableArray<AggregateExpression> aggregates)
+    private sealed class GroupAggregation(
+        ImmutableArray<string> groupByFields,
+        ImmutableArray<AggregateExpression> aggregates,
+        int publicLayerId)
     {
         private readonly Dictionary<string, (Dictionary<string, object?> Values, List<AggregateAccumulator> Accumulators)> _groups = new();
 
         public void Add(Feature feature)
         {
-            var key = GetGroupKey(feature, groupByFields);
+            var key = GetGroupKey(feature, groupByFields, publicLayerId);
             if (!_groups.TryGetValue(key, out var group))
             {
                 var values = new Dictionary<string, object?>();
                 foreach (var field in groupByFields)
                 {
-                    values[field] = GetFieldValue(feature, field);
+                    values[field] = GetFieldValue(feature, field, publicLayerId);
                 }
 
                 group = (values, CreateAccumulators(aggregates));
                 _groups[key] = group;
             }
 
-            UpdateAccumulators(group.Accumulators, feature);
+            UpdateAccumulators(group.Accumulators, feature, publicLayerId);
         }
 
         public object[] ToResults()
@@ -661,16 +668,20 @@ internal sealed partial class ODataAggregationHandler
 
     private static Dictionary<string, object?> FeatureToDictionary(
         Feature feature,
+        int publicLayerId,
         IReadOnlySet<string>? hiddenFields = null)
     {
-        var dict = new Dictionary<string, object?>
+        var dict = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
         {
-            ["ObjectId"] = feature.Id
+            ["ObjectId"] = feature.Id,
+            ["LayerId"] = publicLayerId
         };
 
         foreach (var kvp in feature.Attributes)
         {
             if (FeatureAttributeVisibility.IsInternalAttribute(kvp.Key) ||
+                kvp.Key.Equals(FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase) ||
+                kvp.Key.Equals(ODataApplyFieldRules.LayerIdPseudoField, StringComparison.OrdinalIgnoreCase) ||
                 (hiddenFields is not null && hiddenFields.Contains(kvp.Key)))
             {
                 continue;

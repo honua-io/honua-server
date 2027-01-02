@@ -197,8 +197,13 @@ paged: `$top` is applied as given, and there is no `@odata.nextLink`.
 | `countdistinct` | Count of distinct values. |
 
 `sum`, `avg`, `min` and `max` need a numeric field; naming a text or other non-numeric field is
-refused with HTTP 400 naming the field, as is an unknown field or function. `count` and
-`countdistinct` work on any field. Null values are skipped. An empty input yields `0` for
+refused with HTTP 400 naming the field, as is an unknown field or function. Aggregate aliases must
+be unique and must not match a `groupby` field (compared case-insensitively), or the request is
+refused with HTTP 400 naming the alias. `LayerId` resolves to the layer's public ID across
+`groupby`, `aggregate`, `filter`, and `compute`; `filter(...)` and `compute(...)` rows emit
+`ObjectId` and `LayerId` (without duplicating a stored lowercase `objectid` column) and resolve
+field references case-insensitively. `count` and
+`countdistinct` work on any visible attribute field, `ObjectId`, or `LayerId` (not `Geometry`). Null values are skipped. An empty input yields `0` for
 `count`/`countdistinct` and `null` for the other functions.
 
 ## $compute and compute()
@@ -217,7 +222,9 @@ derived column behaves identically in either place. Each comma-separated segment
   `ceiling`, or `round` (banker's rounding to the nearest integer).
 
 `div` or `mod` by zero, and any segment referencing a missing field, yields `null` for that
-column. Aliases must be unique within a single `$compute`/`compute(...)`.
+column. Aliases must be unique within a single `$compute`/`compute(...)`; in `$apply=compute(...)`,
+aliases also must not match a visible schema field or reserved property (`ObjectId`, `LayerId`,
+`Geometry`, compared case-insensitively) or the request is refused with HTTP 400.
 
 ### Histogram binning with floor()
 

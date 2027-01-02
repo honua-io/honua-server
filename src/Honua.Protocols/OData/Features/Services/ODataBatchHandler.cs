@@ -101,12 +101,45 @@ internal sealed partial class ODataBatchHandler
         return (await ProcessBatchWithResolvedRequestsAsync(context, batchRequest, baseUrl, cancellationToken)).Response;
     }
 
+    internal static string? ValidateRequestItems(ImmutableArray<ODataBatchRequestItem> requests)
+    {
+        foreach (var request in requests)
+        {
+            if (request is null)
+            {
+                return "Batch request items cannot be null.";
+            }
+
+            if (string.IsNullOrWhiteSpace(request.Id))
+            {
+                return "Every batch request item must specify a non-empty 'id'.";
+            }
+
+            if (string.IsNullOrWhiteSpace(request.Method))
+            {
+                return $"Batch request '{request.Id}' must specify a non-empty 'method'.";
+            }
+
+            if (string.IsNullOrWhiteSpace(request.Url))
+            {
+                return $"Batch request '{request.Id}' must specify a non-empty 'url'.";
+            }
+        }
+
+        return null;
+    }
+
     internal async Task<BatchExecutionResult> ProcessBatchWithResolvedRequestsAsync(
         HttpContext context,
         ODataBatchRequest batchRequest,
         string baseUrl,
         CancellationToken cancellationToken)
     {
+        if (ValidateRequestItems(batchRequest.Requests) is { } validationError)
+        {
+            throw new ArgumentException(validationError, nameof(batchRequest));
+        }
+
         var run = new BatchRun(context, baseUrl) { StopOnError = batchRequest.StopOnError };
         var ownAddress = new ODataBatchOwnAddress(context.Request, baseUrl);
         var requests = batchRequest.Requests
