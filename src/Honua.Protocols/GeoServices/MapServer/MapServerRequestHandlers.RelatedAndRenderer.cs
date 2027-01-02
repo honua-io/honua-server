@@ -22,31 +22,19 @@ internal static partial class MapServerEndpoints
 {
     private static async Task<IResult> HandleMapServerServiceGenerateRenderer(string serviceId, HttpContext context)
     {
-        var cancellationToken = GeoServicesRequestValueHelpers.GetTimeoutAwareCancellationToken(context);
-        var values = GeoServicesRequestValueHelpers.ToCaseInsensitiveDictionary(context.Request.Query);
-        if (!HttpMethods.IsGet(context.Request.Method))
+        var (values, readError) = await TryReadMapServerRequestValuesAsync(context).ConfigureAwait(false);
+        if (values is null)
         {
-            var (bodyValues, readError) = await GeoServicesRequestValueHelpers.TryReadRequestValuesAsync(
-                context.Request,
-                cancellationToken).ConfigureAwait(false);
-            if (bodyValues is null)
+            if (GeoServicesRequestValueHelpers.TryGetUnsupportedMediaType(readError, out var receivedContentType))
             {
-                if (GeoServicesRequestValueHelpers.TryGetUnsupportedMediaType(readError, out var receivedContentType))
-                {
-                    return GeoServicesRequestValueHelpers.CreateUnsupportedRequestContentTypeResult(
-                        context,
-                        receivedContentType);
-                }
-
-                return StandardErrorHelpers.CreateBadRequest(context,
-                    "Invalid query parameters",
-                    [readError ?? "Invalid request body."]);
+                return GeoServicesRequestValueHelpers.CreateUnsupportedRequestContentTypeResult(
+                    context,
+                    receivedContentType);
             }
 
-            foreach (var pair in bodyValues)
-            {
-                values[pair.Key] = pair.Value;
-            }
+            return StandardErrorHelpers.CreateBadRequest(context,
+                "Invalid query parameters",
+                [readError ?? "Invalid request body."]);
         }
 
         if (!TryResolveServiceGenerateRendererLayer(values, out var layerId, out var layerError))

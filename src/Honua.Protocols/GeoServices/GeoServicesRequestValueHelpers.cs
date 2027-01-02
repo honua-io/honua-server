@@ -160,6 +160,18 @@ internal static class GeoServicesRequestValueHelpers
         }
     }
 
+    internal static async Task<(IReadOnlyDictionary<string, StringValues>? Values, string? Error)> TryReadOptionalRequestValuesAsync(
+        HttpRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!request.HasFormContentType && request.ContentLength is 0)
+        {
+            return (new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase), null);
+        }
+
+        return await TryReadRequestValuesAsync(request, cancellationToken).ConfigureAwait(false);
+    }
+
     internal static bool TryValidateRequestContentType(HttpRequest request, out string? receivedContentType)
     {
         receivedContentType = null;

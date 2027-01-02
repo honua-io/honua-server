@@ -78,7 +78,9 @@ internal static partial class FeatureServerEndpoints
         }
 
         var cancellationToken = GetTimeoutAwareCancellationToken(context);
-        var (values, readError) = await TryReadRequestValuesAsync(context.Request, cancellationToken);
+        var (values, readError) = await GeoServicesRequestValueHelpers.TryReadOptionalRequestValuesAsync(
+            context.Request,
+            cancellationToken);
         if (values == null)
         {
             if (TryGetUnsupportedMediaType(readError, out var receivedContentType))

@@ -17,9 +17,10 @@ internal sealed class GeoServicesQueryGeometryMetadata : GeometryParameterMetada
         HttpRequest request, CancellationToken cancellationToken)
     {
         if (!HttpMethods.IsPost(request.Method) ||
+            (!request.HasFormContentType && request.ContentLength is 0) ||
             !GeoServicesRequestValueHelpers.TryValidateRequestContentType(request, out _))
         {
-            // Preserve the handler's existing unsupported-content-type response.
+            // Preserve the handler's existing unsupported-content-type or empty-body response.
             return (null, null);
         }
 
