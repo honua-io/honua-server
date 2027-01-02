@@ -50,15 +50,38 @@ public sealed class ExportAdminTenantIsolationTests
     [UnitTest]
     public async Task ListAsync_TenantAdmin_ReturnsOnlyOwnTenantExportsAndPaginatesCleanly()
     {
+        SeedExportSpec[] interleaved =
+        [
+            new("export-01", TwoTenantGraphFixture.ServiceA, TwoTenantGraphFixture.ResourceA),
+            new("export-02", TwoTenantGraphFixture.ServiceB, TwoTenantGraphFixture.ResourceB),
+            new("export-03", TwoTenantGraphFixture.ServiceA, TwoTenantGraphFixture.ResourceA),
+            new("export-04", TwoTenantGraphFixture.ServiceB, TwoTenantGraphFixture.ResourceB),
+            new("export-05", TwoTenantGraphFixture.ServiceA, TwoTenantGraphFixture.ResourceA),
+            new("export-06", TwoTenantGraphFixture.ServiceB, TwoTenantGraphFixture.ResourceB),
+        ];
         var fixture = await ExportTenantHarness.CreateAsync(
-            new CallerIdentity(TwoTenantGraphFixture.TenantB, "admin", TenantContextSource.Claim));
+            new CallerIdentity(TwoTenantGraphFixture.TenantB, "admin", TenantContextSource.Claim),
+            interleaved);
 
-        var result = await fixture.ListAsync();
+        var page1 = await fixture.ListAsync(limit: 2, offset: 0);
+        var page2 = await fixture.ListAsync(limit: 2, offset: 1);
+        var page3 = await fixture.ListAsync(limit: 2, offset: 2);
+        var pastEnd = await fixture.ListAsync(limit: 2, offset: 3);
 
-        StatusOf(result).Should().Be(StatusCodes.Status200OK);
-        var payload = ((IValueHttpResult)result).Value.Should().BeOfType<ApiResponse<ExportListResponse>>().Subject;
-        payload.Data!.Items.Select(item => item.Id).Should().Equal(ExportB);
+        StatusOf(page1).Should().Be(StatusCodes.Status200OK);
+        StatusOf(page2).Should().Be(StatusCodes.Status200OK);
+        StatusOf(page3).Should().Be(StatusCodes.Status200OK);
+        StatusOf(pastEnd).Should().Be(StatusCodes.Status200OK);
+
+        ExtractIds(page1).Should().Equal("export-02", "export-04");
+        ExtractIds(page2).Should().Equal("export-04", "export-06");
+        ExtractIds(page3).Should().Equal("export-06");
+        ExtractIds(pastEnd).Should().BeEmpty();
     }
+
+    private static IReadOnlyList<string> ExtractIds(IResult result)
+        => ((IValueHttpResult)result).Value.Should().BeOfType<ApiResponse<ExportListResponse>>()
+            .Subject.Data!.Items.Select(item => item.Id).ToList();
 
     [UnitTest]
     public async Task GetAsync_TenantAdmin_AllowsOwnExportAndHidesForeignTenantExport()
@@ -177,15 +200,22 @@ public sealed class ExportAdminTenantIsolationTests
             public required ITileCacheJobService TileJobs { get; init; }
         }
 
-        public static async Task<ExportTenantHarness> CreateAsync(CallerIdentity caller)
+        public static async Task<ExportTenantHarness> CreateAsync(
+            CallerIdentity caller,
+            IReadOnlyList<SeedExportSpec>? exports = null)
         {
+            var seeds = exports ??
+            [
+                new SeedExportSpec(ExportA, TwoTenantGraphFixture.ServiceA, TwoTenantGraphFixture.ResourceA),
+                new SeedExportSpec(ExportB, TwoTenantGraphFixture.ServiceB, TwoTenantGraphFixture.ResourceB),
+            ];
             var storageOptions = new CloudStorageOptions();
             var stores = new ExportHarnessStores
             {
-                Storage = await CreateSeededStorageAsync(storageOptions),
+                Storage = await CreateSeededStorageAsync(storageOptions, seeds),
                 StorageOptions = storageOptions,
                 JobStore = await CreateSeededJobStoreAsync(),
-                TileJobs = CreateTileJobsMock(),
+                TileJobs = CreateTileJobsMock(seeds),
             };
             var services = BuildServices(caller, stores);
             var context = new DefaultHttpContext
@@ -204,8 +234,22 @@ public sealed class ExportAdminTenantIsolationTests
             };
         }
 
-        public Task<IResult> ListAsync()
-            => InvokeAsync("ListAsync", [HttpContext, CancellationToken.None]);
+        public Task<IResult> ListAsync(int? limit = null, int? offset = null)
+        {
+            var query = new List<string>();
+            if (limit.HasValue)
+            {
+                query.Add($"limit={limit.Value}");
+            }
+
+            if (offset.HasValue)
+            {
+                query.Add($"offset={offset.Value}");
+            }
+
+            HttpContext.Request.QueryString = query.Count > 0 ? new QueryString("?" + string.Join('&', query)) : QueryString.Empty;
+            return InvokeAsync("ListAsync", [HttpContext, CancellationToken.None]);
+        }
 
         public Task<IResult> GetAsync(string exportId)
             => InvokeAsync("GetAsync", [exportId, HttpContext, CancellationToken.None]);
@@ -216,17 +260,20 @@ public sealed class ExportAdminTenantIsolationTests
         public Task<IResult> DeleteAsync(string exportId)
             => InvokeAsync("DeleteAsync", [exportId, HttpContext, CancellationToken.None]);
 
-        private static async Task<FakePublicStorage> CreateSeededStorageAsync(CloudStorageOptions storageOptions)
+        private static async Task<FakePublicStorage> CreateSeededStorageAsync(
+            CloudStorageOptions storageOptions,
+            IReadOnlyList<SeedExportSpec> seeds)
         {
             var storage = new FakePublicStorage();
             storage.Storage.Setup(s => s.DownloadAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((string key, CancellationToken _) =>
                     storage.Objects.TryGetValue(key, out var bytes) ? new MemoryStream(bytes, writable: false) : null);
 
-            await SeedExportAsync(storage, storageOptions,
-                new SeedExportSpec(ExportA, TwoTenantGraphFixture.ServiceA, TwoTenantGraphFixture.ResourceA));
-            await SeedExportAsync(storage, storageOptions,
-                new SeedExportSpec(ExportB, TwoTenantGraphFixture.ServiceB, TwoTenantGraphFixture.ResourceB));
+            foreach (var spec in seeds)
+            {
+                await SeedExportAsync(storage, storageOptions, spec);
+            }
+
             return storage;
         }
 
@@ -238,14 +285,13 @@ public sealed class ExportAdminTenantIsolationTests
             return jobStore;
         }
 
-        private static ITileCacheJobService CreateTileJobsMock()
+        private static ITileCacheJobService CreateTileJobsMock(IReadOnlyList<SeedExportSpec> seeds)
         {
             var tileJobs = Substitute.For<ITileCacheJobService>();
+            var jobs = seeds.Select((spec, index) => CompletedExportJob(
+                new CompletedExportJobSpec($"job-{index}", spec.ExportId, spec.ServiceId))).ToArray();
             tileJobs.ListAsync(Arg.Any<TileOperationListScope>(), Arg.Any<CancellationToken>())
-                .Returns([
-                    CompletedExportJob(new CompletedExportJobSpec("job-a", ExportA, TwoTenantGraphFixture.ServiceA)),
-                    CompletedExportJob(new CompletedExportJobSpec("job-b", ExportB, TwoTenantGraphFixture.ServiceB))
-                ]);
+                .Returns(jobs);
             tileJobs.SubmitAsync(Arg.Any<TileOperationSubmission>(), Arg.Any<CancellationToken>())
                 .Returns("export-job-new");
             return tileJobs;
