@@ -174,6 +174,75 @@ public sealed class ComplianceReportRendererTests
         body.Should().Contain("\\(build 1\\)");
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Pdf_Renderer_NormalizesUnicodeDashesToAsciiInsteadOfQuestionMarks()
+    {
+        var artifact = new PdfComplianceReportRenderer().Render(BuildUnicodeDashSnapshot());
+        var body = Encoding.ASCII.GetString(artifact.Content);
+        var streamStart = body.IndexOf("BT\n", StringComparison.Ordinal);
+        var streamEnd = body.IndexOf("ET\n", streamStart, StringComparison.Ordinal);
+        streamStart.Should().BeGreaterThan(0);
+        streamEnd.Should().BeGreaterThan(streamStart);
+        var textStream = body[streamStart..streamEnd];
+
+        textStream.Should().Contain("[Soc2] soc2.cc6.1 - Logical access controls");
+        textStream.Should().Contain("Access scope - internal-external");
+        textStream.Should().Contain("Audit log retention - pending verification");
+        textStream.Should().Contain("window 30-90 days");
+        textStream.Should().Contain("Dependency gate - evidence missing");
+        textStream.Should().NotContain("?");
+    }
+
+    private static ComplianceSnapshot BuildUnicodeDashSnapshot()
+    {
+        var now = DateTimeOffset.Parse("2026-05-22T12:00:00Z", System.Globalization.CultureInfo.InvariantCulture);
+        var control = new ComplianceControl
+        {
+            ControlId = "soc2.cc6.1",
+            Framework = ComplianceFramework.Soc2,
+            Title = "Logical access controls",
+            Description = "Access scope \u2013 internal\u2014external",
+        };
+        var evidence = new ComplianceEvidence
+        {
+            ControlId = "soc2.cc6.1",
+            CollectedAt = now,
+            Source = "dependency-gate",
+            Claim = "Audit log retention \u2014 pending verification",
+            Status = ComplianceControlStatus.PartiallyImplemented,
+            Detail = "window 30\u201390 days",
+        };
+        return new ComplianceSnapshot
+        {
+            GeneratedAt = now,
+            ServerVersion = "0.1.0-test",
+            Encryption = SampleEncryption(),
+            Residency = SampleResidency(),
+            Summary = SinglePartialSummary(),
+            Controls =
+            [
+                new ComplianceControlEvidenceRow
+                {
+                    Control = control,
+                    Status = ComplianceControlStatus.PartiallyImplemented,
+                    Evidence = [evidence],
+                    Gaps = ["Dependency gate \u2014 evidence missing"],
+                },
+            ],
+        };
+    }
+
+    private static ComplianceReadinessSummary SinglePartialSummary() => new()
+    {
+        Implemented = 0,
+        PartiallyImplemented = 1,
+        NotImplemented = 0,
+        NotApplicable = 0,
+        Unknown = 0,
+        ReadinessPercent = 0,
+    };
+
     private static ComplianceSnapshot BuildSampleSnapshot()
     {
         var now = DateTimeOffset.Parse("2026-05-22T12:00:00Z", System.Globalization.CultureInfo.InvariantCulture);

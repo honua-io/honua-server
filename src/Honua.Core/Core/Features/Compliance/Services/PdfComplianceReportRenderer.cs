@@ -89,7 +89,7 @@ internal sealed class PdfComplianceReportRenderer : IComplianceReportRenderer
         foreach (var row in snapshot.Controls)
         {
             lines.Add(string.Empty);
-            lines.Add($"[{row.Control.Framework}] {row.Control.ControlId} — {row.Control.Title}");
+            lines.Add($"[{row.Control.Framework}] {row.Control.ControlId} - {row.Control.Title}");
             lines.Add($"Status: {row.Status}");
             AppendWrapped(lines, $"Description: {row.Control.Description}");
 
@@ -297,6 +297,7 @@ internal sealed class PdfComplianceReportRenderer : IComplianceReportRenderer
                 case '\r': sb.Append("\\r"); break;
                 case '\n': sb.Append("\\n"); break;
                 case '\t': sb.Append("\\t"); break;
+                case '\u2013' or '\u2014': sb.Append('-'); break;
                 default:
                     if (c < 0x20 || c > 0x7E)
                     {
