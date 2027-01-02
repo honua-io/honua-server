@@ -36,7 +36,7 @@ public interface IInvestigationStore
         DateTimeOffset createdAt,
         CancellationToken cancellationToken = default);
 
-    Task<InvestigationRecord?> RemovePinAsync(
+    Task<InvestigationItemRemovalResult> RemovePinAsync(
         string investigationId,
         long pinId,
         DateTimeOffset updatedAt,
@@ -51,9 +51,20 @@ public interface IInvestigationStore
         DateTimeOffset createdAt,
         CancellationToken cancellationToken = default);
 
-    Task<InvestigationRecord?> RemoveLinkAsync(
+    Task<InvestigationItemRemovalResult> RemoveLinkAsync(
         string investigationId,
         long linkId,
         DateTimeOffset updatedAt,
         CancellationToken cancellationToken = default);
 }
+
+public enum InvestigationItemRemovalStatus
+{
+    Removed,
+    InvestigationNotFound,
+    ItemNotFound,
+}
+
+public sealed record InvestigationItemRemovalResult(
+    InvestigationItemRemovalStatus Status,
+    InvestigationRecord? Record = null);

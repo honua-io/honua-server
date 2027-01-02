@@ -11,9 +11,11 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Observability.Abstractions;
 using Honua.Core.Features.Observability.Domain;
+using Honua.Infrastructure.Authentication;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -74,6 +76,42 @@ public sealed partial class InvestigationEndpointsTests : IAsyncLifetime
     }
 
     [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/investigations")]
+    public async Task CreateInvestigation_WithManagedApiKey_AuditsApiKeyActorAndType()
+    {
+        var store = new InMemoryInvestigationStore();
+        var audit = new CapturingAuditLog();
+        await using var apiKeyFixture = new WebAppFixture()
+            .ConfigureWebHost(builder =>
+            {
+                builder.UseEnvironment("Test");
+                builder.UseSetting("HONUA_DEV_AUTH", "false");
+                builder.UseSetting("HONUA_ADMIN_PASSWORD", "investigation-audit-bootstrap");
+            })
+            .ConfigureServices(services =>
+            {
+                services.RemoveAll<IDatabaseMigrationRunner>();
+                services.AddSingleton<IDatabaseMigrationRunner>(new NoopMigrationRunner());
+                services.RemoveAll<IInvestigationStore>();
+                services.RemoveAll<IAuditLog>();
+                services.AddSingleton<IInvestigationStore>(store);
+                services.AddSingleton<IAuditLog>(audit);
+            });
+        await apiKeyFixture.InitializeAsync();
+        var key = await apiKeyFixture.Services.GetRequiredService<IAdminApiKeyStore>().CreateAsync(
+            "investigation-audit-key", ["admin"], null, "test", CancellationToken.None);
+        using var apiKeyClient = apiKeyFixture.CreateClient(c => c.DefaultRequestHeaders.Add("X-API-Key", key.Key));
+
+        var response = await apiKeyClient.PostAsJsonAsync("/api/v1/admin/investigations",
+            new { title = "incident-apikey" });
+        response.StatusCode.Should().Be(HttpStatusCode.Created);
+
+        var entry = audit.Recorded.Should().ContainSingle(e => e.Action == "investigation.create").Subject;
+        entry.ActorType.Should().Be(AuditActorType.ApiKey);
+        entry.Actor.Should().NotBe("admin");
+    }
+
+    [IntegrationTest]
     [Endpoint("POST /api/v1/admin/investigations/{investigationId}/pins")]
     public async Task AddPin_LinksEventOnInvestigation()
     {
@@ -122,10 +160,47 @@ public sealed partial class InvestigationEndpointsTests : IAsyncLifetime
     [Endpoint("GET /api/v1/admin/investigations")]
     public async Task ListInvestigations_ReturnsPage()
     {
-        var response = await _client.GetAsync("/api/v1/admin/investigations");
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        doc.RootElement.GetProperty("items").ValueKind.Should().Be(JsonValueKind.Array);
+        var baseTime = DateTimeOffset.UtcNow.AddMinutes(-10);
+        var first = await _store.CreateAsync("alpha outage", "alice", "summary-1", baseTime);
+        await _store.AddPinAsync(first.InvestigationId, "alert:1", OperateEventKind.Alert, baseTime, null, "alice", baseTime);
+        var second = await _store.CreateAsync("alpha latency", "bob", "summary-2", baseTime.AddMinutes(1));
+        await _store.UpdateAsync(second.InvestigationId, null, null, InvestigationStatus.Closed, baseTime.AddMinutes(2));
+        await _store.AddLinkAsync(second.InvestigationId, InvestigationResourceKind.Release, "2027.01", null, "bob", baseTime.AddMinutes(3));
+        var third = await _store.CreateAsync("beta disk", "alice", "summary-3", baseTime.AddMinutes(4));
+
+        var page1 = await _client.GetAsync("/api/v1/admin/investigations?pageSize=2");
+        page1.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var page1Doc = JsonDocument.Parse(await page1.Content.ReadAsStringAsync());
+        var page1Items = page1Doc.RootElement.GetProperty("items");
+        page1Items.GetArrayLength().Should().Be(2);
+        page1Items[0].GetProperty("investigationId").GetString().Should().Be(third.InvestigationId);
+        page1Items[0].GetProperty("title").GetString().Should().Be("beta disk");
+        page1Items[0].GetProperty("status").GetString().Should().Be("open");
+        page1Items[0].GetProperty("createdBy").GetString().Should().Be("alice");
+        page1Items[0].GetProperty("summary").GetString().Should().Be("summary-3");
+        page1Items[1].GetProperty("investigationId").GetString().Should().Be(second.InvestigationId);
+        page1Items[1].GetProperty("linkCount").GetInt32().Should().Be(1);
+        var nextCursor = page1Doc.RootElement.GetProperty("nextCursor").GetString();
+        nextCursor.Should().NotBeNullOrWhiteSpace();
+
+        var page2 = await _client.GetAsync($"/api/v1/admin/investigations?pageSize=2&cursor={Uri.EscapeDataString(nextCursor!)}");
+        page2.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var page2Doc = JsonDocument.Parse(await page2.Content.ReadAsStringAsync());
+        var page2Items = page2Doc.RootElement.GetProperty("items");
+        page2Items.GetArrayLength().Should().Be(1);
+        page2Items[0].GetProperty("investigationId").GetString().Should().Be(first.InvestigationId);
+        page2Items[0].GetProperty("pinCount").GetInt32().Should().Be(1);
+        if (page2Doc.RootElement.TryGetProperty("nextCursor", out var trailingCursor))
+        {
+            trailingCursor.ValueKind.Should().Be(JsonValueKind.Null);
+        }
+
+        var filtered = await _client.GetAsync("/api/v1/admin/investigations?status=closed&createdBy=bob&titleContains=alpha");
+        filtered.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var filteredDoc = JsonDocument.Parse(await filtered.Content.ReadAsStringAsync());
+        var filteredItems = filteredDoc.RootElement.GetProperty("items");
+        filteredItems.GetArrayLength().Should().Be(1);
+        filteredItems[0].GetProperty("investigationId").GetString().Should().Be(second.InvestigationId);
     }
 
     [IntegrationTest]
@@ -323,6 +398,34 @@ public sealed partial class InvestigationEndpointsTests : IAsyncLifetime
         doc.RootElement.GetProperty("links").GetArrayLength().Should().Be(0);
     }
 
+    [IntegrationTest]
+    [Endpoint("DELETE /api/v1/admin/investigations/{investigationId}/pins/{pinId}")]
+    public async Task RemovePin_MissingPin_ReturnsNotFoundWithoutAudit()
+    {
+        var created = await _client.PostAsJsonAsync("/api/v1/admin/investigations", new { title = "incident-missing-pin" });
+        var id = JsonElement.Parse(await created.Content.ReadAsStringAsync()).GetProperty("investigationId").GetString()!;
+        _audit.Recorded.Clear();
+
+        var response = await _client.DeleteAsync($"/api/v1/admin/investigations/{id}/pins/99999");
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        _audit.Recorded.Where(e => e.Action == "investigation.pin.remove").Should().BeEmpty();
+    }
+
+    [IntegrationTest]
+    [Endpoint("DELETE /api/v1/admin/investigations/{investigationId}/links/{linkId}")]
+    public async Task RemoveLink_MissingLink_ReturnsNotFoundWithoutAudit()
+    {
+        var created = await _client.PostAsJsonAsync("/api/v1/admin/investigations", new { title = "incident-missing-link" });
+        var id = JsonElement.Parse(await created.Content.ReadAsStringAsync()).GetProperty("investigationId").GetString()!;
+        _audit.Recorded.Clear();
+
+        var response = await _client.DeleteAsync($"/api/v1/admin/investigations/{id}/links/99999");
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        _audit.Recorded.Where(e => e.Action == "investigation.link.remove").Should().BeEmpty();
+    }
+
     private sealed class InMemoryInvestigationStore : IInvestigationStore
     {
         private readonly Dictionary<string, InvestigationRecord> _records = new();
@@ -352,7 +455,51 @@ public sealed partial class InvestigationEndpointsTests : IAsyncLifetime
             => Task.FromResult(_records.GetValueOrDefault(investigationId));
 
         public Task<InvestigationPage> ListAsync(InvestigationFilter filter, CancellationToken cancellationToken = default)
-            => Task.FromResult(new InvestigationPage { Items = Array.Empty<InvestigationSummary>() });
+        {
+            var pageSize = Math.Clamp(filter.PageSize <= 0 ? 50 : filter.PageSize, 1, 200);
+            var query = _records.Values.AsEnumerable();
+            if (filter.Status is { } status)
+            {
+                query = query.Where(record => record.Status == status);
+            }
+
+            if (!string.IsNullOrWhiteSpace(filter.CreatedBy))
+            {
+                query = query.Where(record => string.Equals(record.CreatedBy, filter.CreatedBy, StringComparison.Ordinal));
+            }
+
+            if (!string.IsNullOrWhiteSpace(filter.TitleContains))
+            {
+                query = query.Where(record => record.Title.Contains(filter.TitleContains, StringComparison.OrdinalIgnoreCase));
+            }
+
+            var ordered = query
+                .OrderByDescending(record => record.UpdatedAt)
+                .ThenByDescending(record => record.InvestigationId, StringComparer.Ordinal)
+                .ToList();
+
+            var offset = 0;
+            if (!string.IsNullOrWhiteSpace(filter.Cursor) && int.TryParse(filter.Cursor, out var parsedOffset) && parsedOffset >= 0)
+            {
+                offset = parsedOffset;
+            }
+
+            var slice = ordered.Skip(offset).Take(pageSize).Select(record => new InvestigationSummary
+            {
+                InvestigationId = record.InvestigationId,
+                Title = record.Title,
+                Status = record.Status,
+                CreatedAt = record.CreatedAt,
+                CreatedBy = record.CreatedBy,
+                UpdatedAt = record.UpdatedAt,
+                Summary = record.Summary,
+                PinCount = record.Pins.Length,
+                LinkCount = record.Links.Length
+            }).ToArray();
+
+            var nextCursor = offset + pageSize < ordered.Count ? (offset + pageSize).ToString() : null;
+            return Task.FromResult(new InvestigationPage { Items = slice, NextCursor = nextCursor });
+        }
 
         public Task<InvestigationRecord?> UpdateAsync(string investigationId, string? title, string? summary,
             InvestigationStatus? status, DateTimeOffset updatedAt, CancellationToken cancellationToken = default)
@@ -401,21 +548,27 @@ public sealed partial class InvestigationEndpointsTests : IAsyncLifetime
             return Task.FromResult<InvestigationRecord?>(updated);
         }
 
-        public Task<InvestigationRecord?> RemovePinAsync(string investigationId, long pinId,
+        public Task<InvestigationItemRemovalResult> RemovePinAsync(string investigationId, long pinId,
             DateTimeOffset updatedAt, CancellationToken cancellationToken = default)
         {
             if (!_records.TryGetValue(investigationId, out var record))
             {
-                return Task.FromResult<InvestigationRecord?>(null);
+                return Task.FromResult(new InvestigationItemRemovalResult(InvestigationItemRemovalStatus.InvestigationNotFound));
+            }
+
+            var remaining = record.Pins.RemoveAll(p => p.PinId == pinId);
+            if (remaining.Length == record.Pins.Length)
+            {
+                return Task.FromResult(new InvestigationItemRemovalResult(InvestigationItemRemovalStatus.ItemNotFound));
             }
 
             var updated = record with
             {
-                Pins = record.Pins.RemoveAll(p => p.PinId == pinId),
+                Pins = remaining,
                 UpdatedAt = updatedAt
             };
             _records[investigationId] = updated;
-            return Task.FromResult<InvestigationRecord?>(updated);
+            return Task.FromResult(new InvestigationItemRemovalResult(InvestigationItemRemovalStatus.Removed, updated));
         }
 
         public Task<InvestigationRecord?> AddLinkAsync(string investigationId,
@@ -445,21 +598,27 @@ public sealed partial class InvestigationEndpointsTests : IAsyncLifetime
             return Task.FromResult<InvestigationRecord?>(updated);
         }
 
-        public Task<InvestigationRecord?> RemoveLinkAsync(string investigationId, long linkId,
+        public Task<InvestigationItemRemovalResult> RemoveLinkAsync(string investigationId, long linkId,
             DateTimeOffset updatedAt, CancellationToken cancellationToken = default)
         {
             if (!_records.TryGetValue(investigationId, out var record))
             {
-                return Task.FromResult<InvestigationRecord?>(null);
+                return Task.FromResult(new InvestigationItemRemovalResult(InvestigationItemRemovalStatus.InvestigationNotFound));
+            }
+
+            var remaining = record.Links.RemoveAll(l => l.LinkId == linkId);
+            if (remaining.Length == record.Links.Length)
+            {
+                return Task.FromResult(new InvestigationItemRemovalResult(InvestigationItemRemovalStatus.ItemNotFound));
             }
 
             var updated = record with
             {
-                Links = record.Links.RemoveAll(l => l.LinkId == linkId),
+                Links = remaining,
                 UpdatedAt = updatedAt
             };
             _records[investigationId] = updated;
-            return Task.FromResult<InvestigationRecord?>(updated);
+            return Task.FromResult(new InvestigationItemRemovalResult(InvestigationItemRemovalStatus.Removed, updated));
         }
     }
 

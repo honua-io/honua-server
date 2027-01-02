@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Core.Features.Observability.Abstractions;
 using Honua.Core.Features.Observability.Domain;
 using Honua.Db.Postgres.Features.Observability;
 using Honua.TestKit.Attributes;
@@ -45,10 +46,12 @@ public sealed partial class PostgresInvestigationStoreTests
         var page = await store.ListAsync(new InvestigationFilter());
         page.Items.Single().LinkCount.Should().Be(2);
         page.Items.Single().PinCount.Should().Be(2);
-        await store.RemoveLinkAsync(investigationId, link.LinkId, now);
-        var removed = (await store.RemovePinAsync(investigationId, pin.PinId, now))!;
-        removed.Links.Should().ContainSingle(item => item.ResourceKind == InvestigationResourceKind.Release);
-        removed.Pins.Should().ContainSingle(item => item.EventKind == OperateEventKind.Alert);
+        var removedLink = await store.RemoveLinkAsync(investigationId, link.LinkId, now);
+        removedLink.Status.Should().Be(InvestigationItemRemovalStatus.Removed);
+        var removed = await store.RemovePinAsync(investigationId, pin.PinId, now);
+        removed.Status.Should().Be(InvestigationItemRemovalStatus.Removed);
+        removed.Record!.Links.Should().ContainSingle(item => item.ResourceKind == InvestigationResourceKind.Release);
+        removed.Record.Pins.Should().ContainSingle(item => item.EventKind == OperateEventKind.Alert);
         page = await store.ListAsync(new InvestigationFilter());
         page.Items.Single().LinkCount.Should().Be(1);
         page.Items.Single().PinCount.Should().Be(1);

@@ -5,6 +5,7 @@ using System.Data;
 using System.Data.Common;
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Observability.Abstractions;
 using Honua.Core.Features.Observability.Domain;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Db.Postgres.Features.Observability;
@@ -90,8 +91,36 @@ public sealed partial class PostgresInvestigationStoreTests(PostgresFixture fixt
             var linkId = linked.Links[0].LinkId;
 
             var afterRemove = await store.RemoveLinkAsync(created.InvestigationId, linkId, DateTimeOffset.UtcNow);
-            afterRemove.Should().NotBeNull();
-            afterRemove!.Links.Should().BeEmpty();
+            afterRemove.Status.Should().Be(InvestigationItemRemovalStatus.Removed);
+            afterRemove.Record.Should().NotBeNull();
+            afterRemove.Record!.Links.Should().BeEmpty();
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task RemovePinAndLink_MissingItemOnExistingInvestigation_ReturnsItemNotFound()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresInvestigationStoreTests));
+        try
+        {
+            await EnsureSchemaAsync(schema);
+            var store = new PostgresInvestigationStore(new TestConnectionProvider(fixture.DataSource, schema), schema);
+            var created = await store.CreateAsync("incident-missing-item", "alice", null, DateTimeOffset.UtcNow);
+
+            var missingPin = await store.RemovePinAsync(created.InvestigationId, 99999, DateTimeOffset.UtcNow);
+            missingPin.Status.Should().Be(InvestigationItemRemovalStatus.ItemNotFound);
+            missingPin.Record.Should().BeNull();
+
+            var missingLink = await store.RemoveLinkAsync(created.InvestigationId, 99999, DateTimeOffset.UtcNow);
+            missingLink.Status.Should().Be(InvestigationItemRemovalStatus.ItemNotFound);
+            missingLink.Record.Should().BeNull();
+
+            var missingInvestigation = await store.RemovePinAsync("inv_missing", 99999, DateTimeOffset.UtcNow);
+            missingInvestigation.Status.Should().Be(InvestigationItemRemovalStatus.InvestigationNotFound);
         }
         finally
         {

@@ -238,18 +238,25 @@ internal static class InvestigationEndpoints
         CancellationToken cancellationToken)
     {
         var actor = ActorResolver.Resolve(context, ActorResolution.Name);
-        var record = await store.RemovePinAsync(investigationId, pinId, DateTimeOffset.UtcNow, cancellationToken)
+        var removal = await store.RemovePinAsync(investigationId, pinId, DateTimeOffset.UtcNow, cancellationToken)
             .ConfigureAwait(false);
-        if (record is null)
+        if (removal.Status == InvestigationItemRemovalStatus.InvestigationNotFound)
         {
             return NotFound(investigationId);
+        }
+
+        if (removal.Status == InvestigationItemRemovalStatus.ItemNotFound || removal.Record is null)
+        {
+            return ProblemDetailsHelpers.CreateAdminProblem(StatusCodes.Status404NotFound,
+                ProblemDetailsHelpers.GetTitle(404),
+                $"Pin '{pinId}' was not found on investigation '{investigationId}'.");
         }
 
         await RecordAuditAsync(auditLog, context, actor, investigationId, "investigation.pin.remove",
             $"{{\"pinId\":{pinId.ToString(CultureInfo.InvariantCulture)}}}")
             .ConfigureAwait(false);
 
-        return Results.Json(MapRecord(record), InvestigationJsonContext.Default.InvestigationResponse);
+        return Results.Json(MapRecord(removal.Record), InvestigationJsonContext.Default.InvestigationResponse);
     }
 
     private static async Task<IResult> HandleAddLink(
@@ -306,18 +313,25 @@ internal static class InvestigationEndpoints
         CancellationToken cancellationToken)
     {
         var actor = ActorResolver.Resolve(context, ActorResolution.Name);
-        var record = await store.RemoveLinkAsync(investigationId, linkId, DateTimeOffset.UtcNow, cancellationToken)
+        var removal = await store.RemoveLinkAsync(investigationId, linkId, DateTimeOffset.UtcNow, cancellationToken)
             .ConfigureAwait(false);
-        if (record is null)
+        if (removal.Status == InvestigationItemRemovalStatus.InvestigationNotFound)
         {
             return NotFound(investigationId);
+        }
+
+        if (removal.Status == InvestigationItemRemovalStatus.ItemNotFound || removal.Record is null)
+        {
+            return ProblemDetailsHelpers.CreateAdminProblem(StatusCodes.Status404NotFound,
+                ProblemDetailsHelpers.GetTitle(404),
+                $"Link '{linkId}' was not found on investigation '{investigationId}'.");
         }
 
         await RecordAuditAsync(auditLog, context, actor, investigationId, "investigation.link.remove",
             $"{{\"linkId\":{linkId.ToString(CultureInfo.InvariantCulture)}}}")
             .ConfigureAwait(false);
 
-        return Results.Json(MapRecord(record), InvestigationJsonContext.Default.InvestigationResponse);
+        return Results.Json(MapRecord(removal.Record), InvestigationJsonContext.Default.InvestigationResponse);
     }
 
     internal static bool TryParseInvestigationFilter(IQueryCollection query, out InvestigationFilter filter, out string error)
@@ -432,12 +446,13 @@ internal static class InvestigationEndpoints
         string action,
         string details)
     {
+        var resolvedActor = AuditContextResolver.ResolveActor(context, out var actorType);
         var evt = new AuditEvent
         {
             Timestamp = DateTimeOffset.UtcNow,
             EventType = AuditEventType.AdminAction,
-            Actor = actor,
-            ActorType = AuditActorType.UserId,
+            Actor = actorType == AuditActorType.Anonymous ? actor : resolvedActor,
+            ActorType = actorType,
             ResourceType = "investigation",
             ResourceId = investigationId,
             Action = action,

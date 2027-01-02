@@ -258,7 +258,7 @@ internal sealed class PostgresInvestigationStore : IInvestigationStore
         return record;
     }
 
-    public async Task<InvestigationRecord?> RemovePinAsync(
+    public async Task<InvestigationItemRemovalResult> RemovePinAsync(
         string investigationId,
         long pinId,
         DateTimeOffset updatedAt,
@@ -271,7 +271,7 @@ internal sealed class PostgresInvestigationStore : IInvestigationStore
 
         if (!await ExistsAsync(connection, transaction, investigationId, cancellationToken).ConfigureAwait(false))
         {
-            return null;
+            return new InvestigationItemRemovalResult(InvestigationItemRemovalStatus.InvestigationNotFound);
         }
 
         var deleteSql = BuildReferenceDeletionSql(_pinsTable, _incidentPinsTable, "pin_id");
@@ -286,13 +286,13 @@ internal sealed class PostgresInvestigationStore : IInvestigationStore
         if (deleted == 0)
         {
             await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
-            return await GetAsync(investigationId, cancellationToken).ConfigureAwait(false);
+            return new InvestigationItemRemovalResult(InvestigationItemRemovalStatus.ItemNotFound);
         }
 
         await TouchAsync(connection, transaction, investigationId, updatedAt, cancellationToken).ConfigureAwait(false);
         var record = await LoadAsync(connection, transaction, investigationId, cancellationToken).ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
-        return record;
+        return new InvestigationItemRemovalResult(InvestigationItemRemovalStatus.Removed, record);
     }
 
     public async Task<InvestigationRecord?> AddLinkAsync(
@@ -337,7 +337,7 @@ internal sealed class PostgresInvestigationStore : IInvestigationStore
         return record;
     }
 
-    public async Task<InvestigationRecord?> RemoveLinkAsync(
+    public async Task<InvestigationItemRemovalResult> RemoveLinkAsync(
         string investigationId,
         long linkId,
         DateTimeOffset updatedAt,
@@ -350,7 +350,7 @@ internal sealed class PostgresInvestigationStore : IInvestigationStore
 
         if (!await ExistsAsync(connection, transaction, investigationId, cancellationToken).ConfigureAwait(false))
         {
-            return null;
+            return new InvestigationItemRemovalResult(InvestigationItemRemovalStatus.InvestigationNotFound);
         }
 
         var deleteSql = BuildReferenceDeletionSql(_linksTable, _incidentLinksTable, "link_id");
@@ -365,13 +365,13 @@ internal sealed class PostgresInvestigationStore : IInvestigationStore
         if (deleted == 0)
         {
             await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
-            return await GetAsync(investigationId, cancellationToken).ConfigureAwait(false);
+            return new InvestigationItemRemovalResult(InvestigationItemRemovalStatus.ItemNotFound);
         }
 
         await TouchAsync(connection, transaction, investigationId, updatedAt, cancellationToken).ConfigureAwait(false);
         var record = await LoadAsync(connection, transaction, investigationId, cancellationToken).ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
-        return record;
+        return new InvestigationItemRemovalResult(InvestigationItemRemovalStatus.Removed, record);
     }
 
     private static string BuildReferenceDeletionSql(string legacyTable, string incidentTable, string idColumn)
