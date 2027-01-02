@@ -135,7 +135,7 @@ internal sealed partial class ODataBatchOperationHandler(
                 return Results.Bytes(payload, $"multipart/mixed;boundary={boundary}");
             }
 
-            return Results.Json(response, ODataJsonContext.Default.ODataBatchResponse,
+            return Results.Json(ODataBatchHandler.InlineRawBodies(response), ODataJsonContext.Default.ODataBatchResponse,
                 contentType: ODataUtilityService.GetODataContentType(context.Request, format: null));
         }
         catch (OperationCanceledException)
@@ -200,7 +200,7 @@ internal sealed partial class ODataBatchOperationHandler(
                contentType.StartsWith("multipart/mixed", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool IsJsonContentType(string? contentType)
+    internal static bool IsJsonContentType(string? contentType)
     {
         if (string.IsNullOrWhiteSpace(contentType) ||
             !MediaTypeHeaderValue.TryParse(contentType, out var mediaType) ||

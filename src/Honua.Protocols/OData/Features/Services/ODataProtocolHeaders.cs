@@ -12,6 +12,7 @@ internal static class ODataProtocolHeaders
     private static readonly Version CurrentParsedVersion = new(4, 1);
     internal const string ODataMaxVersionHeader = "OData-MaxVersion";
     internal const string ODataVersionHeader = "OData-Version";
+    internal const string Ieee754CompatibleParameter = ";IEEE754Compatible=true";
     private const string VaryHeader = "Vary";
 
     public static void SetVersionHeader(HttpContext context)

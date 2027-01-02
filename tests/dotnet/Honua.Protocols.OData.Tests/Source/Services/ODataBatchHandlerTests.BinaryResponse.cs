@@ -69,7 +69,8 @@ public sealed partial class ODataBatchHandlerTests
         item.Headers.Should().NotBeNull();
         item.Headers!["Content-Type"].Should().Be(ODataUtilityService.ParquetContentType);
 
-        var decodedBytes = Base64Url.DecodeFromChars(item.Body.Should().BeOfType<string>().Subject);
+        var jsonBody = ODataBatchHandler.InlineRawBodies(response).Responses[0].Body;
+        var decodedBytes = Base64Url.DecodeFromChars(jsonBody.Should().BeOfType<string>().Subject);
         decodedBytes.Length.Should().BeGreaterThan(8);
         Encoding.ASCII.GetString(decodedBytes[..4]).Should().Be("PAR1");
         Encoding.ASCII.GetString(decodedBytes[^4..]).Should().Be("PAR1");

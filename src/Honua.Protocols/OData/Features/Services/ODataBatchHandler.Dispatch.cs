@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Buffers.Text;
 using System.Globalization;
 using System.Text.Json;
 using Honua.Core.Features.Authorization.Domain;
@@ -132,7 +131,8 @@ internal sealed partial class ODataBatchHandler
                 _ => CreateUnsupportedBatchRequestResult(batchContext, request, parsed)
             };
 
-            return await CreateBatchResponseItemAsync(request.Id, batchContext, result);
+            var responseItem = await CreateBatchResponseItemAsync(request.Id, batchContext, result);
+            return DeclareEncodingUnlikeEnvelope(responseItem, batchContext.Response.ContentType, context.Request);
         }
         catch (ArgumentException ex)
         {
@@ -356,79 +356,28 @@ internal sealed partial class ODataBatchHandler
                 !header.Key.Equals("OData-Version", StringComparison.OrdinalIgnoreCase))
             .ToDictionary(static header => header.Key, static header => header.Value.ToString(), StringComparer.OrdinalIgnoreCase);
 
-        var (body, rawBody, rawContentType) = await ExtractBatchResponseBodyAsync(context, headers);
+        var payload = ReadResponseBytes(context);
+        var isJson = ODataBatchOperationHandler.IsJsonContentType(context.Response.ContentType);
+        if (payload is not null && !isJson)
+        {
+            headers[ContentTypeHeader] = context.Response.ContentType ?? "application/octet-stream";
+        }
 
         return new ODataBatchResponseItem
         {
             Id = requestId,
             Status = context.Response.StatusCode,
             Headers = headers.Count == 0 ? null : headers,
-            Body = body,
+            Body = payload is not null && isJson ? ReadJsonPayload(payload) : null,
             StorageLayerId = ODataBatchContext.GetMutatedStorageLayerId(context),
-            RawBody = rawBody,
-            RawContentType = rawContentType
+            RawBody = isJson ? null : payload
         };
     }
 
-    private static async Task<(object? Body, byte[]? RawBody, string? RawContentType)> ExtractBatchResponseBodyAsync(
-        HttpContext context,
-        Dictionary<string, string> headers)
-    {
-        if (context.Response.Body is not MemoryStream memoryStream || memoryStream.Length == 0)
-        {
-            return (null, null, null);
-        }
+    private static byte[]? ReadResponseBytes(HttpContext context)
+        => context.Response.Body is MemoryStream { Length: > 0 } body ? body.ToArray() : null;
 
-        var contentType = context.Response.ContentType;
-        if (IsJsonResponseContentType(contentType))
-        {
-            memoryStream.Position = 0;
-            using var reader = new StreamReader(memoryStream, leaveOpen: true);
-            var payload = await reader.ReadToEndAsync();
-            return string.IsNullOrWhiteSpace(payload)
-                ? (null, null, null)
-                : (ReadJsonPayload(payload), null, null);
-        }
-
-        var rawBytes = memoryStream.ToArray();
-        var effectiveContentType = string.IsNullOrWhiteSpace(contentType)
-            ? "application/octet-stream"
-            : contentType;
-        headers["Content-Type"] = effectiveContentType;
-
-        if (IsTextResponseContentType(effectiveContentType))
-        {
-            var textPayload = System.Text.Encoding.UTF8.GetString(rawBytes);
-            return (string.IsNullOrWhiteSpace(textPayload) ? null : textPayload, rawBytes, effectiveContentType);
-        }
-
-        return (Base64Url.EncodeToString(rawBytes), rawBytes, effectiveContentType);
-    }
-
-    private static bool IsJsonResponseContentType(string? contentType)
-    {
-        if (string.IsNullOrWhiteSpace(contentType))
-        {
-            return false;
-        }
-
-        var mediaType = contentType.Split(';', 2)[0].Trim();
-        return mediaType.Equals("application/json", StringComparison.OrdinalIgnoreCase) ||
-               mediaType.EndsWith("+json", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static bool IsTextResponseContentType(string? contentType)
-    {
-        if (string.IsNullOrWhiteSpace(contentType))
-        {
-            return false;
-        }
-
-        var mediaType = contentType.Split(';', 2)[0].Trim();
-        return mediaType.StartsWith("text/", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static JsonElement ReadJsonPayload(string payload)
+    private static JsonElement ReadJsonPayload(byte[] payload)
     {
         using var document = JsonDocument.Parse(payload);
         return document.RootElement.Clone();

@@ -369,7 +369,7 @@ internal static class ODataUtilityService
     {
         var metadataLevel = ResolveMetadataLevel(request, format);
         var ieee754 = ODataProtocolHeaders.IsIeee754Compatible(request, format)
-            ? ";IEEE754Compatible=true"
+            ? ODataProtocolHeaders.Ieee754CompatibleParameter
             : string.Empty;
         return $"{ODataMediaType};odata.metadata={metadataLevel}{ieee754}";
     }
@@ -537,11 +537,7 @@ internal static class ODataUtilityService
         var contentType = GetODataContentType(context.Request, format);
         if (crudResult.Data is Dictionary<string, object?> dictionary)
         {
-            return Results.Json(
-                dictionary,
-                ODataJsonContext.Default.DictionaryStringObject,
-                contentType: contentType,
-                statusCode: crudResult.StatusCode);
+            return ODataJsonResponseWriter.CreateEntityResult(context, new ODataEntityReply(dictionary, crudResult.StatusCode), format);
         }
 
         if (crudResult.Data is null)
@@ -590,7 +586,7 @@ internal static class ODataUtilityService
 
         if (request.Attributes is not null)
         {
-            CopyFeatureAttributes(payload, request.Attributes, request.HiddenFields);
+            CopyFeatureAttributes(payload, request);
             return payload;
         }
 
@@ -600,14 +596,13 @@ internal static class ODataUtilityService
 
     private static void CopyFeatureAttributes(
         Dictionary<string, object?> payload,
-        IReadOnlyDictionary<string, object?> attributes,
-        IReadOnlySet<string>? hiddenFields)
+        ODataFeaturePayloadRequest request)
     {
-        foreach (var (key, value) in attributes)
+        foreach (var (key, value) in request.Attributes!)
         {
-            if (!IsReservedFeatureProperty(key) && (hiddenFields is null || !hiddenFields.Contains(key)))
+            if (!IsReservedFeatureProperty(key) && request.HiddenFields?.Contains(key) != true)
             {
-                payload[key] = value;
+                payload[key] = request.PropertyTypes.Convert(key, value).Value;
             }
         }
     }

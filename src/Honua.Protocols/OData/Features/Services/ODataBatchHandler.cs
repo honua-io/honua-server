@@ -129,6 +129,7 @@ internal sealed partial class ODataBatchHandler
         var ownAddress = new ODataBatchOwnAddress(context.Request, baseUrl);
         var requests = batchRequest.Requests
             .Select(request => request with { Headers = WithInheritedVersions(request.Headers, context.Request.Headers) })
+            .Select(request => request with { Headers = WithInheritedNumberEncoding(request.Headers, context.Request) })
             .Select(request => request.Url is null ? request : request with { Url = ownAddress.ToLocalUrl(request.Url) })
             .ToImmutableArray();
         foreach (var segment in SplitIntoSegments(requests))
@@ -158,7 +159,7 @@ internal sealed partial class ODataBatchHandler
                 allSucceeded = false;
             }
 
-            run.Record(response with
+            run.Record(EncodeChangeSetItem(response, segment, run.Context.Request) with
             {
                 AtomicityGroup = segment.AtomicityGroup,
                 ResolvedRequest = requestsById[response.Id].FirstOrDefault()

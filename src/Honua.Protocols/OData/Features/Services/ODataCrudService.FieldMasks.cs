@@ -90,10 +90,8 @@ internal sealed partial class ODataCrudService
         var axisOrder = await ODataCrsUtilities.ResolveAxisOrderAsync(_crsRegistry, readback.Srid, cancellationToken);
         var responseGeometry = ODataGeometryConverter.ConvertWkbToGeometry(
             _geometryService, created.Feature.Geometry, readback.Srid, axisOrder);
-        var serializedAttributes = ODataAttributeSerializer.Serialize(created.Feature.Attributes);
-        var hiddenFields = readback.ReadbackResource.HiddenSchemaFieldNames();
         var payloadRequest = CreatePayloadRequest(
-            readback.Request.LayerId, created.Feature, (responseGeometry, serializedAttributes, hiddenFields));
+            readback.Request.LayerId, created.Feature, (responseGeometry, readback.ReadbackResource));
         var response = ODataUtilityService.BuildFeaturePayload(payloadRequest);
         var etag = FeatureVersionToken.Compute(created.Feature, readback.ReadbackResource);
         return ODataCrudResult<Dictionary<string, object?>>.Created(response, etag, created.LocationHeader, created.Feature);

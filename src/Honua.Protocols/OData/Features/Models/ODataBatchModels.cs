@@ -74,8 +74,6 @@ public sealed record ODataBatchResponseItem
     internal ODataBatchRequestItem? ResolvedRequest { get; init; }
 
     internal byte[]? RawBody { get; init; }
-
-    internal string? RawContentType { get; init; }
 }
 
 public sealed class ODataAggregationResult

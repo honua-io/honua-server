@@ -24,7 +24,7 @@ internal sealed partial class ODataBatchHandler
     }
 
     // Earlier segments of the batch have already answered the ids in completed, so a request may depend
-    // on them. Generated ids of parts without a Content-ID can repeat a client id from another segment.
+    // on them.
     internal static DependencyOrderResult OrderRequestsByDependencies(
         ImmutableArray<ODataBatchRequestItem> requests,
         Dictionary<string, ODataBatchResponseItem> completed,

@@ -101,29 +101,17 @@ internal sealed class ODataMultipartBatchResponseWriter(string odataVersion)
 
     private static void WritePartBody(MemoryStream stream, ODataBatchResponseItem item)
     {
-        if (item.RawBody is { Length: > 0 } rawBody)
-        {
-            var contentType = string.IsNullOrWhiteSpace(item.RawContentType)
-                ? "application/octet-stream"
-                : SanitizeHeaderValue(item.RawContentType);
-            WriteUtf8(stream, $"Content-Type: {contentType}\r\n");
-            WriteUtf8(stream, $"Content-Length: {rawBody.Length.ToString(CultureInfo.InvariantCulture)}\r\n\r\n");
-            stream.Write(rawBody, 0, rawBody.Length);
-            WriteUtf8(stream, "\r\n");
-            return;
-        }
-
-        var bodyJson = item.Body is null ? null : SerializeBody(item.Body);
-        if (bodyJson is null)
+        if (item.RawBody is null && item.Body is null)
         {
             WriteUtf8(stream, "\r\n");
             return;
         }
 
-        var jsonBytes = Utf8NoBom.GetBytes(bodyJson);
-        WriteUtf8(stream, "Content-Type: application/json\r\n");
-        WriteUtf8(stream, $"Content-Length: {jsonBytes.Length.ToString(CultureInfo.InvariantCulture)}\r\n\r\n");
-        stream.Write(jsonBytes, 0, jsonBytes.Length);
+        var payload = item.RawBody ?? Utf8NoBom.GetBytes(SerializeBody(item.Body!));
+        var contentType = item.Headers?.GetValueOrDefault("Content-Type") ?? "application/json";
+        WriteUtf8(stream, $"Content-Type: {SanitizeHeaderValue(contentType)}\r\n");
+        WriteUtf8(stream, $"Content-Length: {payload.Length.ToString(CultureInfo.InvariantCulture)}\r\n\r\n");
+        stream.Write(payload);
         WriteUtf8(stream, "\r\n");
     }
 

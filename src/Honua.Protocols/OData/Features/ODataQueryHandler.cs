@@ -217,8 +217,7 @@ internal sealed partial class ODataQueryHandler(
                 includeContext: includeContext);
 
             ODataUtilityService.SetODataHeaders(context);
-            return Results.Json(response, ODataJsonContext.Default.ODataResponse,
-                contentType: ODataUtilityService.GetODataContentType(context.Request, format));
+            return ODataJsonResponseWriter.CreateResponseResult(context, response, format);
         }
         catch (OperationCanceledException)
             when (ODataUtilityService.GetTimeoutAwareCancellationToken(context).IsCancellationRequested)
@@ -310,8 +309,7 @@ internal sealed partial class ODataQueryHandler(
             }
 
             ODataUtilityService.SetODataHeaders(context);
-            return Results.Json(payload, ODataJsonContext.Default.DictionaryStringObject,
-                contentType: ODataUtilityService.GetODataContentType(context.Request, format));
+            return ODataJsonResponseWriter.CreateEntityResult(context, new ODataEntityReply(payload, StatusCodes.Status200OK), format);
         }
         catch (OperationCanceledException)
             when (ODataUtilityService.GetTimeoutAwareCancellationToken(context).IsCancellationRequested)
@@ -605,7 +603,8 @@ internal sealed partial class ODataQueryHandler(
                            string.IsNullOrWhiteSpace(deltatoken) &&
                            !trackChangesRequested &&
                            !ResponseCacheUtilities.ShouldBypassAdHocSpatialResponseCache(featureQuery, filter) &&
-                           !AcceptRequestsNonDefaultMetadata(context.Request, format);
+                           !AcceptRequestsNonDefaultMetadata(context.Request, format) &&
+                           !ODataProtocolHeaders.IsIeee754Compatible(context.Request, format);
             // GetQueryTtlWithJitter() is clamped to >= 1s (CacheOptions.ApplyJitter), so it can
             // never be <= TimeSpan.Zero when canCache is true; a prior "downgrade to no-cache
             // on non-positive TTL" guard here was dead code and has been removed.
@@ -710,7 +709,7 @@ internal sealed partial class ODataQueryHandler(
             var hiddenFields = resource.HiddenSchemaFieldNames();
             var propertyTypes = ODataUtilityService.ShouldIncludeContext(context.Request, format)
                 ? ODataDynamicPropertyTypes.From(resource)
-                : ODataDynamicPropertyTypes.None;
+                : ODataDynamicPropertyTypes.WithoutAnnotations(resource);
 
             // Convert features to OData format
             var featuresData = queryResult.Items.Select(f =>
@@ -813,8 +812,7 @@ internal sealed partial class ODataQueryHandler(
             }
 
             HonuaTelemetry.SetSuccess(featureActivity, result.Length);
-            return Results.Json(response, ODataJsonContext.Default.ODataResponse,
-                contentType: contentType);
+            return ODataJsonResponseWriter.CreateResponseResult(context, response, format);
         }
         catch (OperationCanceledException)
             when (ODataUtilityService.GetTimeoutAwareCancellationToken(context).IsCancellationRequested)
@@ -942,8 +940,7 @@ internal sealed partial class ODataQueryHandler(
 
         ODataCrsUtilities.SetFeatureResponseHeaders(context, resource.ReadSrid() ?? 4326);
         HonuaTelemetry.SetSuccess(featureActivity, 0);
-        return Results.Json(response, ODataJsonContext.Default.ODataResponse,
-            contentType: ODataUtilityService.GetODataContentType(context.Request, format));
+        return ODataJsonResponseWriter.CreateResponseResult(context, response, format);
     }
 
     // Same rule as the admin export and GeoServices f=parquet: keep the layer CRS when a

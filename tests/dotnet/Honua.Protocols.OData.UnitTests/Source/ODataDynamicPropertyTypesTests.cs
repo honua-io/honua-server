@@ -23,6 +23,8 @@ public sealed class ODataDynamicPropertyTypesTests
             new MetadataV2Field { Name = "assessed", Type = MetadataV2FieldType.Decimal },
             new MetadataV2Field { Name = "parcel_number", Type = MetadataV2FieldType.BigInteger },
             new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String },
+            new MetadataV2Field { Name = "floors", Type = MetadataV2FieldType.Integer },
+            new MetadataV2Field { Name = "height", Type = MetadataV2FieldType.Double },
         ]
     });
 
@@ -65,6 +67,30 @@ public sealed class ODataDynamicPropertyTypesTests
 
         typed.TypeName.Should().Be("#Int64");
         typed.Value.Should().Be(9007199254740993L);
+    }
+
+    [Fact]
+    public void Convert_WholeNumberFields_ReadsTheDeclaredTypeWithoutAnnotation()
+    {
+        var floors = Types.Convert("floors", 5L);
+        var height = Types.Convert("height", 5L);
+
+        floors.TypeName.Should().BeNull();
+        floors.Value.Should().BeOfType<int>().Which.Should().Be(5);
+        height.TypeName.Should().BeNull();
+        height.Value.Should().BeOfType<double>().Which.Should().Be(5d);
+    }
+
+    [Theory]
+    [InlineData(5.5)]
+    [InlineData(12345678.123456789)]
+    public void Convert_DecimalFieldStoredAsDouble_KeepsItsDigits(double stored)
+    {
+        var typed = Types.Convert("assessed", stored);
+
+        typed.TypeName.Should().Be("#Decimal");
+        typed.Value.Should().BeOfType<decimal>().Which.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            .Should().Be(stored.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
     }
 
     [Theory]

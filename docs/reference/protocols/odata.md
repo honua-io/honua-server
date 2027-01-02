@@ -90,6 +90,11 @@ stored without a zone is UTC and always carries an explicit offset), `numeric`/d
 with `"#Decimal"` (every digit kept) and big integers with `"#Int64"`. Responses requested with
 `odata.metadata=none` omit the annotations.
 
+A request with `IEEE754Compatible=true` in `Accept` or `$format` receives `Int64` and `Decimal`
+values and `@odata.count` as JSON strings. Integer and double fields stay JSON numbers. In a JSON
+`$batch`, that `Accept` header also applies to each request that sends none of its own, and a
+response whose encoding differs from the batch response carries its own `Content-Type` header.
+
 ## Server-driven paging
 
 The server applies a page-size cap so a single request never tries to materialize an

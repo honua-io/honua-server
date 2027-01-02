@@ -237,7 +237,7 @@ internal sealed partial class ODataStreamingQueryHandler
             HiddenFields = input.Resource.HiddenSchemaFieldNames(),
             ComputeExpressions = input.Compute,
             GeometryService = _geometryService,
-            PropertyTypes = ODataDynamicPropertyTypes.None,
+            PropertyTypes = ODataDynamicPropertyTypes.WithoutAnnotations(input.Resource),
             Ieee754Compatible = ODataProtocolHeaders.IsIeee754Compatible(context.Request, input.Query.Format),
             CancellationToken = cancellationToken
         };

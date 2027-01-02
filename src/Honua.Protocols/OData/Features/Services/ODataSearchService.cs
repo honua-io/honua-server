@@ -189,7 +189,7 @@ internal sealed partial class ODataSearchService
         var includeContext = context is null || ODataUtilityService.ShouldIncludeContext(context.Request, request.Format);
         var propertyTypes = includeContext
             ? ODataDynamicPropertyTypes.From(resource)
-            : ODataDynamicPropertyTypes.None;
+            : ODataDynamicPropertyTypes.WithoutAnnotations(resource);
 
         // Convert features to OData format
         var featuresData = result.Items.Select(feature => ODataUtilityService.BuildFeaturePayload(
@@ -749,7 +749,7 @@ internal sealed partial class ODataSearchService
                     HiddenFields = relatedHiddenFields,
                     PropertyTypes = context is null || ODataUtilityService.ShouldIncludeContext(context.Request, ResolveExpandFormat(context))
                         ? ODataDynamicPropertyTypes.From(related.Resource)
-                        : ODataDynamicPropertyTypes.None
+                        : ODataDynamicPropertyTypes.WithoutAnnotations(related.Resource)
                 },
                 cancellationToken);
 
