@@ -119,6 +119,71 @@ class ComposeQuickstartTests(QuickstartFixture, unittest.TestCase):
                 self.assertIn('EMPTY_SETTING=\n', rewritten)
                 self.assertEqual(1, sum(line.startswith('CUSTOM_SETTING=') for line in rewritten.splitlines()))
 
+    def test_parse_environment_ignores_whitespace_and_indented_comments(self):
+        lines = [
+            '',
+            '   ',
+            '\t  ',
+            '# top-level comment',
+            '  # indented comment',
+            '\t# tabbed comment',
+            'FIRST=one',
+            '  SECOND=two=kept',
+            'EMPTY=',
+        ]
+        self.assertEqual(
+            {'FIRST': 'one', 'SECOND': 'two=kept', 'EMPTY': ''},
+            compose_quickstart.parse_environment(lines),
+        )
+
+    def test_parse_environment_rejects_malformed_line_without_leaking_contents(self):
+        canary = 'secret-canary-token-without-equals'
+        with self.assertRaises(ValueError) as context:
+            compose_quickstart.parse_environment(['GOOD=1', '   ', '  # note', canary])
+        message = str(context.exception)
+        self.assertIn('4', message)
+        self.assertNotIn(canary, message)
+
+        empty_key = '=secret-canary-empty-key'
+        with self.assertRaises(ValueError) as empty_context:
+            compose_quickstart.parse_environment(['GOOD=1', empty_key])
+        empty_message = str(empty_context.exception)
+        self.assertIn('2', empty_message)
+        self.assertNotIn(empty_key, empty_message)
+
+    def test_initialize_and_update_preserve_whitespace_and_indented_comments(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.prepare(directory)
+            env_file = path / '.env'
+            env_file.write_text(env_file.read_text() + '   \n  # indented operator note\nCUSTOM_SETTING=kept\n')
+
+            values = initialize(path)
+            self.assertEqual('kept', values['CUSTOM_SETTING'])
+
+            compose_quickstart.update_environment(env_file, {'EXTRA_SETTING': 'added'})
+            rewritten = env_file.read_text()
+            self.assertIn('\n   \n  # indented operator note\n', rewritten)
+            self.assertIn('CUSTOM_SETTING=kept\n', rewritten)
+            self.assertIn('EXTRA_SETTING=added\n', rewritten)
+
+    def test_main_reports_malformed_dotenv_line_number_without_leaking_value(self):
+        canary = 'private-malformed-token-9f8e7d'
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.prepare(directory)
+            env_file = path / '.env'
+            existing_lines = env_file.read_text().splitlines()
+            expected_line = len(existing_lines) + 2
+            env_file.write_text('\n'.join(existing_lines + ['   ', canary]) + '\n')
+
+            result = subprocess.run(
+                [sys.executable, str(path / 'quickstart.py'), '--directory', str(path), '--init-only'],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(1, result.returncode)
+            self.assertIn(str(expected_line), result.stderr)
+            self.assertNotIn(canary, result.stderr)
+            self.assertNotIn(canary, result.stdout)
+
     def test_missing_required_image_pin_is_rejected_before_writing_package(self):
         for missing in PACKAGE_IMAGES:
             with self.subTest(missing=missing), tempfile.TemporaryDirectory() as directory:
@@ -567,6 +632,57 @@ class ComposeQuickstartTests(QuickstartFixture, unittest.TestCase):
                 self.assertIn(rule, guide)
             self.assertNotIn('](', guide, 'Relative docs links do not resolve inside the package')
             self.assertIn('AGENTS.md', (path / 'README.md').read_text())
+
+    def test_upgrade_guides_include_executor_image_pin_matching_compose_executor(self):
+        executor_compose = (ROOT / 'docs/get-started/compose.executor.yaml').read_text()
+        self.assertIn('image: ${HONUA_EXECUTOR_IMAGE:?', executor_compose)
+        self.assertIn('image: ${HONUA_RELEASE_IMAGE:?', executor_compose)
+
+        agent_guide = (ROOT / 'docs/guides/connect/working-with-ai-agents.md').read_text()
+        upgrade_section = re.search(
+            r'^## 5\. Upgrades and rollback\n(.*?)(?=^## |\Z)', agent_guide, re.S | re.M
+        ).group(1)
+        self.assertIn('restarts the manager\n   and executor with the new release', upgrade_section)
+        quickstart_doc = (ROOT / 'docs/get-started/quickstart.md').read_text()
+        convergence = re.search(r'For convergence to a later release,.*?\n\n', quickstart_doc, re.S).group(0)
+        ops_compose = (ROOT / 'skills/honua-ops/references/compose.md').read_text()
+
+        required_pins = (
+            'HONUA_RELEASE_IMAGE',
+            'HONUA_EXECUTOR_IMAGE',
+            'HONUA_RELEASE_WORKER_IMAGE',
+            'HONUA_RELEASE_VERSION',
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            readme = (self.prepare(directory) / 'README.md').read_text()
+            for name, text in (('agent-guide', upgrade_section), ('quickstart', convergence),
+                               ('ops-compose', ops_compose), ('package-readme', readme)):
+                with self.subTest(doc=name):
+                    for pin in required_pins:
+                        self.assertIn(pin, text)
+
+    def test_upgrade_pins_update_manager_and_executor_without_changing_serving_image(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.prepare(directory)
+            next_server = 'ghcr.io/honua-io/honua-server@sha256:' + '9' * 64
+            next_executor = 'ghcr.io/honua-io/honua-compose-executor@sha256:' + '8' * 64
+            next_worker = 'ghcr.io/honua-io/honua-worker@sha256:' + '7' * 64
+            compose_quickstart.update_environment(path / '.env', {
+                'HONUA_RELEASE_IMAGE': next_server,
+                'HONUA_EXECUTOR_IMAGE': next_executor,
+                'HONUA_RELEASE_WORKER_IMAGE': next_worker,
+                'HONUA_RELEASE_VERSION': '2026.2.0',
+            })
+            values = initialize(path)
+            self.assertEqual(next_server, values['HONUA_RELEASE_IMAGE'])
+            self.assertEqual(next_executor, values['HONUA_EXECUTOR_IMAGE'])
+            result = subprocess.run(['docker', 'compose', 'config', '--format', 'json'],
+                                    cwd=path, env=self.compose_env(path), capture_output=True, text=True)
+            self.assertEqual(0, result.returncode, result.stderr)
+            services = json.loads(result.stdout)['services']
+            self.assertEqual(next_server, services['compose-manager']['image'])
+            self.assertEqual(next_executor, services['compose-executor']['image'])
+            self.assertEqual(SERVER, services['honua']['image'])
 
     def test_mutable_image_references_are_rejected_before_writing_package(self):
         for images in (('ghcr.io/honua-io/honua-server:latest', EXECUTOR, WORKER),
