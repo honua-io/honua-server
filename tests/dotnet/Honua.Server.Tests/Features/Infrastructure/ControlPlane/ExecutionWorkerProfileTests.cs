@@ -7,6 +7,7 @@ using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Abstractions;
+using Honua.Core.Features.Geoprocessing.Raster;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Licensing;
@@ -325,6 +326,21 @@ public sealed class ExecutionWorkerProfileTests
         record.ErrorMessage.Should().Contain("contract version");
         await callback.Received(1).OnTerminalAsync(
             Arg.Is<ExecutionJobRecord>(job => job.Status == ExecutionJobStatus.Failed), Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    public async Task AssignedQueue_RefusedRasterJob_ReportsSubmittedSummaryAsFailed()
+    {
+        var store = new VersionedJobStore(SubmittedRemoteJob() with
+        {
+            Spec = SubmittedRemoteJob().Spec with { ContractVersion = ExecutionWorkerLaunch.MaxSupportedContractVersion + 1 },
+            RasterExecutionJson = ExecutionJobReconcilerTests.CreateSubmittedServerRasterSummaryJson(),
+        });
+        var queue = new AssignedExecutionJobQueue(Launch(), store, NullLogger<AssignedExecutionJobQueue>.Instance);
+
+        (await queue.TryClaimAsync("worker-a", Kinds(), RuntimeProfiles.DefaultAccepted)).Should().BeNull();
+
+        ExecutionJobReconcilerTests.AssertSettledSummary(store.Get(OperationId), RasterTelemetryOutcome.Failed);
     }
 
     [UnitTest]
