@@ -106,7 +106,7 @@ internal sealed partial class Wfs20Handler
 
         var capabilities = new WfsCapabilities
         {
-            UpdateSequence = Wfs20Utilities.CurrentUpdateSequence,
+            UpdateSequence = Wfs20Utilities.FormatUpdateSequence(input.Snapshot.Revision),
             ServiceIdentification = ShouldIncludeCapabilitiesSection(input.RequestedSections, "ServiceIdentification")
                 ? CreateCatalogIdentification(metadata)
                 : null,
@@ -751,6 +751,7 @@ internal sealed partial class Wfs20Handler
                     CreateParameter("count", allowAnyValue: true),
                     CreateParameter("startIndex", allowAnyValue: true),
                     CreateParameter("filter", allowAnyValue: true),
+                    CreateParameter("cql_filter", allowAnyValue: true),
                     CreateParameter("bbox", allowAnyValue: true),
                     CreateParameter("resourceId", allowAnyValue: true),
                     CreateParameter("srsName", allowAnyValue: true),

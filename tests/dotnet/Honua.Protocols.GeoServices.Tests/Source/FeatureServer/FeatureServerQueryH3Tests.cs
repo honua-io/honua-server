@@ -21,7 +21,7 @@ namespace Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer;
 
 [Protocol(TestProtocols.FeatureServer)]
 [Collection("Database")]
-public sealed class FeatureServerQueryH3Tests : IClassFixture<WebAppFixture>
+public sealed partial class FeatureServerQueryH3Tests : IClassFixture<WebAppFixture>
 {
     private readonly WebAppFixture _fixture;
 
@@ -387,88 +387,6 @@ public sealed class FeatureServerQueryH3Tests : IClassFixture<WebAppFixture>
         }
     }
 
-    [IntegrationTest]
-    [Operation(Operations.QueryH3)]
-    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/queryH3")]
-    public async Task QueryH3Post_WithCategorySummaryExceedingMaxGroupedRows_ReportsExactNullAndOtherCounts()
-    {
-        const long expectedNullCount = 15L;
-        const long totalLayerRows = 2_019L;
-        const long expectedOtherCount = totalLayerRows - (3 * 2L) - expectedNullCount;
-
-        var fixture = new WebAppFixture()
-            .WithTestLicense(HonuaEdition.Pro)
-            .ReplaceService<IH3CapabilityChecker>(new AlwaysAvailableH3Checker())
-            .ReplaceService<IFeatureReader>(CreateCategoryOverflowReader(expectedNullCount, totalLayerRows));
-        await fixture.InitializeAsync();
-        try
-        {
-            using var payloadContent = new StringContent(CreateCategoryOverflowPayload(), Encoding.UTF8, "application/json");
-            var response = await fixture.Client.PostAsync(
-                $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/queryH3",
-                payloadContent);
-
-            response.StatusCode.Should().Be(HttpStatusCode.OK);
-            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-            var categoryTotal = document.RootElement.GetProperty("totals").GetProperty("byCategory");
-            categoryTotal.GetProperty("buckets").GetArrayLength().Should().Be(3);
-            categoryTotal.GetProperty("nullCount").GetInt64().Should().Be(expectedNullCount);
-            categoryTotal.GetProperty("otherCount").GetInt64().Should().Be(expectedOtherCount);
-        }
-        finally
-        {
-            await fixture.DisposeAsync();
-        }
-    }
-
-    private static string CreateCategoryOverflowPayload()
-        => JsonSerializer.Serialize(new
-        {
-            resolution = 7,
-            where = "objectid >= 1",
-            summaries = new object[]
-            {
-                new { id = "byCategory", kind = "category", field = "category", limit = 3, orderBy = "count-desc" }
-            },
-            include = new { cells = false, totals = true },
-            f = "json"
-        });
-
-    private static SpatialAggregationSummaryFeatureReader CreateCategoryOverflowReader(
-        long expectedNullCount,
-        long totalLayerRows)
-        => new(
-            onCount: query =>
-            {
-                var sql = query.SqlFilter?.Sql ?? string.Empty;
-                sql.Should().Contain("objectid");
-                return sql.Contains("IS NULL", StringComparison.OrdinalIgnoreCase) &&
-                       sql.Contains("category", StringComparison.OrdinalIgnoreCase)
-                    ? expectedNullCount
-                    : totalLayerRows;
-            },
-            onStatistics: query => BuildCappedCategoryRows(query, rowCount: 1_000, countPerCategory: 2L));
-
-    private static ImmutableArray<IReadOnlyDictionary<string, object?>> BuildCappedCategoryRows(
-        FeatureQuery query,
-        int rowCount,
-        long countPerCategory)
-    {
-        var groupField = query.GroupByFields!.Value[0];
-        var countAlias = query.OutStatistics!.Value[0].OutStatisticFieldName;
-        var builder = ImmutableArray.CreateBuilder<IReadOnlyDictionary<string, object?>>(rowCount);
-        for (var i = 0; i < rowCount; i++)
-        {
-            builder.Add(new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
-            {
-                [groupField] = $"cat-{i:D4}",
-                [countAlias] = countPerCategory
-            });
-        }
-
-        return builder.MoveToImmutable();
-    }
-
     private sealed class AlwaysAvailableH3Checker : IH3CapabilityChecker
     {
         public Task<bool?> IsH3AvailableAsync(CancellationToken cancellationToken = default)
@@ -481,6 +399,15 @@ public sealed class FeatureServerQueryH3Tests : IClassFixture<WebAppFixture>
         private readonly long _cellCount;
         private readonly Func<FeatureQuery, long>? _onCount;
         private readonly Func<FeatureQuery, ImmutableArray<IReadOnlyDictionary<string, object?>>>? _onStatistics;
+
+        public int ReturnedCellCount { get; init; } = 1;
+        public double HistogramMin { get; init; }
+        public double HistogramMax { get; init; } = 100d;
+        public int GroupedRowCount { get; init; } = 1;
+
+        public FeatureQuery? LastFeatureQuery { get; private set; }
+        public FeatureQuery? LastGroupedStatisticsQuery { get; private set; }
+        public H3AggregationQuery? LastH3Query { get; private set; }
 
         public SpatialAggregationSummaryFeatureReader(long totalCount = 5L, long cellCount = 3L)
         {
@@ -527,15 +454,32 @@ public sealed class FeatureServerQueryH3Tests : IClassFixture<WebAppFixture>
 
             if (query.GroupByFields is { IsDefaultOrEmpty: false } groupByFields)
             {
-                var countAlias = query.OutStatistics?.FirstOrDefault().OutStatisticFieldName ?? "count";
-                var grouped = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
-                {
-                    [groupByFields[0]] = "test",
-                    [countAlias] = 2L
-                };
-                return Task.FromResult(ImmutableArray.Create<IReadOnlyDictionary<string, object?>>(grouped));
+                LastGroupedStatisticsQuery = query;
+                return Task.FromResult(BuildGroupedRows(query, groupByFields[0]));
             }
 
+            return Task.FromResult(ImmutableArray.Create<IReadOnlyDictionary<string, object?>>(BuildTotalsRow(query)));
+        }
+
+        private ImmutableArray<IReadOnlyDictionary<string, object?>> BuildGroupedRows(FeatureQuery query, string groupField)
+        {
+            var countAlias = query.OutStatistics?.FirstOrDefault().OutStatisticFieldName ?? "count";
+            var takeCount = query.Limit is > 0 ? Math.Min(GroupedRowCount, query.Limit.Value) : GroupedRowCount;
+            var groupedRows = ImmutableArray.CreateBuilder<IReadOnlyDictionary<string, object?>>(takeCount);
+            for (var i = 0; i < takeCount; i++)
+            {
+                groupedRows.Add(new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+                {
+                    [groupField] = i == 0 ? "test" : $"group_{i}",
+                    [countAlias] = 2L
+                });
+            }
+
+            return groupedRows.MoveToImmutable();
+        }
+
+        private Dictionary<string, object?> BuildTotalsRow(FeatureQuery query)
+        {
             var row = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
             foreach (var statistic in query.OutStatistics ?? ImmutableArray<StatisticDefinition>.Empty)
             {
@@ -544,13 +488,13 @@ public sealed class FeatureServerQueryH3Tests : IClassFixture<WebAppFixture>
                     StatisticType.Count => (object)_totalCount,
                     StatisticType.Sum => 42d,
                     StatisticType.Avg => 8.4d,
-                    StatisticType.Min => 0d,
-                    StatisticType.Max => 100d,
+                    StatisticType.Min => HistogramMin,
+                    StatisticType.Max => HistogramMax,
                     _ => 0d
                 };
             }
 
-            return Task.FromResult(ImmutableArray.Create<IReadOnlyDictionary<string, object?>>(row));
+            return row;
         }
 
         public Task<TemporalExtentResult?> GetTemporalExtentAsync(
@@ -589,24 +533,44 @@ public sealed class FeatureServerQueryH3Tests : IClassFixture<WebAppFixture>
             H3AggregationQuery h3Query,
             CancellationToken cancellationToken = default)
         {
-            var incompleteHistogramSummaries = h3Query.SummaryDefinitions.GetValueOrDefault()
-                .Where(summary => summary.Kind == SpatialAggregationSummaryKind.Histogram &&
-                    (!summary.HistogramMin.HasValue || !summary.HistogramMax.HasValue));
-            if (incompleteHistogramSummaries.Any())
+            LastFeatureQuery = query;
+            LastH3Query = h3Query;
+            if (h3Query.SummaryDefinitions is { IsDefaultOrEmpty: false } summaryDefinitions
+                && summaryDefinitions.Any(summary => summary.Kind == SpatialAggregationSummaryKind.Histogram && (!summary.HistogramMin.HasValue || !summary.HistogramMax.HasValue)))
             {
                 throw new InvalidOperationException("Histogram cell summaries must have finite bounds before query execution.");
             }
 
-            var row = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            var cellHistogramJson = BuildCellHistogramJson(h3Query);
+            var takeCount = h3Query.MaxCells is > 0 ? Math.Min(ReturnedCellCount, h3Query.MaxCells.Value) : ReturnedCellCount;
+            var rows = ImmutableArray.CreateBuilder<IReadOnlyDictionary<string, object?>>(takeCount);
+            for (var i = 0; i < takeCount; i++)
             {
-                ["cellIndex"] = "8928308280fffff",
+                rows.Add(CreateCellRow(i, cellHistogramJson));
+            }
+
+            return Task.FromResult(rows.MoveToImmutable());
+        }
+
+        private string BuildCellHistogramJson(H3AggregationQuery h3Query)
+        {
+            var histogramSummary = h3Query.SummaryDefinitions is { IsDefaultOrEmpty: false } summaryDefinitions
+                ? summaryDefinitions.FirstOrDefault(summary => summary.Kind == SpatialAggregationSummaryKind.Histogram)
+                : default;
+            return histogramSummary is { HistogramMin: { } hMin, HistogramMax: { } hMax } && hMin.CompareTo(hMax) == 0
+                ? string.Format(CultureInfo.InvariantCulture, "{{\"kind\":\"histogram\",\"buckets\":[{{\"min\":{0},\"max\":{1},\"count\":{2},\"includeMin\":true,\"includeMax\":true}}]}}", hMin, hMax, _cellCount)
+                : "{\"kind\":\"histogram\",\"buckets\":[{\"min\":0,\"max\":50,\"count\":1,\"includeMin\":true,\"includeMax\":false},{\"min\":50,\"max\":100,\"count\":2,\"includeMin\":true,\"includeMax\":true}]}";
+        }
+
+        private Dictionary<string, object?> CreateCellRow(int index, string cellHistogramJson)
+            => new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["cellIndex"] = index == 0 ? "8928308280fffff" : $"8928308280fff{index:x2}",
                 ["cellGeometry"] = "{\"type\":\"Polygon\",\"coordinates\":[[[-122.5,37.5],[-122.4,37.5],[-122.4,37.6],[-122.5,37.6],[-122.5,37.5]]]}",
                 ["featureCount"] = _cellCount,
                 ["byCategory"] = "{\"kind\":\"category\",\"buckets\":[{\"value\":\"test\",\"count\":3}],\"otherCount\":0,\"nullCount\":0}",
-                ["valueHistogram"] = "{\"kind\":\"histogram\",\"buckets\":[{\"min\":0,\"max\":50,\"count\":1,\"includeMin\":true,\"includeMax\":false},{\"min\":50,\"max\":100,\"count\":2,\"includeMin\":true,\"includeMax\":true}]}",
+                ["valueHistogram"] = cellHistogramJson,
                 ["valueRanges"] = "{\"kind\":\"range\",\"buckets\":[{\"id\":\"low\",\"label\":\"Low\",\"min\":0,\"max\":50,\"count\":1,\"includeMin\":true,\"includeMax\":false},{\"id\":\"high\",\"label\":\"High\",\"min\":50,\"max\":100,\"count\":2,\"includeMin\":true,\"includeMax\":true}]}"
             };
-            return Task.FromResult(ImmutableArray.Create<IReadOnlyDictionary<string, object?>>(row));
-        }
     }
 }

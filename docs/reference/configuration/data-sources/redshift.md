@@ -169,12 +169,13 @@ to filter Redshift layers.
 
 ### Pagination
 
-Pagination uses standard PostgreSQL `LIMIT … OFFSET …` syntax. Unlike SQL Server, Redshift does not
-require an `ORDER BY` for `OFFSET`; callers that paginate without an `ORDER BY` accept the usual
-undefined-order caveat. To detect `HasMoreResults` without a separate `COUNT` round-trip, the
-provider over-fetches one extra row beyond the requested limit, trims it, and reports
-`HasMoreResults` based on whether the probe row arrived. `TotalCount` reflects the size of the
-returned page only; callers that need the absolute total should use `CountAsync`.
+Pagination uses standard PostgreSQL `LIMIT … OFFSET …` syntax. To keep page boundaries deterministic
+across requests, paged non-distinct queries without a caller `ORDER BY` are ordered by the primary
+key ascending, and paged non-distinct queries with a caller `ORDER BY` that omits the primary key
+append the primary key ascending as a final tie-breaker. To detect `HasMoreResults` without a
+separate `COUNT` round-trip, the provider over-fetches one extra row beyond the requested limit,
+trims it, and reports `HasMoreResults` based on whether the probe row arrived. `TotalCount` reflects
+the size of the returned page only; callers that need the absolute total should use `CountAsync`.
 
 ## Observability
 

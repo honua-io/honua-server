@@ -180,18 +180,21 @@ internal sealed partial class Wfs20Handler
             cancellationToken).ConfigureAwait(false);
         if (!editAdapterResult.IsSuccess || editAdapterResult.EditRequest == null)
         {
-            throw new InvalidOperationException(editAdapterResult.ErrorMessage ?? "Invalid WFS transaction.");
+            throw InvalidEdit(editAdapterResult.ErrorMessage);
         }
 
         var optimizedEdit = Edits.EditProcessor.OptimizeEdit(editAdapterResult.EditRequest.Value, request.Resource);
         var editValidation = Edits.EditProcessor.ValidateEdit(optimizedEdit, request.Resource);
         if (!editValidation.IsValid)
         {
-            throw new InvalidOperationException(editValidation.ErrorMessage ?? "Invalid WFS transaction.");
+            throw InvalidEdit(editValidation.ErrorMessage);
         }
 
         return Edits.EditProcessor.ToFeatureEditBatch(optimizedEdit, request.Resource);
     }
+
+    private static WfsTransactionException InvalidEdit(string? message)
+        => new("InvalidParameterValue", message ?? "Invalid WFS transaction.", "Transaction");
 
     [RequiresPublishedLayerScope]
     private async Task<FeatureEditResult> WriteGatedEditBatchAsync(
@@ -217,6 +220,7 @@ internal sealed partial class Wfs20Handler
             context,
             request.LayerId,
             HonuaTelemetry.Protocols.Wfs20,
+            serviceId: request.ServiceName,
             serviceProtocol: MetadataV2ServiceProtocols.Wfs20,
             layerSrid: request.Resource.ReadSrid(),
             perOperationGeometryChanged: perOperationGeometryChanged,

@@ -109,6 +109,36 @@ public sealed class Wfs20TransactionOrdinateTests
         double.IsNaN(new WKBReader().Read(Wfs20Handler.WriteTransactionWkb(geometry)).Coordinate.Z).Should().BeTrue();
     }
 
+    [UnitTheory]
+    [InlineData("2", "10 20 99")]
+    [InlineData("3", "10 20 30 40")]
+    public void ParseTransactionGeometry_PosWithExcessOrdinatesForDeclaredSrsDimension_IsRejected(
+        string srsDimension,
+        string posText)
+    {
+        var act = () => Wfs20Handler.ParseTransactionGeometry(XElement.Parse($"""
+            <gml:Point srsName="EPSG:3857" srsDimension="{srsDimension}" xmlns:gml="http://www.opengis.net/gml/3.2">
+              <gml:pos>{posText}</gml:pos>
+            </gml:Point>
+            """), 3857);
+
+        act.Should().Throw<ArgumentException>();
+    }
+
+    [UnitTheory]
+    [InlineData("10 20 30 40")]
+    [InlineData("10")]
+    public void ParseTransactionGeometry_PosWithoutSrsDimensionAndInvalidCount_IsRejected(string posText)
+    {
+        var act = () => Wfs20Handler.ParseTransactionGeometry(XElement.Parse($"""
+            <gml:Point srsName="EPSG:3857" xmlns:gml="http://www.opengis.net/gml/3.2">
+              <gml:pos>{posText}</gml:pos>
+            </gml:Point>
+            """), 3857);
+
+        act.Should().Throw<ArgumentException>();
+    }
+
     [UnitTest]
     public void ParseTransactionGeometry_CircularArcAtEpsg3857Coordinates_DensifiesCurve()
     {

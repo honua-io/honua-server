@@ -54,17 +54,21 @@ internal sealed partial class Wfs20Handler
         activity?.SetTag(HonuaTelemetry.Tags.Protocol, IsWfs10(version) ? "WFS-1.0.0" : "WFS-1.1.0");
         activity?.SetTag(HonuaTelemetry.Tags.Operation, Wfs20Utilities.Operations.GetCapabilities);
 
+        var snapshot = await _metadataV2GraphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var descriptors = await WithoutRefusedTypesAsync(context, SelectAdvertisedFeatureTypes(
-            await GetPublishedFeatureTypesAsync(context, cancellationToken).ConfigureAwait(false)), cancellationToken).ConfigureAwait(false);
+            await GetPublishedFeatureTypesFromSnapshotAsync(
+                context,
+                new PublishedFeatureTypeQuery(snapshot, FeatureTypeAccessMode.Enforce),
+                cancellationToken).ConfigureAwait(false)), cancellationToken).ConfigureAwait(false);
         var omissionRecorder = CreateOmissionRecorder(context);
         var featureTypes = await BuildFeatureTypesAsync(descriptors, omissionRecorder, cancellationToken).ConfigureAwait(false);
         var wfsUrl = BaseUrlResolver.PreserveToken(context.Request, $"{baseUrl.TrimEnd('/')}/wfs");
 
-        var snapshot = await _metadataV2GraphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var metadata = PublishedMetadataProjection.ForCapabilities(snapshot.Graph, service: null);
+        var legacyMetadata = new LegacyCapabilitiesMetadata(metadata, Wfs20Utilities.FormatUpdateSequence(snapshot.Revision));
         var capabilities = IsWfs10(version)
-            ? BuildWfs10Capabilities(wfsUrl, featureTypes, metadata)
-            : BuildWfs11Capabilities(wfsUrl, featureTypes, metadata);
+            ? BuildWfs10Capabilities(wfsUrl, featureTypes, legacyMetadata)
+            : BuildWfs11Capabilities(wfsUrl, featureTypes, legacyMetadata);
         return DeclareFeatureNamespaces(capabilities, descriptors);
     }
 
@@ -138,7 +142,7 @@ internal sealed partial class Wfs20Handler
         string? resultType,
         CancellationToken cancellationToken = default)
     {
-        using var cqlScope = WfsCqlFilterHelper.BeginScope(WfsCqlFilterHelper.GetRequestCqlFilter(context));
+        var requestFilters = WfsCqlFilterHelper.ReadRequestFilters(context);
         using var activity = HonuaTelemetry.ActivitySource.StartActivity(
             IsWfs10(version) ? "wfs10.get_feature" : "wfs11.get_feature",
             ActivityKind.Internal);
@@ -169,30 +173,31 @@ internal sealed partial class Wfs20Handler
 
         try
         {
-            var normalizedFilter = NormalizeLegacyFilterXml(filter);
             var publishedTypes = await GetPublishedFeatureTypesAsync(context, cancellationToken).ConfigureAwait(false);
+            if (TryGetMultiQueryXmlRequest(context, out var xmlQueries))
+            {
+                return await HandleLegacyMultiQueryGetFeatureAsync(
+                    new LegacyMultiQueryContext
+                    {
+                        HttpContext = context,
+                        Version = version,
+                        PublishedTypes = publishedTypes,
+                        XmlQueries = xmlQueries,
+                        Limit = limit,
+                        Bbox = bbox,
+                        FeatureId = featureId,
+                        IsHitsRequest = isHitsRequest,
+                        RequestFilters = requestFilters
+                    },
+                    cancellationToken).ConfigureAwait(false);
+            }
+
+            var normalizedFilter = NormalizeLegacyFilterXml(filter);
             var unknownTypes = GetUnknownRequestedFeatureTypes(publishedTypes, requestedTypes);
             if (unknownTypes.Length > 0)
             {
-                if (await RequiresAuthenticationForWithheldTypesAsync(context, unknownTypes, cancellationToken)
-                    .ConfigureAwait(false))
-                {
-                    AccessPolicyHelpers.AppendAuthenticationChallenge(context);
-                    return CreateLegacyWfsException(
-                        version,
-                        "AccessDenied",
-                        AccessPolicyHelpers.AuthRequiredMessage,
-                        "typeName",
-                        StatusCodes.Status401Unauthorized);
-                }
-
-                return CreateLegacyWfsException(
-                    version,
-                    "InvalidParameterValue",
-                    unknownTypes.Length == 1
-                        ? $"Unknown feature type '{unknownTypes[0]}'."
-                        : $"Unknown feature types: {string.Join(", ", unknownTypes.Select(type => $"'{type}'"))}.",
-                    "typeName");
+                return await CreateLegacyUnknownTypesResultAsync((context, version), unknownTypes, cancellationToken)
+                    .ConfigureAwait(false);
             }
 
             var selectedTypes = await WithCallerMasksAsync(
@@ -210,7 +215,8 @@ internal sealed partial class Wfs20Handler
                     Filter = normalizedFilter,
                     ResourceId = featureId,
                     SrsName = srsName,
-                    WfsVersion = version
+                    WfsVersion = version,
+                    RequestFilters = requestFilters
                 },
                 cancellationToken).ConfigureAwait(false);
 
@@ -282,14 +288,17 @@ internal sealed partial class Wfs20Handler
         return new LegacyXmlResult(xml, "application/xml", statusCode);
     }
 
-    internal string BuildWfs11Capabilities(string wfsUrl, IReadOnlyList<FeatureType> featureTypes, MetadataV2ObjectMetadata metadata)
+    private readonly record struct LegacyCapabilitiesMetadata(MetadataV2ObjectMetadata Metadata, string UpdateSequence);
+
+    private string BuildWfs11Capabilities(string wfsUrl, IReadOnlyList<FeatureType> featureTypes, LegacyCapabilitiesMetadata input)
     {
+        var metadata = input.Metadata;
         var edits = _featureReader is IFeatureDataProvider provider
             ? provider.Capabilities.Edits
             : FeatureProviderEditCapabilities.ReadOnly;
         var sb = new StringBuilder(8192);
         sb.AppendLine("""<?xml version="1.0" encoding="UTF-8"?>""");
-        sb.AppendLine($"""<wfs:WFS_Capabilities xmlns:wfs="{LegacyWfsNamespace}" xmlns:ows="{Ows10Namespace}" xmlns:ogc="{OgcFilterNamespace}" xmlns:gml="{GmlLegacyNamespace}" xmlns:{FeatureNamespacePrefix}="{FeatureNamespaceUri}" xmlns:xlink="{Wfs20Utilities.XLinkNamespace}" xmlns:xsi="{Wfs20Utilities.XsiNamespace}" version="1.1.0" updateSequence="{Wfs20Utilities.CurrentUpdateSequence}" xsi:schemaLocation="{LegacyWfsNamespace} http://schemas.opengis.net/wfs/1.1.0/wfs.xsd">""");
+        sb.AppendLine($"""<wfs:WFS_Capabilities xmlns:wfs="{LegacyWfsNamespace}" xmlns:ows="{Ows10Namespace}" xmlns:ogc="{OgcFilterNamespace}" xmlns:gml="{GmlLegacyNamespace}" xmlns:{FeatureNamespacePrefix}="{FeatureNamespaceUri}" xmlns:xlink="{Wfs20Utilities.XLinkNamespace}" xmlns:xsi="{Wfs20Utilities.XsiNamespace}" version="1.1.0" updateSequence="{input.UpdateSequence}" xsi:schemaLocation="{LegacyWfsNamespace} http://schemas.opengis.net/wfs/1.1.0/wfs.xsd">""");
         sb.AppendLine("  <ows:ServiceIdentification>");
         sb.Append("    <ows:Title>").Append(XmlEscape(metadata.Title ?? "Honua WFS 1.1.0")).AppendLine("</ows:Title>");
         sb.Append("    <ows:Abstract>").Append(XmlEscape(metadata.Description ?? string.Empty)).AppendLine("</ows:Abstract>");
@@ -308,14 +317,15 @@ internal sealed partial class Wfs20Handler
         return sb.ToString();
     }
 
-    private string BuildWfs10Capabilities(string wfsUrl, IReadOnlyList<FeatureType> featureTypes, MetadataV2ObjectMetadata metadata)
+    private string BuildWfs10Capabilities(string wfsUrl, IReadOnlyList<FeatureType> featureTypes, LegacyCapabilitiesMetadata input)
     {
+        var metadata = input.Metadata;
         var edits = _featureReader is IFeatureDataProvider provider
             ? provider.Capabilities.Edits
             : FeatureProviderEditCapabilities.ReadOnly;
         var sb = new StringBuilder(8192);
         sb.AppendLine("""<?xml version="1.0" encoding="UTF-8"?>""");
-        sb.AppendLine($"""<WFS_Capabilities xmlns="{LegacyWfsNamespace}" xmlns:ogc="{OgcFilterNamespace}" xmlns:gml="{GmlLegacyNamespace}" xmlns:{FeatureNamespacePrefix}="{FeatureNamespaceUri}" xmlns:xlink="{Wfs20Utilities.XLinkNamespace}" xmlns:xsi="{Wfs20Utilities.XsiNamespace}" version="1.0.0" updateSequence="{Wfs20Utilities.CurrentUpdateSequence}" xsi:schemaLocation="{LegacyWfsNamespace} http://schemas.opengis.net/wfs/1.0.0/WFS-capabilities.xsd">""");
+        sb.AppendLine($"""<WFS_Capabilities xmlns="{LegacyWfsNamespace}" xmlns:ogc="{OgcFilterNamespace}" xmlns:gml="{GmlLegacyNamespace}" xmlns:{FeatureNamespacePrefix}="{FeatureNamespaceUri}" xmlns:xlink="{Wfs20Utilities.XLinkNamespace}" xmlns:xsi="{Wfs20Utilities.XsiNamespace}" version="1.0.0" updateSequence="{input.UpdateSequence}" xsi:schemaLocation="{LegacyWfsNamespace} http://schemas.opengis.net/wfs/1.0.0/WFS-capabilities.xsd">""");
         sb.AppendLine("  <Service>");
         sb.AppendLine("    <Name>Honua WFS</Name>");
         sb.Append("    <Title>").Append(XmlEscape(metadata.Title ?? "Honua WFS 1.0.0")).AppendLine("</Title>");
@@ -669,8 +679,10 @@ internal sealed partial class Wfs20Handler
             .GroupBy(descriptor => descriptor.NamespaceUri)
             .OrderBy(group => group.Key, StringComparer.Ordinal))
         {
-            var typeNames = string.Join(",", group.Select(descriptor => descriptor.QualifiedName));
-            var schemaUrl = $"{wfsUrl}?service=WFS&version={Uri.EscapeDataString(version)}&request=DescribeFeatureType&typeName={Uri.EscapeDataString(typeNames)}";
+            var typeNames = string.Join(",", group.Select(descriptor => descriptor.QualifiedName).Distinct(StringComparer.Ordinal));
+            var schemaUrl = BaseUrlResolver.PreserveToken(
+                context.Request,
+                $"{wfsUrl}?service=WFS&version={Uri.EscapeDataString(version)}&request=DescribeFeatureType&typeName={Uri.EscapeDataString(typeNames)}");
             values.Add(group.Key);
             values.Add(schemaUrl);
         }
@@ -714,9 +726,7 @@ internal sealed partial class Wfs20Handler
 
         foreach (var (field, localName) in projection.Attributes)
         {
-            var value = OgcExposedFieldMapping.IsComputed(field)
-                ? projection.ExposedFields.EvaluateComputed(field, feature.Attributes)
-                : feature.Attributes.TryGetValue(field.Name, out var rawValue) ? rawValue : null;
+            var value = projection.ExposedFields.ReadValue(field, feature.Attributes);
             var hasValue = !IsNullValue(value);
             if (!hasValue && field.Nullable && declared.OmitNullProperties)
             {

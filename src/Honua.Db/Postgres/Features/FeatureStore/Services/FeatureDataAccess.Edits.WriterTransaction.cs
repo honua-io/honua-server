@@ -220,7 +220,11 @@ internal sealed partial class FeatureDataAccess
                         var updatedResult = EditOperationResult.Success(
                             updated.Value.Id,
                             feature.Attributes.GetValueOrDefault("globalId")?.ToString());
-                        updateResults.Add(updatedResult with { OperationEvidence = updated.Evidence });
+                        updateResults.Add(updatedResult with
+                        {
+                            OperationEvidence = updated.Evidence,
+                            WrittenStateToken = WrittenStateTokenOf(updated.Value.Id, preconditions)
+                        });
                         return true;
                     }
                     catch (FeatureEditPreconditionFailedException ex)

@@ -56,7 +56,7 @@ WHERE-field, and `Category=MySql` integration-test conventions.
 
 | Engine | Minimum Version | Notes |
 |--------|-----------------|-------|
-| MySQL  | 8.0.12          | EPSG:4326 point extents use `ST_Longitude`/`ST_Latitude`, added in 8.0.12. That release also redefined `ST_X`/`ST_Y` to follow SRS axis order, so 8.0.11 is not a safe floor. On EPSG:4326, distance filters use geodetic `ST_Distance` (WGS 84 ellipsoid, metres). |
+| MySQL  | 8.0.12 (8.0.18 for `MultiPoint` distance) | EPSG:4326 point extents use `ST_Longitude`/`ST_Latitude`, added in 8.0.12. That release also redefined `ST_X`/`ST_Y` to follow SRS axis order, so 8.0.11 is not a safe floor. On EPSG:4326, distance filters use geodetic `ST_Distance` (WGS 84 ellipsoid, metres); `MultiPoint` distance filters require MySQL 8.0.18+. |
 | MariaDB | 10.6 LTS       | No spheroid distance function. Distance filters keep `ST_Distance_Sphere` with the mean radius visible in the SQL. |
 
 MySQL 5.7 is **not** supported; spatial function semantics changed
@@ -191,6 +191,10 @@ and to filter expressions translated through `MySqlSqlFilterTranslator`.
 | `BeyondDistance` (MariaDB, or SRID 0) | `ST_Distance_Sphere(col, ST_GeomFromWKB(?, srid), 6371008.8) > ?` |
 | `NearestNeighbor`     | `NotSupportedException` — not implemented |
 
+On MySQL 8 with a geographic layer, a bounding-box filter is a plain longitude/latitude rectangle:
+exact relationships compare it with the feature on planar coordinates, at any width up to the whole
+world. Boxes that cross the antimeridian are sent as one polygon on each side of it.
+
 On MySQL 8 with an EPSG:4326 layer, `ST_Distance` is the host geodetic
 distance on the WGS 84 ellipsoid and the result is metres. A distance of a
 few kilometres, including one degree of longitude at 60°N, stays within
@@ -200,9 +204,13 @@ Earth radius 6371008.8 m written in the SQL. That sphere is the fallback,
 not the EPSG:4326 path, and it is not a WGS 84 spheroid.
 
 Distance filters on layers whose geometry type is anything other than
-`Point` or `MultiPoint` raise `NotSupportedException`. The guard is
-applied uniformly in `MySqlFeatureQueryBuilder.Spatial` and
-`MySqlSqlFilterTranslator`.
+`Point` or `MultiPoint` raise `NotSupportedException` (`MultiPoint` distance
+filters on MySQL EPSG:4326 require MySQL 8.0.18+). When the sphere fallback
+(`ST_Distance_Sphere`) is selected on MariaDB or SRID 0, non-`Point` filter
+geometries also raise `NotSupportedException`. Buffered distance (`distance > 0`)
+on non-distance spatial relationships (`Contains`, `Intersects`, etc.) is not
+supported and raises `NotSupportedException`. The guards are applied uniformly
+in `MySqlFeatureQueryBuilder.Spatial` and `MySqlSqlFilterTranslator`.
 
 Distance filters also require the layer SRID to be **EPSG:4326** (WGS84)
 or **SRID 0** (Cartesian, lon/lat-assumed). The sphere function raises

@@ -113,16 +113,38 @@ def deferred_summary(result: dict[str, Any]) -> list[str]:
     return lines
 
 
-def load_heavy_slowdown(config: dict[str, Any]) -> float:
+def load_target_utilization(config: dict[str, Any]) -> float:
+    budget = config.get("shard_budget_policy")
+    target = budget.get("target_utilization") if isinstance(budget, dict) else None
+    if isinstance(target, bool) or not isinstance(target, (int, float)) or not 0 < target <= 1:
+        raise TimeBudgetError("shard_budget_policy.target_utilization must be a number in (0, 1]")
+    return float(target)
+
+
+def load_heavy_placement(config: dict[str, Any]) -> dict[str, Any]:
     policy = config.get(HEAVY_PLACEMENT_KEY)
-    value = policy.get("heavy_slowdown") if isinstance(policy, dict) else None
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 1:
-        raise TimeBudgetError(f"{HEAVY_PLACEMENT_KEY}.heavy_slowdown must be a number greater than 1")
-    return float(value)
+    if not isinstance(policy, dict):
+        raise TimeBudgetError(f"the shard map declares no {HEAVY_PLACEMENT_KEY}")
+    slowdown = policy.get("unmeasured_slowdown")
+    if isinstance(slowdown, bool) or not isinstance(slowdown, (int, float)) or slowdown <= 1:
+        raise TimeBudgetError(f"{HEAVY_PLACEMENT_KEY}.unmeasured_slowdown must be a number greater than 1")
+    measured = policy.get("p90_test_minutes")
+    if not isinstance(measured, dict) or any(
+        isinstance(minutes, bool) or not isinstance(minutes, (int, float)) or minutes <= 0
+        for minutes in measured.values()
+    ):
+        raise TimeBudgetError(f"{HEAVY_PLACEMENT_KEY}.p90_test_minutes must map shard names to positive numbers")
+    return {
+        "unmeasured_slowdown": float(slowdown),
+        "target_utilization": load_target_utilization(config),
+        "heavy_test_minutes": measured,
+        "test_minutes": measured_test_minutes(config),
+    }
 
 
 OVERFLOW_POOL_NAME = "overflow"
 HEAVY_POOL_NAME = "heavy"
+HOSTED_POOL_NAME = "hosted"
 OVERFLOW_LANE_THRESHOLD = 8
 
 
@@ -140,19 +162,36 @@ def shard_runner_pool(index: int, lane_size: int = 0) -> str:
     return HEAVY_POOL_NAME if index % 5 == 4 else OVERFLOW_POOL_NAME
 
 
-def place_heavy(lane: Sequence[dict[str, Any]], slowdown: float) -> list[dict[str, Any]]:
-    """Route <= 8-shard lanes 100% to heavy and > 8-shard lanes 80/20 overflow/heavy.
+def fits_heavy(entry: dict[str, Any], placement: dict[str, Any]) -> bool:
+    """Whether the shard's p90 test run on the heavy pool stays within its budget's target utilization.
 
-    `slowdown` is retained for signature compatibility with config validation and callers.
-    Every shard uses the build host when online, falling back to hosted runners only
-    for forks or an offline host.
+    A shard without a heavy measurement is estimated from its full-run p90, or its whole-job rank.
     """
-    _ = slowdown
-    lane_size = len(lane)
-    return [
-        {**entry, "heavy": True, "runner_pool": shard_runner_pool(index, lane_size)}
-        for index, entry in enumerate(lane)
-    ]
+    name = entry.get("shard_name")
+    minutes = placement["heavy_test_minutes"].get(name)
+    if minutes is None:
+        elsewhere = placement["test_minutes"].get(name, entry.get("dispatch_rank") or 0.0)
+        minutes = elsewhere * placement["unmeasured_slowdown"]
+    budget = entry.get("test_timeout_minutes")
+    return not budget or minutes <= budget * placement["target_utilization"]
+
+
+def place_heavy(lane: Sequence[dict[str, Any]], placement: dict[str, Any]) -> list[dict[str, Any]]:
+    """Keep shards that do not fit the heavy pool hosted; send the rest to the build host.
+
+    The shards that fit go 100% to heavy when there are <= 8 of them and 80/20 overflow/heavy
+    above that. Forks and an offline host fall back to hosted runners in the workflow.
+    """
+    fitting = [fits_heavy(entry, placement) for entry in lane]
+    position = 0
+    placed = []
+    for entry, fits in zip(lane, fitting):
+        pool = HOSTED_POOL_NAME
+        if fits:
+            pool = shard_runner_pool(position, sum(fitting))
+            position += 1
+        placed.append({**entry, "heavy": fits, "runner_pool": pool})
+    return placed
 
 
 LIGHT_PLACEMENT_KEY = "full_run_light_placement"
@@ -173,11 +212,7 @@ def load_light_placement(config: dict[str, Any]) -> dict[str, Any]:
     if isinstance(slowdown, bool) or not isinstance(slowdown, (int, float)) or slowdown < 1:
         raise TimeBudgetError(f"{LIGHT_PLACEMENT_KEY}.slowdown must be a number of at least 1")
     placement["slowdown"] = float(slowdown)
-    budget = config.get("shard_budget_policy")
-    target = budget.get("target_utilization") if isinstance(budget, dict) else None
-    if isinstance(target, bool) or not isinstance(target, (int, float)) or not 0 < target <= 1:
-        raise TimeBudgetError("shard_budget_policy.target_utilization must be a number in (0, 1]")
-    placement["target_utilization"] = float(target)
+    placement["target_utilization"] = load_target_utilization(config)
     placement["test_minutes"] = measured_test_minutes(config)
     return placement
 

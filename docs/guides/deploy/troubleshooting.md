@@ -145,14 +145,20 @@ Connectivity check: `psql -h db.example.com -U honua -d honua -c "SELECT 1;"` an
 
 ## Rate limiting
 
-Rate limiting belongs at the edge (WAF, API gateway, ingress, or load balancer). Honua's general request limits (`RateLimiting__General__Enabled=true`) are off by default and supplement rather than replace edge enforcement; the sign-in, token, invalid-credential, Studio AI and CSP violation report throttles (`RateLimiting__Throttles__*`) are on by default. A `429` body names the limit that was hit and its setting; see [rate limits and throttles](../../reference/configuration/environment-variables.md#rate-limits-and-throttles). The `HonuaRateLimitViolationsHigh` example alert is currently **inert** because Honua does not yet emit `honua_rate_limit_violations_total`; if a deployment supplies that metric, investigate it at the component that emits it.
+Rate limiting belongs at the edge (WAF, API gateway, ingress, or load balancer). Honua's general request limits (`RateLimiting__General__Enabled=true`) are off by default and supplement rather than replace edge enforcement; the sign-in, token, invalid-credential, and CSP violation report throttles (`RateLimiting__Throttles__*`) are on by default. A `429` body names the limit that was hit and its setting; see [rate limits and throttles](../../reference/configuration/environment-variables.md#rate-limits-and-throttles). Honua emits `honua_rate_limit_rejected_total` for application rate-limit rejections. The `HonuaRateLimitViolationsHigh` example alert is currently **inert** because Honua does not emit `honua_rate_limit_violations_total`; if a deployment supplies that metric, investigate it at the component that emits it.
 
-The application limiter counts requests in a fixed window per server node, for both
-the shared subject limit and any endpoint-specific limit. Counters are not shared
-between replicas: a limit of N admits up to N requests per window on each node, so
-with T tasks behind a load balancer a client can reach N×T. Excess requests on a node
-receive `429` and `Retry-After`. Each process keeps at most 10,000 active
-subject/endpoint counters. Keep edge enforcement for a fleet-wide ceiling.
+The application limiter counts requests in a fixed window for both the shared subject
+limit and any endpoint-specific limit. When a PostgreSQL system database is configured
+(standard deployments), policies persist in PostgreSQL (`PostgresRateLimitPolicyStore`)
+and request counters enforce one shared budget across replicas
+(`PostgresRateLimitCounterStore`). If the shared policy or counter store is unavailable,
+the limiter returns HTTP 503 with `Retry-After`; check PostgreSQL connectivity and
+migration status before retrying. Only deployments without a database fall back to
+process-local policy and counter storage on the handling node (up to 10,000 active
+subject/endpoint counters per process, where a limit of N admits up to N×T requests per
+window across T nodes). Excess requests receive `429` and `Retry-After`. In deployments
+without a database, keep edge enforcement for a fleet-wide ceiling (edge limits also
+protect the server before excess traffic arrives in all deployments).
 
 When violations spike:
 
@@ -162,7 +168,7 @@ When violations spike:
 4. If legitimate sustained traffic is affected, add capacity first, then adjust the narrowest edge policy. Keep separate edge limits for expensive query, tile, import, and admin routes. Honua's admin API cannot change route-specific application limits; those are fixed endpoint metadata.
 5. Verify the change with a bounded request test and watch `429`, latency, saturation, and error rates through at least one complete limit window. Record the temporary change and its rollback value.
 
-Do not disable rate limiting during an attack or raise every caller's limit to accommodate one workload. Subject policies (API key, tenant, or plan) can be inspected and changed through the admin rate-limit API. They apply only while the general limiter is on; while it is off, the API reports each policy with `enforced: false` and says so in its `message`. When a PostgreSQL system database is configured, policies persist in PostgreSQL (`PostgresRateLimitPolicyStore`) and request counters enforce one shared budget across replicas (`PostgresRateLimitCounterStore`), returning HTTP 503 with `Retry-After` if the shared policy or counter store is unavailable; if that happens, check PostgreSQL connectivity and migration status before retrying. Only deployments without a database fall back to process-local policy and counter storage on the handling node. For edge-policy changes, update the edge configuration; see the [production checklist](../secure/production-checklist.md#transport-and-edge).
+Do not disable rate limiting during an attack or raise every caller's limit to accommodate one workload. Subject policies (API key, tenant, or plan) can be inspected and changed through the admin rate-limit API. They apply only while the general limiter is on; while it is off, the API reports each policy with `enforced: false` and says so in its `message`. For edge-policy changes, update the edge configuration; see the [production checklist](../secure/production-checklist.md#transport-and-edge).
 
 ## Imports
 

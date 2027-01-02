@@ -224,6 +224,119 @@ public sealed class MigrationRequestCountingHandlerTests
         MigrationMetricsAmbient.Current.Should().BeNull();
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task SendAsync_WithChunkedStreamWithoutContentLength_RecordsActualBytesRead()
+    {
+        const string payload = "chunked-stream-payload-without-content-length";
+        var payloadBytes = Encoding.UTF8.GetBytes(payload);
+        var recorder = new MigrationRunMetricsRecorder();
+        var counting = new MigrationRequestCountingHandler(NullLogger<MigrationRequestCountingHandler>.Instance)
+        {
+            InnerHandler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(new NonSeekableReadStream(payloadBytes))
+            })
+        };
+
+        using var client = new HttpClient(counting);
+
+        using (MigrationMetricsAmbient.PushRecorder(recorder))
+        {
+            using var response = await client.GetAsync(
+                "https://example.com/chunked",
+                HttpCompletionOption.ResponseHeadersRead);
+            response.Content.Headers.ContentLength.Should().BeNull();
+            var body = await response.Content.ReadAsStringAsync();
+            body.Should().Be(payload);
+        }
+
+        var totals = recorder.SnapshotTotals();
+        totals.SourceRequestCount.Should().Be(1);
+        totals.BytesRead.Should().Be(payloadBytes.Length);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task SendAsync_WhenRequestIsRetried_RecordsRetryCountAndEachPhysicalAttempt()
+    {
+        var attempts = 0;
+        var recorder = new MigrationRunMetricsRecorder();
+        var counting = new MigrationRequestCountingHandler(NullLogger<MigrationRequestCountingHandler>.Instance)
+        {
+            InnerHandler = new StubHandler(_ =>
+            {
+                attempts++;
+                return attempts == 1
+                    ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+                    : new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("recovered", Encoding.UTF8, "text/plain")
+                    };
+            })
+        };
+        var retrying = new RetryingDelegatingHandler(counting);
+
+        using var client = new HttpClient(retrying);
+
+        using (MigrationMetricsAmbient.PushRecorder(recorder))
+        {
+            using var response = await client.GetAsync("https://example.com/retryable");
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+        }
+
+        var totals = recorder.SnapshotTotals();
+        totals.SourceRequestCount.Should().Be(2);
+        totals.RetryCount.Should().Be(1);
+        totals.BytesRead.Should().Be(Encoding.UTF8.GetByteCount("recovered"));
+    }
+
+    private sealed class RetryingDelegatingHandler(HttpMessageHandler innerHandler) : DelegatingHandler(innerHandler)
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            var first = await base.SendAsync(request, cancellationToken);
+            if (first.StatusCode != HttpStatusCode.ServiceUnavailable)
+            {
+                return first;
+            }
+
+            first.Dispose();
+            return await base.SendAsync(request, cancellationToken);
+        }
+    }
+
+    private sealed class NonSeekableReadStream(byte[] data) : Stream
+    {
+        private readonly MemoryStream _inner = new(data, writable: false);
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush() => _inner.Flush();
+        public override int Read(byte[] buffer, int offset, int count) => _inner.Read(buffer, offset, count);
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            => _inner.ReadAsync(buffer, cancellationToken);
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override void Close()
+        {
+            _inner.Close();
+            base.Close();
+        }
+    }
+
     private sealed class StubHandler : HttpMessageHandler
     {
         private readonly Func<HttpRequestMessage, HttpResponseMessage> _factory;

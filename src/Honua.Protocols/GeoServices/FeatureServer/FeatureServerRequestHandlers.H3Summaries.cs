@@ -117,29 +117,30 @@ internal static partial class FeatureServerEndpoints
             cellDefinitions = supported;
         }
 
+        var cellLimit = plan.PageLimit.HasValue && plan.PageLimit.Value > 0
+            ? Math.Min(maxCells, plan.PageLimit.Value)
+            : maxCells;
         SpatialAggregationCellResponse[] cells = [];
+        var isPartial = false;
         if (plan.IncludeCells)
         {
+            var probeLimit = cellLimit > 0 && cellLimit < int.MaxValue ? cellLimit + 1 : cellLimit;
             var h3Query = new H3AggregationQuery
             {
                 Resolution = resolution,
                 KRingDistance = kRingDistance,
                 SummaryDefinitions = cellDefinitions,
-                MaxCells = plan.PageLimit.HasValue && plan.PageLimit.Value > 0
-                    ? Math.Min(maxCells, plan.PageLimit.Value)
-                    : maxCells
+                MaxCells = probeLimit
             };
 
             var rows = await featureReader.QueryH3Async(storageLayerId, featureQuery, h3Query, cancellationToken);
-            cells = rows
+            isPartial = cellLimit > 0 && rows.Length > cellLimit;
+            IEnumerable<IReadOnlyDictionary<string, object?>> boundedRows = isPartial ? rows.Take(cellLimit) : rows;
+            cells = boundedRows
                 .Select(row => CreateSpatialAggregationCell(row, cellDefinitions, resolution))
                 .ToArray();
         }
 
-        var cellLimit = plan.PageLimit.HasValue && plan.PageLimit.Value > 0
-            ? Math.Min(maxCells, plan.PageLimit.Value)
-            : maxCells;
-        var isPartial = plan.IncludeCells && cellLimit > 0 && cells.Length >= cellLimit;
         if (isPartial)
         {
             degraded.Add(CreateDegraded(
@@ -595,9 +596,9 @@ internal static partial class FeatureServerEndpoints
                 featureReader, resource, storageLayerId, featureQuery, summary.Field!, r, context, rangeCancellation),
             cancellationToken).ConfigureAwait(false);
 
-        var buckets = new SpatialAggregationBucketValueResponse[bins];
+        var buckets = new SpatialAggregationBucketValueResponse[binRanges.Length];
         var hasUnevaluatedBuckets = false;
-        for (var i = 0; i < bins; i++)
+        for (var i = 0; i < binRanges.Length; i++)
         {
             hasUnevaluatedBuckets |= counts[i] is null;
             buckets[i] = new SpatialAggregationBucketValueResponse
@@ -629,6 +630,11 @@ internal static partial class FeatureServerEndpoints
         double maxValue,
         int bins)
     {
+        if (minValue.CompareTo(maxValue) == 0)
+        {
+            return [CreateSingleValueHistogramBin(minValue)];
+        }
+
         var width = (maxValue - minValue) / bins;
         if (!double.IsFinite(width))
         {
@@ -650,18 +656,14 @@ internal static partial class FeatureServerEndpoints
                 return null;
             }
 
-            binRanges[i] = new SpatialAggregationRangeBucketDefinition
-            {
-                Id = i.ToString(CultureInfo.InvariantCulture),
-                Min = lower,
-                Max = upper,
-                IncludeMin = true,
-                IncludeMax = i == bins - 1
-            };
+            binRanges[i] = new SpatialAggregationRangeBucketDefinition { Id = i.ToString(CultureInfo.InvariantCulture), Min = lower, Max = upper, IncludeMin = true, IncludeMax = i == bins - 1 };
         }
 
         return binRanges;
     }
+
+    private static SpatialAggregationRangeBucketDefinition CreateSingleValueHistogramBin(double value)
+        => new() { Id = "0", Min = value, Max = value, IncludeMin = true, IncludeMax = true };
 
     [RequiresPublishedLayerScope]
     private static async Task<(double? Min, double? Max)> ResolveHistogramBoundsAsync(
@@ -711,7 +713,7 @@ internal static partial class FeatureServerEndpoints
             max.HasValue &&
             double.IsFinite(min.Value) &&
             double.IsFinite(max.Value) &&
-            min.Value < max.Value;
+            min.Value <= max.Value;
 
     [RequiresPublishedLayerScope]
     private static async Task<SpatialAggregationSummaryValueResponse> BuildRangeTotalAsync(
@@ -892,7 +894,13 @@ internal static partial class FeatureServerEndpoints
                 builder.Add(summary with
                 {
                     HistogramMin = histogramBuckets[0].Min,
-                    HistogramMax = histogramBuckets[^1].Max
+                    HistogramMax = histogramBuckets[^1].Max,
+                    HistogramBins = histogramBuckets.Length == 1
+                        && histogramBuckets[0].Min is double bucketMin
+                        && histogramBuckets[0].Max is double bucketMax
+                        && bucketMin.CompareTo(bucketMax) == 0
+                        ? 1
+                        : summary.HistogramBins
                 });
                 continue;
             }
@@ -935,7 +943,8 @@ internal static partial class FeatureServerEndpoints
             builder.Add(summary with
             {
                 HistogramMin = min,
-                HistogramMax = max
+                HistogramMax = max,
+                HistogramBins = min.GetValueOrDefault().CompareTo(max.GetValueOrDefault()) == 0 ? 1 : summary.HistogramBins
             });
         }
 
@@ -1131,15 +1140,23 @@ internal static partial class FeatureServerEndpoints
             input.GroupBy.Select(group => group.Limit).Where(limit => limit.HasValue).Min() ?? 100,
             1,
             MaxGroupedSummaryRows);
+        var probeLimit = limit < int.MaxValue ? limit + 1 : limit;
         var rows = await source.Reader.QueryStatisticsAsync(
             source.LayerId,
             source.Query with
             {
                 GroupByFields = input.GroupBy.Select(group => group.Field).ToImmutableArray(),
                 OutStatistics = stats,
-                Limit = limit
+                Limit = probeLimit
             },
             cancellationToken);
+
+        if (rows.Length > limit)
+        {
+            input.Degraded.Add(CreateDegraded(
+                input.SourceId,
+                $"Grouped summaries were truncated to {limit} groups because more distinct groups exist for the current filter."));
+        }
 
         return rows
             .Take(limit)
@@ -1343,12 +1360,16 @@ internal static partial class FeatureServerEndpoints
                 return false;
             }
 
-            var includeMin = TryReadBool(rangeElement, "includeMin", out var parsedIncludeMin)
-                ? parsedIncludeMin
-                : (bool?)null;
-            var includeMax = TryReadBool(rangeElement, "includeMax", out var parsedIncludeMax)
-                ? parsedIncludeMax
-                : (bool?)null;
+            if (!TryReadOptionalBool(rangeElement, "includeMin", out var includeMin) ||
+                !TryReadOptionalBool(rangeElement, "includeMax", out var includeMax))
+            {
+                error = StandardErrorHelpers.CreateBadRequest(
+                    context,
+                    "Invalid summaries parameter",
+                    ["Range bucket includeMin and includeMax must be JSON booleans when supplied."]);
+                return false;
+            }
+
             builder.Add(new SpatialAggregationRangeBucketDefinition
             {
                 Id = id,
@@ -1385,16 +1406,14 @@ internal static partial class FeatureServerEndpoints
                 return false;
             }
 
-            if (TryReadBool(document.RootElement, "cells", out var cells))
+            if (!TryReadOptionalBool(document.RootElement, "cells", out var cells) ||
+                !TryReadOptionalBool(document.RootElement, "totals", out var totals))
             {
-                includeCells = cells;
+                return false;
             }
 
-            if (TryReadBool(document.RootElement, "totals", out var totals))
-            {
-                includeTotals = totals;
-            }
-
+            includeCells = cells ?? includeCells;
+            includeTotals = totals ?? includeTotals;
             return true;
         }
         catch (JsonException)
@@ -1550,21 +1569,22 @@ internal static partial class FeatureServerEndpoints
         return false;
     }
 
-    private static bool TryReadBool(JsonElement element, string propertyName, out bool value)
+    private static bool TryReadOptionalBool(JsonElement element, string propertyName, out bool? value)
     {
-        value = false;
-        if (!element.TryGetProperty(propertyName, out var property))
+        value = null;
+        if (!element.TryGetProperty(propertyName, out var property) ||
+            property.ValueKind == JsonValueKind.Null)
         {
-            return false;
+            return true;
         }
 
-        if (property.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+        if (property.ValueKind is JsonValueKind.True or JsonValueKind.False)
         {
-            return false;
+            value = property.GetBoolean();
+            return true;
         }
 
-        value = property.GetBoolean();
-        return true;
+        return false;
     }
 
     private static object? JsonScalarValue(JsonElement element)
