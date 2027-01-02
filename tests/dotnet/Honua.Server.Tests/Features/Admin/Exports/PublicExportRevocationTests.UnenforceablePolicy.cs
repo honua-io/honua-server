@@ -138,23 +138,23 @@ public sealed partial class PublicExportRevocationTests
             FilterExpression = policyFilter
         };
 
-    private static PolicyFailureOptions StoredPolicies(IRlsPolicyStore rowPolicies, IFieldMaskPolicyStore fieldMasks)
+    private static PolicyFailureOptions StoredPolicies(IRlsPolicyStore rowPolicies, InMemoryFieldMaskPolicyStore fieldMasks)
         => new()
         {
             RoadsAllowAnonymous = true,
             ConfigurePolicies = services => services
                 .AddLogging()
                 .AddSingleton(rowPolicies)
-                .AddSingleton(fieldMasks)
-                .AddSingleton(OpenGraphProvider())
-                .AddSingleton(CreateFilterService())
+                .AddSingleton<IFieldMaskPolicyStore>(fieldMasks)
+                .AddSingleton<IMetadataV2GraphProvider>(OpenGraphProvider())
+                .AddSingleton<IFilterExpressionService>(CreateFilterService())
         };
 
     private static MetadataV2GraphSnapshot OpenGraph()
         => BuildPolicyGraph(new PolicyGraphAccess { ParcelsAllowAnonymous = true, RoadsAllowAnonymous = true });
 
-    private static IMetadataV2GraphProvider OpenGraphProvider() => new DynamicGraphProvider(OpenGraph);
+    private static DynamicGraphProvider OpenGraphProvider() => new(OpenGraph);
 
-    private static IFilterExpressionService CreateFilterService()
-        => new FilterExpressionService(new FilterExpressionTranslator(new PostgresSqlFilterTranslator(useJsonAttributes: true)));
+    private static FilterExpressionService CreateFilterService()
+        => new(new FilterExpressionTranslator(new PostgresSqlFilterTranslator(useJsonAttributes: true)));
 }
