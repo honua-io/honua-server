@@ -138,7 +138,7 @@ internal static class GdalDerivedZarrOwnership
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            TryDeleteFile(tempPath);
+            GdalOutputGridProbe.TryDeleteFile(tempPath);
             return new MarkerWriteOutcome(DerivedZarrMarkerWriteStatus.Failed, $"failed to write derived Zarr ownership marker: {ex.GetType().Name}");
         }
     }
@@ -327,21 +327,6 @@ internal static class GdalDerivedZarrOwnership
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return true;
-        }
-    }
-
-    private static void TryDeleteFile(string path)
-    {
-        try
-        {
-            if (File.Exists(path))
-            {
-                File.Delete(path);
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // Best-effort cleanup of temp marker file.
         }
     }
 }

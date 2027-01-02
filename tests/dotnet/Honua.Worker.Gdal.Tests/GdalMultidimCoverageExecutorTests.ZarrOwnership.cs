@@ -5,6 +5,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Constants;
 using Honua.Worker.Gdal.Execution;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -279,6 +280,8 @@ public sealed partial class GdalMultidimCoverageExecutorTests
     }
 
     [IntegrationTest]
+    [Protocol(ProtocolNames.Infrastructure)]
+    [Operation(Operations.TestInfrastructure)]
     [Trait("Category", "RasterExecutionProof")]
     public async Task GdalZarrOwnershipScript_RunByPinnedContainerGdal_ReportsAndClaimsOwnership()
     {

@@ -196,7 +196,7 @@ public sealed partial class RasterExecutionProofTests : IDisposable
         AssertBand(output, 1, [11, 12, policy == "first" ? 13 : 130, 140, 150, 14, 15, 160, NoData, 180]);
     }
 
-    [Fact]
+    [IntegrationTest]
     public async Task Mosaic_DiagonalByteTilesWithoutNoDataOrAlpha_MasksUncoveredCornersAsTransparent()
     {
         Directory.CreateDirectory(_scratch);
@@ -480,7 +480,7 @@ public sealed partial class RasterExecutionProofTests : IDisposable
             40, 40, useDefault ? -7 : 10, nodata, useDefault ? -7 : 11], "Int16", nodata);
     }
 
-    [Fact]
+    [IntegrationTest]
     public async Task Reclassify_ByteSourceWithoutNoData_KeepsClass255ValidWithoutSyntheticNoDataTag()
     {
         Directory.CreateDirectory(_scratch);
