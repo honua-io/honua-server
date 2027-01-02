@@ -49,10 +49,10 @@ Cache__DefaultTtlSeconds=300
 Cache__MaxEntries=50000
 ```
 
-4. Scale horizontally. Honua is stateless — add replicas behind the load balancer; no session affinity is needed. Lower the per-replica pool size as you add replicas to respect the sizing rule in step 1.
+4. Scale horizontally. Honua is stateless — add replicas behind the load balancer; no session affinity is needed. Lower the per-replica pool size as you add replicas to respect the sizing rule in step 1. Scaling beyond 1 replica requires the [multi-node topology](kubernetes.md#multi-node-topology) contract, not a single-node PVC install.
 
 ```bash
-kubectl -n honua scale deployment/honua-server --replicas=4
+kubectl -n honua scale deployment/honua-honua --replicas=4
 ```
 
 ## Caching layers
