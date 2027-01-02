@@ -8,6 +8,7 @@ using Honua.TestKit.Attributes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Infrastructure.Authentication;
 
@@ -33,7 +34,7 @@ public sealed class ManagedMembershipRevalidationTests
             },
             CancellationToken.None);
         Assert.NotNull(created);
-        var source = new ManagedUserPrincipalMembershipSource(users);
+        var source = new ManagedUserPrincipalMembershipSource(users, NullLogger<ManagedUserPrincipalMembershipSource>.Instance);
         var transformation = new OidcClaimsTransformation(
             Options.Create(new OidcAuthenticationOptions()),
             NullLogger<OidcClaimsTransformation>.Instance,
@@ -89,10 +90,24 @@ public sealed class ManagedMembershipRevalidationTests
             authenticationType: "AdminSession");
 
         var result = await ManagedMembershipRevalidation.ApplyAsync(
-            new ClaimsPrincipal(identity), new ManagedUserPrincipalMembershipSource(users));
+            new ClaimsPrincipal(identity), new ManagedUserPrincipalMembershipSource(users, NullLogger<ManagedUserPrincipalMembershipSource>.Instance));
 
         Assert.False(result.Identity!.IsAuthenticated);
         Assert.False(result.IsInRole("admin"));
+    }
+
+    [UnitTest]
+    public async Task ResolveMembershipAsync_WhenTheStoreFails_LogsTheCauseAndStillFails()
+    {
+        var users = Substitute.For<IUserStore>();
+        users.GetUserByPrincipalIdAsync(default!, default, default)
+            .ReturnsForAnyArgs(Task.FromException<ManagedUser?>(new InvalidOperationException("store offline")));
+        var logger = new Honua.TestKit.Helpers.RecordingLogger<ManagedUserPrincipalMembershipSource>();
+        var source = new ManagedUserPrincipalMembershipSource(users, logger);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => source.ResolveMembershipAsync("ada", Issuer));
+
+        Assert.Equal("store offline", Assert.Single(logger.Entries).Exception?.Message);
     }
 
     private static ClaimsPrincipal Principal()

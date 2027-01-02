@@ -346,7 +346,7 @@ internal sealed class FeatureServerRelatedRecordsHandler(
                 return StandardErrorHelpers.CreateBadRequest(httpContext, "Invalid query parameters");
             }
 
-            return StandardErrorHelpers.CreateInternalServerError(httpContext, "Related records query execution failed");
+            return StandardErrorHelpers.CreateReadFailure(httpContext, ex, "Related records query execution failed");
         }
         catch (Honua.Core.Exceptions.ResourceAccessDeniedException ex)
         {

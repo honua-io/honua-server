@@ -408,7 +408,7 @@ internal sealed partial class ImageServerExportHandler
         {
             ImageServerLog.ExportImageFailed(_logger, ex, layerId);
             scope.RecordException(ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while exporting the image.");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "An error occurred while exporting the image.");
         }
     }
 

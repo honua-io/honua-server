@@ -158,7 +158,7 @@ internal static class McpEndpointExtensions
 
             if (context.Features.Get<TokenReplayAdmissionFeature>() is { Scope.CanBindContinuation: false })
             {
-                await McpBearerAuthenticationEndpointExtensions.BuildInvalidTokenResult().ExecuteAsync(context)
+                await McpBearerAuthenticationEndpointExtensions.BuildInvalidTokenResult(context).ExecuteAsync(context)
                     .ConfigureAwait(false);
                 return;
             }
@@ -812,6 +812,7 @@ internal static class McpEndpointExtensions
     {
         context.Response.StatusCode = statusCode;
         McpRetryableHeaders.Apply(context, response);
+        AddRequestId(context, response);
 
         if (AcceptsEventStream(context) && !context.Items.ContainsKey(McpModernProtocol.RequestItemKey))
         {
@@ -830,12 +831,21 @@ internal static class McpEndpointExtensions
             .ConfigureAwait(false);
     }
 
+    private static void AddRequestId(HttpContext context, McpJsonRpcResponse response)
+    {
+        if (response.Error is not null)
+        {
+            McpFailureTrace.AddRequestId(response.Error, context);
+        }
+    }
+
     private static async Task WriteBatchAsync(
         HttpContext context,
         List<McpJsonRpcResponse> responses,
         CancellationToken cancellationToken)
     {
         context.Response.StatusCode = StatusCodes.Status200OK;
+        responses.ForEach(response => AddRequestId(context, response));
 
         if (AcceptsEventStream(context) && !context.Items.ContainsKey(McpModernProtocol.RequestItemKey))
         {

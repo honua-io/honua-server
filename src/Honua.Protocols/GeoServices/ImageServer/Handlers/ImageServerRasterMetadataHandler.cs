@@ -385,8 +385,8 @@ internal sealed class ImageServerRasterMetadataHandler
         {
             ImageServerLog.RasterMetadataResourceFailed(_logger, ex, layerId, operationName);
             scope.RecordException(ex);
-            return StandardErrorHelpers.CreateInternalServerError(
-                context,
+            return StandardErrorHelpers.CreateReadFailure(
+                context, ex,
                 "An error occurred while retrieving the raster metadata resource.");
         }
     }

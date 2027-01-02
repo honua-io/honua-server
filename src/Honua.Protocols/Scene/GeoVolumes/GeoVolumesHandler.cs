@@ -172,7 +172,7 @@ internal static partial class GeoVolumesHandler
         catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException))
         {
             Log.ReadFailed(loggerFactory.CreateLogger(typeof(GeoVolumesHandler).FullName!), ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "Failed to read 3D containers.");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "Failed to read 3D containers.");
         }
     }
 

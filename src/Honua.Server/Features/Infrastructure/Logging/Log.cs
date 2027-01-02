@@ -120,11 +120,30 @@ internal static partial class Log
         Message = "Applied migration script: {ScriptName}")]
     public static partial void MigrationScriptApplied(ILogger logger, string scriptName);
 
+    internal static void HealthCheckExecuted(ILogger logger, string checkName, string status, double elapsedMs)
+    {
+        if (status == "Unhealthy")
+        {
+            HealthCheckFailed(logger, checkName, status, elapsedMs);
+        }
+        else
+        {
+            HealthCheckPassed(logger, checkName, status, elapsedMs);
+        }
+    }
+
     [LoggerMessage(
         EventId = 4020,
-        Level = LogLevel.Information,
+        Level = LogLevel.Debug,
         Message = "Health check executed: {CheckName} = {Status} in {ElapsedMs:F2}ms")]
-    public static partial void HealthCheckExecuted(
+    private static partial void HealthCheckPassed(
+        ILogger logger, string checkName, string status, double elapsedMs);
+
+    [LoggerMessage(
+        EventId = 4021,
+        Level = LogLevel.Warning,
+        Message = "Health check failed: {CheckName} = {Status} in {ElapsedMs:F2}ms")]
+    private static partial void HealthCheckFailed(
         ILogger logger, string checkName, string status, double elapsedMs);
 
     [LoggerMessage(

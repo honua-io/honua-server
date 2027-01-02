@@ -26,6 +26,13 @@ public sealed class DatabaseOutageRecoveryIntegrationTests
     private const string FeatureQueryPath = "/rest/services/test_service/FeatureServer/0/query?f=json&returnCountOnly=true&where=1%3D1";
     private const string AdminExportPath = "/api/v1/admin/services/test_service/layers/0/export?format=csv";
 
+    private static readonly string[] MapReadPaths =
+    [
+        "/rest/services/test_service/MapServer/identify?f=json&geometry=-122.4,37.75&geometryType=esriGeometryPoint&sr=4326"
+            + "&layers=all&tolerance=5&mapExtent=-123,37,-122,38&imageDisplay=400,400,96",
+        "/rest/services/test_service/MapServer/find?f=json&searchText=a&layers=0&searchFields=name",
+    ];
+
     [IntegrationTest]
     [Operation(Operations.Query)]
     [Operation(Operations.Export)]
@@ -150,6 +157,12 @@ public sealed class DatabaseOutageRecoveryIntegrationTests
         geoResponse.Headers.Contains("Retry-After").Should().BeTrue();
         using var geoDoc = JsonDocument.Parse(await geoResponse.Content.ReadAsStringAsync());
         geoDoc.RootElement.GetProperty("error").GetProperty("retryable").GetBoolean().Should().BeTrue();
+
+        foreach (var mapPath in MapReadPaths)
+        {
+            using var mapResponse = await client.GetAsync(mapPath);
+            await mapResponse.AssertGeoServicesErrorAsync(503);
+        }
 
         using var adminResponse = await client.GetAsync(AdminExportPath);
         adminResponse.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);

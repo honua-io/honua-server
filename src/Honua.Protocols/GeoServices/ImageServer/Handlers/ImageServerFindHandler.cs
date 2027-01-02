@@ -131,7 +131,7 @@ internal sealed class ImageServerFindHandler
         {
             ImageServerLog.FindFailed(_logger, ex, layerId);
             scope.RecordException(ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "ImageServer find failed.");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "ImageServer find failed.");
         }
     }
 

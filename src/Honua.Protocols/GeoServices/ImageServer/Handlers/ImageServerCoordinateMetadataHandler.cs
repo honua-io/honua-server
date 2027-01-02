@@ -102,8 +102,8 @@ internal sealed class ImageServerCoordinateMetadataHandler
         {
             ImageServerLog.ServiceInfoFailed(_logger, ex, layerId);
             scope.RecordException(ex);
-            return StandardErrorHelpers.CreateInternalServerError(
-                context,
+            return StandardErrorHelpers.CreateReadFailure(
+                context, ex,
                 "An error occurred while computing image service cache metadata.");
         }
     }
@@ -184,8 +184,8 @@ internal sealed class ImageServerCoordinateMetadataHandler
         {
             ImageServerLog.IdentifyFailed(_logger, ex, layerId);
             scope.RecordException(ex);
-            return StandardErrorHelpers.CreateInternalServerError(
-                context,
+            return StandardErrorHelpers.CreateReadFailure(
+                context, ex,
                 "An error occurred while computing pixel locations.");
         }
     }
@@ -274,8 +274,8 @@ internal sealed class ImageServerCoordinateMetadataHandler
         {
             ImageServerLog.CatalogQueryFailed(_logger, ex, layerId);
             scope.RecordException(ex);
-            return StandardErrorHelpers.CreateInternalServerError(
-                context,
+            return StandardErrorHelpers.CreateReadFailure(
+                context, ex,
                 "An error occurred while querying the image service boundary.");
         }
     }

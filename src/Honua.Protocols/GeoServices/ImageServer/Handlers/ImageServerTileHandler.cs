@@ -249,7 +249,7 @@ internal sealed class ImageServerTileHandler
         {
             ImageServerLog.ImageTileFailed(_logger, ex, layerId);
             scope.RecordException(ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while retrieving the image tile.");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "An error occurred while retrieving the image tile.");
         }
     }
 
@@ -458,7 +458,7 @@ internal sealed class ImageServerTileHandler
         {
             ImageServerLog.ImageTileFailed(_logger, ex, layerId);
             scope.RecordException(ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while retrieving the image tile.");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "An error occurred while retrieving the image tile.");
         }
     }
 

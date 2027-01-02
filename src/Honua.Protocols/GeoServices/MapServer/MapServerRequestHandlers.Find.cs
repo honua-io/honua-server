@@ -392,7 +392,7 @@ internal static partial class MapServerEndpoints
         {
             MapServerLog.FindFailed(logger, serviceId, ex.Message, ex);
             scope.RecordException(ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "MapServer find failed.");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "MapServer find failed.");
         }
     }
 

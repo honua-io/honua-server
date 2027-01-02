@@ -32,7 +32,7 @@ internal sealed partial class FeatureDataAccess
             var recordCount = count > int.MaxValue ? int.MaxValue : (int)count;
             _cacheManager.RecordQueryMetrics("count", stopwatch.ElapsedMilliseconds, recordCount);
             RecordPerformanceQuery("count", layerId, stopwatch.ElapsedMilliseconds, recordCount);
-            LogSlowQuery("count", stopwatch.ElapsedMilliseconds, layerId, count <= int.MaxValue ? (int?)count : null);
+            RecordSlowQuery("count", stopwatch.ElapsedMilliseconds, layerId, count <= int.MaxValue ? (int?)count : null);
 
             return count;
         }
@@ -100,7 +100,7 @@ internal sealed partial class FeatureDataAccess
             stopwatch.Stop();
             _cacheManager.RecordQueryMetrics("select_points", stopwatch.ElapsedMilliseconds, points.Count);
             RecordPerformanceQuery("select_points", layerId, stopwatch.ElapsedMilliseconds, points.Count);
-            LogSlowQuery("select_points", stopwatch.ElapsedMilliseconds, layerId, points.Count);
+            RecordSlowQuery("select_points", stopwatch.ElapsedMilliseconds, layerId, points.Count);
 
             return points.DrainToImmutable();
         }
@@ -138,7 +138,7 @@ internal sealed partial class FeatureDataAccess
             stopwatch.Stop();
             _cacheManager.RecordQueryMetrics("select_raw_geoservices", stopwatch.ElapsedMilliseconds, features.Count);
             RecordPerformanceQuery("select_raw_geoservices", layerId, stopwatch.ElapsedMilliseconds, features.Count);
-            LogSlowQuery("select_raw_geoservices", stopwatch.ElapsedMilliseconds, layerId, features.Count);
+            RecordSlowQuery("select_raw_geoservices", stopwatch.ElapsedMilliseconds, layerId, features.Count);
 
             return features.DrainToImmutable();
         }
@@ -207,7 +207,7 @@ internal sealed partial class FeatureDataAccess
             stopwatch.Stop();
             _cacheManager.RecordQueryMetrics("select_raw_geojson", stopwatch.ElapsedMilliseconds, features.Length);
             RecordPerformanceQuery("select_raw_geojson", layerId, stopwatch.ElapsedMilliseconds, features.Length);
-            LogSlowQuery("select_raw_geojson", stopwatch.ElapsedMilliseconds, layerId, features.Length);
+            RecordSlowQuery("select_raw_geojson", stopwatch.ElapsedMilliseconds, layerId, features.Length);
 
             return features;
         }
@@ -294,7 +294,7 @@ internal sealed partial class FeatureDataAccess
                 stopwatch.Stop();
                 _cacheManager.RecordQueryMetrics("select_fgb", stopwatch.ElapsedMilliseconds, 0);
                 RecordPerformanceQuery("select_fgb", layerId, stopwatch.ElapsedMilliseconds, 0);
-                LogSlowQuery("select_fgb", stopwatch.ElapsedMilliseconds, layerId, 0);
+                RecordSlowQuery("select_fgb", stopwatch.ElapsedMilliseconds, layerId, 0);
                 return null;
             }
 
@@ -303,7 +303,7 @@ internal sealed partial class FeatureDataAccess
             stopwatch.Stop();
             _cacheManager.RecordQueryMetrics("select_fgb", stopwatch.ElapsedMilliseconds, payload.Length > 0 ? 1 : 0);
             RecordPerformanceQuery("select_fgb", layerId, stopwatch.ElapsedMilliseconds, payload.Length > 0 ? 1 : 0);
-            LogSlowQuery("select_fgb", stopwatch.ElapsedMilliseconds, layerId, payload.Length > 0 ? 1 : 0);
+            RecordSlowQuery("select_fgb", stopwatch.ElapsedMilliseconds, layerId, payload.Length > 0 ? 1 : 0);
 
             return payload;
         }
@@ -336,7 +336,7 @@ internal sealed partial class FeatureDataAccess
                 stopwatch.Stop();
                 _cacheManager.RecordQueryMetrics("select_geobuf", stopwatch.ElapsedMilliseconds, 0);
                 RecordPerformanceQuery("select_geobuf", layerId, stopwatch.ElapsedMilliseconds, 0);
-                LogSlowQuery("select_geobuf", stopwatch.ElapsedMilliseconds, layerId, 0);
+                RecordSlowQuery("select_geobuf", stopwatch.ElapsedMilliseconds, layerId, 0);
                 return null;
             }
 
@@ -345,7 +345,7 @@ internal sealed partial class FeatureDataAccess
             stopwatch.Stop();
             _cacheManager.RecordQueryMetrics("select_geobuf", stopwatch.ElapsedMilliseconds, payload.Length > 0 ? 1 : 0);
             RecordPerformanceQuery("select_geobuf", layerId, stopwatch.ElapsedMilliseconds, payload.Length > 0 ? 1 : 0);
-            LogSlowQuery("select_geobuf", stopwatch.ElapsedMilliseconds, layerId, payload.Length > 0 ? 1 : 0);
+            RecordSlowQuery("select_geobuf", stopwatch.ElapsedMilliseconds, layerId, payload.Length > 0 ? 1 : 0);
 
             return payload;
         }

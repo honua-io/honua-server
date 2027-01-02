@@ -184,8 +184,8 @@ internal sealed class ImageServerProjectHandler
         {
             ImageServerLog.ProjectFailed(_logger, ex, layerId);
             scope.RecordException(ex);
-            return StandardErrorHelpers.CreateInternalServerError(
-                context,
+            return StandardErrorHelpers.CreateReadFailure(
+                context, ex,
                 "An error occurred while projecting geometries.");
         }
     }

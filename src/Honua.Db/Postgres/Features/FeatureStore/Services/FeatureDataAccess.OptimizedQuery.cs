@@ -104,7 +104,7 @@ internal sealed partial class FeatureDataAccess
             stopwatch.Stop();
             _cacheManager.RecordQueryMetrics(plan.MetricName, stopwatch.ElapsedMilliseconds, items.Length);
             RecordPerformanceQuery(plan.MetricName, request.LayerId, stopwatch.ElapsedMilliseconds, items.Length);
-            LogSlowQuery(plan.MetricName, stopwatch.ElapsedMilliseconds, request.LayerId, items.Length);
+            RecordSlowQuery(plan.MetricName, stopwatch.ElapsedMilliseconds, request.LayerId, items.Length);
 
             return (items, totalCount);
         }

@@ -93,7 +93,7 @@ internal static partial class MapServerEndpoints
         {
             MapServerLog.LegendFailed(logger, serviceId, ex.Message, ex);
             scope.RecordException(ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "MapServer legend failed.");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "MapServer legend failed.");
         }
     }
 

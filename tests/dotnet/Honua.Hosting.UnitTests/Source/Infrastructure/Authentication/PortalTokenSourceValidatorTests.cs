@@ -6,7 +6,9 @@ using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Helpers;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Infrastructure.Authentication;
@@ -33,11 +35,11 @@ public sealed class PortalTokenSourceValidatorTests
 
     [UnitTest]
     public Task IsStillValidAsync_AfterSuccessfulRead_MissingAuthorityRefuses() =>
-        AssertAuthorityRefusesAsync(() => Task.FromResult<AdminApiKeyRecord?>(null));
+        AssertAuthorityRefusesAsync(() => Task.FromResult<AdminApiKeyRecord?>(null), expectedWarnings: 0);
 
     [UnitTest]
     public Task IsStillValidAsync_AfterSuccessfulRead_UnavailableAuthorityRefuses() =>
-        AssertAuthorityRefusesAsync(() => Task.FromException<AdminApiKeyRecord?>(new InvalidOperationException("unavailable")));
+        AssertAuthorityRefusesAsync(() => Task.FromException<AdminApiKeyRecord?>(new InvalidOperationException("unavailable")), expectedWarnings: 1);
 
     [UnitTest]
     public async Task ResolveAdminPasswordAsync_CachedSecretDiffers_UsesFreshAuthority()
@@ -57,12 +59,15 @@ public sealed class PortalTokenSourceValidatorTests
         await resolver.DidNotReceive().ResolveConnectionStringAsync(reference, Arg.Any<CancellationToken>());
     }
 
-    private static async Task AssertAuthorityRefusesAsync(Func<Task<AdminApiKeyRecord?>> resolveAuthority)
+    private static async Task AssertAuthorityRefusesAsync(
+        Func<Task<AdminApiKeyRecord?>> resolveAuthority, int expectedWarnings)
     {
         var seed = await new InMemoryAdminApiKeyStore().CreateAsync("worker", [], null, "test", CancellationToken.None);
         var store = Substitute.For<IAdminApiKeyStore>();
         store.GetAsync(seed.Record.Id, Arg.Any<CancellationToken>()).Returns(seed.Record);
-        using var services = new ServiceCollection().AddSingleton(store).BuildServiceProvider();
+        var logger = new RecordingLogger<PortalTokenSourceValidator>();
+        using var services = new ServiceCollection().AddSingleton(store)
+            .AddSingleton<ILogger<PortalTokenSourceValidator>>(logger).BuildServiceProvider();
         var validator = new PortalTokenSourceValidator(services);
         var source = SourceFor(seed.Record);
         (await validator.IsStillValidAsync(source, CancellationToken.None)).Should().BeTrue();
@@ -70,6 +75,7 @@ public sealed class PortalTokenSourceValidatorTests
         store.GetAsync(seed.Record.Id, Arg.Any<CancellationToken>()).Returns(_ => resolveAuthority());
 
         (await validator.IsStillValidAsync(source, CancellationToken.None)).Should().BeFalse();
+        logger.Entries.Count(static entry => entry.Exception is not null).Should().Be(expectedWarnings);
     }
 
     private static PortalTokenSourceRecord SourceFor(AdminApiKeyRecord record) => new()

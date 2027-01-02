@@ -200,7 +200,7 @@ internal sealed class ImageServerCalculateVolumeHandler
         {
             ImageServerLog.CalculateVolumeFailed(_logger, ex, layerId);
             scope.RecordException(ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "ImageServer calculateVolume failed.");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "ImageServer calculateVolume failed.");
         }
     }
 

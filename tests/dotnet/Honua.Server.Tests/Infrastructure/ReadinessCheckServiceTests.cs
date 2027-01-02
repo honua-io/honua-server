@@ -38,6 +38,20 @@ public sealed class ReadinessCheckServiceTests
         result.Exception.Should().BeNull();
     }
 
+    [Theory]
+    [InlineData("Healthy", LogLevel.Debug)]
+    [InlineData("Healthy (fallback)", LogLevel.Debug)]
+    [InlineData("Unhealthy", LogLevel.Warning)]
+    [Operation(Operations.HealthCheck)]
+    public void HealthCheckExecuted_OnlyAFailedCheckIsVisibleAtTheDefaultLevel(string status, LogLevel expected)
+    {
+        var logger = new Honua.TestKit.Helpers.RecordingLogger();
+
+        Honua.Infrastructure.Logging.Log.HealthCheckExecuted(logger, "DatabaseHealth", status, 1.5);
+
+        logger.Entries.Should().ContainSingle().Which.Level.Should().Be(expected);
+    }
+
     [UnitTest]
     [Operation(Operations.HealthCheck)]
     public async Task CheckReadinessAsync_LogsMeasuredDatabaseElapsedTime()

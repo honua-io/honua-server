@@ -428,7 +428,7 @@ internal sealed class ImageServerExportTilesHandler
         {
             ImageServerLog.ExportTilesFailed(_logger, ex, layerId, ex.Message);
             scope.RecordException(ex);
-            return StandardErrorHelpers.CreateInternalServerError(context, "ImageServer exportTiles failed.");
+            return StandardErrorHelpers.CreateReadFailure(context, ex, "ImageServer exportTiles failed.");
         }
     }
 

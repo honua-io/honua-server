@@ -105,16 +105,12 @@ public sealed class RequestLogRedactionTests
         request.Headers.Add("Cookie", "session=cookie-marker");
         using var response = await client.SendAsync(request);
         Assert.Equal(200, (int)response.StatusCode);
-        // TestHost completes the response body - which is what releases SendAsync - before it disposes
-        // the HttpContext, and the hosting "Request finished" event is written during that disposal.
-        // TestServer.StopAsync drains nothing, so wait for the request-scoped events here. The
-        // forwarded provider sink is registered ahead of this sink, so it has already seen whatever
-        // this sink captured.
-        await sink.WaitForEventsAsync(TimeSpan.FromSeconds(30), "Request starting", "Request finished", "HTTP");
+        // TestHost completes the response body before the request log line is written.
+        await sink.WaitForEventsAsync(TimeSpan.FromSeconds(30), "HTTP");
         await host.StopAsync();
 
-        Assert.Contains(sink.Events, e => e.MessageTemplate.Text.StartsWith("Request starting", StringComparison.Ordinal));
-        Assert.Contains(sink.Events, e => e.MessageTemplate.Text.StartsWith("Request finished", StringComparison.Ordinal));
+        Assert.DoesNotContain(sink.Events, e => e.MessageTemplate.Text.StartsWith("Request starting", StringComparison.Ordinal));
+        Assert.DoesNotContain(sink.Events, e => e.MessageTemplate.Text.StartsWith("Request finished", StringComparison.Ordinal));
         Assert.Contains(sink.Events, e => e.MessageTemplate.Text.StartsWith("HTTP", StringComparison.Ordinal));
         var rendered = string.Join('\n', sink.Events.Select(e => e.RenderMessage(CultureInfo.InvariantCulture) + string.Join(' ', e.Properties.Values)));
         using var json = new StringWriter(CultureInfo.InvariantCulture);
