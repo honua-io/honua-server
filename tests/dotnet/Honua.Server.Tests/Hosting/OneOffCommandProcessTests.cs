@@ -131,7 +131,7 @@ public sealed class OneOffCommandProcessTests
         return new ServerRun(process.ExitCode, document.RootElement.Clone(), stderr);
     }
 
-    // Inherited test-runner configuration (connection strings, Redis, skip/approval switches) must
+    // Inherited test-runner configuration (connection strings, skip/approval switches) must
     // not reach the child; it runs with only what each case sets.
     private static bool IsInheritedHonuaSetting(string key)
         => key.StartsWith("HONUA_", StringComparison.OrdinalIgnoreCase) ||
