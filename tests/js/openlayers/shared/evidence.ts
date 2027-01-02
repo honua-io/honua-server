@@ -56,6 +56,7 @@ interface CertEnvelope {
 
 interface EvidenceCollectorOptions {
   mergeExisting?: boolean;
+  outDir?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -234,8 +235,17 @@ function certOutputDir(): string {
   return resolve(__dirname, '..', '..');
 }
 
+function mergeFileMatchesRun(filepath: string, runId: string): boolean {
+  try {
+    const existing: Partial<CertEnvelope> = JSON.parse(readFileSync(filepath, 'utf-8'));
+    return existing.run_id === runId;
+  } catch {
+    return false;
+  }
+}
+
 /** Clear prior merge files and run-ID sentinel before a new test run starts. */
-export function clearMergeCertFiles(outDir: string = certOutputDir()): void {
+export function clearMergeCertFiles(outDir: string = certOutputDir(), preserveRunId?: string): void {
   let entries: string[];
   try {
     entries = readdirSync(outDir);
@@ -244,12 +254,17 @@ export function clearMergeCertFiles(outDir: string = certOutputDir()): void {
   }
 
   for (const entry of entries) {
-    if (entry === '.cert-run-id' || /^js-.+\.cert\.json$/.test(entry)) {
-      try {
-        unlinkSync(resolve(outDir, entry));
-      } catch {
-        // Ignore files already removed concurrently.
-      }
+    const isSentinel = entry === '.cert-run-id' && !preserveRunId;
+    const isMergeFile = /^js-.+\.cert\.json$/.test(entry);
+    if (!isSentinel && !isMergeFile) continue;
+
+    const filepath = resolve(outDir, entry);
+    if (isMergeFile && preserveRunId && mergeFileMatchesRun(filepath, preserveRunId)) continue;
+
+    try {
+      unlinkSync(filepath);
+    } catch {
+      // Ignore files already removed concurrently.
     }
   }
 }
@@ -274,11 +289,13 @@ export class EvidenceCollector {
   private readonly pendingAttempts = new Map<string, number>();
   private readonly pendingExtAttempts = new Map<string, number>();
   private readonly mergeExisting: boolean;
+  private readonly outDir?: string;
   readonly protocol: string;
 
   constructor(protocol: string, options: EvidenceCollectorOptions = {}) {
     this.protocol = protocol;
     this.mergeExisting = options.mergeExisting ?? true;
+    this.outDir = options.outDir;
   }
 
   /**
@@ -378,29 +395,39 @@ export class EvidenceCollector {
    * recorded results so sibling suites (running in separate forks) accumulate
    * rather than overwrite.
    */
+  private readPriorEvidence(runId: string): {
+    priorResults: Map<string, CertResult>;
+    priorExtensions: Map<string, CertResult>;
+  } {
+    const priorResults = new Map<string, CertResult>();
+    const priorExtensions = new Map<string, CertResult>();
+    try {
+      const filepath = resolve(this.outDir ?? certOutputDir(), mergeFilename(this.protocol));
+      const existing: CertEnvelope = JSON.parse(readFileSync(filepath, 'utf-8'));
+      if (existing.run_id !== runId) {
+        return { priorResults, priorExtensions };
+      }
+      for (const r of existing.results) {
+        if (r.status === 'pass' || r.status === 'fail') {
+          priorResults.set(r.test_case_id, r);
+        }
+      }
+      for (const e of existing.extensions) {
+        priorExtensions.set(e.test_case_id, e);
+      }
+    } catch {
+      // No existing file yet
+    }
+    return { priorResults, priorExtensions };
+  }
+
   build(): CertEnvelope {
     const runId = getStableRunId();
     const applicable = PROTOCOL_APPLICABILITY[this.protocol];
 
-    // Read existing file from a sibling suite that ran in an earlier fork
-    const priorResults = new Map<string, CertResult>();
-    const priorExtensions = new Map<string, CertResult>();
-    if (this.mergeExisting) {
-      try {
-        const filepath = resolve(certOutputDir(), mergeFilename(this.protocol));
-        const existing: CertEnvelope = JSON.parse(readFileSync(filepath, 'utf-8'));
-        for (const r of existing.results) {
-          if (r.status === 'pass' || r.status === 'fail') {
-            priorResults.set(r.test_case_id, r);
-          }
-        }
-        for (const e of existing.extensions) {
-          priorExtensions.set(e.test_case_id, e);
-        }
-      } catch {
-        // No existing file yet
-      }
-    }
+    const { priorResults, priorExtensions } = this.mergeExisting
+      ? this.readPriorEvidence(runId)
+      : { priorResults: new Map<string, CertResult>(), priorExtensions: new Map<string, CertResult>() };
 
     const merged = new Map(priorResults);
     for (const [id, result] of this.results) {
@@ -519,7 +546,7 @@ export class EvidenceCollector {
       return null;
     }
     const envelope = this.build();
-    const outDir = certOutputDir();
+    const outDir = this.outDir ?? certOutputDir();
     const content = JSON.stringify(envelope, null, 2) + '\n';
 
     // 1. Merge-on-write file (stable name for accumulation across Vitest forks)

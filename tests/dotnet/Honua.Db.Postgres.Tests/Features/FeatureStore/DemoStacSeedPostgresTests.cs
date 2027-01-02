@@ -1060,6 +1060,7 @@ public sealed partial class DemoStacSeedPostgresTests(PostgresFixture fixture)
         CREATE TRIGGER trigger_track_feature_changes
             AFTER INSERT OR UPDATE OR DELETE ON honua.features
             FOR EACH ROW
+            WHEN (current_setting('honua.snapshot_load', true) IS DISTINCT FROM 'on')
             EXECUTE FUNCTION honua.hostile_track_feature_changes();
         """;
 

@@ -24,5 +24,5 @@ export default async function globalSetup(): Promise<void> {
     );
   }
 
-  clearMergeCertFiles();
+  clearMergeCertFiles(undefined, process.env.CERT_RUN_ID || process.env.GITHUB_RUN_ID || undefined);
 }

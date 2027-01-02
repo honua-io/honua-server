@@ -401,7 +401,7 @@ export const client = new FeatureServerClient();
 /**
  * Assert that a response is a valid GSR FeatureSet.
  */
-export function assertEsriFeatureSet(response: { status: number; data: unknown }): EsriFeatureSet {
+export function assertFeatureSet(response: { status: number; data: unknown }): EsriFeatureSet {
   expect(response.status).toBe(200);
   const data = response.data as EsriFeatureSet;
   expect(data).toHaveProperty('features');

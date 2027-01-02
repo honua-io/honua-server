@@ -183,6 +183,60 @@ describe('EvidenceCollector', () => {
   });
 });
 
+describe('EvidenceCollector run-scoped merge', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('merges prior results and extensions when run_id matches', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'honua-cert-merge-same-'));
+    try {
+      vi.stubEnv('CERT_RUN_ID', 'run-123');
+
+      const first = new EvidenceCollector('mvt', { outDir: dir });
+      first.attempt('CERT-CONN-01');
+      first.record('CERT-CONN-01', 'pass', { notes: 'from vitest' });
+      first.attemptExtension('JS-EXT-01');
+      first.recordExtension('JS-EXT-01', 'pass', { notes: 'from vitest' });
+      first.write();
+
+      const second = new EvidenceCollector('mvt', { outDir: dir });
+      second.attempt('CERT-RNDR-01');
+      second.record('CERT-RNDR-01', 'pass', { notes: 'from playwright' });
+      const envelope = second.build();
+
+      expect(envelope.results.find(r => r.test_case_id === 'CERT-CONN-01')?.status).toBe('pass');
+      expect(envelope.results.find(r => r.test_case_id === 'CERT-RNDR-01')?.status).toBe('pass');
+      expect(envelope.extensions.find(e => e.test_case_id === 'JS-EXT-01')?.status).toBe('pass');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('ignores prior results and extensions when run_id differs', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'honua-cert-merge-diff-'));
+    try {
+      vi.stubEnv('CERT_RUN_ID', 'run-old');
+      const oldRun = new EvidenceCollector('mvt', { outDir: dir });
+      oldRun.attempt('CERT-CONN-01');
+      oldRun.record('CERT-CONN-01', 'fail', { notes: 'stale failure' });
+      oldRun.attemptExtension('JS-EXT-01');
+      oldRun.recordExtension('JS-EXT-01', 'pass', { notes: 'stale extension pass' });
+      oldRun.write();
+
+      vi.stubEnv('CERT_RUN_ID', 'run-new');
+      const newRun = new EvidenceCollector('mvt', { outDir: dir });
+      newRun.attempt('CERT-RNDR-01');
+      newRun.record('CERT-RNDR-01', 'pass', { notes: 'fresh render pass' });
+      const envelope = newRun.build();
+
+      expect(envelope.results.find(r => r.test_case_id === 'CERT-CONN-01')?.status).toBe('skip');
+      expect(envelope.results.find(r => r.test_case_id === 'CERT-RNDR-01')?.status).toBe('pass');
+      expect(envelope.extensions).toHaveLength(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('clearMergeCertFiles', () => {
   it('removes stale merge cert files and run sentinel while preserving spec and unrelated files', () => {
     const dir = mkdtempSync(join(tmpdir(), 'honua-cert-clean-'));
@@ -200,6 +254,23 @@ describe('clearMergeCertFiles', () => {
       expect(existsSync(join(dir, '.cert-run-id'))).toBe(false);
       expect(existsSync(join(dir, '20261201T000000Z-js-mvt.cert.json'))).toBe(true);
       expect(existsSync(join(dir, 'unrelated.json'))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('preserves merge files matching preserveRunId and removes older or corrupt ones', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'honua-cert-preserve-'));
+    try {
+      writeFileSync(join(dir, 'js-mvt.cert.json'), JSON.stringify({ run_id: 'run-current' }));
+      writeFileSync(join(dir, 'js-wms.cert.json'), JSON.stringify({ run_id: 'run-old' }));
+      writeFileSync(join(dir, 'js-wfs.cert.json'), 'not-json');
+
+      clearMergeCertFiles(dir, 'run-current');
+
+      expect(existsSync(join(dir, 'js-mvt.cert.json'))).toBe(true);
+      expect(existsSync(join(dir, 'js-wms.cert.json'))).toBe(false);
+      expect(existsSync(join(dir, 'js-wfs.cert.json'))).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

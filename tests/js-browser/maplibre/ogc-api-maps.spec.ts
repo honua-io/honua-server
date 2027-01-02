@@ -41,7 +41,7 @@ test.describe('OGC API Maps Image Source', () => {
     const response = await request.get(ogcMapUrl());
     expect(response.status()).toBe(200);
 
-    const map = await createMap(page, {
+    await createMap(page, {
       styleUrl: await getStyleUrl(request, POINT_LAYER_ID),
       center: POINT_CENTER,
       zoom: 12,
@@ -49,7 +49,7 @@ test.describe('OGC API Maps Image Source', () => {
 
     await resetToBlankStyle(page);
 
-    const beforePixels = await map.countNonBackgroundPixels({ r: 255, g: 255, b: 255 });
+    const beforePixels = await countCanvasNonBackgroundPixels(page, { r: 255, g: 255, b: 255 });
     expect(beforePixels).toBe(0);
     const mapResponsePromise = page.waitForResponse((res) =>
       res.url().includes(`/ogc/maps/collections/${POINT_LAYER_ID}/map`)
@@ -58,10 +58,36 @@ test.describe('OGC API Maps Image Source', () => {
     const mapResponse = await mapResponsePromise;
     assertPngBytes(mapResponse.status(), mapResponse.headers()['content-type'] ?? '', await mapResponse.body());
 
-    const afterPixels = await map.countNonBackgroundPixels({ r: 255, g: 255, b: 255 });
+    const afterPixels = await countCanvasNonBackgroundPixels(page, { r: 255, g: 255, b: 255 });
     expect(afterPixels).toBeGreaterThan(0);
   });
 });
+
+async function countCanvasNonBackgroundPixels(
+  page: import('@playwright/test').Page,
+  bgColor: { r: number; g: number; b: number },
+): Promise<number> {
+  return page.evaluate((bg) => {
+    const maplibreMap = (window as any).__map;
+    if (!maplibreMap) {
+      throw new Error('MapLibre map not initialized');
+    }
+    const canvas = maplibreMap.getCanvas() as HTMLCanvasElement;
+    const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+    if (!gl) {
+      throw new Error('MapLibre WebGL context unavailable');
+    }
+    const pixels = new Uint8Array(canvas.width * canvas.height * 4);
+    gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    let count = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (pixels[i + 3] === 0) continue;
+      if (pixels[i] === bg.r && pixels[i + 1] === bg.g && pixels[i + 2] === bg.b) continue;
+      count++;
+    }
+    return count;
+  }, bgColor);
+}
 
 async function resetToBlankStyle(page: import('@playwright/test').Page): Promise<void> {
   await page.evaluate(

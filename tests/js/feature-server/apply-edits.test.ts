@@ -14,7 +14,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import {
   FeatureServerClient,
-  assertEsriFeatureSet as assertFeatureSet,
+  assertFeatureSet,
   assertEditSuccess,
   assertGeoServicesError,
 } from '../shared/client';
@@ -41,6 +41,20 @@ async function addTestFeatures(
     objectIds.push(result.objectId!);
   }
   return objectIds;
+}
+
+async function assertMultiUpdatePersisted(objectIds: number[]): Promise<void> {
+  const queryResponse = await client.query({
+    where: `OBJECTID IN (${objectIds.join(',')})`,
+  });
+  const data = assertFeatureSet(queryResponse);
+  expect(data.features).toHaveLength(objectIds.length);
+  const nameById = new Map(
+    data.features.map((f) => [f.attributes.OBJECTID ?? f.attributes.objectid, f.attributes.name]),
+  );
+  objectIds.forEach((id, i) => {
+    expect(nameById.get(id)).toBe(`Updated Multi ${i}`);
+  });
 }
 
 beforeAll(() => {
@@ -343,20 +357,6 @@ describe('ApplyEdits - Update Operations', () => {
 // =============================================================================
 // Delete Operations
 // =============================================================================
-
-async function assertMultiUpdatePersisted(objectIds: number[]): Promise<void> {
-  const queryResponse = await client.query({
-    where: `OBJECTID IN (${objectIds.join(',')})`,
-  });
-  const data = assertFeatureSet(queryResponse);
-  expect(data.features).toHaveLength(objectIds.length);
-  const nameById = new Map(
-    data.features.map((f) => [f.attributes.OBJECTID ?? f.attributes.objectid, f.attributes.name]),
-  );
-  objectIds.forEach((id, i) => {
-    expect(nameById.get(id)).toBe(`Updated Multi ${i}`);
-  });
-}
 
 describe('ApplyEdits - Delete Operations', () => {
   describe('Delete Single Feature', () => {

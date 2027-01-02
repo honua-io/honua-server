@@ -11,7 +11,7 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import {
   FeatureServerClient,
-  assertEsriFeatureSet as assertFeatureSet,
+  assertFeatureSet,
   assertGeoJsonFeatureCollection,
   assertGeoServicesError,
 } from '../shared/client';
@@ -205,6 +205,11 @@ describe('Geometry Type Matrix', () => {
 // Input/Output Spatial Reference Matrix
 // =============================================================================
 
+const EXPECTED_POINT_BOUNDS: Record<4326 | 3857, { minX: number; maxX: number; minY: number; maxY: number }> = {
+  4326: { minX: -123, maxX: -122, minY: 37, maxY: 38 },
+  3857: { minX: -13_700_000, maxX: -13_550_000, minY: 4_450_000, maxY: 4_650_000 },
+};
+
 function expectOutputSpatialReference(
   data: { spatialReference?: { wkid: number; latestWkid?: number }; features: Array<{ geometry?: Record<string, unknown> | null }> },
   expectedWkid: 4326 | 3857,
@@ -213,15 +218,18 @@ function expectOutputSpatialReference(
   expect(
     data.spatialReference!.wkid === expectedWkid || data.spatialReference!.latestWkid === expectedWkid,
   ).toBe(true);
-  const maxX = expectedWkid === 4326 ? 180 : 20037509;
-  const maxY = expectedWkid === 4326 ? 90 : 20048967;
+  const bounds = EXPECTED_POINT_BOUNDS[expectedWkid];
+  let geometryCount = 0;
   for (const feature of data.features) {
     const geom = feature.geometry as { x?: number; y?: number } | null | undefined;
-    if (geom && typeof geom.x === 'number' && typeof geom.y === 'number') {
-      expect(Math.abs(geom.x)).toBeLessThanOrEqual(maxX);
-      expect(Math.abs(geom.y)).toBeLessThanOrEqual(maxY);
-    }
+    if (!geom || typeof geom.x !== 'number' || typeof geom.y !== 'number') continue;
+    geometryCount++;
+    expect(geom.x).toBeGreaterThanOrEqual(bounds.minX);
+    expect(geom.x).toBeLessThanOrEqual(bounds.maxX);
+    expect(geom.y).toBeGreaterThanOrEqual(bounds.minY);
+    expect(geom.y).toBeLessThanOrEqual(bounds.maxY);
   }
+  expect(geometryCount).toBeGreaterThan(0);
 }
 
 describe('Spatial Reference Matrix', () => {
@@ -317,16 +325,18 @@ describe('Spatial Reference Matrix', () => {
     });
 
     it('should transform from 3857 to 4326', async () => {
-      const webMercatorPoint = {
-        x: -13627665.27,
-        y: 4548084.22,
+      const webMercatorEnvelope = {
+        xmin: -13636000,
+        ymin: 4538000,
+        xmax: -13620000,
+        ymax: 4552000,
         spatialReference: { wkid: 3857 },
       };
 
       const response = await client.query({
         where: '1=1',
-        geometry: JSON.stringify(webMercatorPoint),
-        geometryType: 'esriGeometryPoint',
+        geometry: JSON.stringify(webMercatorEnvelope),
+        geometryType: 'esriGeometryEnvelope',
         inSR: '3857',
         outSR: '4326',
         returnGeometry: true,

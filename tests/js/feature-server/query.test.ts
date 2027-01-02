@@ -16,7 +16,8 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import {
   FeatureServerClient,
-  assertEsriFeatureSet as assertFeatureSet,
+  config,
+  assertFeatureSet,
   assertGeoJsonFeatureCollection,
   assertGeoServicesError,
 } from '../shared/client';
@@ -252,19 +253,25 @@ describe('Spatial Queries', () => {
 // Output Control Tests
 // =============================================================================
 
-function assertOnlyAllowedFields(
+function assertProjectedFields(
   data: { objectIdFieldName?: string; features: Array<{ attributes: Record<string, unknown> }> },
   expectedFields: string[],
 ): void {
+  expect(data.features.length).toBeGreaterThan(0);
+  const expectedLower = expectedFields.map((field) => field.toLowerCase());
   const allowed = new Set([
-    ...expectedFields,
+    ...expectedLower,
     'objectid',
     'id',
     (data.objectIdFieldName ?? 'OBJECTID').toLowerCase(),
   ]);
   for (const feature of data.features) {
-    for (const key of Object.keys(feature.attributes)) {
-      expect(allowed.has(key.toLowerCase())).toBe(true);
+    const keys = new Set(Object.keys(feature.attributes).map((key) => key.toLowerCase()));
+    for (const key of keys) {
+      expect(allowed.has(key)).toBe(true);
+    }
+    for (const expectedField of expectedLower) {
+      expect(keys.has(expectedField)).toBe(true);
     }
   }
 }
@@ -296,7 +303,7 @@ describe('Output Control', () => {
         outFields: 'name',
       });
 
-      assertOnlyAllowedFields(assertFeatureSet(response), ['name']);
+      assertProjectedFields(assertFeatureSet(response), ['name']);
     });
 
     it('should return multiple specific fields', async () => {
@@ -305,7 +312,7 @@ describe('Output Control', () => {
         outFields: 'name,count',
       });
 
-      assertOnlyAllowedFields(assertFeatureSet(response), ['name', 'count']);
+      assertProjectedFields(assertFeatureSet(response), ['name', 'count']);
     });
   });
 
@@ -625,17 +632,32 @@ describe('Edge Cases', () => {
   });
 
   it('should clamp a very large resultRecordCount to maxRecordCount', async () => {
-    const metadata = await client.getLayerMetadata();
-    expect(metadata.status).toBe(200);
-    expect(metadata.data).not.toHaveProperty('error');
-    const maxRecordCount = (metadata.data as { maxRecordCount?: number }).maxRecordCount ?? 1000;
+    // A resultRecordCount beyond the layer maxRecordCount is clamped (OGC fc-limit-response-1
+    // / GSR maxRecordCount semantics) — the server returns 200 with a capped page, not 400.
+    const countResponse = await client.query({ where: '1=1', returnCountOnly: true });
+    expect(countResponse.status).toBe(200);
+    const totalCount = (countResponse.data as { count?: number }).count ?? 0;
+    expect(totalCount).toBeGreaterThan(1);
 
-    const response = await client.query({
-      where: '1=1',
-      resultRecordCount: 1000000,
-    });
-    const data = assertFeatureSet(response);
-    expect(data.features.length).toBeLessThanOrEqual(maxRecordCount);
+    const clampLimit = Math.min(3, totalCount - 1);
+    const original = await getRuntimeServerSettings();
+    await putRuntimeServerSettings({ defaultMaxRecordCount: clampLimit });
+    try {
+      await waitForLayerMaxRecordCount(clampLimit);
+      const response = await client.query({
+        where: '1=1',
+        resultRecordCount: 1000000,
+      });
+      const data = assertFeatureSet(response);
+      expect(data.features.length).toBe(clampLimit);
+      expect(data.exceededTransferLimit).toBe(true);
+    } finally {
+      const restore = original.source === 'configuration'
+        ? { resetDefaultMaxRecordCount: true }
+        : { defaultMaxRecordCount: original.defaultMaxRecordCount };
+      await putRuntimeServerSettings(restore);
+      await waitForLayerMaxRecordCount(original.defaultMaxRecordCount);
+    }
   });
 
   it('should reject negative resultOffset', async () => {
@@ -646,3 +668,47 @@ describe('Edge Cases', () => {
     assertGeoServicesError(response, { bodyCodes: [400] });
   });
 });
+
+interface RuntimeSettingsSnapshot {
+  source: string;
+  defaultMaxRecordCount: number;
+}
+
+function runtimeSettingsHeaders(): Record<string, string> {
+  return {
+    'Content-Type': 'application/json',
+    ...(config.apiKey ? { 'X-API-Key': config.apiKey } : {}),
+  };
+}
+
+async function getRuntimeServerSettings(): Promise<RuntimeSettingsSnapshot> {
+  const response = await fetch(`${config.baseUrl}/api/v1/admin/server/settings`, {
+    headers: runtimeSettingsHeaders(),
+  });
+  expect(response.status).toBe(200);
+  const body = (await response.json()) as { data: RuntimeSettingsSnapshot };
+  return body.data;
+}
+
+async function putRuntimeServerSettings(payload: Record<string, unknown>): Promise<void> {
+  const response = await fetch(`${config.baseUrl}/api/v1/admin/server/settings`, {
+    method: 'PUT',
+    headers: runtimeSettingsHeaders(),
+    body: JSON.stringify(payload),
+  });
+  expect(response.status).toBe(200);
+}
+
+async function waitForLayerMaxRecordCount(expected: number): Promise<void> {
+  const deadline = Date.now() + 15_000;
+  let observed: number | undefined;
+  while (Date.now() < deadline) {
+    const metadata = await client.getLayerMetadata();
+    expect(metadata.status).toBe(200);
+    expect(metadata.data).not.toHaveProperty('error');
+    observed = (metadata.data as { maxRecordCount?: number }).maxRecordCount;
+    if (observed === expected) return;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  expect(observed).toBe(expected);
+}

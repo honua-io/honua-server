@@ -15,7 +15,7 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { FeatureServerClient, assertEsriFeatureSet as assertFeatureSet, assertGeoJsonFeatureCollection } from '../shared/client';
+import { FeatureServerClient, assertFeatureSet, assertGeoJsonFeatureCollection } from '../shared/client';
 import { GeometryGenerator, TestGeometry } from '../shared/geometry';
 import { ALL_GEOMETRY_METHODS, GEOMETRY_TYPE_CASES } from '../shared/constants';
 
@@ -89,16 +89,23 @@ function expectLineClose(actual: number[][], expected: number[][]): void {
   actual.forEach((pos, idx) => expectPositionClose(pos, expected[idx]));
 }
 
+function expectPolygonRingsClose(actualRings: number[][][], expectedRings: number[][][]): void {
+  expect(actualRings).toHaveLength(expectedRings.length);
+  actualRings.forEach((ring, idx) => expectRingClose(ring, expectedRings[idx]));
+}
+
 function expectPolygonsMatch(actual: Record<string, any>, expected: Record<string, any>): void {
   const isMulti = expected.type === 'MultiPolygon';
   const allowedTypes = isMulti
     ? ['MultiPolygon', ...(expected.coordinates.length === 1 ? ['Polygon'] : [])]
     : ['Polygon', 'MultiPolygon'];
   expect(allowedTypes).toContain(actual.type);
-  const actualRings = actual.type === 'Polygon' ? actual.coordinates : actual.coordinates.flat();
-  const expectedRings = isMulti ? expected.coordinates.flat() : expected.coordinates;
-  expect(actualRings).toHaveLength(expectedRings.length);
-  actualRings.forEach((ring: number[][], idx: number) => expectRingClose(ring, expectedRings[idx]));
+  const actualPolygons: number[][][][] =
+    actual.type === 'Polygon' ? [actual.coordinates] : actual.coordinates;
+  const expectedPolygons: number[][][][] =
+    isMulti ? expected.coordinates : [expected.coordinates];
+  expect(actualPolygons).toHaveLength(expectedPolygons.length);
+  actualPolygons.forEach((actualRings, idx) => expectPolygonRingsClose(actualRings, expectedPolygons[idx]));
 }
 
 function expectGeometryMatches(actual: Record<string, any>, expected: Record<string, any>): void {
