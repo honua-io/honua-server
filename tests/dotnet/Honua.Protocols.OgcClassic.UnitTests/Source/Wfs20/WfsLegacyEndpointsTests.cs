@@ -19,7 +19,6 @@ using Honua.Core.Features.Security.Domain;
 using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Validation;
 using Honua.Protocols.Ogc.Classic.Wfs20;
-using Honua.Protocols.Ogc.Classic.Wfs20.Models;
 using Honua.Protocols.Ogc.Classic.Wfs20.Services;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
