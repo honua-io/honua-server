@@ -23,6 +23,9 @@ internal sealed class PostgresRateLimitPolicyStore(PostgresConfigurationDocument
     public async Task<IReadOnlyList<RateLimitPolicy>> ListPoliciesAsync(CancellationToken cancellationToken = default)
         => (await _store.ReadCurrentAsync(cancellationToken).ConfigureAwait(false)).Documents.Select(document => document.Value).ToArray();
 
+    public async Task<IReadOnlyList<RateLimitPolicy>> ListReadablePoliciesAsync(CancellationToken cancellationToken = default)
+        => (await _store.ReadCurrentReadableAsync(cancellationToken).ConfigureAwait(false)).Documents.Select(document => document.Value).ToArray();
+
     public async Task<RateLimitPolicy?> GetPolicyAsync(Guid policyId, CancellationToken cancellationToken = default)
         => (await ListPoliciesAsync(cancellationToken).ConfigureAwait(false)).FirstOrDefault(policy => policy.PolicyId == policyId);
 

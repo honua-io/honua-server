@@ -48,13 +48,20 @@ public sealed record AlertEventSummary
 
     public long? ZoneId { get; init; }
 
+    public AlertEventSource Source { get; init; }
+
+    // The stored notice of an Ops event, as JSON: what happened, what to do next and what it is about.
+    public string? NoticeJson { get; init; }
+
+    public IReadOnlyList<AlertEventDelivery> Deliveries { get; init; } = [];
+
     public required string ServiceId { get; init; }
 
-    public required int LayerId { get; init; }
+    public int? LayerId { get; init; }
 
-    public required long ObjectId { get; init; }
+    public long? ObjectId { get; init; }
 
-    public required AlertTriggerType TriggerType { get; init; }
+    public AlertTriggerType? TriggerType { get; init; }
 
     public required AlertSeverity Severity { get; init; }
 
@@ -76,6 +83,8 @@ public sealed record AlertEventSummary
 
     public string? ResolvedBy { get; init; }
 }
+
+public sealed record AlertEventDelivery(AlertChannelType Channel, AlertDispatchStatus Status, DateTimeOffset? DeliveredAt);
 
 public enum AlertEventSource
 {

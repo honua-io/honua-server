@@ -28,6 +28,11 @@ internal interface IMcpOpsObservabilityReader
         McpOperateEventsArgument argument,
         CancellationToken cancellationToken);
 
+    Task<JsonElement> ListOpsEventsAsync(
+        ClaimsPrincipal principal,
+        McpOpsEventsArgument argument,
+        CancellationToken cancellationToken);
+
     Task<JsonElement> ListRecentErrorsAsync(
         ClaimsPrincipal principal,
         McpOpsRecentErrorsArgument argument,

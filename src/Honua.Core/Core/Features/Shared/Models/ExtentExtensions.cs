@@ -101,8 +101,8 @@ public static class ExtentExtensions
     }
 
     public static string ToOgcCrsUri(int srid)
-        => $"http://www.opengis.net/def/crs/EPSG/0/{srid}";
+        => CrsIdentifier.ToEpsgCrsUri(srid);
 
     public static string GetDefaultCrsUri()
-        => "http://www.opengis.net/def/crs/OGC/1.3/CRS84";
+        => CrsIdentifier.Crs84Uri;
 }

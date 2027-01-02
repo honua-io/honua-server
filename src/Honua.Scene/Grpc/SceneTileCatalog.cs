@@ -19,6 +19,8 @@ internal sealed record NestedTilesetLoadOptions(
     string RootTilesetUri,
     Func<string, CancellationToken, Task<Domain.TilesetDocument>> LoadAsync);
 
+internal sealed class TileTransformNotSupportedException(string message) : Exception(message);
+
 internal static class SceneTileCatalog
 {
     internal const int MaxNestingDepth = 128;
@@ -29,6 +31,7 @@ internal static class SceneTileCatalog
     private const double RadiansToDegrees = 180d / Math.PI;
     private const int BoxComponentCount = 12;
     private const int SphereComponentCount = 4;
+    private static readonly double[] _identityTransform = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
     private sealed record WalkPosition(int Lod, int Depth, string BaseDirectory);
 
@@ -165,9 +168,10 @@ internal static class SceneTileCatalog
         return string.Join('/', segments);
     }
 
-    private static void ValidateNodeShape(Domain.TileNode node, int depth)
+    private static void ValidateNode(NodeTarget target)
     {
-        if (depth > MaxNestingDepth)
+        var node = target.Node!;
+        if (target.Position.Depth > MaxNestingDepth)
         {
             throw new InvalidDataException($"The tileset nests more than {MaxNestingDepth} levels deep.");
         }
@@ -176,6 +180,20 @@ internal static class SceneTileCatalog
         {
             throw new InvalidDataException("Tile cannot contain both content and contents.");
         }
+
+        if (node.Transform is { } transform && !transform.AsSpan().SequenceEqual(_identityTransform))
+        {
+            throw new TileTransformNotSupportedException(
+                $"Tile '{target.NodeId}' is positioned by a transform, which the gRPC tile service cannot send. Read this scene over HTTP.");
+        }
+    }
+
+    private static string ResolveContentUri(NodeTarget target, string uri)
+    {
+        var resolved = ResolveRelativeUri(target.Position.BaseDirectory, uri);
+        return resolved.Length > 0
+            ? resolved
+            : throw new InvalidDataException($"The content path '{uri}' of tile '{target.NodeId}' does not name a file.");
     }
 
     private static void AppendChildIds(Domain.TileNode node, string nodeId, List<string> childIds)
@@ -245,7 +263,7 @@ internal static class SceneTileCatalog
                 continue;
             }
 
-            var resolvedUri = ResolveRelativeUri(target.Position.BaseDirectory, uri);
+            var resolvedUri = ResolveContentUri(target, uri);
             var syntheticId = $"{target.NodeId}-c{i}";
             parts.ChildIds.Add(syntheticId);
             if (parts.Nested == NestedHandling.Expand && IsNestedTilesetUri(resolvedUri))
@@ -272,7 +290,7 @@ internal static class SceneTileCatalog
 
     private static string? CollectSingleContent(NodeTarget target, NodeParts parts)
     {
-        var resolvedUri = ResolveRelativeUri(target.Position.BaseDirectory, target.Node!.Content!.Uri);
+        var resolvedUri = ResolveContentUri(target, target.Node!.Content!.Uri);
         if (parts.Nested == NestedHandling.Expand && IsNestedTilesetUri(resolvedUri))
         {
             var nestedId = $"{target.NodeId}-ext";
@@ -291,7 +309,7 @@ internal static class SceneTileCatalog
             return;
         }
 
-        ValidateNodeShape(target.Node, target.Position.Depth);
+        ValidateNode(target);
         var parts = CollectLocalNodeParts(target);
         AddEntriesWithCap(
             accumulator,
@@ -322,7 +340,7 @@ internal static class SceneTileCatalog
         }
 
         context.State.CancellationToken.ThrowIfCancellationRequested();
-        ValidateNodeShape(target.Node, target.Position.Depth);
+        ValidateNode(target);
 
         var parts = CollectExpandableNodeParts(target);
         AddEntriesWithCap(
