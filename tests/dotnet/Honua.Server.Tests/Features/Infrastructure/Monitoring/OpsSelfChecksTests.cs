@@ -78,6 +78,23 @@ public sealed class OpsSelfChecksTests
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
+    public async Task TemporaryStorage_Unusable_ReportsAndResolvesWhenItWorksAgain()
+    {
+        var clock = new TestClock();
+        var source = new FakeSource { MonitorsTemporaryStorage = true, UnusableTemporaryStorageSettings = ["TMPDIR"] };
+        using var checks = new OpsSelfChecks(clock, source);
+
+        var finding = Assert.Single(await checks.EvaluateAsync());
+        Assert.Equal(OpsSelfChecks.TemporaryStorageRule, finding.Rule);
+        Assert.Equal(OpsFindingSeverity.Critical, finding.Severity);
+
+        source.UnusableTemporaryStorageSettings = [];
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Empty(await checks.EvaluateAsync());
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
     public async Task ObjectStorage_NotConfigured_IsNotProbed()
     {
         var source = new FakeSource { MonitorsObjectStorage = false, ObjectStorageReachable = false };
@@ -525,6 +542,11 @@ public sealed class OpsSelfChecksTests
 
         public Task<AlertSubscriptionHealth?> ReadAlertSubscriptionAsync(CancellationToken cancellationToken)
             => Task.FromResult(AlertSubscription);
+
+        public bool MonitorsTemporaryStorage { get; init; }
+        public IReadOnlyList<string> UnusableTemporaryStorageSettings { get; set; } = [];
+
+        public IReadOnlyList<string> ReadUnusableTemporaryStorageSettings() => UnusableTemporaryStorageSettings;
 
         public bool MonitorsObjectStorage { get; init; }
         public bool ObjectStorageReachable { get; set; } = true;

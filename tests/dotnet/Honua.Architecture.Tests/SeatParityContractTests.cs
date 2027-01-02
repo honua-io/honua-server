@@ -195,6 +195,7 @@ public sealed class SeatParityContractTests
     private static bool IsOpsParityRoute(EndpointDefinition endpoint)
         => endpoint.Path.StartsWith("/api/v1/operate/", StringComparison.Ordinal)
             || endpoint.Path.StartsWith("/api/v1/admin/observability/ops-health", StringComparison.Ordinal)
+            || endpoint.Path.StartsWith("/api/v1/admin/observability/ops-events", StringComparison.Ordinal)
             || endpoint.Path.StartsWith("/api/v1/admin/observability/findings", StringComparison.Ordinal)
             || endpoint.Path.StartsWith("/api/v1/admin/observability/autonomy/", StringComparison.Ordinal)
             || endpoint.Path.StartsWith("/api/v1/admin/deploy/", StringComparison.Ordinal)

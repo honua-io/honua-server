@@ -108,7 +108,7 @@ public sealed class GeoServicesExactFieldConventionsTests
 
         Invoke("IsNumericFieldType", MetadataV2FieldType.Decimal).Should().Be(true);
         Invoke("TryResolveNumericField", arguments).Should().Be(true);
-        arguments[2].Should().Be(MetadataV2FieldType.Decimal);
+        arguments[2].Should().BeSameAs(resource.SchemaFields[0]);
     }
 
     [UnitTest]

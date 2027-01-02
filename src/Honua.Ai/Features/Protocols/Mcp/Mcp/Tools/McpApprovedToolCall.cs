@@ -7,6 +7,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
+using Honua.Core.Features.Operations.Services;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Authentication;
 using Honua.Ai.Protocols.Mcp.Models;
@@ -182,7 +183,8 @@ internal static class McpApprovedToolCall
         await EnsureReplayCanActOnSourceJobAsync(httpContext, proposal, cancellationToken).ConfigureAwait(false);
         var handle = await SubmitProposalAsync(httpContext, new ProposedCall(proposal.Tool.Name, arguments), cancellationToken)
             .ConfigureAwait(false);
-        if (handle.Status != OperationHandleStatus.RequiresApproval || string.IsNullOrWhiteSpace(handle.ProposalId))
+        var alreadyFiled = handle.Reason == OperationDispatcher.AlreadyFiledReason;
+        if ((handle.Status != OperationHandleStatus.RequiresApproval && !alreadyFiled) || string.IsNullOrWhiteSpace(handle.ProposalId))
         {
             throw new GeoprocessingApprovalRequiredException(
                 $"operator.agent.mcp.{proposal.Tool.Name}",
@@ -194,6 +196,7 @@ internal static class McpApprovedToolCall
             ProposalId = handle.ProposalId,
             Summary = Describe(proposal.Tool, arguments).Summary,
             NextStep = proposal.NextStep + " " + McpApprovalProposals.Unresolved,
+            AlreadyFiled = alreadyFiled,
         });
     }
 
