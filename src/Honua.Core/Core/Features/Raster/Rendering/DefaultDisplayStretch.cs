@@ -31,8 +31,10 @@ public static class DefaultDisplayStretch
     // Floating-point rasters (such as 0..1 reflectance or indices) and values outside 0..255
     // are stretched to their observed range so they do not render near-black.
     public static IReadOnlyList<StretchBounds>? Resolve(IReadOnlyList<RasterStatistics> bands)
-        => bands.Any(static band => band.MinValue < byte.MinValue || band.MaxValue > byte.MaxValue
-                || IsFloatingPointPixelType(band.PixelType))
+        => ExceedsByteRange(bands) || bands.Any(static band => IsFloatingPointPixelType(band.PixelType))
             ? [.. bands.Select(static band => StretchBounds.Normalize(band.MinValue ?? 0, band.MaxValue ?? byte.MaxValue))]
             : null;
+
+    public static bool ExceedsByteRange(IReadOnlyList<RasterStatistics> bands)
+        => bands.Any(static band => band.MinValue < byte.MinValue || band.MaxValue > byte.MaxValue);
 }

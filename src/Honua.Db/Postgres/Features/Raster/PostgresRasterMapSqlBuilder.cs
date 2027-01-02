@@ -28,6 +28,8 @@ internal static class PostgresRasterMapSqlBuilder
             : "INNER JOIN bbox_per_srid ON raster_srid = srid AND ST_Intersects(convex_hull, bbox)";
     }
 
+    private const string SourceNoDataBands = "(SELECT bands FROM source_nodata)";
+
     private static readonly FrozenSet<string> _allowedOutputFormats =
         new[] { "GTiff", "PNG", "JPEG" }.ToFrozenSet(StringComparer.Ordinal);
 
@@ -65,7 +67,7 @@ internal static class PostgresRasterMapSqlBuilder
                 ? BuildMultiLayerUnframedOutputCtes()
                 : BuildSingleLayerUnframedOutputCtes();
         var gdalOptionsExpr = AppendGdalOptionParameters(formatName, request, parameters);
-        var sql = FormatRenderSql(tables.RasterData, (timeAndWindowCtes, outputCtes), (formatName, gdalOptionsExpr, displayStretch));
+        var sql = FormatRenderSql(tables.RasterData, ($"{timeAndWindowCtes},\n{BuildSourceNoDataCte(tables.Blocks)}", outputCtes), (formatName, gdalOptionsExpr, displayStretch));
 
         return new MapRenderSql(sql, parameters, effectiveOutputSrid);
     }
@@ -122,7 +124,13 @@ internal static class PostgresRasterMapSqlBuilder
         return displayStretch.Mode switch
         {
             MapDisplayStretchMode.Stretched => PostgresRasterStore.BuildStretchedDisplayExpression(
-                selected, PostgresRasterStore.CapDisplayStretchBounds(displayStretch.Bounds, format)!, format),
+                selected, PostgresRasterStore.CapDisplayStretchBounds(displayStretch.Bounds, format)!,
+                new PostgresRasterStore.StretchedDisplayOptions
+                {
+                    Format = format,
+                    SourceNoDataBands = SourceNoDataBands,
+                    HasFramePadding = true
+                }),
             MapDisplayStretchMode.ByteRange => FormatByBandCount(
                 selected, colorBands => PostgresRasterStore.BuildByteDisplayExpression("map_display.rast", colorBands, format)),
             _ when format == RasterFormat.PNG => FormatByBandCount(
@@ -130,6 +138,15 @@ internal static class PostgresRasterMapSqlBuilder
             _ => selected
         };
     }
+
+    // Clipping and merging give every band a NoData value, so the bands that declared one are read from the stored blocks.
+    private static string BuildSourceNoDataCte(RasterBlockSql blocks)
+        => $"""
+            source_nodata AS (
+                SELECT {PostgresRasterStore.SourceNoDataBandsSql} AS bands
+                FROM (SELECT {blocks.Coarsest("filtered")} AS rast FROM filtered) layouts
+            )
+            """;
 
     private static string FormatByBandCount(string raster, Func<int, string> formatColorBands)
         => $"(WITH map_display AS MATERIALIZED (SELECT {raster} AS rast) "

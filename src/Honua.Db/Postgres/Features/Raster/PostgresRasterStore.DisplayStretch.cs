@@ -61,7 +61,7 @@ internal sealed partial class PostgresRasterStore
 
     private const string MergedSourceNoDataBandsColumn = "source_nodata_bands";
 
-    private const string SourceNoDataBandsSql =
+    internal const string SourceNoDataBandsSql =
         "ARRAY[COALESCE(bool_or(ST_BandNoDataValue(rast, 1) IS NOT NULL), FALSE), "
         + "COALESCE(bool_or(ST_NumBands(rast) >= 2 AND ST_BandNoDataValue(rast, 2) IS NOT NULL), FALSE), "
         + "COALESCE(bool_or(ST_NumBands(rast) >= 3 AND ST_BandNoDataValue(rast, 3) IS NOT NULL), FALSE)]";
@@ -73,6 +73,9 @@ internal sealed partial class PostgresRasterStore
         // ST_Union gives every merged band a NoData value, so a mosaic names the boolean array column
         // that records which bands its sources declared.
         public string? SourceNoDataBands { get; init; }
+
+        // A frame larger than the raster holds NoData in every band outside it, even in bands whose sources declared none.
+        public bool HasFramePadding { get; init; }
 
         public int[]? SelectedBands { get; init; }
     }
@@ -134,11 +137,19 @@ internal sealed partial class PostgresRasterStore
         var mask = BuildSingleBandValidMask(raster, 1);
         for (var band = 2; band <= colorBands; band++)
         {
-            mask = $"ST_SetBandNoDataValue(ST_MapAlgebra({mask}, 1, {BuildSingleBandValidMask(raster, band)}, 1, 'LEAST([rast1.val], [rast2.val])', '8BUI'), 1, NULL::double precision)";
+            mask = CombineMasks("LEAST", mask, BuildSingleBandValidMask(raster, band));
         }
 
         return mask;
     }
+
+    private static string BuildAnyBandValidMask(string raster)
+        => Enumerable.Range(1, DefaultDisplayStretch.ColorBands)
+            .Select(band => BuildSingleBandValidMask(raster, band))
+            .Aggregate(static (left, right) => CombineMasks("GREATEST", left, right));
+
+    private static string CombineMasks(string function, string left, string right)
+        => $"ST_SetBandNoDataValue(ST_MapAlgebra({left}, 1, {right}, 1, '{function}([rast1.val], [rast2.val])', '8BUI'), 1, NULL::double precision)";
 
     private static string BuildSingleBandValidMask(string raster, int band)
     {
@@ -295,7 +306,12 @@ internal sealed partial class PostgresRasterStore
         var recordedAlpha = $"ST_SetBandNoDataValue({BuildByteAlphaExpression("rast", 4)}, 1, NULL::double precision)";
         var maskSource = options.SourceNoDataBands is { } declared ? ClearUndeclaredNoData("rast", declared) : "rast";
         var validityAlpha = BuildValidMaskAlphaBand(maskSource, DefaultDisplayStretch.ColorBands);
-        var hasNoData = options.SourceNoDataBands is { } declaredBands
+        if (options.HasFramePadding)
+        {
+            validityAlpha = CombineMasks("LEAST", validityAlpha, BuildAnyBandValidMask("rast"));
+        }
+
+        var hasNoData = options is { SourceNoDataBands: { } declaredBands, HasFramePadding: false }
             ? $"TRUE = ANY({declaredBands})"
             : "ST_BandNoDataValue(rast, 1) IS NOT NULL "
                 + "OR ST_BandNoDataValue(rast, 2) IS NOT NULL "
