@@ -1,15 +1,21 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Diagnostics.Metrics;
+using System.Net;
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Monitoring;
+using Honua.Core.Features.RateLimiting.Abstractions;
 using Honua.Infrastructure.Monitoring;
+using Honua.Infrastructure.RateLimiting;
 using Honua.Server.Features.HealthCheck;
 using Honua.ServiceDefaults;
 using Honua.TestKit.Attributes;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Monitoring;
@@ -163,6 +169,110 @@ public sealed class ProductionHealthMetricsTests : IDisposable
         result.Status.Should().Be(HealthStatus.Degraded);
         result.Data["errorRateSampleStatus"].Should().Be("available");
         result.Data["errorRate"].Should().Be(1.0);
+    }
+
+    [UnitTest]
+    public void CacheHitRatioGauge_DoesNotEmitObservationBeforeEnoughLookups()
+    {
+        var tracker = Substitute.For<IActiveDbConnectionTracker>();
+        using var pool = new ConnectionPoolMetrics(tracker);
+        var cache = Substitute.For<ICacheMetricsSnapshotProvider>();
+        var snapshot = new CacheMetricsSnapshot { TotalHits = 0, TotalMisses = 0 };
+        cache.GetCacheMetricsSnapshot().Returns(_ => snapshot);
+        var requests = Substitute.For<IHttpRequestMetricsSnapshotProvider>();
+        requests.GetHttpRequestMetricsSnapshot().Returns(new HttpRequestMetricsSnapshot());
+        using var services = new ServiceCollection().AddOptions<OpsFindingsOptions>().Services.BuildServiceProvider();
+        using var collector = new ProductionMetricsCollector(pool, tracker, cache, requests,
+            NullLogger<ProductionMetricsCollector>.Instance, services);
+
+        var observed = new List<double>();
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, meterListener) =>
+        {
+            if (instrument.Meter.Name == "Honua.Production.Metrics" && instrument.Name == "honua_cache_hit_ratio")
+            {
+                meterListener.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<double>((_, measurement, _, _) => observed.Add(measurement));
+        listener.Start();
+
+        listener.RecordObservableInstruments();
+        observed.Should().BeEmpty();
+        collector.GetHealthMetrics().GetAlertConditions()
+            .Should().NotContain(alert => alert.StartsWith("Low cache hit ratio", StringComparison.Ordinal));
+
+        snapshot = new CacheMetricsSnapshot { TotalHits = 10, TotalMisses = 189 };
+        listener.RecordObservableInstruments();
+        observed.Should().BeEmpty();
+
+        snapshot = new CacheMetricsSnapshot { TotalHits = 150, TotalMisses = 50 };
+        listener.RecordObservableInstruments();
+        observed.Should().ContainSingle().Which.Should().BeApproximately(0.75, 0.000001);
+    }
+
+    [UnitTest]
+    public async Task GetHealthMetrics_RateLimitViolations_ReflectsMiddlewareRejections()
+    {
+        var tracker = Substitute.For<IActiveDbConnectionTracker>();
+        using var pool = new ConnectionPoolMetrics(tracker);
+        var cache = Substitute.For<ICacheMetricsSnapshotProvider>();
+        cache.GetCacheMetricsSnapshot().Returns(new CacheMetricsSnapshot());
+        var requests = Substitute.For<IHttpRequestMetricsSnapshotProvider>();
+        requests.GetHttpRequestMetricsSnapshot().Returns(new HttpRequestMetricsSnapshot());
+        using var services = new ServiceCollection().AddLogging().BuildServiceProvider();
+        using var collector = new ProductionMetricsCollector(pool, tracker, cache, requests,
+            NullLogger<ProductionMetricsCollector>.Instance, services);
+
+        var baseline = collector.GetHealthMetrics().RateLimitViolations;
+
+        var policyStore = Substitute.For<IRateLimitPolicyStore>();
+        var middleware = new RateLimitingMiddleware(
+            context =>
+            {
+                context.Response.StatusCode = StatusCodes.Status200OK;
+                return Task.CompletedTask;
+            },
+            new RateLimitingDependencies
+            {
+                PolicyStore = policyStore,
+                Options = Options.Create(new RateLimitingOptions { Enabled = true, GlobalRequestsPerMinute = 1 }),
+                Logger = NullLogger<RateLimitingMiddleware>.Instance,
+                CounterStore = new ShardedRateLimitCounterStore(16, 4)
+            });
+
+        await middleware.InvokeAsync(CreateRateLimitContext("198.51.100.77", services));
+        var rejected = CreateRateLimitContext("198.51.100.77", services);
+        await middleware.InvokeAsync(rejected);
+
+        rejected.Response.StatusCode.Should().Be(StatusCodes.Status429TooManyRequests);
+        collector.GetHealthMetrics().RateLimitViolations.Should().Be(baseline + 1);
+    }
+
+    [UnitTest]
+    public void Gen0CollectionTracker_TracksOnlyActualCollectionCountIncreases()
+    {
+        var tracker = new Gen0CollectionTracker();
+        var t1 = new DateTimeOffset(2026, 12, 29, 12, 0, 0, TimeSpan.Zero);
+        var t2 = t1.AddSeconds(5);
+        var t3 = t1.AddSeconds(10);
+        var t4 = t1.AddSeconds(15);
+
+        tracker.Observe(10, t1).Should().BeNull();
+        tracker.Observe(10, t2).Should().BeNull();
+        tracker.Observe(11, t3).Should().Be(t3);
+        tracker.Observe(11, t4).Should().Be(t3);
+    }
+
+    private static DefaultHttpContext CreateRateLimitContext(string remoteIp, IServiceProvider requestServices)
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Method = HttpMethods.Get;
+        context.Request.Path = "/collections";
+        context.Connection.RemoteIpAddress = IPAddress.Parse(remoteIp);
+        context.RequestServices = requestServices;
+        context.Response.Body = new MemoryStream();
+        return context;
     }
 
     private static void ResetServingWindow() => HonuaTelemetry.ConfigureServingLatency(TimeSpan.FromMinutes(5), 4096);

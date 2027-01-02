@@ -53,6 +53,7 @@ internal sealed partial class RateLimitingMiddleware
         "honua_rate_limit_rejected_total",
         unit: null,
         description: "Total requests rejected by rate limiting, tagged by key_family and policy.");
+    private static long _totalRateLimitRejections;
 
     private static readonly RateLimitAdmission Admitted = new();
     private static readonly long MemoryCapacityLogIntervalTicks = TimeSpan.TicksPerMinute;
@@ -86,6 +87,8 @@ internal sealed partial class RateLimitingMiddleware
     }
 
     internal static int SharedMemoryCounterCount => SharedCounterStore.Count;
+
+    internal static long TotalRateLimitRejections => Volatile.Read(ref _totalRateLimitRejections);
 
     internal static void ClearSharedMemoryCounters() => SharedCounterStore.Clear();
 
@@ -447,6 +450,7 @@ internal sealed partial class RateLimitingMiddleware
 
     private static void RecordRateLimitRejection(string keyFamily, string policy)
     {
+        Interlocked.Increment(ref _totalRateLimitRejections);
         RateLimitRejectedCounter.Add(
             1,
             new KeyValuePair<string, object?>("key_family", keyFamily),
