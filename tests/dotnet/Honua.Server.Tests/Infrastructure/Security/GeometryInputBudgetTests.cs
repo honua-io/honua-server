@@ -308,6 +308,22 @@ public sealed class GeometryInputBudgetTests
     }
 
     [Fact]
+    public async Task EmptyNonFormPostBody_ReturnsNoBodyParameters()
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Method = HttpMethods.Post;
+        context.Request.Body = new MemoryStream();
+        context.Request.ContentLength = 0;
+
+        var (values, error) = await GeoServicesQueryGeometryMetadata.Instance.ReadBodyParametersAsync(
+            context.Request,
+            CancellationToken.None);
+
+        Assert.Null(values);
+        Assert.Null(error);
+    }
+
+    [Fact]
     public async Task StructuredBody_ObservesRequestCancellation()
     {
         using var cancelled = new CancellationTokenSource();

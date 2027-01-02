@@ -127,4 +127,21 @@ public sealed class MapServerQueryLimitsTests : IClassFixture<MapServerQueryLimi
         queryResponse.Should().NotBeNull();
         queryResponse!.Features.Should().NotBeNull().And.NotBeEmpty();
     }
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /rest/services/{serviceId}/MapServer/generateRenderer")]
+    public async Task MapServer_ServiceGenerateRenderer_PostWithEmptyBodyAndQueryString_ReturnsSimpleRenderer()
+    {
+        using var emptyContent = new ByteArrayContent([]);
+        var response = await _fixture.Client.PostAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/generateRenderer?layer={WebAppFixture.TestLayerId}&f=json",
+            emptyContent);
+
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, "{0}", content);
+        using var document = JsonDocument.Parse(content);
+        document.RootElement.TryGetProperty("error", out _).Should().BeFalse("{0}", content);
+        document.RootElement.GetProperty("type").GetString().Should().Be("simple");
+    }
 }
