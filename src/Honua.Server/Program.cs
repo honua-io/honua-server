@@ -271,15 +271,17 @@ var clientCertificateMode = builder.Configuration.GetValue<ClientCertificateAuth
 if (clientCertificateMode != ClientCertificateAuthenticationMode.Disabled)
 {
     builder.Services.AddOptions<Microsoft.AspNetCore.Server.Kestrel.Core.KestrelServerOptions>()
-        .Configure<ILoggerFactory>((options, loggerFactory) =>
-        {
-            options.ConfigureHttpsDefaults(httpsOptions =>
+        .Configure<ILoggerFactory, IOptionsMonitor<ClientCertificateAuthenticationOptions>, IClientCertificateTrustStore>(
+            (options, loggerFactory, certificateOptions, trustStore) =>
             {
-                httpsOptions.ClientCertificateMode = ClientCertificateMode.AllowCertificate;
-                ClientCertificateTlsObservation.Configure(httpsOptions,
-                    loggerFactory.CreateLogger("Honua.ClientCertificateTls"));
+                options.ConfigureHttpsDefaults(httpsOptions =>
+                {
+                    httpsOptions.ClientCertificateMode = ClientCertificateMode.AllowCertificate;
+                    ClientCertificateTlsObservation.Configure(httpsOptions,
+                        loggerFactory.CreateLogger("Honua.ClientCertificateTls"),
+                        new ClientCertificateTlsValidationContext(certificateOptions, trustStore));
+                });
             });
-        });
 }
 // Job capabilities in stored execution records are protected with the same key ring.
 builder.Services.TryAddSingleton<Honua.ControlPlane.IExecutionJobSecretProtector>(static services =>

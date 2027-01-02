@@ -41,3 +41,8 @@ internal interface IClientCertificateTrustStore
         string revocationId,
         CancellationToken cancellationToken = default);
 }
+
+internal interface IClientCertificateTrustSnapshot
+{
+    IReadOnlyList<ClientCertificateTrustProfile> GetCurrentProfiles(string? environmentId = null);
+}

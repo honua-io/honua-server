@@ -16,7 +16,7 @@ namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 
 [Protocol(TestProtocols.TestQuality)]
 [Operation(Operations.TestInfrastructure)]
-public sealed class PostgresConfiguredTrustStoreTests(DatabaseFixtureAdapter database) : IClassFixture<DatabaseFixtureAdapter>
+public sealed partial class PostgresConfiguredTrustStoreTests(DatabaseFixtureAdapter database) : IClassFixture<DatabaseFixtureAdapter>
 {
     [IntegrationTest]
     public async Task DisableProfileAsync_BeforeFirstRead_PreservesDisableAcrossBootstrapRestarts()

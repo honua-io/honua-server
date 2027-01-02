@@ -13,22 +13,65 @@ namespace Honua.Server.Features.Infrastructure.Configuration;
 internal sealed partial class PostgresClientCertificateTrustStore(
     PostgresConfigurationDocuments documents,
     IOptions<ClientCertificateAuthenticationOptions>? options = null,
-    IHttpContextAccessor? contexts = null) : IClientCertificateTrustStore, IDisposable
+    IHttpContextAccessor? contexts = null) : IClientCertificateTrustStore, IClientCertificateTrustSnapshot, IDisposable
 {
     private readonly ConfiguredClientCertificateTrustBootstrap _bootstrap = new(documents, options?.Value);
-    private readonly ConfigurationCollectionStore<ClientCertificateTrustProfile> _store = new(documents,
-        new("client-certificate-trust", SharedConfigurationJsonContext.Default.ClientCertificateTrustProfile), contexts);
+    private readonly ConfigurationCollectionStore<ClientCertificateTrustProfile> _store =
+        new(documents, ConfiguredClientCertificateTrustBootstrap.Profiles, contexts);
 
     private readonly SemaphoreSlim _seedGate = new(1, 1);
+    private readonly object _snapshotGate = new();
+    private volatile ClientCertificateTrustProfile[] _cachedProfiles =
+        options?.Value.TrustProfiles.Select(ClientCertificateTrustProfile.FromOptions).ToArray() ?? [];
     private volatile bool _seeded;
+
+    public IReadOnlyList<ClientCertificateTrustProfile> GetCurrentProfiles(string? environmentId = null)
+        => FilterProfiles(_cachedProfiles, environmentId);
+
+    internal void ReplaceSnapshot(IReadOnlyList<ClientCertificateTrustProfile> profiles)
+    {
+        lock (_snapshotGate)
+        {
+            _cachedProfiles = profiles.ToArray();
+        }
+    }
+
+    // Read-only projection for the TLS handshake cache; startup polling must not write encrypted
+    // records or trigger key-custody checks on databases with no trust-store activity.
+    internal async Task<bool> RefreshSnapshotAsync(CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; attempt < ConfiguredClientCertificateTrustBootstrap.MaximumAttempts; attempt++)
+        {
+            var profiles = await documents
+                .ReadReadableAsync(ConfiguredClientCertificateTrustBootstrap.Profiles, cancellationToken)
+                .ConfigureAwait(false);
+            var manifests = await documents
+                .ReadReadableAsync(ConfiguredClientCertificateTrustBootstrap.Manifests, cancellationToken)
+                .ConfigureAwait(false);
+            if (profiles.Generation != manifests.Generation)
+            {
+                continue;
+            }
+
+            if (profiles.UnreadableKeys.Count > 0 || manifests.UnreadableKeys.Count > 0)
+            {
+                return false;
+            }
+
+            ReplaceSnapshot(_bootstrap.ProjectEffectiveProfiles(profiles, manifests));
+            return true;
+        }
+
+        return false;
+    }
 
     public async Task<IReadOnlyList<ClientCertificateTrustProfile>> ListProfilesAsync(string? environmentId = null, CancellationToken cancellationToken = default)
     {
         await SeedProfilesAsync(cancellationToken).ConfigureAwait(false);
-        return (await _store.ReadCurrentAsync(cancellationToken).ConfigureAwait(false)).Documents.Select(document => document.Value)
-            .Where(profile => string.IsNullOrWhiteSpace(environmentId) || string.Equals(profile.EnvironmentId, environmentId, StringComparison.OrdinalIgnoreCase))
-            .OrderBy(profile => profile.EnvironmentId, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(profile => profile.ProfileId, StringComparer.OrdinalIgnoreCase).ToArray();
+        var allProfiles = (await _store.ReadCurrentAsync(cancellationToken).ConfigureAwait(false))
+            .Documents.Select(document => document.Value).ToArray();
+        ReplaceSnapshot(allProfiles);
+        return FilterProfiles(allProfiles, environmentId);
     }
 
     public async Task<ClientCertificateTrustProfile?> GetProfileAsync(string profileId, CancellationToken cancellationToken = default)
@@ -38,20 +81,25 @@ internal sealed partial class PostgresClientCertificateTrustStore(
     public async Task<ClientCertificateTrustProfile> UpsertProfileAsync(ClientCertificateTrustProfile profile, CancellationToken cancellationToken = default)
     {
         await SeedProfilesAsync(cancellationToken).ConfigureAwait(false);
-        return (await _store.MutateAsync(Key(profile.ProfileId), current => ClientCertificateTrustMutations.Upsert(current, profile), cancellationToken)
+        var updated = (await _store.MutateAsync(Key(profile.ProfileId), current => ClientCertificateTrustMutations.Upsert(current, profile), cancellationToken)
             .ConfigureAwait(false))!;
+        UpdateCachedProfile(updated);
+        return updated;
     }
 
     public async Task<ClientCertificateTrustProfile?> DisableProfileAsync(string profileId, CancellationToken cancellationToken = default)
     {
         await SeedProfilesAsync(cancellationToken).ConfigureAwait(false);
-        return await _store.MutateAsync(Key(profileId), current => current is null ? null : current with { Enabled = false, Revision = current.Revision + 1 }, cancellationToken).ConfigureAwait(false);
+        var updated = await _store.MutateAsync(Key(profileId), current => current is null ? null : current with { Enabled = false, Revision = current.Revision + 1 }, cancellationToken).ConfigureAwait(false);
+        UpdateCachedProfile(updated);
+        return updated;
     }
 
     public async Task<ClientCertificatePrincipalMapping?> UpsertMappingAsync(string profileId, ClientCertificatePrincipalMapping mapping, CancellationToken cancellationToken = default)
     {
         await SeedProfilesAsync(cancellationToken).ConfigureAwait(false);
         var result = await _store.MutateAsync(Key(profileId), current => current is null ? null : ClientCertificateTrustMutations.UpsertMapping(current, mapping), cancellationToken).ConfigureAwait(false);
+        UpdateCachedProfile(result);
         return result?.PrincipalMappings.First(candidate => Equal(candidate.MappingId, mapping.MappingId));
     }
 
@@ -59,6 +107,7 @@ internal sealed partial class PostgresClientCertificateTrustStore(
     {
         await SeedProfilesAsync(cancellationToken).ConfigureAwait(false);
         var result = await _store.MutateAsync(Key(profileId), current => current is null ? null : ClientCertificateTrustMutations.DisableMapping(current, mappingId), cancellationToken).ConfigureAwait(false);
+        UpdateCachedProfile(result);
         return result?.PrincipalMappings.FirstOrDefault(candidate => Equal(candidate.MappingId, mappingId));
     }
 
@@ -70,6 +119,7 @@ internal sealed partial class PostgresClientCertificateTrustStore(
             Revision = current.Revision + 1,
             Revocations = current.Revocations.Where(candidate => !Equal(candidate.RevocationId, revocation.RevocationId)).Append(revocation).ToArray()
         }, cancellationToken).ConfigureAwait(false);
+        UpdateCachedProfile(result);
         return result is null ? null : revocation;
     }
 
@@ -77,7 +127,7 @@ internal sealed partial class PostgresClientCertificateTrustStore(
     {
         await SeedProfilesAsync(cancellationToken).ConfigureAwait(false);
         var removed = false;
-        await _store.MutateAsync(Key(profileId), current =>
+        var updated = await _store.MutateAsync(Key(profileId), current =>
         {
             if (current is null)
             {
@@ -91,8 +141,35 @@ internal sealed partial class PostgresClientCertificateTrustStore(
                 Revocations = current.Revocations.Where(candidate => !Equal(candidate.RevocationId, revocationId)).ToArray()
             };
         }, cancellationToken).ConfigureAwait(false);
+        UpdateCachedProfile(updated);
         return removed;
     }
+
+    private void UpdateCachedProfile(ClientCertificateTrustProfile? updated)
+    {
+        if (updated is null)
+        {
+            return;
+        }
+
+        lock (_snapshotGate)
+        {
+            _cachedProfiles = _cachedProfiles
+                .Where(existing => !Equal(existing.ProfileId, updated.ProfileId))
+                .Append(updated)
+                .ToArray();
+        }
+    }
+
+    private static ClientCertificateTrustProfile[] FilterProfiles(
+        ClientCertificateTrustProfile[] profiles,
+        string? environmentId)
+        => profiles
+            .Where(profile => string.IsNullOrWhiteSpace(environmentId)
+                || string.Equals(profile.EnvironmentId, environmentId, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(static profile => profile.EnvironmentId, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(static profile => profile.ProfileId, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
 
     private async Task SeedProfilesAsync(CancellationToken cancellationToken)
     {

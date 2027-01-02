@@ -40,7 +40,7 @@ internal static class PostgresConfigurationStoreRegistration
             ? provider.GetRequiredService<PostgresAgentAuthorityStore>() : null!);
         services.TryAddSingleton<PostgresClientCertificateTrustStore>();
         services.TryAddSingleton<OidcRuntimeProviderRegistry>();
-        services.TryAddSingleton<ConfigurationRuntimeRefresh>();
+        services.TryAddSingleton<ConfigurationRuntimeRefresh>(CreateConfigurationRuntimeRefresh);
         services.TryAddSingleton<IConfigurationGenerationRefresher>(provider => HasDatabase(provider)
             ? provider.GetRequiredService<ConfigurationRuntimeRefresh>() : null!);
         services.AddHostedService<ConfigurationGenerationPollingService>();
@@ -69,6 +69,23 @@ internal static class PostgresConfigurationStoreRegistration
         services.RemoveAll<IRuntimeServerSettingsStore>();
         services.AddSingleton<IRuntimeServerSettingsStore>(provider => HasDatabase(provider)
             ? provider.GetRequiredService<PostgresRuntimeServerSettingsStore>() : new InMemoryRuntimeServerSettingsStore());
+    }
+
+    private static ConfigurationRuntimeRefresh CreateConfigurationRuntimeRefresh(IServiceProvider provider)
+    {
+        var refresh = new ConfigurationRuntimeRefresh(
+            provider.GetRequiredService<PostgresConfigurationDocuments>(),
+            provider.GetRequiredService<OidcRuntimeProviderRegistry>(),
+            provider.GetService<IOptions<ConfigurationGenerationOptions>>());
+        if (HasDatabase(provider))
+        {
+            var trustStore = provider.GetRequiredService<PostgresClientCertificateTrustStore>();
+            var logger = provider.GetService<ILogger<ConfigurationRuntimeRefresh>>();
+            refresh.RegisterClientCertificateTrustRefresh(
+                trustStore.RefreshSnapshotAsync, logger, provider.GetService<TimeProvider>());
+        }
+
+        return refresh;
     }
 
     private static bool HasDatabase(IServiceProvider provider) => provider.GetService<NpgsqlDataSource>() is not null;
