@@ -20,12 +20,16 @@ internal sealed partial class PostgresRasterImportService
         public required List<string> Warnings { get; init; }
     }
 
-    private sealed record BestEffortPhase(string Name, Func<PostgresException, string> DescribeFailure);
+    private sealed record BestEffortPhase
+    {
+        public required string Name { get; init; }
+        public required Func<DbCommand, Task> Work { get; init; }
+        public required Func<PostgresException, string> DescribeFailure { get; init; }
+    }
 
     private async Task RunBestEffortPhaseAsync(
         BestEffortScope scope,
         BestEffortPhase phase,
-        Func<DbCommand, Task> work,
         CancellationToken cancellationToken)
     {
         await ExecuteSavepointCommandAsync(scope.Transaction, $"SAVEPOINT {BestEffortSavepointName}", cancellationToken).ConfigureAwait(false);
@@ -34,7 +38,7 @@ internal sealed partial class PostgresRasterImportService
             await using (var command = scope.Transaction.Connection!.CreateCommand())
             {
                 command.Transaction = scope.Transaction;
-                await work(command).ConfigureAwait(false);
+                await phase.Work(command).ConfigureAwait(false);
             }
 
             await ExecuteSavepointCommandAsync(

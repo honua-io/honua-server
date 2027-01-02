@@ -8,6 +8,7 @@ using Honua.Db.Postgres.Features.FileImport;
 using Honua.Db.Postgres.Features.Raster;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Helpers;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
@@ -64,7 +65,7 @@ public sealed partial class PostgresRasterImportServiceTests
             await CreateRasterImportSchemaAsync(schemaName);
             await CreateRejectingPhaseTablesAsync(schemaName);
             await InsertLayerAsync(schemaName);
-            var logger = new PhaseFailureLogger();
+            var logger = new RecordingLogger<PostgresRasterImportService>();
             var service = new PostgresRasterImportService(
                 new FixtureConnectionProvider(fixture.DataSource),
                 Substitute.For<ICrsDetectionService>(),
@@ -76,10 +77,11 @@ public sealed partial class PostgresRasterImportServiceTests
 
             result.Success.Should().BeTrue(result.ErrorMessage);
             result.Warnings.Should().HaveCount(2).And.OnlyContain(warning => warning.Contains(PostgresErrorCodes.CheckViolation));
-            logger.Failures.Select(failure => failure.Message).Should().SatisfyRespectively(
+            var failures = logger.Entries.Where(entry => entry.Level == LogLevel.Warning).ToArray();
+            failures.Select(failure => failure.Message).Should().SatisfyRespectively(
                 overview => overview.Should().Contain("overview factor 2").And.Contain($"layer {LayerId}"),
                 footprint => footprint.Should().Contain("footprint").And.Contain($"layer {LayerId}"));
-            logger.Failures.Should().OnlyContain(failure => failure.Exception is PostgresException);
+            failures.Should().OnlyContain(failure => failure.Exception is PostgresException);
         }
         finally
         {
@@ -110,29 +112,5 @@ public sealed partial class PostgresRasterImportServiceTests
             );
             """;
         await command.ExecuteNonQueryAsync();
-    }
-
-    private sealed class PhaseFailureLogger : ILogger<PostgresRasterImportService>
-    {
-        public List<(string Message, Exception? Exception)> Failures { get; } = [];
-
-        public IDisposable? BeginScope<TState>(TState state)
-            where TState : notnull
-            => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter)
-        {
-            if (logLevel == LogLevel.Warning)
-            {
-                Failures.Add((formatter(state, exception), exception));
-            }
-        }
     }
 }

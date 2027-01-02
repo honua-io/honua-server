@@ -796,44 +796,48 @@ internal sealed partial class PostgresRasterImportService : IRasterImportService
             // transaction usable for the next factor and the remaining import phases.
             await RunBestEffortPhaseAsync(
                 scope,
-                new BestEffortPhase($"overview factor {factor}", ex => ex.SqlState == PostgresErrorCodes.UndefinedTable
-                    ? "Overview pyramid build skipped: raster_overviews table is not provisioned (apply migration 061)."
-                    : $"Overview pyramid build skipped for factor {factor}: {ex.SqlState}."),
-                async command =>
+                new BestEffortPhase
                 {
-                    command.CommandTimeout = OverviewComputeTimeoutSeconds;
-                    // Reproject the source to the tile CRS once, then rescale to factor x its 3857
-                    // ground resolution. ground_resolution caches the resulting metres/pixel so the
-                    // read path can pick a level without detoasting the raster payload. The factor is
-                    // skipped when it would not coarsen the source (target res <= source res).
-                    var mercatorRaster = RasterWebMercatorSql.BuildRasterExpression(_blocks.All("r"), sourceSrid);
-                    command.CommandText = $"""
-                        WITH src AS (
-                            SELECT {mercatorRaster} AS rast
-                            FROM {_rasterDataTable} r
-                            WHERE r.id = @rasterId
-                        ),
-                        scaled AS (
-                            SELECT
-                                GREATEST(abs(ST_ScaleX(rast)) * @factor, abs(ST_ScaleX(rast))) AS target_res,
-                                rast
-                            FROM src
-                        )
-                        INSERT INTO {_rasterOverviewsTable} (raster_data_id, overview_factor, raster, ground_resolution)
-                        SELECT @rasterId, @factor,
-                               ST_Rescale(rast, target_res, -target_res, 'NearestNeighbor'),
-                               target_res
-                        FROM scaled
-                        WHERE target_res > abs(ST_ScaleX(rast))
-                        ON CONFLICT (raster_data_id, overview_factor) DO UPDATE SET
-                            raster = EXCLUDED.raster,
-                            ground_resolution = EXCLUDED.ground_resolution,
-                            created_at = NOW()
-                        """;
-                    command.AddParameter("@rasterId", scope.RasterId);
-                    command.AddParameter("@factor", factor);
+                    Name = $"overview factor {factor}",
+                    DescribeFailure = ex => ex.SqlState == PostgresErrorCodes.UndefinedTable
+                        ? "Overview pyramid build skipped: raster_overviews table is not provisioned (apply migration 061)."
+                        : $"Overview pyramid build skipped for factor {factor}: {ex.SqlState}.",
+                    Work = async command =>
+                    {
+                        command.CommandTimeout = OverviewComputeTimeoutSeconds;
+                        // Reproject the source to the tile CRS once, then rescale to factor x its 3857
+                        // ground resolution. ground_resolution caches the resulting metres/pixel so the
+                        // read path can pick a level without detoasting the raster payload. The factor is
+                        // skipped when it would not coarsen the source (target res <= source res).
+                        var mercatorRaster = RasterWebMercatorSql.BuildRasterExpression(_blocks.All("r"), sourceSrid);
+                        command.CommandText = $"""
+                            WITH src AS (
+                                SELECT {mercatorRaster} AS rast
+                                FROM {_rasterDataTable} r
+                                WHERE r.id = @rasterId
+                            ),
+                            scaled AS (
+                                SELECT
+                                    GREATEST(abs(ST_ScaleX(rast)) * @factor, abs(ST_ScaleX(rast))) AS target_res,
+                                    rast
+                                FROM src
+                            )
+                            INSERT INTO {_rasterOverviewsTable} (raster_data_id, overview_factor, raster, ground_resolution)
+                            SELECT @rasterId, @factor,
+                                   ST_Rescale(rast, target_res, -target_res, 'NearestNeighbor'),
+                                   target_res
+                            FROM scaled
+                            WHERE target_res > abs(ST_ScaleX(rast))
+                            ON CONFLICT (raster_data_id, overview_factor) DO UPDATE SET
+                                raster = EXCLUDED.raster,
+                                ground_resolution = EXCLUDED.ground_resolution,
+                                created_at = NOW()
+                            """;
+                        command.AddParameter("@rasterId", scope.RasterId);
+                        command.AddParameter("@factor", factor);
 
-                    built += await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                        built += await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                    }
                 },
                 cancellationToken).ConfigureAwait(false);
         }
@@ -860,30 +864,34 @@ internal sealed partial class PostgresRasterImportService : IRasterImportService
         // savepoint and downgrades to a warning, leaving the transaction usable for the commit.
         await RunBestEffortPhaseAsync(
             scope,
-            new BestEffortPhase("footprint", ex => ex.SqlState == PostgresErrorCodes.UndefinedTable
-                ? "Footprint/seamline store skipped: raster_footprints table is not provisioned (apply migration 062)."
-                : $"Footprint/seamline store skipped: {ex.SqlState}."),
-            async command =>
+            new BestEffortPhase
             {
-                command.CommandText = $"""
-                    INSERT INTO {_rasterFootprintsTable} (raster_data_id, footprint, seamline, srid, updated_at)
-                    SELECT @rasterId, hull, hull, @srid, NOW()
-                    FROM (
-                        SELECT convex_hull AS hull
-                        FROM {_rasterDataTable}
-                        WHERE id = @rasterId
-                    ) AS f
-                    WHERE hull IS NOT NULL
-                    ON CONFLICT (raster_data_id) DO UPDATE SET
-                        footprint = EXCLUDED.footprint,
-                        seamline = EXCLUDED.seamline,
-                        srid = EXCLUDED.srid,
-                        updated_at = NOW()
-                    """;
-                command.AddParameter("@rasterId", scope.RasterId);
-                command.AddParameter("@srid", srid);
+                Name = "footprint",
+                DescribeFailure = ex => ex.SqlState == PostgresErrorCodes.UndefinedTable
+                    ? "Footprint/seamline store skipped: raster_footprints table is not provisioned (apply migration 062)."
+                    : $"Footprint/seamline store skipped: {ex.SqlState}.",
+                Work = async command =>
+                {
+                    command.CommandText = $"""
+                        INSERT INTO {_rasterFootprintsTable} (raster_data_id, footprint, seamline, srid, updated_at)
+                        SELECT @rasterId, hull, hull, @srid, NOW()
+                        FROM (
+                            SELECT convex_hull AS hull
+                            FROM {_rasterDataTable}
+                            WHERE id = @rasterId
+                        ) AS f
+                        WHERE hull IS NOT NULL
+                        ON CONFLICT (raster_data_id) DO UPDATE SET
+                            footprint = EXCLUDED.footprint,
+                            seamline = EXCLUDED.seamline,
+                            srid = EXCLUDED.srid,
+                            updated_at = NOW()
+                        """;
+                    command.AddParameter("@rasterId", scope.RasterId);
+                    command.AddParameter("@srid", srid);
 
-                await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                    await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                }
             },
             cancellationToken).ConfigureAwait(false);
     }
