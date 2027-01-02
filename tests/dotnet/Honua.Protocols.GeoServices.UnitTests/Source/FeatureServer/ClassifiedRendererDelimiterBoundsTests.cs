@@ -253,8 +253,9 @@ public sealed class ClassifiedRendererDelimiterBoundsTests
             reader,
             """{"type":"uniqueValueDef","uniqueValueFields":["category"]}""");
 
-        responseDoc.RootElement.GetProperty("error").GetProperty("code").GetInt32().Should().Be(400);
-        responseDoc.RootElement.GetProperty("error").GetProperty("details")[0].GetString().Should().Contain("256");
+        var error = responseDoc.RootElement.GetProperty("error");
+        error.GetProperty("code").GetInt32().Should().Be(400);
+        error.GetRawText().Should().Contain("does not support more than 256 distinct values");
     }
 
     private static void AssertClassificationLimitError(JsonDocument response)
