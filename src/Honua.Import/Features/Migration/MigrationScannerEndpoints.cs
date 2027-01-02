@@ -94,6 +94,15 @@ internal static partial class MigrationScannerEndpoints
             return;
         }
 
+        if (request.MaxCollections is < 1 or > OgcApiFeaturesScanRequest.LargestMaxCollections)
+        {
+            await AdminResponseWriter.WriteErrorAsync(
+                context,
+                $"MaxCollections must be between 1 and {OgcApiFeaturesScanRequest.LargestMaxCollections}.",
+                StatusCodes.Status400BadRequest);
+            return;
+        }
+
         try
         {
             MigrationSourceInventoryArtifact artifact;
@@ -190,6 +199,7 @@ internal static partial class MigrationScannerEndpoints
                             {
                                 ServiceUrl = request.SourceUrl,
                                 TimeoutSeconds = request.TimeoutSeconds ?? 60,
+                                MaxCollections = request.MaxCollections ?? OgcApiFeaturesScanRequest.DefaultMaxCollections,
                                 AllowUnsafeLocalUrls = allowUnsafeLocalUrls,
                                 AllowedServiceHostSuffixes = allowedHostSuffixes
                             },
@@ -518,6 +528,8 @@ internal sealed record MigrationInventoryScanRequest
     public GeoservicesCredentialDescriptor? Credentials { get; init; }
 
     public int? TimeoutSeconds { get; init; }
+
+    public int? MaxCollections { get; init; }
 
     public bool? IncludeStyleContent { get; init; }
 
