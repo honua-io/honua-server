@@ -43,8 +43,11 @@ internal sealed partial class StreamingFileImportService
             await TransactionStatementBudget.TightenAsync(transaction, BeforeLoadCountBudget, cancellationToken);
             return await CountTargetRowsAsync(transaction.Connection!, (options.Schema, options.Table), cancellationToken);
         }
-        catch (NpgsqlException exception) when (exception is PostgresException { SqlState: PostgresErrorCodes.QueryCanceled }
-            || exception.InnerException is TimeoutException)
+        catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.QueryCanceled)
+        {
+            return null;
+        }
+        catch (NpgsqlException exception) when (exception.InnerException is TimeoutException)
         {
             return null;
         }
