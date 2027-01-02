@@ -409,6 +409,14 @@ public sealed class EvidencePostureTests
     {
         var docPath = Path.Join(FindRepositoryRoot(), "docs", "guides", "operate", "evidence-posture.md");
         var guide = File.ReadAllText(docPath);
+        const string sectionHeading = "## Closed vocabularies";
+        var sectionStart = guide.IndexOf(sectionHeading, StringComparison.Ordinal);
+        Assert.True(sectionStart >= 0, $"Missing '{sectionHeading}' section in {docPath}.");
+        var nextSectionStart = guide.IndexOf("\n## ", sectionStart + sectionHeading.Length, StringComparison.Ordinal);
+        var closedVocabularySection = nextSectionStart >= 0
+            ? guide[sectionStart..nextSectionStart]
+            : guide[sectionStart..];
+
         var sourceIds = typeof(EvidencePostureVocabulary.SourceIds)
             .GetFields(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly)
             .Where(field => field.IsLiteral && !field.IsInitOnly && field.FieldType == typeof(string))
@@ -418,7 +426,7 @@ public sealed class EvidencePostureTests
         Assert.NotEmpty(sourceIds);
         foreach (var sourceId in sourceIds)
         {
-            Assert.Contains($"`{sourceId}`", guide, StringComparison.Ordinal);
+            Assert.Contains($"`{sourceId}`", closedVocabularySection, StringComparison.Ordinal);
         }
     }
 

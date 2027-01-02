@@ -55,7 +55,7 @@ A workflow package is a graph of nodes (each node is a catalog process, node typ
    }
    ```
 
-   The input is `POINT(500000 4200000)` already expressed in EPSG:32610 (WGS 84 / UTM zone 10N). Buffer distance 500 and simplification tolerance 10 therefore use projected meters. Both steps retain the same CRS. For geographic input, transform the coordinates into an appropriate analysis CRS first; changing only the SRID does not transform them. On a geographic SRID or Web Mercator (EPSG:3857), `geometry.buffer` buffers on the WGS 84 ellipsoid; on other projected SRIDs it buffers in the plane of the input CRS unless `geodesic: true` is set (which transforms to WGS 84 for the buffer and returns the result in the input CRS).
+   The input is `POINT(500000 4200000)` already expressed in EPSG:32610 (WGS 84 / UTM zone 10N). Buffer distance 500 and simplification tolerance 10 therefore use projected meters. Both steps retain the same CRS. For geographic input, transform the coordinates into an appropriate analysis CRS first for the `geometry.simplify` step (whose tolerance is in CRS units); changing only the SRID does not transform them. On a geographic SRID or Web Mercator (EPSG:3857), `geometry.buffer` buffers on the WGS 84 ellipsoid directly; on other projected SRIDs it buffers in the plane of the input CRS unless `geodesic: true` is set (which transforms to WGS 84 for the buffer and returns the result in the input CRS).
 
    Note the package id (`PKG` below) from the response.
 

@@ -156,8 +156,9 @@ the limiter returns HTTP 503 with `Retry-After`; check PostgreSQL connectivity a
 migration status before retrying. Only deployments without a database fall back to
 process-local policy and counter storage on the handling node (up to 10,000 active
 subject/endpoint counters per process, where a limit of N admits up to N×T requests per
-window across T nodes). Excess requests receive `429` and `Retry-After`. Keep edge
-enforcement for a fleet-wide ceiling.
+window across T nodes). Excess requests receive `429` and `Retry-After`. In deployments
+without a database, keep edge enforcement for a fleet-wide ceiling (edge limits also
+protect the server before excess traffic arrives in all deployments).
 
 When violations spike:
 
