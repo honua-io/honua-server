@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Shared.Models;
 using Honua.Db.Snowflake.Features.FeatureStore.Services;
 using Honua.TestKit.Attributes;
 
@@ -153,5 +154,85 @@ public partial class SnowflakeFeatureQueryBuilderTests
         var bound = Assert.IsType<byte[]>(result.WhereParameters[0]);
         Assert.Equal(21, bound.Length);
         Assert.Equal(1u, System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bound.AsSpan(1)));
+    }
+
+    [Theory]
+    [InlineData("geography", "TO_GEOGRAPHY(?, TRUE)")]
+    [InlineData("geometry", "TO_GEOMETRY(?, 4326, TRUE)")]
+    public void BuildSelectQuery_AntimeridianSplitEnvelopeIntersects_ComparesEachHalfSeparately(
+        string geometryType,
+        string expectedFilterExpr)
+    {
+        var columnType = geometryType == "geometry"
+            ? SnowflakeGeometryColumnType.Geometry
+            : SnowflakeGeometryColumnType.Geography;
+        var east = BoundingBox.Create(170, -20, 180, 0);
+        var west = BoundingBox.Create(-180, -20, -170, 0);
+        var expectedEastWkb = EnvelopeWkb.Polygon(east);
+        var expectedWestWkb = EnvelopeWkb.Polygon(west);
+        var query = new FeatureQuery
+        {
+            Where = "NAME = 'Fiji'",
+            SpatialFilter = SpatialFilter.Create(
+                EnvelopeWkb.MultiPolygon(east, west),
+                SpatialRelationship.EnvelopeIntersects,
+                srid: 4326) with
+            {
+                AntimeridianSplit = true
+            }
+        };
+
+        var result = SnowflakeFeatureQueryBuilder.BuildSelectQuery(BuildMapping(columnType: columnType), query, _attributeColumns);
+
+        var singleClause =
+            $"(ST_XMAX(\"SHAPE\") >= ST_XMIN({expectedFilterExpr}) AND ST_XMIN(\"SHAPE\") <= ST_XMAX({expectedFilterExpr}) AND ST_YMAX(\"SHAPE\") >= ST_YMIN({expectedFilterExpr}) AND ST_YMIN(\"SHAPE\") <= ST_YMAX({expectedFilterExpr}))";
+        Assert.Contains($"AND ({singleClause} OR {singleClause})", result.Sql, StringComparison.Ordinal);
+        Assert.Equal(9, result.WhereParameters.Count);
+        Assert.Equal("Fiji", result.WhereParameters[0]);
+        for (var i = 1; i <= 4; i++)
+        {
+            Assert.Equal(expectedEastWkb, Assert.IsType<byte[]>(result.WhereParameters[i]));
+        }
+
+        for (var i = 5; i <= 8; i++)
+        {
+            Assert.Equal(expectedWestWkb, Assert.IsType<byte[]>(result.WhereParameters[i]));
+        }
+    }
+
+    [Fact]
+    public void BuildSelectQuery_AntimeridianSplitEnvelopeIntersects_NonCollectionWkb_ThrowsArgumentException()
+    {
+        var query = new FeatureQuery
+        {
+            SpatialFilter = SpatialFilter.Create(
+                EnvelopeWkb.Polygon(BoundingBox.Create(170, -20, 180, 0)),
+                SpatialRelationship.EnvelopeIntersects,
+                srid: 4326) with
+            {
+                AntimeridianSplit = true
+            }
+        };
+
+        Assert.Throws<ArgumentException>(() =>
+            SnowflakeFeatureQueryBuilder.BuildSelectQuery(BuildMapping(), query, _attributeColumns));
+    }
+
+    [Fact]
+    public void BuildSelectQuery_AntimeridianSplitEnvelopeIntersects_CrossSrid_ThrowsNotSupported()
+    {
+        var query = new FeatureQuery
+        {
+            SpatialFilter = SpatialFilter.Create(
+                EnvelopeWkb.MultiPolygon(BoundingBox.Create(170, -20, 180, 0), BoundingBox.Create(-180, -20, -170, 0)),
+                SpatialRelationship.EnvelopeIntersects,
+                srid: 3857) with
+            {
+                AntimeridianSplit = true
+            }
+        };
+
+        Assert.Throws<NotSupportedException>(() =>
+            SnowflakeFeatureQueryBuilder.BuildSelectQuery(BuildMapping(srid: 4326), query, _attributeColumns));
     }
 }

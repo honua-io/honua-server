@@ -413,6 +413,62 @@ public sealed class FeatureQueryBuilderStatisticsTests
             "ORDER BY COUNT(objectid) DESC, attributes->>'status' DESC, attributes->>'category' ASC LIMIT $2 OFFSET $3");
     }
 
+    [Fact]
+    public void BuildStatisticsQuery_PagedOrderByStatisticWithNumericGroupKey_BreaksTiesByTheGroupedExpression()
+    {
+        var query = CountByPopulation(MetadataV2FieldType.Integer) with
+        {
+            OrderBy = ImmutableArray.Create(new OrderByClause("feature_count", ascending: false))
+        };
+
+        var sql = CreateQueryBuilder().BuildStatisticsQuery(1, query).Sql;
+
+        var groupedExpression = sql.Split(" GROUP BY ")[1].Split(" ORDER BY ")[0];
+        groupedExpression.Should().EndWith("::bigint");
+        sql.Should().Contain($" ORDER BY COUNT(objectid) DESC, {groupedExpression} ASC");
+    }
+
+    [Theory]
+    [InlineData(MetadataV2FieldType.Integer, "bigint")]
+    [InlineData(MetadataV2FieldType.BigInteger, "bigint")]
+    [InlineData(MetadataV2FieldType.Float, "double precision")]
+    [InlineData(MetadataV2FieldType.Double, "double precision")]
+    public void BuildStatisticsQuery_NumericGroupKeyWithoutOrderBy_SelectsGroupsAndOrdersByTheTypedKey(
+        MetadataV2FieldType fieldType,
+        string sqlType)
+    {
+        const string LenientNumeric =
+            "(CASE WHEN btrim((attributes->>'population')::text) ~ '^[-+]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][-+]?[0-9]+)?$' " +
+            "THEN btrim((attributes->>'population')::text)::numeric END)";
+        var typedKey = $"({LenientNumeric})::{sqlType}";
+
+        var sql = CreateQueryBuilder().BuildStatisticsQuery(1, CountByPopulation(fieldType)).Sql;
+
+        sql.Should().Contain($"SELECT {typedKey} AS ");
+        sql.Should().Contain($" GROUP BY {typedKey} ORDER BY {typedKey} ASC");
+    }
+
+    [Fact]
+    public void BuildStatisticsQuery_DecimalGroupKey_StaysTextToKeepDistinctValuesApart()
+    {
+        var sql = CreateQueryBuilder().BuildStatisticsQuery(1, CountByPopulation(MetadataV2FieldType.Decimal)).Sql;
+
+        sql.Should().Contain(" GROUP BY attributes->>'population' ORDER BY attributes->>'population' ASC");
+    }
+
+    private static FeatureQuery CountByPopulation(MetadataV2FieldType fieldType) => new()
+    {
+        OutStatistics = ImmutableArray.Create(new StatisticDefinition
+        {
+            StatisticType = StatisticType.Count,
+            OnStatisticField = "objectid",
+            OutStatisticFieldName = "feature_count"
+        }),
+        GroupByFields = ImmutableArray.Create("population"),
+        GroupByFieldTypes = ImmutableDictionary<string, MetadataV2FieldType>.Empty.Add("population", fieldType),
+        Limit = 10
+    };
+
     private static FeatureQueryBuilder CreateQueryBuilder()
     {
         var poolProvider = new DefaultObjectPoolProvider();

@@ -61,7 +61,11 @@ internal sealed partial class FeatureDataAccess
                     new(new(connection, transaction, new(_tableName, layerId, (null, feature.Id))),
                         (writeCheck, OwnerEditGuard.Find(ownerGuards, feature.Id)), preconditions), cancellationToken).ConfigureAwait(false);
                 updatedCount++;
-                results.Add(EditOperationResult.Success(updated.Value.Id, feature.Attributes.GetValueOrDefault("globalId")?.ToString()) with { OperationEvidence = updated.Evidence });
+                results.Add(EditOperationResult.Success(updated.Value.Id, feature.Attributes.GetValueOrDefault("globalId")?.ToString()) with
+                {
+                    OperationEvidence = updated.Evidence,
+                    WrittenStateToken = WrittenStateTokenOf(updated.Value.Id, preconditions)
+                });
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {

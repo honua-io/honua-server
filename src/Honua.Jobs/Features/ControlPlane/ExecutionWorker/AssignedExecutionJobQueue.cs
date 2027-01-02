@@ -315,7 +315,7 @@ internal sealed partial class AssignedExecutionJobQueue : IJobQueue
     {
         Log.AssignedJobUnrunnable(_logger, _launch.OperationId, reason);
         var now = _timeProvider.GetUtcNow();
-        var failed = ExecutionJobCancellationHelper.KeepPolicyFailure(job, job with
+        var failed = ExecutionJobCancellationHelper.SettleTerminal(job, job with
         {
             Status = ExecutionJobStatus.Failed,
             UpdatedAt = now,

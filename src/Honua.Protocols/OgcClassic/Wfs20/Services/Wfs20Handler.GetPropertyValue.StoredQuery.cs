@@ -79,7 +79,11 @@ internal sealed partial class Wfs20Handler
         var (resolvedFilter, filterError) = TryResolveManagedStoredQueryFilter(definition, context);
         if (filterError is not null)
         {
-            return Wfs20ErrorResults.CreateBadRequest(context, "InvalidParameterValue", filterError, "filter");
+            return filterError;
+        }
+        if (RejectCqlOnFilteredStoredQuery(context, definition.Id, resolvedFilter) is { } cqlConflict)
+        {
+            return cqlConflict;
         }
 
         return await ExecuteStoredQueryGetPropertyValueAsync(
