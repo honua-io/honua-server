@@ -424,7 +424,23 @@ public sealed class MultidimCoverageScanJobTests
         enriched.Axes.Should().BeEmpty();
     }
 
-    private static ZarrStoreMetadata DeriveAxisStore(string gdalInfo, string extraDimension)
+    [UnitTest]
+    public void EnrichDerivedZarrMetadata_RoundedSourceInstants_KeepsTheTimeAxisReadFromTheStore()
+    {
+        const string roundedHourlyTimes =
+            """{"bands":[{"metadata":{"":{"DIM_time_VALUE":"2000-01-01T00:00:00Z"}}},{"metadata":{"":{"DIM_time_VALUE":"2000-01-01T01:00:00.050Z"}}},{"metadata":{"":{"DIM_time_VALUE":"2000-01-01T02:00:00Z"}}}]}""";
+        var start = new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var readFromStore = new TemporalExtent(start, start.AddHours(2), 3);
+
+        var store = DeriveAxisStore(roundedHourlyTimes, "time", readFromStore);
+
+        store.Temporal.Should().Be(readFromStore);
+    }
+
+    private static ZarrStoreMetadata DeriveAxisStore(
+        string gdalInfo,
+        string extraDimension,
+        TemporalExtent? readFromStore = null)
     {
         var envelope = $$"""{"mdiminfo":{{GdalMdimInfoJson}},"info":{{gdalInfo}}}""";
         var source = MultidimCoverageScanJob.MapArtifact(
@@ -438,7 +454,7 @@ public sealed class MultidimCoverageScanJobTests
             ZarrFormatVersion.V2, 4326,
             new RasterExtent { XMin = 0, YMin = 0, XMax = 5, YMax = 4, Srid = 4326 },
             [array], "sst", null, null, null);
-        return MultidimCoverageScanJob.EnrichDerivedZarrMetadata(derived, source!);
+        return MultidimCoverageScanJob.EnrichDerivedZarrMetadata(derived with { Temporal = readFromStore }, source!);
     }
 
     [UnitTest]

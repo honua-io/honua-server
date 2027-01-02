@@ -312,6 +312,14 @@ public sealed class GdalInfoCoverageEnricherTests
     }
 
     [UnitTest]
+    public void Enrich_NonGregorianBandCalendar_LeavesTemporalExtentUnset()
+    {
+        const string bandJson = """{"bands":[{"metadata":{"":{"DIM_time_VALUE":"0","DIM_time_UNIT":"days since 2000-01-01 00:00:00","DIM_time_CALENDAR":"noleap"}}},{"metadata":{"":{"DIM_time_VALUE":"30","DIM_time_UNIT":"days since 2000-01-01 00:00:00"}}}]}""";
+
+        GdalInfoCoverageEnricher.Enrich(BaseMetadata(), bandJson).Temporal.Should().BeNull();
+    }
+
+    [UnitTest]
     public void Enrich_EnsembleOnlyNetCdfExtraDimension_DoesNotEmitVerticalExtent()
     {
         const string ensembleInfo =

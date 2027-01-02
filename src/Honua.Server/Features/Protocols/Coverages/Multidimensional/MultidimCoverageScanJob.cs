@@ -483,24 +483,30 @@ internal static class MultidimCoverageScanJob
             return zarrMetadata.Temporal;
         }
 
-        if (target.Primary is not null && target.TDim is not null)
+        if (CoversStoredTimeSteps(sourceTemporal, target) && HasIndexableInstants(sourceTemporal))
         {
-            var dimIndex = Array.IndexOf(target.Primary.DimensionNames, target.TDim);
-            if (dimIndex >= 0 && target.Primary.Shape[dimIndex] != sourceTemporal.StepCount)
-            {
-                return null;
-            }
+            return sourceTemporal;
         }
 
-        if (sourceTemporal.StoredInstants is { } instants)
-        {
-            return instants.Length == sourceTemporal.StepCount && TemporalExtent.IsEvenlySpacedAscending(instants)
-                ? sourceTemporal
-                : null;
-        }
-
-        return sourceTemporal;
+        return zarrMetadata.Temporal is { } readerTemporal && CoversStoredTimeSteps(readerTemporal, target)
+            ? readerTemporal
+            : null;
     }
+
+    private static bool CoversStoredTimeSteps(TemporalExtent temporal, DerivedAxisTarget target)
+    {
+        if (target.Primary is not { } primary || target.TDim is not { } timeDimension)
+        {
+            return true;
+        }
+
+        var dimensionIndex = Array.IndexOf(primary.DimensionNames, timeDimension);
+        return dimensionIndex < 0 || primary.Shape[dimensionIndex] == temporal.StepCount;
+    }
+
+    private static bool HasIndexableInstants(TemporalExtent temporal)
+        => temporal.StoredInstants is not { } instants
+            || (instants.Length == temporal.StepCount && TemporalExtent.IsEvenlySpacedAscending(instants));
 
     private static ZarrAxis[] AppendSourceVerticalAxis(
         ZarrAxis[] existingAxes,
