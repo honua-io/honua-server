@@ -289,7 +289,7 @@ internal sealed partial class PostgresRasterStore
     private static string BuildColorBandsStretchedPngExpression(
         string rasterExpression,
         IReadOnlyList<StretchBounds> bounds,
-        DisplayStretchOptions options)
+        StretchedDisplayOptions options)
     {
         var colors = ClearBandNoData("colors", DefaultDisplayStretch.ColorBands);
         var recordedAlpha = $"ST_SetBandNoDataValue({BuildByteAlphaExpression("rast", 4)}, 1, NULL::double precision)";
