@@ -164,15 +164,8 @@ public sealed class OgcFeaturesTransactionExceptionMappingTests
         var failure = expectedItemStatus == 412
             ? EditOperationResult.PreconditionFailed(existingId)
             : EditOperationResult.Failure(EditOperationResult.ConcurrentChangeMessage, EditOperationResult.ConcurrentChangeErrorCode, existingId);
-        writer.ApplyEditsAsync(default, default, default).ReturnsForAnyArgs(Task.FromResult(new FeatureEditResult
-        {
-            CreatedCount = 0,
-            UpdatedCount = 0,
-            DeletedCount = 0,
-            UpdateResults = operationType == "UPDATE" ? [failure] : [],
-            DeleteResults = operationType == "DELETE" ? [failure] : [],
-            WasRolledBack = true
-        }));
+        writer.ApplyEditsAsync(default, default, default).ReturnsForAnyArgs(
+            Task.FromResult(CreateRolledBackResult(operationType, failure)));
 
         var batchRequest = new BatchRequest
         {
@@ -197,6 +190,17 @@ public sealed class OgcFeaturesTransactionExceptionMappingTests
         JsonSerializer.Deserialize(body, OgcJsonContext.Default.BatchOperationResponse)!.Results.Should().ContainSingle()
             .Which.StatusCode.Should().Be(expectedItemStatus);
     }
+
+    private static FeatureEditResult CreateRolledBackResult(string operationType, EditOperationResult failure)
+        => new()
+        {
+            CreatedCount = 0,
+            UpdatedCount = 0,
+            DeletedCount = 0,
+            UpdateResults = operationType == "UPDATE" ? [failure] : [],
+            DeleteResults = operationType == "DELETE" ? [failure] : [],
+            WasRolledBack = true
+        };
 
     private static WebAppFixture CreateFixtureWithUpdateException(Func<Exception> exceptionFactory)
     {
