@@ -327,6 +327,65 @@ class OwslibWcsAuthTests(unittest.TestCase):
         self.assertEqual("fail", self._run_wcs_auth(wcs, self._http_401).outcome)
 
 
+class OwslibWcsNegativeTests(unittest.TestCase):
+    def _run_wcs_negative(self, get_coverage):
+        mod = _load_owslib_cells()
+        cell = _RecordingCell()
+        mod.WebCoverageService = lambda *_a, **_k: types.SimpleNamespace(getCoverage=get_coverage)
+        mod._wcs_negative(cell)
+        return cell.checks["negative"]
+
+    def test_wcs_negative_passes_on_4xx_ows_exception(self):
+        def get_coverage(**_kwargs):
+            raise _FakeHttpError(400, OWS_EXCEPTION_XML.encode())
+
+        self.assertEqual("pass", self._run_wcs_negative(get_coverage).outcome)
+
+    def test_wcs_negative_fails_on_5xx_or_non_4xx_ows_exception(self):
+        for status in (500, 503, 200):
+            with self.subTest(status=status):
+                def get_coverage(_status=status, **_kwargs):
+                    raise _FakeHttpError(_status, OWS_EXCEPTION_XML.encode())
+
+                self.assertEqual("fail", self._run_wcs_negative(get_coverage).outcome)
+
+
+class OwslibCoveragesAuthTests(unittest.TestCase):
+    def _run_coverages_auth(self, admitted_status):
+        mod = _load_owslib_cells()
+        cell = _RecordingCell()
+        mod.Cell = lambda *_args, **_kwargs: cell
+        mod.Image = types.SimpleNamespace(open=lambda *_a: types.SimpleNamespace(
+            load=lambda: None, size=(64, 64), getdata=lambda: [180], format="TIFF"))
+        mod._ogcapi = self._make_ogcapi(admitted_status)
+        mod._status_of = lambda *_a, **_k: (400, "application/problem+json", b"{}")
+        mod.coverages()
+        return cell.checks["auth"]
+
+    def test_coverages_auth_allows_200_and_404_for_admitted_credentials(self):
+        for status in (200, 404):
+            with self.subTest(status=status):
+                self.assertEqual("pass", self._run_coverages_auth(status).outcome)
+
+    def test_coverages_auth_fails_on_500_for_admitted_credentials(self):
+        self.assertEqual("fail", self._run_coverages_auth(500).outcome)
+
+    def _make_ogcapi(self, admitted_status):
+        def fake_ogcapi(_cls, _endpoint, headers=None):
+            label = _label_for(headers)
+
+            def _collection(_cid):
+                if label in DENIED_LABELS:
+                    raise RuntimeError('{"status": 401, "title": "Unauthorized"}')
+                if admitted_status != 200:
+                    raise RuntimeError(f'{{"status": {admitted_status}, "title": "Status"}}')
+                return {"id": "2010"}
+
+            return types.SimpleNamespace(collection=_collection)
+
+        return fake_ogcapi
+
+
 class PystacChecksTests(unittest.TestCase):
     def _run_stac(self, client_factory):
         mod = _load_pystac_cells(client_factory)

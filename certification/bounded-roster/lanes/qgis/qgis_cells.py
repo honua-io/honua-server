@@ -1,6 +1,7 @@
 """QGIS 3.44.13-Solothurn bounded-roster cells (lane ``desktop-qgis``)."""
 from __future__ import annotations
 
+from types import SimpleNamespace
 from urllib.parse import quote
 
 import qgiskit
@@ -35,7 +36,9 @@ MAPSERVER = url("/rest/services/browser_compat/MapServer")
 
 NAMES = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "lambda"]
 LOCATIONS = {"alpha": (-122.49, 37.71), "gamma": (-122.46, 37.73), "iota": (-122.37, 37.79)}
-BROWSER_EXTENT_4326 = QgsRectangle(-122.45, 37.73, -122.38, 37.80)
+BROWSER_BOUNDS_4326 = (-122.45, 37.73, -122.38, 37.80)
+EXTENT_TOLERANCE_DEG = 0.05
+BROWSER_EXTENT_4326 = QgsRectangle(*BROWSER_BOUNDS_4326)
 BROWSER_EXTENT_3857 = QgsRectangle(-13631000, 4543000, -13622000, 4552000)
 UNAUTHENTICATED_CREDENTIALS = ("wrong-api-key", "expired-bearer")
 DENIED = ("anonymous", *UNAUTHENTICATED_CREDENTIALS)
@@ -71,7 +74,7 @@ def _statuses(recorder, fragment: str) -> list:
     return [(item.method, item.status) for item in recorder.matching(fragment)]
 
 
-def _assert_ows_negative(recorder, data_fragments: tuple[str, ...]) -> list[tuple[str, int | None]]:
+def _assert_ows_negative(recorder, data_fragments: tuple[str, ...]) -> str:
     exchanges = list(recorder.exchanges)
     summary = [(i.method, i.url, i.status, i.content_type) for i in exchanges]
     expect(exchanges and all(i.status is not None and 200 <= i.status < 500 for i in exchanges),
@@ -79,20 +82,30 @@ def _assert_ows_negative(recorder, data_fragments: tuple[str, ...]) -> list[tupl
     data = [i for i in exchanges if any(f in i.url.lower() for f in data_fragments)]
     if data:
         expect(all(i.status in (400, 404) for i in data), f"expected 400/404, got {summary}")
-        return [(i.method, i.status) for i in data]
+        return str([(i.method, i.status) for i in data])
     caps = [i for i in exchanges if "request=getcapabilities" in i.url.lower()]
     expect(caps and all(i.status in (400, 404) or (i.status == 200 and "xml" in (i.content_type or "").lower())
                         for i in caps), f"expected 400/404 or XML GetCapabilities, got {summary}")
-    return [(i.method, i.status) for i in caps]
+    return f"{[(i.method, i.status) for i in caps]} (GetCapabilities only; client refused locally)"
+
+
+def _assert_wfs_probe_refusal(probe: dict) -> tuple[str, int | None]:
+    status = probe.get("status")
+    body = probe.get("body") or ""
+    ctype = (probe.get("content_type") or "").lower()
+    valid_exception = status == 200 and "xml" in ctype and "ExceptionReport" in body
+    expect(status in (400, 404) or valid_exception, f"unexpected DescribeFeatureType refusal: {probe}")
+    return ("GET", status)
 
 
 def _assert_map_crs(layer: QgsRasterLayer) -> str:
     expect(layer.isValid(), layer.error().summary()[:200])
     authid, ext = layer.crs().authid(), layer.extent()
     expect(authid in GEOGRAPHIC_CRS_IDS, f"unexpected CRS {authid}")
-    expect(-180 <= ext.xMinimum() < -122.38 and ext.xMinimum() < ext.xMaximum() <= 180
-           and -90 <= ext.yMinimum() < ext.yMaximum() <= 90 and ext.yMaximum() > 37.73,
-           f"extent {ext.toString()} is not a bounded lon/lat extent over the fixture")
+    actual = (ext.xMinimum(), ext.yMinimum(), ext.xMaximum(), ext.yMaximum())
+    matches = all(abs(a - b) <= EXTENT_TOLERANCE_DEG for a, b in zip(actual, BROWSER_BOUNDS_4326))
+    expect(matches and ext.xMinimum() < ext.xMaximum() and ext.yMinimum() < ext.yMaximum(),
+           f"extent {ext.toString()} does not match fixture bounds {BROWSER_BOUNDS_4326}")
     return f"crs {authid}; extent {ext.toString(4)}"
 
 
@@ -428,12 +441,14 @@ def wfs_operation() -> None:
     cell.primary_request_url = WFS + "?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=" + WFS_TYPE
     _wfs_positive(cell)
     with cell.check("negative", "an unknown feature type yields an invalid layer") as c:
-        with qgiskit.recording() as recorder:
-            layer = _wfs("honua:no_such_type")
-            valid = layer.isValid()
-        expect(not valid, "an unknown type loaded")
-        statuses = _assert_ows_negative(recorder, ("request=getfeature", "request=describefeaturetype"))
-        c.detail = f"invalid: {layer.error().summary()[:160]!r}; responses {statuses}"
+        result = qgiskit.in_fresh_process("qgis_cells", "wfs_negative_probe")
+        expect(not result["valid"], "an unknown type loaded")
+        exchanges = [SimpleNamespace(**item) for item in result["exchanges"]]
+        statuses = _assert_ows_negative(SimpleNamespace(exchanges=exchanges),
+                                        ("request=getfeature", "request=describefeaturetype"))
+        if result.get("probe") is not None:
+            statuses = f"{statuses}; DescribeFeatureType probe {_assert_wfs_probe_refusal(result['probe'])}"
+        c.detail = f"invalid: {result['error']!r}; responses {statuses}"
     with cell.check("auth", "the protected type loads only with a valid credential (one QGIS process per credential)") as c:
         outcomes = {label: qgiskit.in_fresh_process("qgis_cells", "wfs_auth_probe", label)
                     for label in DENIED + ADMITTED}
@@ -452,6 +467,35 @@ def wfs_operation() -> None:
         c.detail = f"alpha {located['alpha']}; window {window}; {[item.url for item in recorder.matching('BBOX')][:1]}"
     _wfs_metadata_media_only_media(cell)
     cell.write()
+
+
+def _fetch_wfs_describe_probe() -> dict:
+    from qgis.core import QgsBlockingNetworkRequest
+    from qgis.PyQt.QtCore import QUrl
+    from qgis.PyQt.QtNetwork import QNetworkRequest as Request
+    probe_url = WFS + "?SERVICE=WFS&REQUEST=DescribeFeatureType&VERSION=2.0.0&TYPENAMES=honua:no_such_type"
+    blocking = QgsBlockingNetworkRequest()
+    blocking.get(Request(QUrl(probe_url)))
+    reply = blocking.reply()
+    return {
+        "url": probe_url,
+        "status": reply.attribute(Request.HttpStatusCodeAttribute),
+        "content_type": bytes(reply.rawHeader(b"Content-Type")).decode("latin-1") or None,
+        "body": bytes(reply.content()).decode("utf-8", "replace")[:500],
+    }
+
+
+def wfs_negative_probe() -> dict:
+    with qgiskit.recording() as recorder:
+        layer = _wfs("honua:no_such_type")
+        valid = layer.isValid()
+        error = layer.error().summary()[:160]
+    exchanges = [{"method": item.method, "url": item.url, "status": item.status, "content_type": item.content_type}
+                 for item in recorder.exchanges]
+    data_fragments = ("request=getfeature", "request=describefeaturetype")
+    has_data = any(any(f in item["url"].lower() for f in data_fragments) for item in exchanges)
+    probe = _fetch_wfs_describe_probe() if exchanges and not has_data else None
+    return {"valid": valid, "error": error, "exchanges": exchanges, "probe": probe}
 
 
 def wfs_auth_probe(label: str) -> object:
@@ -816,7 +860,9 @@ def maps_service() -> None:
         c.detail = _assert_map_crs(layer)
     with cell.check("media-schema", "map responses decode as PNG") as c:
         layer, fetched = open_map()
-        map_url = next((item for item in fetched if "/map" in item.split("?", 1)[0]), target + "/map?width=64&height=64&f=png")
+        map_url = next((item for item in fetched
+                        if item.split("?", 1)[0].split("#", 1)[0].rstrip("/").endswith("/collections/2000/map")),
+                       target + "/map?width=64&height=64&f=png")
         c.detail = f"{_assert_map_png(layer, map_url)}; fetched {fetched}"
     cell.write()
 

@@ -209,7 +209,10 @@ def _wcs_negative(cell: Cell) -> None:
             except ServiceException as error:
                 codes[label] = _ows_exception(str(error).encode())
             except HTTPError as error:
-                codes[label] = f"HTTP {error.response.status_code} " + _ows_exception(error.response.content)
+                status = error.response.status_code
+                expect(isinstance(status, int) and not isinstance(status, bool) and 400 <= status < 500,
+                       f"{label}: expected 4xx HTTP status, got {status!r}")
+                codes[label] = f"HTTP {status} " + _ows_exception(error.response.content)
         expect(all(code != "served" for code in codes.values()), codes)
         c.detail = f"OWS exception codes {codes}"
 
@@ -410,7 +413,7 @@ def coverages() -> None:
             except RuntimeError as error:
                 outcomes[label] = _problem(str(error).encode())["status"]
         expect(all(outcomes[label] == 401 for label in ("anonymous", "wrong-api-key", "expired-bearer")), outcomes)
-        expect(all(outcomes[label] not in (401, 403) for label in ("api-key", "oidc-bearer")), outcomes)
+        expect(all(outcomes[label] in (200, 404) for label in ("api-key", "oidc-bearer")), outcomes)
         c.detail = (f"{target}: {outcomes} (authenticated principals pass the access policy; the protected "
                     "mirror carries no raster band, so it resolves past authentication to its catalogue answer)")
 

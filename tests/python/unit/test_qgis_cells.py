@@ -244,34 +244,52 @@ class _ListRecorder:
         return [item for item in self.exchanges if fragment in item.url and (method is None or item.method == method)]
 
 
-def _make_blocking_request_cls(spec=None):
+def _make_blocking_request_cls(spec=None, requested_urls=None):
     cfg = spec or {}
     status = cfg.get("status", 200)
     content_type = cfg.get("content_type", "image/png")
     body = cfg.get("body", PNG_BYTES)
     error = cfg.get("error", 0)
+    probe_spec = cfg.get("probe") or {"status": 400, "content_type": "application/xml", "body": b"<ows:ExceptionReport/>"}
 
     class _FakeReply:
+        def __init__(self, r_status, r_type, r_body):
+            self._status, self._type, self._body = r_status, r_type, r_body
+
         def attribute(self, _attr):
-            return status
+            return self._status
 
         def rawHeader(self, name):
-            return content_type.encode("latin-1") if name == b"Content-Type" else b""
+            return self._type.encode("latin-1") if name == b"Content-Type" and self._type else b""
 
         def content(self):
-            return body
+            return self._body
 
     class _FakeBlockingRequest:
         NoError = 0
 
-        def get(self, _request):
+        def __init__(self):
+            self._reply = _FakeReply(status, content_type, body)
+
+        def get(self, request):
+            url = request.url
+            if requested_urls is not None:
+                requested_urls.append(url)
+            if "REQUEST=DescribeFeatureType" in url:
+                self._reply = _FakeReply(probe_spec["status"], probe_spec["content_type"], probe_spec["body"])
+                return 0 if probe_spec["status"] == 200 else 1
+            path = url.split("?", 1)[0].split("#", 1)[0].rstrip("/")
+            if path.endswith("/collections/2000"):
+                self._reply = _FakeReply(200, "application/json", b'{"id":"2000"}')
+                return 0
+            self._reply = _FakeReply(status, content_type, body)
             return error
 
         def errorMessage(self):
             return f"network error {error}"
 
         def reply(self):
-            return _FakeReply()
+            return self._reply
 
     return _FakeBlockingRequest
 
@@ -300,11 +318,15 @@ def _make_strict_modules(layer_cls, recorder, blocking_cls):
 
 
 class QgisMapsAssertionTests(unittest.TestCase):
-    def _run_maps(self, overrides=None):
+    def _run_maps(self, overrides=None, requested_urls=None):
         cfg = overrides or {}
         authid = cfg.get("authid", "EPSG:4326")
         extent = cfg.get("extent", (-122.45, 37.73, -122.38, 37.80))
         bands = cfg.get("bands", 4)
+        gdal_fetched = cfg.get("gdal_fetched", [
+            "http://honua:5000/ogc/maps/collections/2000",
+            "http://honua:5000/ogc/maps/collections/2000/map?bbox=-122.45,37.73,-122.38,37.80",
+        ])
 
         class _Layer:
             def __init__(self, *_args):
@@ -325,8 +347,8 @@ class QgisMapsAssertionTests(unittest.TestCase):
             def bandCount(self):
                 return bands
 
-        recorder = _ListRecorder(gdal_fetched=["http://honua:5000/ogc/maps/collections/2000/map?bbox=-122.45,37.73,-122.38,37.80"])
-        blocking_cls = _make_blocking_request_cls(cfg)
+        recorder = _ListRecorder(gdal_fetched=gdal_fetched)
+        blocking_cls = _make_blocking_request_cls(cfg, requested_urls=requested_urls)
         modules = _make_strict_modules(_Layer, recorder, blocking_cls)
         cell = _RecordingCell()
         with mock.patch.dict(sys.modules, modules):
@@ -339,13 +361,23 @@ class QgisMapsAssertionTests(unittest.TestCase):
         self.assertEqual("pass", self._run_maps()["crs-axis"].outcome)
         self.assertEqual("pass", self._run_maps({"authid": "OGC:CRS84"})["crs-axis"].outcome)
 
-    def test_crs_axis_fails_for_web_mercator_crs_or_extent(self) -> None:
+    def test_crs_axis_fails_for_web_mercator_crs_or_extent_or_world_extent(self) -> None:
         web_mercator_extent = (-13631000, 4543000, -13622000, 4552000)
         self.assertEqual("fail", self._run_maps({"authid": "EPSG:3857", "extent": web_mercator_extent})["crs-axis"].outcome)
         self.assertEqual("fail", self._run_maps({"authid": "EPSG:4326", "extent": web_mercator_extent})["crs-axis"].outcome)
+        self.assertEqual("fail", self._run_maps({"authid": "EPSG:4326", "extent": (-180, -90, 180, 90)})["crs-axis"].outcome)
 
-    def test_media_schema_passes_for_png_with_bands(self) -> None:
-        self.assertEqual("pass", self._run_maps()["media-schema"].outcome)
+    def test_media_schema_skips_collection_json_and_requests_map_url(self) -> None:
+        requested = []
+        checks = self._run_maps(requested_urls=requested)
+        self.assertEqual("pass", checks["media-schema"].outcome)
+        self.assertEqual(["http://honua:5000/ogc/maps/collections/2000/map?bbox=-122.45,37.73,-122.38,37.80"], requested)
+
+    def test_media_schema_falls_back_when_only_collection_url_fetched(self) -> None:
+        requested = []
+        checks = self._run_maps({"gdal_fetched": ["http://honua:5000/ogc/maps/collections/2000"]}, requested_urls=requested)
+        self.assertEqual("pass", checks["media-schema"].outcome)
+        self.assertEqual(["http://honua:5000/ogc/maps/collections/2000/map?width=64&height=64&f=png"], requested)
 
     def test_media_schema_fails_for_non_png_or_zero_bands_or_500(self) -> None:
         self.assertEqual("fail", self._run_maps({"content_type": "image/jpeg", "body": b"\xff\xd8\xffjpeg"})["media-schema"].outcome)
@@ -361,7 +393,7 @@ class QgisOwsNegativeAssertionTests(unittest.TestCase):
     def _run_valid_wms_negative(self, exchanges):
         return self._execute_negative("wms_operation", exchanges, True)
 
-    def _execute_negative(self, operation_name, exchanges, valid):
+    def _execute_negative(self, operation_name, exchanges, valid, probe=None, fresh_calls=None):
         class _Layer:
             def __init__(self, *_args):
                 pass
@@ -373,16 +405,42 @@ class QgisOwsNegativeAssertionTests(unittest.TestCase):
                 return _FakeError()
 
         recorder = _ListRecorder(exchanges=exchanges)
-        modules = _make_strict_modules(_Layer, recorder, _make_blocking_request_cls())
+        blocking_spec = {"probe": probe} if probe is not None else None
+        modules = _make_strict_modules(_Layer, recorder, _make_blocking_request_cls(blocking_spec))
         modules["qgis.core"].QgsVectorLayer = _Layer
         modules["qgiskit"].render = lambda *_args, **_kwargs: (0, 0)
-        modules["qgiskit"].in_fresh_process = lambda *_args: ["invalid", [401]]
         cell = _RecordingCell()
         with mock.patch.dict(sys.modules, modules):
             mod = _load_qgis_cells(modules)
+
+            def _dispatch(module_name, func_name, *args):
+                if fresh_calls is not None:
+                    fresh_calls.append((module_name, func_name, args))
+                if func_name == "wfs_negative_probe":
+                    return mod.wfs_negative_probe()
+                return ["invalid", [401]]
+
+            modules["qgiskit"].in_fresh_process = _dispatch
             mod._cell = lambda *_args: cell
             getattr(mod, operation_name)()
         return cell.checks["negative"]
+
+    def test_wfs_negative_runs_in_fresh_process_and_validates_describe_probe(self) -> None:
+        caps = [_exchange("GET", "http://honua:5000/wfs?REQUEST=GetCapabilities", (200, "text/xml"))]
+        fresh_calls = []
+        ok_check = self._execute_negative("wfs_operation", caps, False, fresh_calls=fresh_calls)
+        self.assertEqual("pass", ok_check.outcome)
+        self.assertIn(("qgis_cells", "wfs_negative_probe", ()), fresh_calls)
+        self.assertIn("client refused locally", ok_check.detail)
+        for bad_probe in (
+            {"status": 500, "content_type": "text/plain", "body": b"boom"},
+            {"status": None, "content_type": None, "body": b""},
+            {"status": 200, "content_type": "application/xml", "body": b"<xsd:schema/>"},
+        ):
+            with self.subTest(probe_status=bad_probe["status"]):
+                self.assertEqual("fail", self._execute_negative("wfs_operation", caps, False, probe=bad_probe).outcome)
+        exc_probe = {"status": 200, "content_type": "application/xml", "body": b"<ows:ExceptionReport/>"}
+        self.assertEqual("pass", self._execute_negative("wfs_operation", caps, False, probe=exc_probe).outcome)
 
     def test_negative_fails_on_http_500_for_wfs_wms_wmts(self) -> None:
         cases = (
