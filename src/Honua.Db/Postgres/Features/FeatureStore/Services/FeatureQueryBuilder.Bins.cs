@@ -36,7 +36,7 @@ internal sealed partial class FeatureQueryBuilder
         };
     }
 
-    private static string BuildNullableBinNumericExpression(string fieldExpr)
+    private static string BuildNullableNumericExpression(string fieldExpr)
         => $"NULLIF(({fieldExpr})::text, '')::numeric";
 
     private readonly record struct FixedIntervalSpec
@@ -110,7 +110,7 @@ internal sealed partial class FeatureQueryBuilder
         {
             var paramIndex = 2;
             var parameters = new List<object>();
-            var numericExpr = BuildNullableBinNumericExpression(GetFieldExpression(bin.Field));
+            var numericExpr = BuildNullableNumericExpression(GetFieldExpression(bin.Field));
             var (startLiteral, sizeLiteral, bucketExpr) = BuildFixedIntervalBucketExpression(numericExpr, spec);
 
             sql.Append(CultureInfo.InvariantCulture,
@@ -181,7 +181,7 @@ internal sealed partial class FeatureQueryBuilder
             var paramIndex = 2;
             var parameters = new List<object>();
             var fieldExpr = GetFieldExpression(bin.Field);
-            var numericExpr = BuildNullableBinNumericExpression(fieldExpr);
+            var numericExpr = BuildNullableNumericExpression(fieldExpr);
 
             // CTE to compute min/max, then width_bucket
             sql.Append("WITH range AS (");
@@ -306,7 +306,7 @@ internal sealed partial class FeatureQueryBuilder
             var paramIndex = 2;
             var parameters = new List<object>();
             var fieldExpr = GetFieldExpression(bin.Field);
-            var numericExpr = BuildNullableBinNumericExpression(fieldExpr);
+            var numericExpr = BuildNullableNumericExpression(fieldExpr);
 
             AppendFixedBoundaryCases(sql, numericExpr, boundaries);
             AppendBinStatisticsColumns(sql, bin);

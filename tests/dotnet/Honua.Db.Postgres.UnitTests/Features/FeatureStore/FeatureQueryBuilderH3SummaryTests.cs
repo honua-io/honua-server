@@ -11,7 +11,7 @@ using FeatureStoreStringBuilderPooledObjectPolicy = Honua.Db.Postgres.Features.F
 namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
 [global::Xunit.Trait("Tier", "Fast")]
-public sealed class FeatureQueryBuilderH3SummaryTests
+public sealed partial class FeatureQueryBuilderH3SummaryTests
 {
     [Fact]
     public void BuildH3AggregationQuery_WithSdkSummaryDefinitions_EmitsMetricAndBucketSummaryColumns()

@@ -483,7 +483,7 @@ internal sealed partial class FeatureQueryBuilder
     {
         var (min, max, bins, width) = ResolveHistogramBounds(summary);
         var fieldExpr = GetRequiredSummaryFieldExpression(summary);
-        var numericExpr = $"({fieldExpr})::numeric";
+        var numericExpr = BuildNullableNumericExpression(fieldExpr);
 
         sql.Append(", jsonb_build_object('kind', 'histogram', 'buckets', jsonb_build_array(");
         for (var i = 0; i < bins; i++)
@@ -520,7 +520,7 @@ internal sealed partial class FeatureQueryBuilder
         }
 
         var fieldExpr = GetRequiredSummaryFieldExpression(summary);
-        var numericExpr = $"({fieldExpr})::numeric";
+        var numericExpr = BuildNullableNumericExpression(fieldExpr);
 
         sql.Append(", jsonb_build_object('kind', 'range', 'buckets', jsonb_build_array(");
         for (var i = 0; i < ranges.Length; i++)

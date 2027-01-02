@@ -378,7 +378,7 @@ internal sealed partial class FeatureQueryBuilder
                 }
 
                 var weightFieldExpr = GetFieldExpression(densityQuery.WeightField);
-                weightExpression = $"({weightFieldExpr})::numeric";
+                weightExpression = BuildNullableNumericExpression(weightFieldExpr);
             }
 
             // Source CTE — pre-project geometry once and apply the input cap.
