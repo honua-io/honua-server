@@ -15,7 +15,6 @@ internal sealed partial class PostgresRasterStore
         public required int Band { get; init; }
         public required int BinCount { get; init; }
         public required Action<DbCommand> BindParameters { get; init; }
-        public required (int LayerId, long RasterId) LogTarget { get; init; }
     }
 
     private async Task<RasterHistogram[]> GetHistogramsOnConnectionAsync(
@@ -27,29 +26,8 @@ internal sealed partial class PostgresRasterStore
             return Array.Empty<RasterHistogram>();
         }
 
-        var batched = await TryGetHistogramsBatchedAsync(
+        return await GetHistogramsBatchedAsync(
             connection, request.LayerId, request.RasterId, effectiveBands, request.BinCount, cancellationToken).ConfigureAwait(false);
-        if (batched is not null)
-        {
-            return batched;
-        }
-
-        var sql = SingleRasterBandHistogramSql();
-        var results = new List<RasterHistogram>(effectiveBands.Length);
-        foreach (var band in effectiveBands)
-        {
-            var query = new BandHistogramQuery
-            {
-                Sql = sql,
-                Band = band,
-                BinCount = request.BinCount,
-                BindParameters = cmd => { AddParameter(cmd, "@layerId", request.LayerId); AddParameter(cmd, "@rasterId", request.RasterId); },
-                LogTarget = (request.LayerId, request.RasterId)
-            };
-            results.Add(await ReadSingleBandHistogramAsync(connection, query, cancellationToken).ConfigureAwait(false));
-        }
-
-        return results.ToArray();
     }
 
     private async Task<RasterHistogram[]> GetMosaicHistogramsOnConnectionAsync(
@@ -78,24 +56,13 @@ internal sealed partial class PostgresRasterStore
                     {
                         AddParameter(cmd, "@layerId", request.LayerId);
                         AddParameter(cmd, "@rasterIds", request.RasterIds);
-                    },
-                    LogTarget = (request.LayerId, request.RasterIds[0])
+                    }
                 },
                 cancellationToken).ConfigureAwait(false));
         }
 
         return results.ToArray();
     }
-
-    private string SingleRasterBandHistogramSql()
-        => $"""
-            SELECT (h).min AS bin_min, (h).max AS bin_max, (h).count AS bin_count
-            FROM (
-                SELECT ST_Histogram({_blocks.All("rd")}, @band, @binCount, false) AS h
-                FROM {_rasterDataTable} rd
-                WHERE rd.layer_id = @layerId AND rd.id = @rasterId
-            ) sub
-            """;
 
     private string MosaicBandHistogramSql(RasterMergeStrategy mergeStrategy)
         => $"""
@@ -167,7 +134,7 @@ internal sealed partial class PostgresRasterStore
         return Enumerable.Range(1, totalBands).ToArray();
     }
 
-    private async Task<RasterHistogram> ReadSingleBandHistogramAsync(
+    private static async Task<RasterHistogram> ReadSingleBandHistogramAsync(
         DbConnection connection,
         BandHistogramQuery query,
         CancellationToken cancellationToken)
@@ -178,24 +145,7 @@ internal sealed partial class PostgresRasterStore
         AddParameter(cmd, "@band", query.Band);
         AddParameter(cmd, "@binCount", query.BinCount);
 
-        try
-        {
-            return await ReadHistogramBinsAsync(cmd, query, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
-        {
-            // PostGIS ST_Histogram fails on uniform-value rasters; surface an empty
-            // histogram so the endpoint stays well-shaped instead of 500ing.
-            PostgresRasterLog.HistogramFailed(_logger, ex, query.LogTarget.LayerId, query.LogTarget.RasterId, query.Band);
-            return new RasterHistogram
-            {
-                Band = query.Band,
-                BinCount = 0,
-                Min = 0,
-                Max = 0,
-                Counts = Array.Empty<long>()
-            };
-        }
+        return await ReadHistogramBinsAsync(cmd, query, cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<RasterHistogram> ReadHistogramBinsAsync(

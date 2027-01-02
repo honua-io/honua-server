@@ -242,7 +242,7 @@ public sealed class PostgresWorkspaceStoreTests(PostgresFixture fixture)
 
     [IntegrationTest]
     public Task Artifact_PublicationGateSerializesFenceAndStorageAcrossAttempts()
-        => WithStoresAsync(async stores =>
+        => WithStoresAsync(async (stores, pids) =>
         {
             var workspace = await stores[0].CreateAsync(Workspace("owner", "scratch"));
             var old = Artifact(workspace.WorkspaceId, "result", "data:,old");
@@ -254,14 +254,28 @@ public sealed class PostgresWorkspaceStoreTests(PostgresFixture fixture)
                 await release.Task.WaitAsync(TimeSpan.FromSeconds(20), ct);
                 return true;
             });
-            await entered.Task.WaitAsync(TimeSpan.FromSeconds(20));
-            var newer = old with { ArtifactId = "new-attempt", Uri = "data:,new" };
-            var newWrite = stores[1].PublishAsync(newer, true, WorkspaceQuota.Default, _ => Task.FromResult(true));
-            release.SetResult();
+            Task<Artifact?> newWrite;
+            try
+            {
+                await entered.Task.WaitAsync(TimeSpan.FromSeconds(20));
+                var blockerPid = Volatile.Read(ref pids[0]);
+                Volatile.Write(ref pids[1], 0);
+                var newer = old with { ArtifactId = "new-attempt", Uri = "data:,new" };
+                newWrite = stores[1].PublishAsync(newer, true, WorkspaceQuota.Default, _ => Task.FromResult(true));
+                var blocked = await WaitUntilBlockedAsync(blockerPid, () => Volatile.Read(ref pids[1]), newWrite);
+                blocked.Should().BeTrue("the second publish attempt must block on the first writer's database lock");
+                newWrite.IsCompleted.Should().BeFalse("the second publish attempt must not complete before the first writer releases the gate");
+            }
+            finally
+            {
+                release.TrySetResult();
+            }
+
             await Task.WhenAll(oldWrite, newWrite);
-            (await stores[2].ListByWorkspaceAsync(workspace.WorkspaceId)).Should().ContainSingle().Which.Should().BeEquivalentTo(newer);
+            var expectedNewer = old with { ArtifactId = "new-attempt", Uri = "data:,new" };
+            (await stores[2].ListByWorkspaceAsync(workspace.WorkspaceId)).Should().ContainSingle().Which.Should().BeEquivalentTo(expectedNewer);
             (await stores[3].PublishAsync(old, true, WorkspaceQuota.Default, _ => Task.FromResult(false))).Should().BeNull();
-            (await stores[2].ListByWorkspaceAsync(workspace.WorkspaceId)).Should().ContainSingle().Which.Should().BeEquivalentTo(newer);
+            (await stores[2].ListByWorkspaceAsync(workspace.WorkspaceId)).Should().ContainSingle().Which.Should().BeEquivalentTo(expectedNewer);
             var empty = await stores[0].CreateAsync(Workspace("owner", "empty"));
             await stores[0].PublishAsync(old with { WorkspaceId = empty.WorkspaceId }, false, WorkspaceQuota.Default, _ => Task.FromResult(false));
             (await stores[1].ListByWorkspaceAsync(empty.WorkspaceId)).Should().BeEmpty();
@@ -291,7 +305,10 @@ public sealed class PostgresWorkspaceStoreTests(PostgresFixture fixture)
             (await stores[3].HasRetainedStreamAsync("gp/producer/a1/features/output.ndjson", "shared-volume")).Should().BeFalse();
         });
 
-    private async Task WithStoresAsync(Func<PostgresWorkspaceStore[], Task> action)
+    private Task WithStoresAsync(Func<PostgresWorkspaceStore[], Task> action)
+        => WithStoresAsync((stores, _) => action(stores));
+
+    private async Task WithStoresAsync(Func<PostgresWorkspaceStore[], int[], Task> action)
     {
         var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresWorkspaceStoreTests));
         try
@@ -306,19 +323,52 @@ public sealed class PostgresWorkspaceStoreTests(PostgresFixture fixture)
                 .WithTransaction().Build();
             upgrader.PerformUpgrade().Successful.Should().BeTrue();
             upgrader.PerformUpgrade().Successful.Should().BeTrue(); // Actual DbUp substitution and idempotence.
-            var stores = Enumerable.Range(0, 4).Select(_ =>
+            var pids = new int[4];
+            var stores = Enumerable.Range(0, 4).Select(index =>
             {
                 var provider = Substitute.For<IAdoNetDatabaseConnectionProvider>();
                 provider.OpenConnectionAsync(Arg.Any<CancellationToken>()).Returns(async call =>
-                    (DbConnection)await fixture.DataSource.OpenConnectionAsync(call.Arg<CancellationToken>()));
+                {
+                    var connection = await fixture.DataSource.OpenConnectionAsync(call.Arg<CancellationToken>());
+                    Volatile.Write(ref pids[index], connection.ProcessID);
+                    return (DbConnection)connection;
+                });
                 return new PostgresWorkspaceStore(provider, schema);
             }).ToArray();
-            await action(stores);
+            await action(stores, pids);
         }
         finally
         {
             await fixture.DropSchemaAsync(schema);
         }
+    }
+
+    private async Task<bool> WaitUntilBlockedAsync(int blockerPid, Func<int> readWaiterPid, Task waiterTask)
+    {
+        await using var observer = await fixture.DataSource.OpenConnectionAsync();
+        var deadline = DateTime.UtcNow.AddSeconds(20);
+        while (DateTime.UtcNow < deadline && !waiterTask.IsCompleted)
+        {
+            var waiterPid = readWaiterPid();
+            if (waiterPid > 0 && await IsBlockedByAsync(observer, blockerPid, waiterPid))
+            {
+                return true;
+            }
+
+            await Task.Delay(25);
+        }
+
+        return false;
+    }
+
+    private static async Task<bool> IsBlockedByAsync(NpgsqlConnection observer, int blockerPid, int waiterPid)
+    {
+        await using var command = new NpgsqlCommand(
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = @waiter AND @blocker = ANY(pg_blocking_pids(pid)))",
+            observer);
+        command.Parameters.AddWithValue("waiter", waiterPid);
+        command.Parameters.AddWithValue("blocker", blockerPid);
+        return await command.ExecuteScalarAsync() is true;
     }
 
     private static Workspace Workspace(string owner, string label) => new()

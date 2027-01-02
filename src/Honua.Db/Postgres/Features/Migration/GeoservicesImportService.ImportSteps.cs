@@ -184,11 +184,7 @@ internal sealed partial class GeoservicesImportService
                 invalidSourceGeometryTargetIds.UnionWith(batchInsert.InvalidSourceGeometryTargetIds ?? []);
                 if (batchInsert.Failed > 0)
                 {
-                    // Keep the (redacted) reason the database gave, so a rejected geometry or value
-                    // is diagnosable from the job rather than only from the server log.
-                    warnings.Add(batchInsert.FirstFailureReason is { } reason
-                        ? $"{label}: {batchInsert.Failed} features failed to insert; first rejection: {reason}"
-                        : $"{label}: {batchInsert.Failed} features failed to insert");
+                    warnings.Add(FormatBatchInsertFailureWarning(label, batchInsert));
                 }
             }
             var seenSourceObjectIds = new HashSet<long>();
@@ -836,6 +832,18 @@ internal sealed partial class GeoservicesImportService
             _ =>
                 $"{ImportCompatibilityCodes.GeoServicesImportFailed}: Import from ArcGIS service failed while {step}. {outcome}"
         };
+    }
+
+    internal static string FormatBatchInsertFailureWarning(string label, InsertFeaturesResult batchInsert)
+    {
+        var sample = batchInsert.FailedObjectIds.Count == 0
+            ? string.Empty
+            : batchInsert.Failed > batchInsert.FailedObjectIds.Count
+                ? $" (first failed source object IDs: {string.Join(", ", batchInsert.FailedObjectIds)}, ...)"
+                : $" (failed source object IDs: {string.Join(", ", batchInsert.FailedObjectIds)})";
+        return batchInsert.FirstFailureReason is { } reason
+            ? $"{label}: {batchInsert.Failed} features failed to insert{sample}; first rejection: {reason}"
+            : $"{label}: {batchInsert.Failed} features failed to insert{sample}";
     }
 
     private static bool IsDefiniteCommitRejection(Exception exception)

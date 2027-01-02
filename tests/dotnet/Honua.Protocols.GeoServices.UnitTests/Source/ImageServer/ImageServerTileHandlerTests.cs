@@ -379,7 +379,22 @@ public partial class ImageServerTileHandlerTests
 
     [UnitTest]
     [Operation(Operations.GetTile)]
-    public async Task GetImageTileAsync_NorthwestMosaicRule_ForwardsOrderingToStore()
+    public Task GetImageTileAsync_NorthwestMosaicRule_ForwardsOrderingToStore()
+    {
+        var method = ImageServerMosaicRule.ToMosaicMethodWireValue("NorthWest");
+        return AssertMosaicRuleForwardsOrderingAsync(
+            JsonSerializer.Serialize(new { mosaicMethod = method }),
+            RasterMosaicOrdering.Northwest);
+    }
+
+    [UnitTest]
+    [Operation(Operations.GetTile)]
+    public Task GetImageTileAsync_AcquisitionDateAscendingMosaicRule_ForwardsAcquisitionOldestOrderingToStore()
+        => AssertMosaicRuleForwardsOrderingAsync(
+            "{\"mosaicMethod\":\"esriMosaicAttribute\",\"sortField\":\"AcquisitionDate\",\"ascending\":true}",
+            RasterMosaicOrdering.AcquisitionOldest);
+
+    private async Task AssertMosaicRuleForwardsOrderingAsync(string rule, RasterMosaicOrdering expectedOrdering)
     {
         var first = CreateTestRasterInfo() with { Id = 10 };
         var second = CreateTestRasterInfo() with { Id = 20 };
@@ -391,14 +406,13 @@ public partial class ImageServerTileHandlerTests
             .Returns(new RasterResult { Data = [0x89], ContentType = "image/png", Width = 256, Height = 256, Srid = 3857 });
 
         var context = CreateImageServerContext();
-        var method = ImageServerMosaicRule.ToMosaicMethodWireValue("NorthWest");
-        var rule = JsonSerializer.Serialize(new { mosaicMethod = method });
         context.Request.QueryString = new QueryString($"?mosaicRule={Uri.EscapeDataString(rule)}");
 
         var result = await _handler.GetImageTileAsync(context, 1, 0, 0, 0, "png");
 
         result.Should().BeOfType<FileContentHttpResult>();
-        capturedRequest.Ordering.Should().Be(RasterMosaicOrdering.Northwest);
+        capturedRequest.MergeStrategy.Should().Be(RasterMergeStrategy.Newest);
+        capturedRequest.Ordering.Should().Be(expectedOrdering);
         capturedRequest.RasterIds.Should().Equal(10, 20);
     }
 

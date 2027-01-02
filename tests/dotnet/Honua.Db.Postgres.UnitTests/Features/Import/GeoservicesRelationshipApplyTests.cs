@@ -2,9 +2,11 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using System.Reflection;
 using FluentAssertions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Migration.Abstractions;
 using Honua.Core.Features.Migration.Domain;
 using Honua.Core.Features.FileImport.Domain;
@@ -502,6 +504,117 @@ public sealed class GeoservicesRelationshipApplyTests
         };
 
         PostgresMigrationCatalogWriter.ResolveRelationshipId(request).Should().Be(3);
+    }
+
+    [UnitTest]
+    public async Task ApplyRelationshipGraphPatchAsync_NonCompositeSharedSourceIdAcrossOrigins_RetainsBothOutcomes()
+    {
+        var graph = new MetadataV2Graph
+        {
+            Revision = 1,
+            Resources =
+            [
+                new MetadataV2Object
+                {
+                    Metadata = new MetadataV2ObjectMetadata { Id = "res-layer-10", Name = "layer-10" },
+                    SchemaFields = [new MetadataV2Field { Name = "Join_ID", Type = MetadataV2FieldType.Integer }]
+                },
+                new MetadataV2Object
+                {
+                    Metadata = new MetadataV2ObjectMetadata { Id = "res-layer-11", Name = "layer-11" },
+                    SchemaFields = [new MetadataV2Field { Name = "Join_ID", Type = MetadataV2FieldType.Integer }]
+                }
+            ]
+        };
+        var store = new SingleSnapshotGraphStore(new MetadataV2GraphSnapshot(graph, "etag-1", DateTimeOffset.UnixEpoch));
+        MigrationRelationshipApplyRequest[] requests =
+        [
+            BuildSimpleReciprocalRequest(10, 11, "esriRelRoleOrigin"),
+            BuildSimpleReciprocalRequest(11, 10, "esriRelRoleDestination")
+        ];
+
+        var outcomes = await PostgresMigrationCatalogWriter.ApplyRelationshipGraphPatchAsync(
+            store,
+            requests,
+            CancellationToken.None);
+
+        outcomes.Should().HaveCount(2);
+        outcomes.Values.Should().Contain(o => o.Message.Contains("res-layer-10", StringComparison.Ordinal));
+        outcomes.Values.Should().Contain(o => o.Message.Contains("res-layer-11", StringComparison.Ordinal));
+    }
+
+    [UnitTest]
+    public void MaterializeRelationshipOutcomes_NonCompositeSharedSourceIdAcrossOrigins_PreservesDistinctTargetRefs()
+    {
+        MigrationRelationshipApplyRequest[] requests =
+        [
+            BuildSimpleReciprocalRequest(10, 11, "esriRelRoleOrigin"),
+            BuildSimpleReciprocalRequest(11, 10, "esriRelRoleDestination")
+        ];
+        var outcomeKeyMethod = typeof(PostgresMigrationCatalogWriter).GetMethod(
+            "RelationshipScope",
+            BindingFlags.NonPublic | BindingFlags.Static,
+            [typeof(MigrationRelationshipApplyRequest)])!;
+        var materializeMethod = typeof(PostgresMigrationCatalogWriter).GetMethod(
+            "MaterializeRelationshipOutcomes",
+            BindingFlags.NonPublic | BindingFlags.Static)!;
+
+        var decisions = new Dictionary<string, MigrationRelationshipApplyOutcome>(StringComparer.Ordinal);
+        foreach (var req in requests)
+        {
+            var key = (string)outcomeKeyMethod.Invoke(null, [req])!;
+            decisions[key] = new MigrationRelationshipApplyOutcome
+            {
+                SourceRelationshipId = req.SourceRelationshipId,
+                Outcome = MigrationCatalogWriteOutcome.Created,
+                Message = $"applied-{req.OriginLayerId}",
+                TargetRelationshipRef = $"rel-{req.OriginLayerId}-0"
+            };
+        }
+
+        var materialized = (MigrationRelationshipApplyOutcome[])materializeMethod.Invoke(null, [requests, decisions])!;
+
+        materialized.Select(static o => o.TargetRelationshipRef).Should().Equal("rel-10-0", "rel-11-0");
+        materialized.Select(static o => o.Message).Should().Equal("applied-10", "applied-11");
+    }
+
+    private static MigrationRelationshipApplyRequest BuildSimpleReciprocalRequest(
+        int originLayerId,
+        int relatedLayerId,
+        string role)
+        => new()
+        {
+            SourceRelationshipId = "0",
+            GeoServicesRelationshipId = 0,
+            Name = "Reciprocal",
+            OriginLayerId = originLayerId,
+            RelatedLayerId = relatedLayerId,
+            OriginKeyField = "Join_ID",
+            DestinationKeyField = "Join_ID",
+            Role = role,
+            Cardinality = "1:N",
+            Composite = false
+        };
+
+    private sealed class SingleSnapshotGraphStore(MetadataV2GraphSnapshot snapshot) : IMetadataV2GraphStore
+    {
+        public ValueTask<MetadataV2GraphSnapshot> GetCurrentAsync(CancellationToken cancellationToken = default)
+            => ValueTask.FromResult(snapshot);
+
+        public ValueTask<MetadataV2GraphSnapshot?> GetByRevisionAsync(long revision, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<MetadataV2GraphSnapshot> SaveAsync(
+            MetadataV2Graph graph,
+            string? expectedEtag,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult(new MetadataV2GraphSnapshot(graph, "saved", DateTimeOffset.UnixEpoch));
+
+        public Task<MetadataV2GraphSnapshot> ActivateRevisionAsync(
+            long revision,
+            string? expectedCurrentEtag,
+            CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
     }
 
     private sealed class NoopHandler : HttpMessageHandler

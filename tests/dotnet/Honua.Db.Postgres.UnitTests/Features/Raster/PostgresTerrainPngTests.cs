@@ -142,6 +142,29 @@ public sealed class PostgresTerrainPngTests
     }
 
     [UnitTest]
+    public async Task GetTerrainRgbTileAsync_PolarGeographicDem_ClipsWebMercatorFootprintBeforeTransform()
+    {
+        var executedSql = new List<string>();
+        var connectionProvider = CreateSequencedConnectionProvider(executedSql, [1L]);
+        var crsRegistry = Substitute.For<ICrsRegistry>();
+        crsRegistry.IsSridSupportedAsync(4326, Arg.Any<CancellationToken>()).Returns(true);
+        var rasterStore = Substitute.For<IRasterStore>();
+        rasterStore.ListRastersAsync(1, Arg.Any<CancellationToken>())
+            .Returns([new RasterInfo { Id = 1, LayerId = 1, Name = "polar-4326", Width = 10, Height = 10, BandCount = 1, Srid = 4326, PixelType = "32BF" }]);
+
+        var service = new PostgresTerrainTileService(
+            connectionProvider, crsRegistry, rasterStore, NullLogger<PostgresTerrainTileService>.Instance);
+
+        await service.GetTerrainRgbTileAsync(new TerrainTileRequest { LayerId = 1, Z = 0, X = 0, Y = 0 });
+
+        executedSql.Should().HaveCount(2);
+        executedSql[1].Should().Contain("ST_ClipByBox2D(ST_Envelope(g), ST_MakeEnvelope(-180, -85.0511287798066, 180, 85.0511287798066, 4326))");
+        executedSql[1].Should().Contain("ST_ClipByBox2D(g, ST_MakeEnvelope(-180, -85.0511287798066, 180, 85.0511287798066, 4326))");
+        executedSql[1].Should().NotContain("ST_Intersection(");
+        executedSql[1].Should().NotContain("ST_Transform(r.convex_hull, 3857)");
+    }
+
+    [UnitTest]
     public async Task GetGeographicElevationGridAsync_ProjectedCrsAtLowZoom_TransformsRasterHullInsteadOfTileBounds()
     {
         var executedSql = new List<string>();
@@ -168,11 +191,55 @@ public sealed class PostgresTerrainPngTests
 
         result.IsAllNoData.Should().BeTrue();
         executedSql.Should().ContainSingle();
-        executedSql[0].Should().Contain("ST_Transform(convex_hull, 4326)");
+        executedSql[0].Should().Contain("ST_Segmentize");
+        executedSql[0].Should().Contain("ST_WrapX(s, 180.0, -360.0)");
+        executedSql[0].Should().NotContain("ST_Transform(convex_hull, 4326)");
         executedSql[0].Should().NotContain("ST_Transform(tb.geom_4326, srid)");
     }
 
-    private sealed class RecordingConnection(List<string> sql) : System.Data.Common.DbConnection
+    [UnitTest]
+    public async Task GetGeographicElevationGridAsync_ProjectedCrsSampling_UsesDensifiedSplitFootprintForHullEnvelope()
+    {
+        var executedSql = new List<string>();
+        var connectionProvider = CreateSequencedConnectionProvider(executedSql, [1L]);
+        var crsRegistry = Substitute.For<ICrsRegistry>();
+        crsRegistry.IsSridSupportedAsync(32632, Arg.Any<CancellationToken>()).Returns(true);
+        var rasterStore = Substitute.For<IRasterStore>();
+        rasterStore.ListRastersAsync(1, Arg.Any<CancellationToken>())
+            .Returns([new RasterInfo { Id = 1, LayerId = 1, Name = "utm-32n", Width = 10, Height = 10, BandCount = 1, Srid = 32632, PixelType = "32BF" }]);
+
+        var service = new PostgresTerrainTileService(
+            connectionProvider, crsRegistry, rasterStore, NullLogger<PostgresTerrainTileService>.Instance);
+
+        await service.GetGeographicElevationGridAsync(new TerrainGeographicGridRequest
+        {
+            LayerId = 1,
+            Z = 0,
+            X = 0,
+            Y = 0,
+            GridSize = 2
+        });
+
+        executedSql.Should().HaveCount(2);
+        executedSql[1].Should().Contain("ST_Segmentize");
+        executedSql[1].Should().Contain("ST_WrapX(s, 180.0, -360.0)");
+        executedSql[1].Should().NotContain("ST_Transform(r.convex_hull, 4326)");
+    }
+
+    private static IAdoNetDatabaseConnectionProvider CreateSequencedConnectionProvider(List<string> sql, long[] candidateRasterIds)
+    {
+        var queryIndex = 0;
+        var connectionProvider = Substitute.For<IAdoNetDatabaseConnectionProvider>();
+        connectionProvider.OpenConnectionAsync(Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                var idsForCall = queryIndex++ == 0 ? candidateRasterIds : [];
+                return new RecordingConnection(sql, idsForCall);
+            });
+        return connectionProvider;
+    }
+
+    private sealed class RecordingConnection(List<string> sql, long[]? rasterIds = null) : System.Data.Common.DbConnection
     {
         private string _connectionString = string.Empty;
         [AllowNull]
@@ -186,10 +253,10 @@ public sealed class PostgresTerrainPngTests
         public override void Open() { }
         protected override System.Data.Common.DbTransaction BeginDbTransaction(System.Data.IsolationLevel isolationLevel)
             => throw new NotSupportedException();
-        protected override System.Data.Common.DbCommand CreateDbCommand() => new RecordingCommand(sql);
+        protected override System.Data.Common.DbCommand CreateDbCommand() => new RecordingCommand(sql, rasterIds ?? []);
     }
 
-    private sealed class RecordingCommand(List<string> sql) : System.Data.Common.DbCommand
+    private sealed class RecordingCommand(List<string> sql, long[] rasterIds) : System.Data.Common.DbCommand
     {
         private readonly System.Data.Common.DbParameterCollection _parameters = new RecordingParameterCollection();
         private string _commandText = string.Empty;
@@ -210,7 +277,17 @@ public sealed class PostgresTerrainPngTests
         protected override System.Data.Common.DbDataReader ExecuteDbDataReader(System.Data.CommandBehavior behavior)
         {
             sql.Add(CommandText);
-            return new System.Data.DataTable().CreateDataReader();
+            var table = new System.Data.DataTable();
+            if (rasterIds.Length > 0)
+            {
+                table.Columns.Add("id", typeof(long));
+                foreach (var id in rasterIds)
+                {
+                    table.Rows.Add(id);
+                }
+            }
+
+            return table.CreateDataReader();
         }
     }
 

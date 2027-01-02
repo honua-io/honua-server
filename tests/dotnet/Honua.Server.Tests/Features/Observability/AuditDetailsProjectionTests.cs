@@ -90,4 +90,61 @@ public sealed class AuditDetailsProjectionTests
         document.RootElement.GetProperty("mode").GetString().Should().Be("AutoApply");
         document.RootElement.GetProperty("killSwitchEnabled").GetBoolean().Should().BeFalse();
     }
+
+    [UnitTest]
+    public void Project_AutonomyPolicyChangeWithControlCharactersInReason_RemainsParsable()
+    {
+        const string reason = "line1\nline2\t\"quoted\"\r\n\u0001ctrl";
+        var record = new AuditEventRecord
+        {
+            AuditId = 13,
+            Timestamp = DateTimeOffset.UtcNow,
+            EventType = AuditEventType.ConfigChange,
+            Actor = "admin",
+            ActorType = AuditActorType.UserId,
+            ResourceType = "ops_autonomy_policy",
+            ResourceId = "alert-dispatch-backlog",
+            Action = "ops.autonomy.policy_changed",
+            Outcome = AuditOutcome.Success,
+            CorrelationId = "alert-dispatch-backlog",
+            Details = PostgresOpsAutonomyPolicyStore.BuildPolicyAuditDetails(
+                new OpsAutonomyPolicy { Rule = "alert-dispatch-backlog", Mode = OpsAutonomyMode.ProposeOnly },
+                new OpsAutonomyPolicy { Rule = "alert-dispatch-backlog", Mode = OpsAutonomyMode.AutoApply },
+                reason),
+        };
+
+        var projected = AuditDetailsProjection.Project(record);
+        projected.Should().NotBeNullOrWhiteSpace();
+        using var document = JsonDocument.Parse(projected!);
+        document.RootElement.GetProperty("rule").GetString().Should().Be("alert-dispatch-backlog");
+        document.RootElement.GetProperty("mode").GetString().Should().Be("AutoApply");
+    }
+
+    [UnitTest]
+    public void Project_AutonomySettingsChangeWithControlCharactersInReason_RemainsParsable()
+    {
+        const string reason = "stop\nwith\ttab\r\n\u0002ctrl";
+        var record = new AuditEventRecord
+        {
+            AuditId = 14,
+            Timestamp = DateTimeOffset.UtcNow,
+            EventType = AuditEventType.ConfigChange,
+            Actor = "admin",
+            ActorType = AuditActorType.UserId,
+            ResourceType = "ops_autonomy_policy",
+            ResourceId = "global",
+            Action = "ops.autonomy.policy_changed",
+            Outcome = AuditOutcome.Success,
+            CorrelationId = "global",
+            Details = PostgresOpsAutonomyPolicyStore.BuildSettingsAuditDetails(
+                new OpsAutonomySettings { KillSwitchEnabled = false },
+                new OpsAutonomySettings { KillSwitchEnabled = true },
+                reason),
+        };
+
+        var projected = AuditDetailsProjection.Project(record);
+        projected.Should().NotBeNullOrWhiteSpace();
+        using var document = JsonDocument.Parse(projected!);
+        document.RootElement.GetProperty("killSwitchEnabled").GetBoolean().Should().BeTrue();
+    }
 }

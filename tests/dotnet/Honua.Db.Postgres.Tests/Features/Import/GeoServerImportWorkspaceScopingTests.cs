@@ -4,6 +4,7 @@
 using System.Data;
 using System.Data.Common;
 using System.Net;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
@@ -156,36 +157,124 @@ public sealed class GeoServerImportWorkspaceScopingTests
     [Fact]
     public async Task ImportConfigurationAsync_WhenCrossWorkspaceWriteRejected_LogsEvidence()
     {
-        // This test verifies the defensive write-site guard: we construct a request
-        // that exercises the filtering path for 'ops' and observe that the rejection
-        // log channel is wired up by ensuring the LoggerMessage attribute (event 8018)
-        // exists on the service. We do this by reflecting over the partial Log class
-        // and asserting the diagnostic event exists, because the happy-path filter
-        // already prevents the write from reaching the guard.
         var logger = new RecordingLogger();
-        var fixture = LoadFixture("CatalogApplySlice");
         var publisher = new RecordingLayerPublishingService();
         var catalogWriter = new RecordingMigrationCatalogWriter();
+        var service = CreateService(new FixtureHttpHandler(new Dictionary<string, string>()), publisher, catalogWriter, logger);
+        var filteredResources = CreateOutOfScopeFilteredResources("ops", "team-b");
         var request = new GeoServerImportRequest
         {
-            GeoServerRestUrl = fixture.ServiceUrl,
+            GeoServerRestUrl = "https://example.com/geoserver/rest",
             TargetHonuaUrl = "https://honua.example.test",
             DryRun = false,
             ApplyMode = true,
             AutoPublishLayers = true,
-            WorkspaceNames = new[] { "ops" },
+            WorkspaceNames = ["ops"],
             RequestTimeoutSeconds = 5
         };
 
-        var result = await CreateService(new FixtureHttpHandler(fixture.Responses), publisher, catalogWriter, logger)
-            .ImportConfigurationAsync(request);
+        var workspaceResults = await InvokeWorkspaceGuardAsync(service, filteredResources, request);
+        var layerGroupResult = await InvokeStepGuardAsync(service, CreateReadyStep("layer-group", "layergroup:team-b:ops-base"), CreateStepScope(filteredResources, request));
+        var layerResult = await InvokeStepGuardAsync(service, CreateReadyStep("layer", "layer:team-b:soils"), CreateStepScope(filteredResources, request));
 
-        result.Success.Should().BeTrue();
-        catalogWriter.Requests.Select(r => r.ServiceName).Should().Contain("ops");
-        // The filter excludes 'team-b' before the apply loop runs, so the guard does
-        // not fire on the happy path. Verify 'ops' was applied while 'team-b' was never written.
-        catalogWriter.Requests.Should().NotContain(r =>
-            r.ServiceName.Contains("team-b", StringComparison.OrdinalIgnoreCase));
+        workspaceResults.Should().ContainSingle().Which.Outcome.Should().Be("manual-review");
+        layerGroupResult.Outcome.Should().Be("manual-review");
+        layerResult.Outcome.Should().Be("manual-review");
+        catalogWriter.Requests.Should().BeEmpty();
+
+        var rejectedEntries = logger.Entries.Where(static entry => entry.EventId.Id == 8018).ToArray();
+        rejectedEntries.Should().HaveCount(3);
+        rejectedEntries.Should().OnlyContain(static entry =>
+            entry.Level == LogLevel.Warning &&
+            entry.EventId.Name == "WorkspaceWriteRejected" &&
+            entry.Message.Contains("team-b", StringComparison.Ordinal));
+        rejectedEntries.Select(static entry => entry.Message).Should().Contain(m => m.Contains("write: workspace owned by", StringComparison.Ordinal));
+        rejectedEntries.Select(static entry => entry.Message).Should().Contain(m => m.Contains("write: layer-group owned by", StringComparison.Ordinal));
+        rejectedEntries.Select(static entry => entry.Message).Should().Contain(m => m.Contains("write: layer owned by", StringComparison.Ordinal));
+    }
+
+    private static object CreateOutOfScopeFilteredResources(string scopedWorkspace, string rejectedWorkspace)
+    {
+        var type = typeof(GeoServerImportService).GetNestedType("FilteredResources", BindingFlags.NonPublic)!;
+        var instance = Activator.CreateInstance(type)!;
+        type.GetProperty("Workspaces")!.SetValue(instance, new[] { new GeoServerWorkspaceInfo { Name = rejectedWorkspace } });
+        type.GetProperty("ScopedWorkspaceNames")!.SetValue(instance, new HashSet<string>(StringComparer.OrdinalIgnoreCase) { scopedWorkspace });
+        return instance;
+    }
+
+    private static object CreateStepScope(object filteredResources, GeoServerImportRequest request)
+    {
+        var type = typeof(GeoServerImportService).GetNestedType("ApplyStepScope", BindingFlags.NonPublic)!;
+        var instance = Activator.CreateInstance(type)!;
+        type.GetProperty("FilteredResources")!.SetValue(instance, filteredResources);
+        type.GetProperty("Request")!.SetValue(instance, request);
+        type.GetProperty("LayersById")!.SetValue(instance, new Dictionary<string, GeoServerLayerInfo>(StringComparer.Ordinal)
+        {
+            ["layer:team-b:soils"] = new GeoServerLayerInfo { Name = "soils", WorkspaceName = "team-b" }
+        });
+        type.GetProperty("DataStoresByKey")!.SetValue(
+            instance,
+            Array.Empty<GeoServerDataStoreInfo>().ToLookup(static store => store.Name, StringComparer.OrdinalIgnoreCase));
+        type.GetProperty("CollidingServiceNames")!.SetValue(instance, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        type.GetProperty("LayerGroupsById")!.SetValue(instance, new Dictionary<string, GeoServerLayerGroupInfo>(StringComparer.Ordinal)
+        {
+            ["layergroup:team-b:ops-base"] = new GeoServerLayerGroupInfo { Name = "ops-base", WorkspaceName = "team-b" }
+        });
+        type.GetProperty("PublishedLayerIdsBySourceId")!.SetValue(instance, new Dictionary<string, int>(StringComparer.Ordinal));
+        return instance;
+    }
+
+    private static MigrationApplyPlanStep CreateReadyStep(string kind, string sourceId) => new()
+    {
+        Sequence = 1,
+        StepId = $"{kind}:{sourceId}",
+        SourceId = sourceId,
+        Kind = kind,
+        Action = "apply",
+        Disposition = "ready",
+        Compatibility = new MigrationCompatibilityAssessment { Level = "compatible", Reason = "Ready for apply." }
+    };
+
+    private static Task<IReadOnlyList<MigrationApplyExecutionStepResult>> InvokeWorkspaceGuardAsync(
+        GeoServerImportService service,
+        object filteredResources,
+        GeoServerImportRequest request)
+    {
+        var method = typeof(GeoServerImportService).GetMethod("ApplyWorkspaceCatalogStepsAsync", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        var emptyPlan = new MigrationApplyPlanArtifact
+        {
+            SourceKind = "geoserver-rest",
+            Source = new MigrationSourceIdentity { DisplayName = "GeoServer", BaseUrl = request.GeoServerRestUrl },
+            ReplayToken = "sha256:0",
+            PlanFingerprint = "sha256:0",
+            Summary = new MigrationApplyPlanSummary()
+        };
+        return (Task<IReadOnlyList<MigrationApplyExecutionStepResult>>)method.Invoke(
+            service, [CreateWorkspaceApplyContext(filteredResources, request, emptyPlan), CancellationToken.None])!;
+    }
+
+    private static object CreateWorkspaceApplyContext(
+        object filteredResources,
+        GeoServerImportRequest request,
+        MigrationApplyPlanArtifact plan)
+    {
+        var type = typeof(GeoServerImportService).GetNestedType("WorkspaceCatalogApplyContext", BindingFlags.NonPublic)!;
+        var instance = Activator.CreateInstance(type)!;
+        type.GetProperty("FilteredResources")!.SetValue(instance, filteredResources);
+        type.GetProperty("Request")!.SetValue(instance, request);
+        type.GetProperty("ApplyPlan")!.SetValue(instance, plan);
+        type.GetProperty("CollidingServiceNames")!.SetValue(instance, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        return instance;
+    }
+
+    private static Task<MigrationApplyExecutionStepResult> InvokeStepGuardAsync(
+        GeoServerImportService service,
+        MigrationApplyPlanStep step,
+        object stepScope)
+    {
+        var method = typeof(GeoServerImportService).GetMethod("ExecuteApplyStepAsync", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        return (Task<MigrationApplyExecutionStepResult>)method.Invoke(
+            service, [step, stepScope, CancellationToken.None])!;
     }
 
     [Collection("Database")]

@@ -20,6 +20,7 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Shared.Models;
 using Honua.Db.Postgres.Features.Migration;
 using Honua.Db.Postgres.Features.FileImport;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 
@@ -414,21 +415,36 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
         HttpMessageHandler handler,
         ILayerPublishingService? layerPublishingService = null,
         IMigrationCatalogWriter? catalogWriter = null)
+        => CreateService(handler, new ApplyServiceParts(layerPublishingService, catalogWriter, NullLogger<GeoServerImportService>.Instance));
+
+    private static GeoServerImportService CreateService(HttpMessageHandler handler, ApplyServiceParts parts)
     {
-        var httpClient = new HttpClient(handler);
         var restClient = new GeoServerRestClient(
-            httpClient,
+            new HttpClient(handler),
             NullLogger<GeoServerRestClient>.Instance,
             (_, _) => Task.FromResult(new[] { IPAddress.Parse("93.184.216.34") }));
+        return new GeoServerImportService(
+            restClient,
+            parts.Publisher is null && parts.CatalogWriter is null
+                ? new Mock<IDatabaseConnectionProvider>(MockBehavior.Strict).Object
+                : CreateConnectionProvider(),
+            CreateCrsRegistry(),
+            parts.Logger,
+            layerPublishingService: parts.Publisher,
+            catalogWriter: parts.CatalogWriter);
+    }
+
+    private static IDatabaseConnectionProvider CreateConnectionProvider()
+    {
         var connectionProvider = new Mock<IDatabaseConnectionProvider>(MockBehavior.Strict);
+        connectionProvider.Setup(provider => provider.GetConnectionString())
+            .Returns("Host=localhost;Database=honua");
+        return connectionProvider.Object;
+    }
+
+    private static ICrsRegistry CreateCrsRegistry()
+    {
         var crsRegistry = new Mock<ICrsRegistry>(MockBehavior.Strict);
-
-        if (layerPublishingService != null || catalogWriter != null)
-        {
-            connectionProvider.Setup(provider => provider.GetConnectionString())
-                .Returns("Host=localhost;Database=honua");
-        }
-
         crsRegistry.Setup(registry => registry.ResolveBySridAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .Returns((int srid, CancellationToken _) => new ValueTask<CrsDefinition?>(
                 srid switch
@@ -437,15 +453,13 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
                     4326 => new CrsDefinition("http://www.opengis.net/def/crs/EPSG/0/4326", 4326, AxisOrder.EastNorth, true),
                     _ => null
                 }));
-
-        return new GeoServerImportService(
-            restClient,
-            connectionProvider.Object,
-            crsRegistry.Object,
-            NullLogger<GeoServerImportService>.Instance,
-            layerPublishingService: layerPublishingService,
-            catalogWriter: catalogWriter);
+        return crsRegistry.Object;
     }
+
+    private sealed record ApplyServiceParts(
+        ILayerPublishingService? Publisher,
+        IMigrationCatalogWriter? CatalogWriter,
+        ILogger<GeoServerImportService> Logger);
 
     private sealed record FixtureScenario(string ServiceUrl, IReadOnlyDictionary<string, string> Responses);
 

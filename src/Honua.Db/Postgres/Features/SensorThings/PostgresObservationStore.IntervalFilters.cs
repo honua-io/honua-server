@@ -86,6 +86,12 @@ internal sealed partial class PostgresObservationStore
                 return binary.Operator == BinaryOperator.In ? any : $"(NOT {any})";
             }
 
+            if (binary.Operator is BinaryOperator.Equal or BinaryOperator.NotEqual
+                && TryResolveNullIntervalOperand(binary, context) is { } nullInterval)
+            {
+                return $"({IntervalPresenceSql(nullInterval, context)}) IS {(binary.Operator == BinaryOperator.NotEqual ? "NOT " : string.Empty)}NULL";
+            }
+
             var left = TranslateTimeBounds(binary.Left, context);
             var right = TranslateTimeBounds(binary.Right, context);
             return binary.Operator switch
@@ -99,6 +105,14 @@ internal sealed partial class PostgresObservationStore
                 _ => throw IntervalNeedsComparison()
             };
         }
+
+        private PropertyReference? TryResolveNullIntervalOperand(BinaryExpression binary, FilterTranslationContext context) =>
+            (binary.Left, binary.Right) switch
+            {
+                (PropertyReference property, Literal { Type: LiteralType.Null }) when IsInterval(property, context) => property,
+                (Literal { Type: LiteralType.Null }, PropertyReference property) when IsInterval(property, context) => property,
+                _ => null
+            };
 
         private static string EqualBoundsSql(TimeBounds left, TimeBounds right) =>
             $"({left.Start} = {right.Start} AND {left.End} = {right.End})";

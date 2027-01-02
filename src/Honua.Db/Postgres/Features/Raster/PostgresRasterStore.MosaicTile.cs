@@ -59,21 +59,74 @@ internal sealed partial class PostgresRasterStore
         var display = BuildTileDisplayRasterExpression(
             target.Plan.TileExpression, "(SELECT rast FROM tile_ref)", request.Format, target.Plan.StretchBounds,
             RecordedAlphaSql.For(_rasterDataTable, "layer_id = @layerId AND id = ANY(@rasterIds)"));
-        var source = BuildOrderedMosaicTileSourceSelect(target.Cols, target.Rows, (orderingSql.SourceCols, orderingSql.Joins));
+        var source = BuildOrderedMosaicTileSourceSelect(target.Cols, target.Rows, orderingSql);
         var header = RasterCorrectedNearestSql.MetadataHeader("original", "(SELECT rast FROM tile_ref)");
         var restored = RasterCorrectedNearestSql.RestoreUndeclaredNoData("rast", "source");
         return $"""
             WITH requested AS (SELECT unnest(@rasterIds) AS raster_id),
             {BuildMosaicTileBoundsCte(request.Window)},
             source AS ({source}),
-            metadata_source AS (SELECT {header} AS rast, id, created_at, effective_acquisition{orderingSql.MetaCols} FROM source WHERE rast IS NOT NULL),
-            tile_metadata_raw AS (SELECT {aggregate} AS rast FROM metadata_source),
+            metadata_source AS (SELECT {header} AS rast, id FROM source WHERE rast IS NOT NULL),
+            tile_metadata_raw AS ({WidestMosaicTileMetadataRawSql}),
             tile_metadata AS (SELECT {restored} AS rast FROM tile_metadata_raw),
             merged AS (SELECT {aggregate} AS rast FROM source WHERE rast IS NOT NULL)
             SELECT ST_AsGDALRaster({display}, '{target.Plan.TileFormat}'{target.Plan.TileCreationOptions}) AS data
             FROM merged WHERE rast IS NOT NULL
             """;
     }
+
+    private const string PixelTypeRankSql = """
+        CASE m.pixeltype
+            WHEN '1BB' THEN 1 WHEN '2BUI' THEN 2 WHEN '4BUI' THEN 3
+            WHEN '8BUI' THEN 4 WHEN '8BSI' THEN 5 WHEN '16BUI' THEN 6
+            WHEN '16BSI' THEN 7 WHEN '32BUI' THEN 8 WHEN '32BSI' THEN 9
+            WHEN '32BF' THEN 10 WHEN '64BF' THEN 11 ELSE 12
+        END
+        """;
+
+    private const string WidestMosaicTileMetadataRawSql = $"""
+        SELECT ST_AddBand(
+                   ST_MakeEmptyRaster(first_meta.rast),
+                   ARRAY(
+                       SELECT ROW(NULL, band_meta.pixeltype, COALESCE(band_meta.nodatavalue, 0), band_meta.nodatavalue)::addbandarg
+                       FROM generate_series(1, ST_NumBands(first_meta.rast)) AS band(n)
+                       CROSS JOIN LATERAL (
+                           SELECT CASE
+                                      WHEN bool_or(m.pixeltype = '64BF') THEN '64BF'
+                                      WHEN bool_or(m.pixeltype = '32BF')
+                                       AND bool_or(m.pixeltype IN ('32BUI', '32BSI')) THEN '64BF'
+                                      WHEN bool_or(m.pixeltype = '32BF') THEN '32BF'
+                                      WHEN bool_or(m.pixeltype IN ('8BSI', '16BSI', '32BSI'))
+                                       AND bool_or(m.pixeltype IN ('1BB', '2BUI', '4BUI', '8BUI', '16BUI', '32BUI'))
+                                          THEN CASE
+                                                   WHEN max(CASE m.pixeltype
+                                                                WHEN '32BSI' THEN 32 WHEN '32BUI' THEN 32
+                                                                WHEN '16BSI' THEN 16 WHEN '16BUI' THEN 16
+                                                                ELSE 8 END) >= 32 THEN '64BF'
+                                                   WHEN max(CASE m.pixeltype
+                                                                WHEN '16BSI' THEN 16 WHEN '16BUI' THEN 16
+                                                                ELSE 8 END) >= 16 THEN '32BSI'
+                                                   ELSE '16BSI'
+                                               END
+                                      ELSE (array_agg(m.pixeltype ORDER BY {PixelTypeRankSql} DESC, ms.id ASC))[1]
+                                  END AS pixeltype,
+                                  (array_agg(m.nodatavalue ORDER BY {PixelTypeRankSql} DESC, ms.id ASC)
+                                      FILTER (WHERE m.nodatavalue IS NOT NULL))[1] AS nodatavalue
+                           FROM metadata_source ms,
+                                LATERAL ST_BandMetadata(ms.rast, band.n) m
+                           WHERE ms.rast IS NOT NULL AND band.n <= ST_NumBands(ms.rast)
+                       ) AS band_meta
+                       ORDER BY band.n
+                   )
+               ) AS rast
+        FROM (
+            SELECT rast
+            FROM metadata_source
+            WHERE rast IS NOT NULL
+            ORDER BY id ASC
+            LIMIT 1
+        ) AS first_meta
+        """;
 
     private static string BuildMosaicTileBoundsCte(RasterTileWindow? window)
         => window is { } tileWindow
@@ -110,24 +163,23 @@ internal sealed partial class PostgresRasterStore
         AddParameter(command, "@row", request.Row);
     }
 
-    private (string MetaCols, string SourceCols, string Joins) MosaicTileOrderingSql(RasterMosaicExpressionOptions options)
+    private (string SourceCols, string Joins) MosaicTileOrderingSql(RasterMosaicExpressionOptions options)
     {
         if (options.Ordering == RasterMosaicOrdering.Attribute
             && options.AttributeSort is { } sort
             && !string.Equals(sort.Column, "id", StringComparison.OrdinalIgnoreCase))
         {
-            return ($", {sort.Column}", $",\n                   rd.{sort.Column} AS {sort.Column}", string.Empty);
+            return ($",\n                   rd.{sort.Column} AS {sort.Column}", string.Empty);
         }
 
         if (options.Ordering == RasterMosaicOrdering.Nadir)
         {
             return (
-                ", off_nadir",
                 ",\n                   NULLIF(COALESCE(sm.exterior_orientation->>'offNadirAngle', sm.exterior_orientation->>'off_nadir_angle'), '')::double precision AS off_nadir",
                 $" LEFT JOIN {_rasterSensorMetadataTable} sm ON sm.raster_data_id = rd.id");
         }
 
-        return (string.Empty, string.Empty, string.Empty);
+        return (string.Empty, string.Empty);
     }
 
     private string BuildOrderedMosaicTileSourceSelect(int columns, int rows, (string ExtraCols, string ExtraJoins) ordering)

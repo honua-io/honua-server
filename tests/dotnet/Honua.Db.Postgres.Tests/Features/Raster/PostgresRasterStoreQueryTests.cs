@@ -618,12 +618,33 @@ public sealed partial class PostgresRasterStoreQueryTests(PostgresFixture fixtur
         {
             var store = CreateStore(schemaName);
 
-            // In the x[1,2] overlap, the oldest acquisition (west, value 20, 2024-01-01) must win.
             var winner = await ExportAndSampleOverlapPixelAsync(
                 store, [ids.West, ids.OverlapNewest, ids.East],
-                RasterMergeStrategy.Oldest, RasterMosaicOrdering.AcquisitionOldest);
+                RasterMergeStrategy.Newest, RasterMosaicOrdering.AcquisitionOldest);
 
             winner.Should().Be(20);
+
+            var identify = await store.IdentifyMosaicAsync(
+                LayerId, [ids.West, ids.OverlapNewest, ids.East],
+                RasterMergeStrategy.Newest, x: 1.5, y: 1.5, srid: 4326,
+                ordering: RasterMosaicOrdering.AcquisitionOldest);
+
+            identify.HasData.Should().BeTrue();
+            Convert.ToDouble(identify.BandValues[1], CultureInfo.InvariantCulture).Should().Be(20);
+            identify.ContributingRasterIds.Should().Equal([ids.West]);
+
+            await CreateRasterStatisticsTableAsync(schemaName);
+            var tile = await store.GetMosaicImageTileAsync(new RasterMosaicTileRequest
+            {
+                LayerId = LayerId,
+                RasterIds = [ids.West, ids.OverlapNewest, ids.East],
+                MergeStrategy = RasterMergeStrategy.Newest,
+                Ordering = RasterMosaicOrdering.AcquisitionOldest,
+                Window = new RasterTileWindow { MinX = 1, MinY = 1, MaxX = 2, MaxY = 2, Srid = 4326, TileWidth = 4, TileHeight = 4 },
+                Format = RasterFormat.TIFF,
+            });
+            tile.Should().NotBeNull();
+            (await SamplePixelAsync(schemaName, tile!.Value.Data, x: 1.5, y: 1.5)).Should().Be(20);
         }
         finally
         {
@@ -832,7 +853,7 @@ public sealed partial class PostgresRasterStoreQueryTests(PostgresFixture fixtur
     }
 
     [IntegrationTest]
-    public async Task ExportImageAsync_WithSlopeTerrainFunction_ProducesSingleAnalyticBand()
+    public async Task ExportImageAsync_WithSlopeTerrainFunction_ExportsSlopeDegreesAsSingleBand()
     {
         var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterStoreQueryTests));
         try
@@ -841,8 +862,6 @@ public sealed partial class PostgresRasterStoreQueryTests(PostgresFixture fixtur
             var rasterId = await InsertFloatRasterAsync(schemaName);
             var store = CreateStore(schemaName);
 
-            // The 2x2 elevation gradient (0/10/20/30) yields a non-flat slope surface. The
-            // inline terrain function must collapse it to one analytic band via ST_Slope.
             var result = await store.ExportImageAsync(
                     LayerId,
                     rasterId,
@@ -856,11 +875,41 @@ public sealed partial class PostgresRasterStoreQueryTests(PostgresFixture fixtur
             result.Data.Should().NotBeEmpty();
             var bandCount = await GetExportedBandCountAsync(schemaName, result.Data);
             bandCount.Should().Be(1);
+            var (exported, slope, elevation) = await ReadSlopeComparisonAsync(schemaName, rasterId, result.Data);
+            elevation.Should().Equal(0, 10, 20, 30);
+            slope.Should().OnlyContain(degrees => degrees > 45 && degrees < 90);
+            exported.Should().Equal(slope, (actual, expected) => Math.Abs(actual - expected) < 1e-3);
         }
         finally
         {
             await fixture.DropSchemaAsync(schemaName);
         }
+    }
+
+    private async Task<(double[] Exported, double[] Slope, double[] Elevation)> ReadSlopeComparisonAsync(
+        string schemaName, long rasterId, byte[] exportedRaster)
+    {
+        await using var connection = await fixture.GetConnectionAsync(schemaName);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            WITH source AS (
+                SELECT {RasterBlockStorage.AssembleRasterSql("rd")} AS rast FROM raster_data rd WHERE rd.id = @rasterId
+            ), surfaces AS (
+                SELECT ST_FromGDALRaster(@data) AS exported,
+                       ST_Slope(rast, 1, '32BF', 'DEGREES', 1.0, FALSE) AS slope,
+                       rast AS elevation
+                FROM source
+            )
+            SELECT array_agg(ST_Value(exported, 1, x, y) ORDER BY y, x),
+                   array_agg(ST_Value(slope, 1, x, y) ORDER BY y, x),
+                   array_agg(ST_Value(elevation, 1, x, y) ORDER BY y, x)
+            FROM surfaces, generate_series(1, 2) AS x, generate_series(1, 2) AS y;
+            """;
+        command.Parameters.AddWithValue("rasterId", rasterId);
+        command.Parameters.AddWithValue("data", exportedRaster);
+        await using var reader = await command.ExecuteReaderAsync();
+        (await reader.ReadAsync()).Should().BeTrue();
+        return (reader.GetFieldValue<double[]>(0), reader.GetFieldValue<double[]>(1), reader.GetFieldValue<double[]>(2));
     }
 
     [IntegrationTest]

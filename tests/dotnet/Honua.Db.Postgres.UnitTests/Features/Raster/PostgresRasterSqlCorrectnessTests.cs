@@ -91,6 +91,19 @@ public sealed class PostgresRasterSqlCorrectnessTests
     }
 
     [UnitTest]
+    public void RasterMosaicSql_AcquisitionOldest_SortsDescendingSoOldestWinsLastUnion()
+    {
+        var sql = RasterMosaicSql.CreateMosaicAggregateExpression(
+            RasterMergeStrategy.Newest,
+            new RasterMosaicExpressionOptions
+            {
+                Ordering = RasterMosaicOrdering.AcquisitionOldest
+            });
+
+        sql.Should().Be("ST_Union(rast, 'LAST' ORDER BY effective_acquisition DESC, created_at DESC, id DESC)");
+    }
+
+    [UnitTest]
     public void BuildClipExtentFrameCtes_RestoresBandNoDataValuesPerBand()
     {
         var clip = new RasterClipRegion { Geometry = [1, 2, 3], Srid = 4326 };

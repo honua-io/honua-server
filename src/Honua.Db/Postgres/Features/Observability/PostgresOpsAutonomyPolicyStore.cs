@@ -1,9 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Globalization;
-using System.Security.Cryptography;
-using System.Text;
 using Honua.Core.Features.AuditLog;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -105,51 +102,47 @@ internal sealed class PostgresOpsAutonomyPolicyStore : IOpsAutonomyPolicyStore
         var normalized = Normalize(policy);
         var now = DateTimeOffset.UtcNow;
 
-        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        return await PostgresMutationTransaction.ExecuteAsync(
+            _connectionProvider,
+            async () =>
+            {
+                await using var lease = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+                var transaction = lease.Transaction ?? throw new InvalidOperationException("Mutation transaction was not active.");
+                var previous = await ReadPolicyInTransactionAsync(lease.Connection, transaction, normalized.Rule, cancellationToken)
+                    .ConfigureAwait(false);
 
-        var previous = await ReadPolicyInTransactionAsync(connection, transaction, normalized.Rule, cancellationToken)
-            .ConfigureAwait(false);
+                var sql = $"""
+                    INSERT INTO {_policyTable}
+                        (rule, mode, max_auto_actions_per_window, window_seconds, max_blast_radius, updated_at, updated_by)
+                    VALUES
+                        (@rule, @mode, @max_auto_actions_per_window, @window_seconds, @max_blast_radius, @updated_at, @updated_by)
+                    ON CONFLICT (rule) DO UPDATE SET
+                        mode = EXCLUDED.mode,
+                        max_auto_actions_per_window = EXCLUDED.max_auto_actions_per_window,
+                        window_seconds = EXCLUDED.window_seconds,
+                        max_blast_radius = EXCLUDED.max_blast_radius,
+                        updated_at = EXCLUDED.updated_at,
+                        updated_by = EXCLUDED.updated_by
+                    """;
 
-        var sql = $"""
-            INSERT INTO {_policyTable}
-                (rule, mode, max_auto_actions_per_window, window_seconds, max_blast_radius, updated_at, updated_by)
-            VALUES
-                (@rule, @mode, @max_auto_actions_per_window, @window_seconds, @max_blast_radius, @updated_at, @updated_by)
-            ON CONFLICT (rule) DO UPDATE SET
-                mode = EXCLUDED.mode,
-                max_auto_actions_per_window = EXCLUDED.max_auto_actions_per_window,
-                window_seconds = EXCLUDED.window_seconds,
-                max_blast_radius = EXCLUDED.max_blast_radius,
-                updated_at = EXCLUDED.updated_at,
-                updated_by = EXCLUDED.updated_by
-            """;
+                await using (var command = new NpgsqlCommand(sql, lease.Connection, transaction))
+                {
+                    BindPolicy(command, normalized, changedBy, now);
+                    await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                }
 
-        await using (var command = new NpgsqlCommand(sql, connection, transaction))
-        {
-            BindPolicy(command, normalized, changedBy, now);
-            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-        }
+                await TouchTrackAsync(lease.Connection, transaction, normalized.Rule, now, cancellationToken).ConfigureAwait(false);
 
-        await TouchTrackAsync(connection, transaction, normalized.Rule, now, cancellationToken).ConfigureAwait(false);
+                var auditDetails = BuildPolicyAuditDetails(previous, normalized, reason);
+                await EnsurePolicyAuditRecordedAsync(
+                        new PolicyAuditRecord { Actor = changedBy, ResourceId = normalized.Rule, Details = auditDetails },
+                        cancellationToken)
+                    .ConfigureAwait(false);
 
-        var auditDetails = BuildPolicyAuditDetails(previous, normalized, reason);
-        var auditSucceeded = await TryRecordPolicyAuditAsync(
-                "ops.autonomy.policy_changed",
-                changedBy,
-                normalized.Rule,
-                auditDetails,
-                cancellationToken)
-            .ConfigureAwait(false);
-        if (!auditSucceeded)
-        {
-            await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
-            throw new InvalidOperationException("Policy mutation aborted: tamper-evident audit log write failed.");
-        }
-
-        await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
-
-        return await ReadSnapshotOnConnectionAsync(connection, normalized.Rule, cancellationToken).ConfigureAwait(false);
+                return await ReadSnapshotOnConnectionAsync(lease, normalized.Rule, cancellationToken).ConfigureAwait(false);
+            },
+            shouldCommit: static _ => true,
+            cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<OpsAutonomySettings> GetSettingsAsync(CancellationToken cancellationToken = default)
@@ -183,6 +176,8 @@ internal sealed class PostgresOpsAutonomyPolicyStore : IOpsAutonomyPolicyStore
         string? reason = null,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(settings);
+
         var now = DateTimeOffset.UtcNow;
         var actor = string.IsNullOrWhiteSpace(changedBy) ? AuditEvent.AnonymousActor : changedBy;
         var sql = $"""
@@ -194,43 +189,39 @@ internal sealed class PostgresOpsAutonomyPolicyStore : IOpsAutonomyPolicyStore
                 updated_by = EXCLUDED.updated_by
             """;
 
-        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        return await PostgresMutationTransaction.ExecuteAsync(
+            _connectionProvider,
+            async () =>
+            {
+                await using var lease = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+                var transaction = lease.Transaction ?? throw new InvalidOperationException("Mutation transaction was not active.");
+                var previous = await ReadSettingsInTransactionAsync(lease.Connection, transaction, cancellationToken)
+                    .ConfigureAwait(false);
 
-        var previous = await ReadSettingsInTransactionAsync(connection, transaction, cancellationToken)
-            .ConfigureAwait(false);
+                await using (var command = new NpgsqlCommand(sql, lease.Connection, transaction))
+                {
+                    command.Parameters.AddWithValue("settings_id", NpgsqlDbType.Text, SettingsId);
+                    command.Parameters.AddWithValue("kill_switch_enabled", NpgsqlDbType.Boolean, settings.KillSwitchEnabled);
+                    command.Parameters.AddWithValue("updated_at", NpgsqlDbType.TimestampTz, now);
+                    command.Parameters.AddWithValue("updated_by", NpgsqlDbType.Text, actor);
+                    await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                }
 
-        await using (var command = new NpgsqlCommand(sql, connection, transaction))
-        {
-            command.Parameters.AddWithValue("settings_id", NpgsqlDbType.Text, SettingsId);
-            command.Parameters.AddWithValue("kill_switch_enabled", NpgsqlDbType.Boolean, settings.KillSwitchEnabled);
-            command.Parameters.AddWithValue("updated_at", NpgsqlDbType.TimestampTz, now);
-            command.Parameters.AddWithValue("updated_by", NpgsqlDbType.Text, actor);
-            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-        }
+                var auditDetails = BuildSettingsAuditDetails(previous, settings, reason);
+                await EnsurePolicyAuditRecordedAsync(
+                        new PolicyAuditRecord { Actor = actor, ResourceId = SettingsId, Details = auditDetails },
+                        cancellationToken)
+                    .ConfigureAwait(false);
 
-        var auditDetails = BuildSettingsAuditDetails(previous, settings, reason);
-        var auditSucceeded = await TryRecordPolicyAuditAsync(
-                "ops.autonomy.policy_changed",
-                actor,
-                SettingsId,
-                auditDetails,
-                cancellationToken)
-            .ConfigureAwait(false);
-        if (!auditSucceeded)
-        {
-            await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
-            throw new InvalidOperationException("Policy mutation aborted: tamper-evident audit log write failed.");
-        }
-
-        await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
-
-        return new OpsAutonomySettings
-        {
-            KillSwitchEnabled = settings.KillSwitchEnabled,
-            UpdatedAt = now,
-            UpdatedBy = actor,
-        };
+                return new OpsAutonomySettings
+                {
+                    KillSwitchEnabled = settings.KillSwitchEnabled,
+                    UpdatedAt = now,
+                    UpdatedBy = actor,
+                };
+            },
+            shouldCommit: static _ => true,
+            cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<OpsAutonomyReservationResult> TryReserveAutoActionAsync(
@@ -442,7 +433,7 @@ internal sealed class PostgresOpsAutonomyPolicyStore : IOpsAutonomyPolicyStore
     }
 
     private async Task<OpsAutonomyPolicySnapshot> ReadSnapshotOnConnectionAsync(
-        NpgsqlConnection connection,
+        NpgsqlConnectionLease lease,
         string rule,
         CancellationToken cancellationToken)
     {
@@ -456,7 +447,7 @@ internal sealed class PostgresOpsAutonomyPolicyStore : IOpsAutonomyPolicyStore
             WHERE p.rule = @rule
             """;
 
-        await using var command = new NpgsqlCommand(sql, connection);
+        await using var command = new NpgsqlCommand(sql, lease.Connection, lease.Transaction);
         command.Parameters.AddWithValue("rule", NpgsqlDbType.Text, rule);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -580,19 +571,16 @@ internal sealed class PostgresOpsAutonomyPolicyStore : IOpsAutonomyPolicyStore
         };
     }
 
-    private async Task<bool> TryRecordPolicyAuditAsync(
-        string action,
-        string actor,
-        string resourceId,
-        string details,
+    private async Task EnsurePolicyAuditRecordedAsync(
+        PolicyAuditRecord audit,
         CancellationToken cancellationToken)
     {
         if (_auditLog is null || _auditLog is NullAuditLog)
         {
-            return true;
+            return;
         }
 
-        var resolvedActor = string.IsNullOrWhiteSpace(actor) ? AuditEvent.AnonymousActor : actor;
+        var resolvedActor = string.IsNullOrWhiteSpace(audit.Actor) ? AuditEvent.AnonymousActor : audit.Actor;
         var auditId = await _auditLog.RecordAsync(
             new AuditEvent
             {
@@ -601,55 +589,37 @@ internal sealed class PostgresOpsAutonomyPolicyStore : IOpsAutonomyPolicyStore
                 Actor = resolvedActor,
                 ActorType = resolvedActor == AuditEvent.AnonymousActor ? AuditActorType.Anonymous : AuditActorType.UserId,
                 ResourceType = "ops_autonomy_policy",
-                ResourceId = resourceId,
-                Action = action,
+                ResourceId = audit.ResourceId,
+                Action = "ops.autonomy.policy_changed",
                 Outcome = AuditOutcome.Success,
-                CorrelationId = resourceId,
-                Details = details,
+                CorrelationId = audit.ResourceId,
+                Details = audit.Details,
             },
             cancellationToken).ConfigureAwait(false);
-        return !string.IsNullOrWhiteSpace(auditId);
+        if (string.IsNullOrWhiteSpace(auditId))
+        {
+            throw new InvalidOperationException("Policy mutation aborted: tamper-evident audit log write failed.");
+        }
     }
 
     internal static string BuildPolicyAuditDetails(
         OpsAutonomyPolicy? previous,
         OpsAutonomyPolicy current,
         string? reason)
-    {
-        var previousJson = previous is null ? "null" : SerializePolicySnapshot(previous);
-        var currentJson = SerializePolicySnapshot(current);
-        var previousDigest = previous is null ? "null" : $"\"{ComputeSha256Hex(previousJson)}\"";
-        var currentDigest = ComputeSha256Hex(currentJson);
-        var reasonPart = string.IsNullOrWhiteSpace(reason) ? string.Empty : $",\"reason\":\"{JsonEscape(reason)}\"";
-        return $"{{\"rule\":\"{JsonEscape(current.Rule)}\",\"previous\":{previousJson},\"current\":{currentJson},\"previousPolicyDigest\":{previousDigest},\"newPolicyDigest\":\"{currentDigest}\"{reasonPart}}}";
-    }
+        => OpsAutonomyAuditDetails.BuildPolicy(previous, current, reason);
 
     internal static string BuildSettingsAuditDetails(
         OpsAutonomySettings? previous,
         OpsAutonomySettings current,
         string? reason)
-    {
-        var previousJson = previous is null ? "null" : SerializeSettingsSnapshot(previous);
-        var currentJson = SerializeSettingsSnapshot(current);
-        var previousDigest = previous is null ? "null" : $"\"{ComputeSha256Hex(previousJson)}\"";
-        var currentDigest = ComputeSha256Hex(currentJson);
-        var reasonPart = string.IsNullOrWhiteSpace(reason) ? string.Empty : $",\"reason\":\"{JsonEscape(reason)}\"";
-        return $"{{\"settingsId\":\"{SettingsId}\",\"previous\":{previousJson},\"current\":{currentJson},\"previousPolicyDigest\":{previousDigest},\"newPolicyDigest\":\"{currentDigest}\"{reasonPart}}}";
-    }
-
-    private static string SerializePolicySnapshot(OpsAutonomyPolicy policy)
-    {
-        var windowSeconds = ((int)Math.Ceiling(policy.Window.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
-        var maxActions = policy.MaxAutoActionsPerWindow.ToString(CultureInfo.InvariantCulture);
-        var maxBlast = policy.MaxBlastRadius.ToString(CultureInfo.InvariantCulture);
-        return $"{{\"rule\":\"{JsonEscape(policy.Rule)}\",\"mode\":\"{policy.Mode}\",\"maxAutoActionsPerWindow\":{maxActions},\"windowSeconds\":{windowSeconds},\"maxBlastRadius\":{maxBlast}}}";
-    }
-
-    private static string SerializeSettingsSnapshot(OpsAutonomySettings settings)
-        => $"{{\"killSwitchEnabled\":{settings.KillSwitchEnabled.ToString().ToLowerInvariant()}}}";
-
-    private static string ComputeSha256Hex(string value)
-        => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+        => OpsAutonomyAuditDetails.BuildSettings(
+            new OpsAutonomyAuditDetails.SettingsAuditInput
+            {
+                SettingsId = SettingsId,
+                Previous = previous,
+                Current = current,
+                Reason = reason,
+            });
 
     private static OpsAutonomyPolicy ReadPolicy(
         NpgsqlDataReader reader,
@@ -704,6 +674,10 @@ internal sealed class PostgresOpsAutonomyPolicyStore : IOpsAutonomyPolicyStore
     private static TimeSpan NormalizeWindow(TimeSpan window)
         => window <= TimeSpan.Zero ? TimeSpan.FromHours(1) : window;
 
-    private static string JsonEscape(string? value)
-        => (value ?? string.Empty).Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);
+    private readonly record struct PolicyAuditRecord
+    {
+        public required string Actor { get; init; }
+        public required string ResourceId { get; init; }
+        public required string Details { get; init; }
+    }
 }

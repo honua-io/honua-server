@@ -8,6 +8,7 @@ using Honua.Db.Postgres.Features.Raster;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
 
 namespace Honua.Db.Postgres.Tests.Features.Raster;
 
@@ -148,6 +149,60 @@ public sealed class PostgresRasterStoreConnectionAndBudgetTests(PostgresFixture 
         {
             await fixture.DropSchemaAsync(schemaName);
         }
+    }
+
+    [IntegrationTest]
+    public async Task BackfillStatistics_WhenLockHeldLongerThanDefaultLockTimeout_WaitsUnderComputeBudget()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterStoreConnectionAndBudgetTests));
+        try
+        {
+            await CreateRasterTablesAsync(schemaName);
+            var rasterId = await InsertTwoBandRasterAsync(schemaName, "lock-wait", 0);
+            var settings = new NpgsqlConnectionStringBuilder(fixture.ConnectionString);
+            settings.Options = $"{settings.Options} -c lock_timeout=500 -c statement_timeout=500".Trim();
+            settings.CommandTimeout = 2;
+            await using var boundedDataSource = NpgsqlDataSource.Create(settings.ConnectionString);
+            var store = CreateStore(schemaName, new SingleConnectionTrackingProvider(boundedDataSource));
+
+            var rasterLockKey = unchecked((int)rasterId ^ (int)(rasterId >>> 32));
+            var singleStats = await RunWhileAdvisoryLockHeldAsync(
+                schemaName, (0x0484_5222, rasterLockKey), () => store.GetStatisticsAsync(LayerId, rasterId));
+            singleStats.Should().HaveCount(2);
+
+            var mosaicStats = await RunWhileAdvisoryLockHeldAsync(
+                schemaName, (0x0484_5223, LayerId),
+                () => store.GetMosaicStatisticsAsync(LayerId, [rasterId], RasterMergeStrategy.Newest));
+            mosaicStats.Should().HaveCount(2);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    private async Task<RasterStatistics[]> RunWhileAdvisoryLockHeldAsync(
+        string schemaName,
+        (int Namespace, int Key) advisoryLock,
+        Func<Task<RasterStatistics[]>> operation)
+    {
+        await using var holderConnection = await fixture.GetConnectionAsync(schemaName);
+        await using var holderTransaction = await holderConnection.BeginTransactionAsync();
+        await using (var lockCommand = holderConnection.CreateCommand())
+        {
+            lockCommand.Transaction = holderTransaction;
+            lockCommand.CommandText = "SELECT pg_advisory_xact_lock(@ns, @key)";
+            lockCommand.Parameters.AddWithValue("ns", advisoryLock.Namespace);
+            lockCommand.Parameters.AddWithValue("key", advisoryLock.Key);
+            await lockCommand.ExecuteNonQueryAsync();
+        }
+
+        var waiterTask = operation();
+        await Task.Delay(TimeSpan.FromMilliseconds(2300));
+        waiterTask.IsCompleted.Should().BeFalse("waiter must stay blocked under compute budget until the lock holder finishes");
+
+        await holderTransaction.CommitAsync();
+        return await waiterTask;
     }
 
     private static PostgresRasterStore CreateStore(string schemaName, IAdoNetDatabaseConnectionProvider provider)

@@ -130,23 +130,27 @@ internal sealed class ImageServerTileHandler
             {
                 var storage = context.RequestServices.GetService<ICloudFileStorage>();
                 var storageOptions = context.RequestServices.GetService<IOptions<CloudStorageOptions>>()?.Value;
-                var tileCacheKey = ImageServerTileCacheKey.Build(
-                    storageOptions,
-                    snapshot.Etag,
-                    resolvedLayer.Publication.Metadata.Id,
-                    tileCacheLayerId,
-                    TileMatrixSetRegistry.WebMercatorQuadId,
-                    DefaultStyleId,
-                    ResolveTenantAuthKey(context),
-                    selectedRasters,
-                    mergeStrategy,
-                    timestamp,
-                    timeStart,
-                    context.Request.Query["mosaicRule"].ToString(),
-                    rasterFormat,
-                    level,
-                    row,
-                    col);
+                var mosaicOrdering = parsedMosaicRule.ToOrdering();
+                var tileCacheKey = ImageServerTileCacheKey.Build(new ImageServerTileCacheKeyRequest
+                {
+                    StorageOptions = storageOptions,
+                    MetadataEtag = snapshot.Etag,
+                    PublicationId = resolvedLayer.Publication.Metadata.Id,
+                    LayerId = tileCacheLayerId,
+                    TileMatrixSetId = TileMatrixSetRegistry.WebMercatorQuadId,
+                    StyleId = DefaultStyleId,
+                    TenantAuthKey = ResolveTenantAuthKey(context),
+                    SelectedRasters = selectedRasters,
+                    MergeStrategy = mergeStrategy,
+                    Timestamp = timestamp,
+                    TimeStart = timeStart,
+                    MosaicRule = context.Request.Query["mosaicRule"].ToString(),
+                    RasterFormat = rasterFormat,
+                    MosaicOrdering = mosaicOrdering,
+                    Level = level,
+                    Row = row,
+                    Col = col,
+                });
 
                 if (await GeoServicesCloudTileCache.TryReadAsync(
                         storage,
@@ -356,24 +360,28 @@ internal sealed class ImageServerTileHandler
                 TileWidth = grid.TileWidth,
                 TileHeight = grid.TileHeight
             };
-            var tileCacheKey = ImageServerTileCacheKey.Build(
-                storageOptions,
-                snapshot.Etag,
-                resolvedLayer.Publication.Metadata.Id,
-                tileCacheLayerId,
-                grid.Id,
-                DefaultStyleId,
-                ResolveTenantAuthKey(context),
-                selectedRasters,
-                mergeStrategy,
-                timestamp,
-                timeStart,
-                context.Request.Query["mosaicRule"].ToString(),
-                rasterFormat,
-                level,
-                row,
-                col,
-                window);
+            var mosaicOrdering = parsedMosaicRule.ToOrdering();
+            var tileCacheKey = ImageServerTileCacheKey.Build(new ImageServerTileCacheKeyRequest
+            {
+                StorageOptions = storageOptions,
+                MetadataEtag = snapshot.Etag,
+                PublicationId = resolvedLayer.Publication.Metadata.Id,
+                LayerId = tileCacheLayerId,
+                TileMatrixSetId = grid.Id,
+                StyleId = DefaultStyleId,
+                TenantAuthKey = ResolveTenantAuthKey(context),
+                SelectedRasters = selectedRasters,
+                MergeStrategy = mergeStrategy,
+                Timestamp = timestamp,
+                TimeStart = timeStart,
+                MosaicRule = context.Request.Query["mosaicRule"].ToString(),
+                RasterFormat = rasterFormat,
+                MosaicOrdering = mosaicOrdering,
+                Level = level,
+                Row = row,
+                Col = col,
+                Window = window,
+            });
 
             if (await GeoServicesCloudTileCache.TryReadAsync(
                     storage,
@@ -529,7 +537,10 @@ internal sealed class ImageServerTileHandler
     }
 
     private Task<RasterResult?> GetMosaicTileAsync(RasterMosaicTileRequest request, CancellationToken cancellationToken)
-        => request.Ordering is RasterMosaicOrdering.Northwest or RasterMosaicOrdering.Attribute or RasterMosaicOrdering.Nadir
+        => request.Ordering is RasterMosaicOrdering.AcquisitionOldest
+            or RasterMosaicOrdering.Northwest
+            or RasterMosaicOrdering.Attribute
+            or RasterMosaicOrdering.Nadir
             ? _rasterStore.GetMosaicImageTileAsync(request, cancellationToken)
             : request.Window is { } window
                 ? _rasterStore.GetMosaicImageTileAsync(

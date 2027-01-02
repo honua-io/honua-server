@@ -16,7 +16,7 @@ public sealed class RasterAntimeridianSqlTests
         sql.Should().Contain("ST_Segmentize");
         sql.Should().Contain("ST_ShiftLongitude(g)");
         sql.Should().Contain("ST_WrapX(s, 180.0, -360.0)");
-        sql.Should().Contain("ST_CollectionExtract");
+        sql.Should().Contain("ST_ClipByBox2D");
     }
 
     [UnitTest]
@@ -31,12 +31,12 @@ public sealed class RasterAntimeridianSqlTests
     }
 
     [UnitTest]
-    public void MercatorTileCandidates_ProjectedSrid_DumpsSplitFootprintParts()
+    public void MercatorEnvelopeParts_ProjectedSrid_DumpsSplitFootprintParts()
     {
-        var projectedSql = RasterGridFrameSql.MercatorTileCandidates("r.envelope", 32660);
-        var geographicSql = RasterGridFrameSql.MercatorTileCandidates("r.envelope", 4326);
+        var projectedSql = RasterGridFrameSql.MercatorEnvelopeParts("r.envelope", 32660);
+        var geographicSql = RasterGridFrameSql.MercatorEnvelopeParts("r.envelope", 4326);
 
-        projectedSql.Should().Contain("SELECT DISTINCT x, y");
+        projectedSql.Should().Contain("ST_XMin(env_part.geom)");
         projectedSql.Should().Contain("ST_WrapX(s, 180.0, -360.0)");
         geographicSql.Should().Contain("ST_ClipByBox2D");
         geographicSql.Should().NotContain("ST_WrapX");

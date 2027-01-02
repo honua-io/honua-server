@@ -16,7 +16,7 @@ using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Raster;
 
-internal sealed class PostgresRasterImportService : IRasterImportService
+internal sealed partial class PostgresRasterImportService : IRasterImportService
 {
     // GeoTIFF magic bytes: "II" (little-endian) or "MM" (big-endian) followed by 42
     private static readonly byte[] _tiffLittleEndian = [0x49, 0x49, 0x2A, 0x00];
@@ -28,8 +28,6 @@ internal sealed class PostgresRasterImportService : IRasterImportService
     internal static readonly byte[] PngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
     // JPEG SOI marker: 0xFF 0xD8
     private static readonly byte[] _jpegSoiMarker = [0xFF, 0xD8];
-    // Stable namespace for PostgreSQL two-key advisory locks used by raster imports.
-    private const int RasterImportLayerLockNamespace = 0x0484_5221;
 
     private readonly IAdoNetDatabaseConnectionProvider _connectionProvider;
     private readonly ICrsDetectionService _crsDetectionService;
@@ -87,6 +85,9 @@ internal sealed class PostgresRasterImportService : IRasterImportService
             var fileBytes = await ReadFileBytesAsync(request.FilePath, cancellationToken).ConfigureAwait(false);
             ValidateFileContent(fileBytes, request);
 
+            // CRS detection opens its own connection, so it runs before this import holds one and the layer lock.
+            var ingest = await PrepareIngestAsync(request, warnings, cancellationToken).ConfigureAwait(false);
+
             // Phase 2: Ingest into raster_data
             ReportProgress(progress, operationId, startedAt, RasterImportPhase.Ingesting, OperationStatus.Processing, "Loading raster into PostGIS");
 
@@ -97,10 +98,8 @@ internal sealed class PostgresRasterImportService : IRasterImportService
             long rasterId;
             try
             {
-                await AcquireLayerImportLockAsync(
-                    connection, transaction, request.LayerId, cancellationToken).ConfigureAwait(false);
+                await AcquireLayerImportLockAsync(transaction, request, cancellationToken).ConfigureAwait(false);
 
-                var ingest = await PrepareIngestAsync(request, warnings, cancellationToken).ConfigureAwait(false);
                 rasterId = await InsertRasterDataAsync(
                     connection, transaction, request, ingest with { FileBytes = fileBytes }, cancellationToken).ConfigureAwait(false);
 
@@ -137,24 +136,27 @@ internal sealed class PostgresRasterImportService : IRasterImportService
                 PostgresRasterImportLog.StatisticsComputed(_logger, rasterId, statsBands);
 
                 // Phase 4: Pre-generate tiles (requires a known CRS for reprojection to Web Mercator)
-                var tilesGenerated = 0;
-                if (request.TileZoomLevels.Length > 0 && srid > 0)
+                var tileRequest = new TileGenerationRequest
                 {
-                    ReportProgress(progress, operationId, startedAt, RasterImportPhase.GeneratingTiles, OperationStatus.Processing,
-                        "Pre-generating tiles", rasterId: rasterId);
-                    await EnsureGdalDriversEnabledAsync(connection, [PostgresRasterGdalDriverProbe.Png], cancellationToken)
-                        .ConfigureAwait(false);
+                    Connection = connection,
+                    Transaction = transaction,
+                    RasterId = rasterId,
+                    SourceSrid = srid,
+                    ZoomLevels = request.TileZoomLevels,
+                    Progress = progress,
+                    OperationId = operationId,
+                    StartedAt = startedAt,
+                    Warnings = warnings
+                };
+                var tilesGenerated = await PreGenerateTilesAsync(tileRequest, cancellationToken).ConfigureAwait(false);
 
-                    tilesGenerated = await GenerateAndStoreTilesAsync(
-                        connection, transaction, rasterId, srid, request.TileZoomLevels,
-                        progress, operationId, startedAt, cancellationToken).ConfigureAwait(false);
-
-                    PostgresRasterImportLog.TilesPreGenerated(_logger, rasterId, tilesGenerated, request.TileZoomLevels.Length);
-                }
-                else if (request.TileZoomLevels.Length > 0 && srid <= 0)
+                var phaseScope = new BestEffortScope
                 {
-                    warnings.Add("Tile pre-generation skipped: raster has no known CRS (SRID 0). Set 'srid' explicitly to enable tiling.");
-                }
+                    Transaction = transaction,
+                    LayerId = request.LayerId,
+                    RasterId = rasterId,
+                    Warnings = warnings
+                };
 
                 // Phase 5: Optional persisted overview pyramids. Dynamic tile reads sample the
                 // original raster because these rows have no native-source lineage, so
@@ -164,7 +166,7 @@ internal sealed class PostgresRasterImportService : IRasterImportService
                 if (request.OverviewFactors.Length > 0 && srid > 0)
                 {
                     await GenerateAndStoreOverviewsAsync(
-                        connection, transaction, rasterId, srid, request.OverviewFactors, warnings, cancellationToken).ConfigureAwait(false);
+                        phaseScope, srid, request.OverviewFactors, cancellationToken).ConfigureAwait(false);
                 }
                 else if (request.OverviewFactors.Length > 0 && srid <= 0)
                 {
@@ -177,8 +179,7 @@ internal sealed class PostgresRasterImportService : IRasterImportService
                 // migration 062) is tolerated; seamline mosaics then fall back to the footprint.
                 if (srid > 0)
                 {
-                    await GenerateAndStoreFootprintAsync(
-                        connection, transaction, rasterId, srid, warnings, cancellationToken).ConfigureAwait(false);
+                    await GenerateAndStoreFootprintAsync(phaseScope, srid, cancellationToken).ConfigureAwait(false);
                 }
 
                 await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
@@ -550,65 +551,6 @@ internal sealed class PostgresRasterImportService : IRasterImportService
         }
     }
 
-    // Identifier used for the best-effort-phase savepoints. Constant (only one best-effort
-    // phase is in flight at a time) so the SET/RELEASE/ROLLBACK TO names always match.
-    private const string BestEffortSavepointName = "honua_raster_best_effort";
-
-    private static async Task RunBestEffortPhaseAsync(
-        DbConnection connection,
-        DbTransaction transaction,
-        Func<Task> work,
-        Func<PostgresException, string> warningFactory,
-        List<string> warnings,
-        CancellationToken cancellationToken)
-    {
-        await ExecuteSavepointCommandAsync(
-            connection, transaction, $"SAVEPOINT {BestEffortSavepointName}", cancellationToken).ConfigureAwait(false);
-        try
-        {
-            await work().ConfigureAwait(false);
-            await ExecuteSavepointCommandAsync(
-                connection, transaction, $"RELEASE SAVEPOINT {BestEffortSavepointName}", cancellationToken).ConfigureAwait(false);
-        }
-        catch (PostgresException ex)
-        {
-            // Roll the failed statement back to the savepoint so the import transaction is
-            // usable again (clearing the 25P02 abort state), then downgrade to a warning.
-            await ExecuteSavepointCommandAsync(
-                connection, transaction, $"ROLLBACK TO SAVEPOINT {BestEffortSavepointName}", cancellationToken).ConfigureAwait(false);
-            await ExecuteSavepointCommandAsync(
-                connection, transaction, $"RELEASE SAVEPOINT {BestEffortSavepointName}", cancellationToken).ConfigureAwait(false);
-            warnings.Add(warningFactory(ex));
-        }
-    }
-
-    private static async Task ExecuteSavepointCommandAsync(
-        DbConnection connection,
-        DbTransaction transaction,
-        string sql,
-        CancellationToken cancellationToken)
-    {
-        await using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = sql;
-        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-    }
-
-    private static async Task AcquireLayerImportLockAsync(
-        DbConnection connection,
-        DbTransaction transaction,
-        int layerId,
-        CancellationToken cancellationToken)
-    {
-        await using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = "SELECT pg_advisory_xact_lock(@namespace, @layerId);";
-        command.AddParameter("@namespace", RasterImportLayerLockNamespace);
-        command.AddParameter("@layerId", layerId);
-
-        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-    }
-
     private async Task<(int Width, int Height, int BandCount, int Srid)> ReadRasterMetadataAsync(
         DbConnection connection,
         DbTransaction transaction,
@@ -793,139 +735,36 @@ internal sealed class PostgresRasterImportService : IRasterImportService
         FROM per_band
         """;
 
-    private async Task<int> GenerateAndStoreTilesAsync(
-        DbConnection connection,
-        DbTransaction transaction,
-        long rasterId,
-        int sourceSrid,
-        int[] zoomLevels,
-        IProgress<RasterImportProgress>? progress,
-        string operationId,
-        DateTimeOffset startedAt,
+    private async Task<int> PreGenerateTilesAsync(
+        TileGenerationRequest tileRequest,
         CancellationToken cancellationToken)
     {
-        var totalTiles = 0;
-        // Geographic +-90 corners fail bare ST_Transform to EPSG:3857, and projected rasters
-        // crossing the antimeridian wrap across both edges unless split at +-180 first.
-        var tileCandidates = RasterGridFrameSql.MercatorTileCandidates("r.envelope", sourceSrid);
-
-        // Import has already persisted all band statistics in this transaction. Use the same
-        // display stretch as dynamic tiles, without rescanning the raster for every tile.
-        var statistics = new List<RasterStatistics>();
-        await using (var statisticsCommand = connection.CreateCommand())
+        if (tileRequest.ZoomLevels.Length == 0)
         {
-            statisticsCommand.Transaction = transaction;
-            statisticsCommand.CommandText = $"""
-                SELECT band_number, min_value, max_value FROM {_rasterStatisticsTable}
-                WHERE raster_data_id = @rasterId ORDER BY band_number
-                """;
-            statisticsCommand.AddParameter("@rasterId", rasterId);
-            await using var reader = await statisticsCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-            {
-                statistics.Add(new RasterStatistics
-                {
-                    Band = reader.GetInt32(0),
-                    MinValue = reader.IsDBNull(1) ? null : reader.GetDouble(1),
-                    MaxValue = reader.IsDBNull(2) ? null : reader.GetDouble(2)
-                });
-            }
-        }
-        var stretchBounds = DefaultDisplayStretch.Resolve([.. statistics]);
-        await RasterTileExecution.DisableJitAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
-
-        foreach (var zoom in zoomLevels)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            await using var command = connection.CreateCommand();
-            command.Transaction = transaction;
-
-            var envelope = zoom == 0
-                ? "ST_TileEnvelope(0, 0, 0)"
-                : "ST_TileEnvelope(@zoom, t.x, t.y)";
-            var grid = $"""
-                ST_MakeEmptyRaster(256, 256,
-                    ST_XMin({envelope}), ST_YMax({envelope}),
-                    (ST_XMax({envelope}) - ST_XMin({envelope})) / 256.0,
-                    -((ST_YMax({envelope}) - ST_YMin({envelope})) / 256.0),
-                    0.0, 0.0, 3857)
-                """;
-            var pixels = _blocks.RequestWindow("r", envelope, new RasterOutputSize(256, 256));
-            var framedRaster = RasterCorrectedNearestSql.SampleOverRaster("tile_source.pixels", grid, "r.convex_hull");
-            var displayRaster = PostgresRasterStore.BuildTileDisplayRasterExpression(
-                framedRaster, grid, RasterFormat.PNG, stretchBounds,
-                RecordedAlphaSql.For(_rasterDataTable, "id = @rasterId"));
-            // Keep one encoded payload per tile for both the body and its digest. OFFSET 0
-            // prevents expression flattening without materializing an entire zoom's tiles.
-            var encodedTile = $"(SELECT ST_AsGDALRaster({displayRaster}, 'PNG') AS tile_data OFFSET 0)";
-
-            if (zoom == 0)
-            {
-                // Zoom 0 has exactly one tile (0,0) covering the entire world.
-                // Handle separately because the general formula uses (1 << (zoom-1))
-                // which is undefined for negative shift counts in PostgreSQL.
-                // Build a 256Ã—256 reference raster aligned to the z=0 tile envelope so the
-                // seeded tile covers exactly the world bbox (not just the raster's own extent
-                // stretched to fill the tile, which misregisters partial-world datasets).
-                command.CommandText = $"""
-                    INSERT INTO {_rasterTilesTable} (raster_data_id, zoom_level, tile_x, tile_y, tile_data, content_type,
-                        renderer_version, renderer_payload_sha256)
-                    SELECT @rasterId, 0, 0, 0,
-                        encoded.tile_data, 'image/png', @rendererVersion, sha256(encoded.tile_data)
-                    FROM {_rasterDataTable} r
-                    CROSS JOIN LATERAL (SELECT {pixels} AS pixels) AS tile_source
-                    CROSS JOIN LATERAL {encodedTile} encoded
-                    WHERE r.id = @rasterId
-                      AND encoded.tile_data IS NOT NULL
-                    ON CONFLICT (raster_data_id, zoom_level, tile_x, tile_y) DO UPDATE SET
-                        tile_data = EXCLUDED.tile_data,
-                        renderer_version = EXCLUDED.renderer_version,
-                        renderer_payload_sha256 = EXCLUDED.renderer_payload_sha256,
-                        created_at = NOW()
-                    """;
-                command.AddParameter("@rasterId", rasterId);
-            }
-            else
-            {
-                // Generate tiles for this zoom level using ST_TileEnvelope.
-                // Compute which tiles intersect the raster extent, then resample each onto a
-                // 256Ã—256 reference raster aligned exactly to ST_TileEnvelope(z,x,y) in
-                // EPSG:3857. Uncovered pixels become nodata rather than being stretched to fill
-                // the frame â€” fixing the spatial misregistration the previous ST_Clip+ST_Resize
-                // approach produced for edge tiles and non-3857 source rasters.
-                command.CommandText = $"""
-                    INSERT INTO {_rasterTilesTable} (raster_data_id, zoom_level, tile_x, tile_y, tile_data, content_type,
-                        renderer_version, renderer_payload_sha256)
-                    SELECT @rasterId, @zoom, t.x, t.y,
-                        encoded.tile_data, 'image/png', @rendererVersion, sha256(encoded.tile_data)
-                    FROM {_rasterDataTable} r
-                    CROSS JOIN LATERAL ({tileCandidates}) t
-                    CROSS JOIN LATERAL (SELECT {pixels} AS pixels) AS tile_source
-                    CROSS JOIN LATERAL {encodedTile} encoded
-                    WHERE r.id = @rasterId
-                      AND {RasterBlockSql.MeetsWindow("r", "ST_TileEnvelope(@zoom, t.x, t.y)")}
-                      AND encoded.tile_data IS NOT NULL
-                    ON CONFLICT (raster_data_id, zoom_level, tile_x, tile_y) DO UPDATE SET
-                        tile_data = EXCLUDED.tile_data,
-                        renderer_version = EXCLUDED.renderer_version,
-                        renderer_payload_sha256 = EXCLUDED.renderer_payload_sha256,
-                        created_at = NOW()
-                    """;
-                command.AddParameter("@rasterId", rasterId);
-                command.AddParameter("@zoom", zoom);
-            }
-
-            command.AddParameter("@rendererVersion", RasterCorrectedNearestSql.RendererVersion);
-            var tilesInserted = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-            totalTiles += tilesInserted;
-
-            ReportProgress(progress, operationId, startedAt, RasterImportPhase.GeneratingTiles, OperationStatus.Processing,
-                $"Generated {totalTiles} tiles (zoom {zoom}: {tilesInserted})",
-                rasterId: rasterId, tilesGenerated: totalTiles);
+            return 0;
         }
 
-        return totalTiles;
+        if (tileRequest.SourceSrid <= 0)
+        {
+            tileRequest.Warnings.Add(
+                "Tile pre-generation skipped: raster has no known CRS (SRID 0). Set 'srid' explicitly to enable tiling.");
+            return 0;
+        }
+
+        ReportProgress(
+            tileRequest.Progress,
+            tileRequest.OperationId,
+            tileRequest.StartedAt,
+            RasterImportPhase.GeneratingTiles,
+            OperationStatus.Processing,
+            "Pre-generating tiles",
+            rasterId: tileRequest.RasterId);
+        await EnsureGdalDriversEnabledAsync(tileRequest.Connection, [PostgresRasterGdalDriverProbe.Png], cancellationToken)
+            .ConfigureAwait(false);
+
+        var tilesGenerated = await GenerateAndStoreTilesAsync(tileRequest, cancellationToken).ConfigureAwait(false);
+        PostgresRasterImportLog.TilesPreGenerated(_logger, tileRequest.RasterId, tilesGenerated, tileRequest.ZoomLevels.Length);
+        return tilesGenerated;
     }
 
     // =============================================================================
@@ -933,12 +772,9 @@ internal sealed class PostgresRasterImportService : IRasterImportService
     // =============================================================================
 
     private async Task GenerateAndStoreOverviewsAsync(
-        DbConnection connection,
-        DbTransaction transaction,
-        long rasterId,
+        BestEffortScope scope,
         int sourceSrid,
         int[] overviewFactors,
-        List<string> warnings,
         CancellationToken cancellationToken)
     {
         // Distinct, ascending, power-of-two-ish factors >= 2. Anything < 2 cannot coarsen.
@@ -959,55 +795,57 @@ internal sealed class PostgresRasterImportService : IRasterImportService
             // failure rolls back to the savepoint and downgrades to a warning, leaving the
             // transaction usable for the next factor and the remaining import phases.
             await RunBestEffortPhaseAsync(
-                connection,
-                transaction,
-                async () =>
+                scope,
+                new BestEffortPhase
                 {
-                    await using var command = connection.CreateCommand();
-                    command.Transaction = transaction;
-                    command.CommandTimeout = OverviewComputeTimeoutSeconds;
-                    // Reproject the source to the tile CRS once, then rescale to factor x its 3857
-                    // ground resolution. ground_resolution caches the resulting metres/pixel so the
-                    // read path can pick a level without detoasting the raster payload. The factor is
-                    // skipped when it would not coarsen the source (target res <= source res).
-                    var mercatorRaster = RasterWebMercatorSql.BuildRasterExpression(_blocks.All("r"), sourceSrid);
-                    command.CommandText = $"""
-                        WITH src AS (
-                            SELECT {mercatorRaster} AS rast
-                            FROM {_rasterDataTable} r
-                            WHERE r.id = @rasterId
-                        ),
-                        scaled AS (
-                            SELECT
-                                GREATEST(abs(ST_ScaleX(rast)) * @factor, abs(ST_ScaleX(rast))) AS target_res,
-                                rast
-                            FROM src
-                        )
-                        INSERT INTO {_rasterOverviewsTable} (raster_data_id, overview_factor, raster, ground_resolution)
-                        SELECT @rasterId, @factor,
-                               ST_Rescale(rast, target_res, -target_res, 'NearestNeighbor'),
-                               target_res
-                        FROM scaled
-                        WHERE target_res > abs(ST_ScaleX(rast))
-                        ON CONFLICT (raster_data_id, overview_factor) DO UPDATE SET
-                            raster = EXCLUDED.raster,
-                            ground_resolution = EXCLUDED.ground_resolution,
-                            created_at = NOW()
-                        """;
-                    command.AddParameter("@rasterId", rasterId);
-                    command.AddParameter("@factor", factor);
+                    Name = $"overview factor {factor}",
+                    DescribeFailure = ex => ex.SqlState == PostgresErrorCodes.UndefinedTable
+                        ? "Overview pyramid build skipped: raster_overviews table is not provisioned (apply migration 061)."
+                        : $"Overview pyramid build skipped for factor {factor}: {ex.SqlState}.",
+                    Work = async command =>
+                    {
+                        command.CommandTimeout = OverviewComputeTimeoutSeconds;
+                        // Reproject the source to the tile CRS once, then rescale to factor x its 3857
+                        // ground resolution. ground_resolution caches the resulting metres/pixel so the
+                        // read path can pick a level without detoasting the raster payload. The factor is
+                        // skipped when it would not coarsen the source (target res <= source res).
+                        command.CommandText = StoreOverviewSql(sourceSrid);
+                        command.AddParameter("@rasterId", scope.RasterId);
+                        command.AddParameter("@factor", factor);
 
-                    built += await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                        built += await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                    }
                 },
-                ex => ex.SqlState == PostgresErrorCodes.UndefinedTable
-                    ? "Overview pyramid build skipped: raster_overviews table is not provisioned (apply migration 061)."
-                    : $"Overview pyramid build skipped for factor {factor}: {ex.SqlState}.",
-                warnings,
                 cancellationToken).ConfigureAwait(false);
         }
 
-        PostgresRasterImportLog.OverviewsBuilt(_logger, rasterId, built, factors.Length);
+        PostgresRasterImportLog.OverviewsBuilt(_logger, scope.RasterId, built, factors.Length);
     }
+
+    private string StoreOverviewSql(int sourceSrid)
+        => $"""
+            WITH src AS (
+                SELECT {RasterWebMercatorSql.BuildRasterExpression(_blocks.All("r"), sourceSrid)} AS rast
+                FROM {_rasterDataTable} r
+                WHERE r.id = @rasterId
+            ),
+            scaled AS (
+                SELECT
+                    GREATEST(abs(ST_ScaleX(rast)) * @factor, abs(ST_ScaleX(rast))) AS target_res,
+                    rast
+                FROM src
+            )
+            INSERT INTO {_rasterOverviewsTable} (raster_data_id, overview_factor, raster, ground_resolution)
+            SELECT @rasterId, @factor,
+                   ST_Rescale(rast, target_res, -target_res, 'NearestNeighbor'),
+                   target_res
+            FROM scaled
+            WHERE target_res > abs(ST_ScaleX(rast))
+            ON CONFLICT (raster_data_id, overview_factor) DO UPDATE SET
+                raster = EXCLUDED.raster,
+                ground_resolution = EXCLUDED.ground_resolution,
+                created_at = NOW()
+            """;
 
     // Building a pyramid level runs ST_Rescale across the full raster; give it the same generous
     // budget the statistics backfill uses so county-scale imagery finishes within the import.
@@ -1018,11 +856,8 @@ internal sealed class PostgresRasterImportService : IRasterImportService
     // =============================================================================
 
     private async Task GenerateAndStoreFootprintAsync(
-        DbConnection connection,
-        DbTransaction transaction,
-        long rasterId,
+        BestEffortScope scope,
         int srid,
-        List<string> warnings,
         CancellationToken cancellationToken)
     {
         // Best-effort: a missing raster_footprints table (schema predates migration 062) or any
@@ -1030,38 +865,41 @@ internal sealed class PostgresRasterImportService : IRasterImportService
         // import transaction. The work runs inside a savepoint so a failure rolls back to the
         // savepoint and downgrades to a warning, leaving the transaction usable for the commit.
         await RunBestEffortPhaseAsync(
-            connection,
-            transaction,
-            async () =>
+            scope,
+            new BestEffortPhase
             {
-                await using var command = connection.CreateCommand();
-                command.Transaction = transaction;
-                command.CommandText = $"""
-                    INSERT INTO {_rasterFootprintsTable} (raster_data_id, footprint, seamline, srid, updated_at)
-                    SELECT @rasterId, hull, hull, @srid, NOW()
-                    FROM (
-                        SELECT convex_hull AS hull
-                        FROM {_rasterDataTable}
-                        WHERE id = @rasterId
-                    ) AS f
-                    WHERE hull IS NOT NULL
-                    ON CONFLICT (raster_data_id) DO UPDATE SET
-                        footprint = EXCLUDED.footprint,
-                        seamline = EXCLUDED.seamline,
-                        srid = EXCLUDED.srid,
-                        updated_at = NOW()
-                    """;
-                command.AddParameter("@rasterId", rasterId);
-                command.AddParameter("@srid", srid);
+                Name = "footprint",
+                DescribeFailure = ex => ex.SqlState == PostgresErrorCodes.UndefinedTable
+                    ? "Footprint/seamline store skipped: raster_footprints table is not provisioned (apply migration 062)."
+                    : $"Footprint/seamline store skipped: {ex.SqlState}.",
+                Work = async command =>
+                {
+                    command.CommandText = StoreFootprintSql();
+                    command.AddParameter("@rasterId", scope.RasterId);
+                    command.AddParameter("@srid", srid);
 
-                await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                    await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                }
             },
-            ex => ex.SqlState == PostgresErrorCodes.UndefinedTable
-                ? "Footprint/seamline store skipped: raster_footprints table is not provisioned (apply migration 062)."
-                : $"Footprint/seamline store skipped: {ex.SqlState}.",
-            warnings,
             cancellationToken).ConfigureAwait(false);
     }
+
+    private string StoreFootprintSql()
+        => $"""
+            INSERT INTO {_rasterFootprintsTable} (raster_data_id, footprint, seamline, srid, updated_at)
+            SELECT @rasterId, hull, hull, @srid, NOW()
+            FROM (
+                SELECT convex_hull AS hull
+                FROM {_rasterDataTable}
+                WHERE id = @rasterId
+            ) AS f
+            WHERE hull IS NOT NULL
+            ON CONFLICT (raster_data_id) DO UPDATE SET
+                footprint = EXCLUDED.footprint,
+                seamline = EXCLUDED.seamline,
+                srid = EXCLUDED.srid,
+                updated_at = NOW()
+            """;
 
     // =============================================================================
     // Progress reporting

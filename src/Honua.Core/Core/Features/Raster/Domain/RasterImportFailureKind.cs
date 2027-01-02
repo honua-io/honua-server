@@ -12,4 +12,6 @@ public enum RasterImportFailureKind
     UnsupportedContent,
 
     TooLarge,
+
+    LayerBusy,
 }

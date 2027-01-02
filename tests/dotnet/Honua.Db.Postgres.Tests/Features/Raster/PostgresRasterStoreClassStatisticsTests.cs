@@ -135,6 +135,44 @@ public sealed class PostgresRasterStoreClassStatisticsTests(PostgresFixture fixt
         }
     }
 
+    [IntegrationTest]
+    public async Task ReadClippedBandVectors_DuplicateBandIds_PopulatesEveryRequestedColumn()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterStoreClassStatisticsTests));
+        try
+        {
+            await CreateRasterTablesAsync(schemaName);
+            var rasterId = await InsertTwoBandSignatureRasterAsync(schemaName);
+            var store = CreateStore(schemaName);
+            var clip = await MakeEnvelopeAsync(schemaName, 0, 0, 2, 2);
+
+            var duplicate = await store.ReadClippedBandVectorsAsync(
+                LayerId, [rasterId], RasterMergeStrategy.Newest, clip, 4326, bands: [1, 1], maxPixels: 4_000_000);
+
+            duplicate.Bands.Should().Equal(1, 1);
+            duplicate.Pixels.Should().HaveCount(4);
+            duplicate.Pixels.Should().OnlyContain(p => p.Length == 2 && Math.Abs(p[0] - p[1]) < 1e-9 && p[0] > 0);
+            var duplicateSignature = RasterClassStatisticsCalculator.Compute(1, "dup", duplicate);
+            duplicateSignature.Mean[0].Should().BeApproximately(2.5, 1e-9);
+            duplicateSignature.Mean[1].Should().BeApproximately(2.5, 1e-9);
+            duplicateSignature.Covariance[0][0].Should().BeApproximately(5.0 / 3.0, 1e-9);
+            duplicateSignature.Covariance[0][1].Should().BeApproximately(5.0 / 3.0, 1e-9);
+            duplicateSignature.Covariance[1][1].Should().BeApproximately(5.0 / 3.0, 1e-9);
+
+            var reordered = await store.ReadClippedBandVectorsAsync(
+                LayerId, [rasterId], RasterMergeStrategy.Newest, clip, 4326, bands: [2, 1, 2], maxPixels: 4_000_000);
+
+            reordered.Bands.Should().Equal(2, 1, 2);
+            reordered.Pixels.Should().HaveCount(4);
+            reordered.Pixels.Should().OnlyContain(p =>
+                p.Length == 3 && Math.Abs(p[0] - p[2]) < 1e-9 && Math.Abs(p[0] - (p[1] * 2.0)) < 1e-9);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
     private PostgresRasterStore CreateStore(string schemaName)
         => new(
             new FixtureConnectionProvider(fixture.DataSource),

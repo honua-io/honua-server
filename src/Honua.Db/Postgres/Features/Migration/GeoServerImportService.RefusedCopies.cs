@@ -23,6 +23,11 @@ internal sealed partial class GeoServerImportService
         }
     }
 
+    private static string DescribeMissingResource(string table, MigrationFeatureCopyOutcome? copy)
+        => copy?.Status is MigrationFeatureCopyStatus.Copied or MigrationFeatureCopyStatus.AlreadyApplied
+            ? $"The copy {table} was not published because a catalog resource that the layer depends on was not found for this publication scope."
+            : $"The source table {table} was not found in the target Honua database.";
+
     // A copy from an earlier run is kept, because it may have been edited since.
     private static string DescribeRefusedTable(string table, MigrationFeatureCopyOutcome? copy, string reason)
         => copy?.Status switch

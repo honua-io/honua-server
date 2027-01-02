@@ -338,7 +338,7 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
         {
             foreach (var request in compositeRequests)
             {
-                decisions[OutcomeKey(request)] = DeferredComposite(
+                decisions[RelationshipScope(request)] = DeferredComposite(
                     request,
                     "Composite ownership requires a Metadata v2 graph and was not rewritten as a simple relationship.");
             }
@@ -361,14 +361,14 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
             foreach (var decision in plan.Accepted)
             {
                 var request = MatchCompositeRequest(compositeRequests, decision);
-                graphOutcomes[OutcomeKey(request)] = new GraphRelationshipOutcome(decision.Outcome, decision.Message);
+                graphOutcomes[RelationshipScope(request)] = new GraphRelationshipOutcome(decision.Outcome, decision.Message);
                 v1Requests.Add(request);
             }
 
             foreach (var decision in plan.Rejected)
             {
                 var request = MatchCompositeRequest(compositeRequests, decision);
-                decisions[OutcomeKey(request)] = DeferredComposite(request, decision.Message);
+                decisions[RelationshipScope(request)] = DeferredComposite(request, decision.Message);
             }
         }
 
@@ -390,15 +390,15 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
             if (request.Composite && v1Outcome == MigrationCatalogWriteOutcome.AlreadyExists &&
                 !await ExistingRelationshipMatchesAsync(connection, request, cancellationToken).ConfigureAwait(false))
             {
-                decisions[OutcomeKey(request)] = DeferredComposite(request, CompositeRelationshipConflictMessage);
+                decisions[RelationshipScope(request)] = DeferredComposite(request, CompositeRelationshipConflictMessage);
                 continue;
             }
 
             if (v1Outcome == MigrationCatalogWriteOutcome.Created) v1Created++;
             else v1AlreadyExists++;
-            graphOutcomes.TryGetValue(OutcomeKey(request), out var graphOutcome);
+            graphOutcomes.TryGetValue(RelationshipScope(request), out var graphOutcome);
             var combined = CombineRelationshipOutcomes(graphOutcome, v1Outcome, graphStore != null);
-            decisions[OutcomeKey(request)] = new MigrationRelationshipApplyOutcome
+            decisions[RelationshipScope(request)] = new MigrationRelationshipApplyOutcome
             {
                 SourceRelationshipId = request.SourceRelationshipId,
                 Outcome = combined.Outcome,
@@ -418,7 +418,7 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
         var results = new List<MigrationRelationshipApplyOutcome>(orderedRequests.Length);
         foreach (var request in orderedRequests)
         {
-            if (!decisions.TryGetValue(OutcomeKey(request), out var decision))
+            if (!decisions.TryGetValue(RelationshipScope(request), out var decision))
             {
                 throw new InvalidOperationException(
                     $"Relationship '{request.SourceRelationshipId}' produced no apply outcome.");
@@ -478,7 +478,7 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
                 {
                     foreach (var req in group)
                     {
-                        perRequestOutcomes[req.SourceRelationshipId] = new GraphRelationshipOutcome(
+                        perRequestOutcomes[RelationshipScope(req)] = new GraphRelationshipOutcome(
                             MigrationCatalogWriteOutcome.AlreadyExists,
                             $"Origin resource '{originResourceId}' not present in the Metadata v2 graph; v2 relationship entry skipped.");
                     }
@@ -495,7 +495,7 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
                     var relationshipId = BuildRelationshipId(req);
                     if (existingIds.Contains(relationshipId))
                     {
-                        perRequestOutcomes[req.SourceRelationshipId] = new GraphRelationshipOutcome(
+                        perRequestOutcomes[RelationshipScope(req)] = new GraphRelationshipOutcome(
                             MigrationCatalogWriteOutcome.AlreadyExists,
                             $"Relationship '{relationshipId}' already present on resource '{originResourceId}'; v2 graph entry unchanged.");
                         continue;
@@ -504,7 +504,7 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
                     var assignedId = idAllocator.Allocate(BuildAllocationRequest(req, relationshipId));
                     existingRelationships.Add(BuildRelationshipMetadata(req, relationshipId, assignedId));
                     existingIds.Add(relationshipId);
-                    perRequestOutcomes[req.SourceRelationshipId] = new GraphRelationshipOutcome(
+                    perRequestOutcomes[RelationshipScope(req)] = new GraphRelationshipOutcome(
                         MigrationCatalogWriteOutcome.Created,
                         assignedId == req.GeoServicesRelationshipId
                             ? $"Appended relationship '{relationshipId}' to resource '{originResourceId}' in the Metadata v2 graph."
@@ -989,11 +989,6 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
 
     private static string RelationshipScope(MigrationRelationshipApplyRequest request)
         => RelationshipScope(request.OriginLayerId, request.SourceRelationshipId);
-
-    private static string OutcomeKey(MigrationRelationshipApplyRequest request)
-        => request.Composite
-            ? RelationshipScope(request)
-            : request.SourceRelationshipId;
 
     private static MigrationRelationshipApplyRequest MatchCompositeRequest(
         List<MigrationRelationshipApplyRequest> requests,
