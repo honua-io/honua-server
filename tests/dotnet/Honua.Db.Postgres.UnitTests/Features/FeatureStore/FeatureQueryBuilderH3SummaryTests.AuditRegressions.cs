@@ -86,6 +86,6 @@ public sealed partial class FeatureQueryBuilderH3SummaryTests
             tileLimits: new TileLimits { MaxFeaturesPerTile = 100 });
 
         result.Sql.Should().Contain("HAVING ST_Intersects(");
-        result.WhereParameters.Should().Contain(parameter => parameter is double value && value > 0d);
+        result.WhereParameters.Should().Contain(parameter => parameter is double && (double)parameter > 0d);
     }
 }

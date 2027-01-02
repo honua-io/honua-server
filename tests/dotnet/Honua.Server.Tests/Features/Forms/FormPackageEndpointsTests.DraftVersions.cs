@@ -21,14 +21,18 @@ public sealed partial class FormPackageEndpointsTests
         var draftV1 = await CreateDraftAsync(CreatePackage("Draft v1"));
         draftV1.Version.Should().Be(1);
 
-        var draftV2 = await CreateDraftAsync(CreatePackage("Draft v2") with { FormId = draftV1.FormId });
+        var v2Document = CreatePackage("Draft v2");
+        v2Document.FormId = draftV1.FormId;
+        var draftV2 = await CreateDraftAsync(v2Document);
         draftV2.Version.Should().Be(2);
 
+        var editedV1Document = CreatePackage("Draft v1 edited");
+        editedV1Document.FormId = draftV1.FormId;
         using var updateV1 = new HttpRequestMessage(
             HttpMethod.Put,
             $"/api/v1/admin/forms/{draftV1.FormId}/versions/1")
         {
-            Content = JsonContent(CreatePackage("Draft v1 edited") with { FormId = draftV1.FormId })
+            Content = JsonContent(editedV1Document)
         };
         updateV1.Headers.TryAddWithoutValidation("If-Match", draftV1.ETag);
         using var response = await _fixture.Client.SendAsync(updateV1);

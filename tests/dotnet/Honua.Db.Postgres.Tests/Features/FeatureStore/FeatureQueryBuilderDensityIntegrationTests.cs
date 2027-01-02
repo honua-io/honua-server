@@ -142,16 +142,10 @@ public sealed class FeatureQueryBuilderDensityIntegrationTests(PostgresFixture f
     {
         var pool = new DefaultObjectPoolProvider().Create(
             new Honua.Db.Postgres.Features.FeatureStore.Services.StringBuilderPooledObjectPolicy());
-        var builder = new FeatureQueryBuilder(pool, new GeometryProcessor(), schema);
-        var query = builder.BuildDensityQuery(1, new FeatureQuery { SpatialReferenceSrid = 3857 },
-            new DensityQuery
-            {
-                Mode = mode,
-                CellSizeMeters = 10,
-                WeightField = "mass",
-                MaxCells = 100,
-                MaxInputFeatures = 100
-            });
+        var query = new FeatureQueryBuilder(pool, new GeometryProcessor(), schema).BuildDensityQuery(
+            1,
+            new FeatureQuery { SpatialReferenceSrid = 3857 },
+            new DensityQuery { Mode = mode, CellSizeMeters = 10, WeightField = "mass", MaxCells = 100, MaxInputFeatures = 100 });
 
         await using var connection = await fixture.DataSource.OpenConnectionAsync();
         await using var tx = await connection.BeginTransactionAsync();

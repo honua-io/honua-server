@@ -15,7 +15,9 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
     public async Task QueryGeoServicesRawPointPageAsync_SerialSpatialBatchWithDroppedColumn_ThrowsSourceSchemaDriftException()
     {
         await _fixture.ExecuteAsync($"ALTER TABLE {_schema}.cities DROP COLUMN population;");
-        var raw = CreateReader();
+        var raw = CreateReader(
+            preferSerialPlan: true,
+            providerOptions: new Dictionary<string, string> { [FeatureStorageMapping.SourceBackedOption] = "true" });
         var query = new FeatureQuery
         {
             Limit = 10,
@@ -23,6 +25,9 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
             IncludeNullGeometry = false,
             SpatialFilter = new SpatialFilter
             {
+                Geometry = [],
+                Srid = 4326,
+                IsSimpleEnvelope = true,
                 SpatialRelationship = SpatialRelationship.Intersects,
                 EnvelopeMinX = -180,
                 EnvelopeMinY = -90,

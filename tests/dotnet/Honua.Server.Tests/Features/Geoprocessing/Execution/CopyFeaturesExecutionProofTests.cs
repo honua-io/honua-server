@@ -202,20 +202,10 @@ public sealed partial class CopyFeaturesExecutionProofTests : IAsyncLifetime
     [Operation(Operations.TestInfrastructure)]
     public async Task CopyAsync_WhenMetadataSaveAndCleanupBothFail_PropagatesOriginalException()
     {
-        var realMetadata = _fixture.GetService<IMetadataV2GraphStore>();
-        var failingMetadata = Substitute.For<IMetadataV2GraphStore>();
-        failingMetadata.GetCurrentAsync(Arg.Any<CancellationToken>())
-            .Returns(call => realMetadata.GetCurrentAsync(call.Arg<CancellationToken>()));
-        var saveCalls = 0;
         var originalError = new InvalidOperationException("original metadata save conflict");
         var cleanupError = new InvalidOperationException("cleanup metadata failure");
-        failingMetadata.SaveAsync(Arg.Any<MetadataV2Graph>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
-            .Returns(_ =>
-            {
-                saveCalls++;
-                return Task.FromException<MetadataV2GraphSnapshot>(saveCalls == 1 ? originalError : cleanupError);
-            });
-
+        var failingMetadata = new FailingSaveMetadataStore(
+            _fixture.GetService<IMetadataV2GraphStore>(), originalError, cleanupError);
         var logger = Substitute.For<ILogger<PostgresFeatureLayerCopyService>>();
         logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
         var copyService = new PostgresFeatureLayerCopyService(new FeatureLayerCopyServices
@@ -228,20 +218,35 @@ public sealed partial class CopyFeaturesExecutionProofTests : IAsyncLifetime
         });
 
         var act = () => copyService.CopyAsync(
-            _sourceId,
-            "Failed copy " + Guid.NewGuid().ToString("N"),
-            new FeatureQuery(),
-            Guid.NewGuid().ToString("N"),
-            10_000_000,
-            CancellationToken.None);
+            _sourceId, "Failed copy " + Guid.NewGuid().ToString("N"),
+            new FeatureQuery(), Guid.NewGuid().ToString("N"), 10_000_000, CancellationToken.None);
 
-        var thrown = (await act.Should().ThrowAsync<InvalidOperationException>()).Which;
-        thrown.Should().BeSameAs(originalError);
-        saveCalls.Should().BeGreaterThanOrEqualTo(2);
+        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Should().BeSameAs(originalError);
+        failingMetadata.SaveCalls.Should().BeGreaterThanOrEqualTo(2);
         logger.ReceivedCalls().Should().Contain(call =>
             call.GetMethodInfo().Name == nameof(ILogger.Log)
             && (LogLevel)call.GetArguments()[0]! == LogLevel.Warning
             && ReferenceEquals(call.GetArguments()[3], cleanupError));
+    }
+
+    private sealed class FailingSaveMetadataStore(
+        IMetadataV2GraphStore inner, Exception originalError, Exception cleanupError) : IMetadataV2GraphStore
+    {
+        public int SaveCalls { get; private set; }
+
+        public ValueTask<MetadataV2GraphSnapshot> GetCurrentAsync(CancellationToken cancellationToken = default)
+            => inner.GetCurrentAsync(cancellationToken);
+
+        public ValueTask<MetadataV2GraphSnapshot?> GetByRevisionAsync(long revision, CancellationToken cancellationToken = default)
+            => inner.GetByRevisionAsync(revision, cancellationToken);
+
+        public Task<MetadataV2GraphSnapshot> SaveAsync(
+            MetadataV2Graph graph, string? expectedEtag, CancellationToken cancellationToken = default)
+            => Task.FromException<MetadataV2GraphSnapshot>(++SaveCalls == 1 ? originalError : cleanupError);
+
+        public Task<MetadataV2GraphSnapshot> ActivateRevisionAsync(
+            long revision, string? expectedCurrentEtag, CancellationToken cancellationToken = default)
+            => inner.ActivateRevisionAsync(revision, expectedCurrentEtag, cancellationToken);
     }
 
     private ExecutionJobRecord CreateCopyJob(string operationId, string targetLayerName)
