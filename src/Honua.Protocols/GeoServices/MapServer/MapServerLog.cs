@@ -62,6 +62,12 @@ internal static partial class MapServerLog
     public static partial void LegendFailed(ILogger logger, string serviceId, string errorMessage, Exception? exception = null);
 
     [LoggerMessage(
+        EventId = 5424,
+        Level = LogLevel.Warning,
+        Message = "MapServer legend truncated: {ServiceId} layer {LayerId} reached limit {MaxEntries}")]
+    public static partial void LegendTruncated(ILogger logger, string serviceId, int layerId, int maxEntries);
+
+    [LoggerMessage(
         EventId = 5430,
         Level = LogLevel.Information,
         Message = "MapServer find requested: {ServiceId} searchText={SearchText}")]

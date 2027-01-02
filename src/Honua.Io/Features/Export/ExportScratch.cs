@@ -9,5 +9,7 @@ namespace Honua.Io.Export;
 // cannot read a run's files while an export is built. Used by every export writer that spills.
 internal static class ExportScratch
 {
+    public static string NewPath() => PrivateTempFile.NewPath("honua-export-");
+
     public static void Create(string scratchDir) => PrivateTempFile.CreateDirectory(scratchDir);
 }

@@ -18,6 +18,39 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 HARNESS = ROOT / "scripts/qualification/gp-lifecycle-harness.sh"
 STREAK = ROOT / "scripts/qualification/gp-canary-streak.sh"
+TIMEOUT_CHILD_EXIT_STUB = r'''
+set -uo pipefail
+scenario_name=timeout-cooperative; scenario_finding=""; scenario_transition_file="$PWD/transitions"
+base_url=http://127.0.0.1:18080; peer_url=http://127.0.0.1:18081; api_key=control; native_payload='{}'
+printf '%s\n' '{"state":"failed"}' > "$scenario_transition_file"; mkdir -p "$PWD/barrier"; : > events
+printf '%s\n' '{"observedAt":"2026-12-29T00:00:00Z"}' > "$PWD/barrier/native-process-started.signal-observed.json"
+now() { echo t; }; submit_async() { echo job-1; }; wait_ready() { :; }; wait_peer_ready() { :; }; wait_barrier() { :; }
+barrier_directory() { echo "$PWD/barrier"; }; barrier_record() { echo '{"childProcessId":123,"observedAt":"t"}'; }
+job_record() { echo '{"timeoutPolicy":{"maxDuration":"00:00:02"},"claimedAt":"t","claimedBy":"w","attemptCount":1}'; }
+job_queue_position() { :; }; object_file_count() { echo 0; }; curl() { echo 409; }; result_status_code() { echo 500; }
+wait_terminal() { echo '{"status":"failed"}'; }; sleep() { SECONDS=$((SECONDS + 10)); }
+scenario_fail() { echo "$1" > finding; return 1; }; set_scenario_evidence() { echo "$1" > evidence.json; }
+compose() {
+  if [[ "$1" == ps ]]; then [[ "$MODE" == worker-changed && -e first-alive ]] && echo worker-new || echo worker-orig; return 0; fi
+  [[ "$1" == kill ]] && echo "compose:kill" >> events; return 0
+}
+docker() {
+  if [[ "$1" == inspect ]]; then [[ "$2 $3 $4 $5" == "--type container --format {{.State.Running}}" && "$MODE" != worker-inspect-failed ]] || return 1; [[ "$MODE" == worker-stopped ]] && echo false || echo true; return 0; fi
+  if [[ "$1" == exec && "$3" == kill ]]; then [[ ! -e first-alive ]] && { touch first-alive; return 0; }; echo "exec:kill" >> events; [[ "$MODE" == child-alive ]]; return; fi
+  [[ "$1" == exec && "$2" == worker-orig && "${@: -1}" == 123 && "$MODE" != probe-failure ]] || return 1
+  if [[ "$MODE" == child-alive || ! -e polled-once ]]; then touch polled-once; echo "probe:alive" >> events; echo alive; return 0; fi
+  echo "probe:absent" >> events; echo absent
+}
+status=0; run_timeout_case cooperative || status=$?
+if [[ "$MODE" == positive ]]; then
+  [[ "$status" == 0 ]] && grep -qx 'probe:absent' events || exit 61
+  awk '/^probe:absent$/ { p=NR } /^compose:kill$/ { k=NR } END { exit (p && (!k || p < k) ? 0 : 1) }' events || exit 62
+  jq -e '.child_process.exit_observed == true and .child_process.pid == 123 and .child_process.worker_container == "worker-orig"' evidence.json >/dev/null || exit 63
+else
+  [[ "$status" != 0 && -s finding ]] && ! grep -qx 'compose:kill' events || exit 64
+  [[ ! -e evidence.json ]] || ! jq -e '.child_process.exit_observed == true' evidence.json >/dev/null || exit 65
+fi
+'''
 
 
 class GpQualificationHarnessTests(unittest.TestCase):
@@ -218,6 +251,17 @@ run_timeout_live cooperative || status=$?
                     )
                     self.assertEqual(0, completed.returncode, completed.stderr)
                     self.assertNotIn("unexpected-pass", completed.stdout)
+
+    def test_timeout_observes_child_exit_in_original_worker_before_restarting(self):
+        function = re.search(r"^run_timeout_case\(\) \{\n.*?^\}", HARNESS.read_text(encoding="utf-8"), re.M | re.S).group(0)
+        modes = ("positive", "child-alive", "probe-failure", "worker-stopped", "worker-inspect-failed", "worker-changed")
+        for mode in modes:
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                completed = subprocess.run(
+                    ["bash", "-c", function + TIMEOUT_CHILD_EXIT_STUB], cwd=directory,
+                    env={**os.environ, "MODE": mode}, capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(0, completed.returncode, completed.stderr)
 
     def test_receipt_serialization_failure_is_reported_as_missing_evidence(self):
         with tempfile.TemporaryDirectory(prefix="gp-receipt-failure-") as directory:
@@ -887,6 +931,46 @@ class NativeEntryShimTests(unittest.TestCase):
         environment["LD_PRELOAD"] = str(self.library)
         subprocess.run([str(self.executable), str(effect)], env=environment, check=True, timeout=5)
         self.assertEqual("main ran", effect.read_text())
+
+
+class GpTenantLimitsCleanupTests(unittest.TestCase):
+    _SCRIPT = r'''
+set -uo pipefail; mkdir -p tmpfiles
+runtime_taint=""; preflight_failure=""; lane=self-test; receipt_root="$PWD"; base_url=http://127.0.0.1:18080; native_payload='{}'
+export HONUA_GP_TENANT_A_TOKEN=token-a HONUA_GP_TENANT_B_TOKEN=token-b; unset HONUA_GP_MAX_CONCURRENT_PARTITION HONUA_GP_MAX_CONCURRENT_GLOBAL
+scenario_state_reset() { scenario_name="$1"; scenario_finding=""; scenario_cleanup_failure=""; }
+mktemp() { command mktemp "$PWD/tmpfiles/file.XXXXXX"; }
+compose() {
+  printf '%s|p=%s|g=%s\n' "$*" "${HONUA_GP_MAX_CONCURRENT_PARTITION-}" "${HONUA_GP_MAX_CONCURRENT_GLOBAL-}" >> compose.log
+  [[ "$1" != up || -n "${HONUA_GP_MAX_CONCURRENT_PARTITION-}" || "$TEST_RESTORE" != server-recreate ]] && [[ "$1 $2" != "start worker" || "$TEST_RESTORE" != worker-start ]]
+}
+wait_ready() { [[ "$TEST_FAILURE" != wait-ready || -z "${HONUA_GP_MAX_CONCURRENT_PARTITION-}" ]] && [[ "$TEST_RESTORE" != wait-ready || -n "${HONUA_GP_MAX_CONCURRENT_PARTITION-}" ]]; }
+provision_tenant_role() { [[ "$TEST_FAILURE" != provision ]]; }; echo 0 > call_count
+tenant_curl() {
+  local n=$(( $(<call_count) + 1 )) out="" hdr=""; echo "$n" > call_count
+  while (($#)); do case "$1" in -o) out="$2"; shift 2;; -D) hdr="$2"; shift 2;; *) shift;; esac; done
+  if (( n == 1 )); then [[ "$TEST_FAILURE" == seed ]] && { echo '{}' > "$out"; echo 500; } || { echo '{"jobID":"job-seed"}' > "$out"; echo 201; }
+  elif (( n == 2 )); then [[ "$TEST_FAILURE" == quota ]] && { printf 'HTTP/1.1 201\r\n' > "$hdr"; echo '{}' > "$out"; echo 201; } || { printf 'HTTP/1.1 503\r\nRetry-After: 5\r\n' > "$hdr"; echo '{}' > "$out"; echo 503; }
+  else [[ "$TEST_FAILURE" == cross-tenant ]] && { echo '{"jobID":"job-seed"}' > "$out"; echo 200; } || { echo '{}' > "$out"; echo 404; }; fi
+}
+write_receipt() { printf '%s\n%s\n' "$2" "$3" > "$receipt_root/$1.json"; }; follow_up() { touch follow-up-executed; }; cleanup() { touch cleanup-executed; }
+status=0; run_scenario tenant-quotas-backpressure-nondisclosure run_tenant_limits || status=$?
+run_scenario sustained-soak follow_up || true; run_scenario cleanup cleanup || exit 72
+[[ -e cleanup-executed && -z "${HONUA_GP_MAX_CONCURRENT_PARTITION+x}" && -z "${HONUA_GP_MAX_CONCURRENT_GLOBAL+x}" && -z "$(ls -A tmpfiles)" ]] || exit 73
+grep -q '^up -d --force-recreate server|p=|g=$' compose.log && grep -q '^start worker|p=|g=$' compose.log || exit 74
+if [[ "$TEST_RESTORE" != none ]]; then [[ "$status" != 0 && -n "$runtime_taint" && ! -e follow-up-executed ]] && grep -q '^not executed: ' "$receipt_root/sustained-soak.json" && ! grep -q '^pass$' "$receipt_root/tenant-quotas-backpressure-nondisclosure.json" || exit 75
+elif [[ "$TEST_FAILURE" == none ]]; then [[ "$status" == 0 && -z "$runtime_taint" && -e follow-up-executed ]] && grep -q '^pass$' "$receipt_root/tenant-quotas-backpressure-nondisclosure.json" || exit 76
+else [[ "$status" != 0 && -z "$runtime_taint" && -e follow-up-executed ]] && ! grep -q '^pass$' "$receipt_root/tenant-quotas-backpressure-nondisclosure.json" || exit 77; fi
+'''
+
+    def test_tenant_limits_cleanup_and_restoration_taint(self):
+        source = HARNESS.read_text(encoding="utf-8")
+        functions = "\n".join(re.search(rf"^{name}\(\) \{{\n.*?^\}}", source, re.M | re.S).group(0) for name in ("run_tenant_limits", "run_tenant_limits_checks", "run_scenario"))
+        cases = [(f, "none") for f in ("wait-ready", "provision", "seed", "quota", "cross-tenant", "none")] + [(f, r) for r in ("server-recreate", "wait-ready", "worker-start") for f in ("none", "provision")]
+        for failure, restore in cases:
+            with self.subTest(failure=failure, restore=restore), tempfile.TemporaryDirectory() as directory:
+                completed = subprocess.run(["bash", "-c", functions + self._SCRIPT], cwd=directory, env={**os.environ, "TEST_FAILURE": failure, "TEST_RESTORE": restore}, capture_output=True, text=True, check=False)
+                self.assertEqual(0, completed.returncode, f"failure={failure} restore={restore} rc={completed.returncode} stderr={completed.stderr}")
 
 
 if __name__ == "__main__":

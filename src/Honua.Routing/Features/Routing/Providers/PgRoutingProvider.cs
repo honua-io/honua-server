@@ -118,12 +118,8 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
         }
     }
 
-    private async Task<NetworkDataset> ResolveDatasetAsync(CancellationToken cancellationToken)
-    {
-        var dataset = await _datasetResolver.ResolveAsync(_networkDatasetId, cancellationToken).ConfigureAwait(false);
-        return dataset ?? throw new InvalidOperationException(
-            $"Network dataset '{_networkDatasetId}' is not registered.");
-    }
+    private Task<NetworkDataset> ResolveDatasetAsync(CancellationToken cancellationToken)
+        => _datasetResolver.ResolveActiveAsync(_networkDatasetId, cancellationToken);
 
     // Edges-SQL builders for outbound traversal (cost from source to target) and for
     // the reversed graph (source/target swapped) so service-area "to facility"

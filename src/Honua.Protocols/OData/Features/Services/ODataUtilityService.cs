@@ -105,7 +105,6 @@ internal static class ODataUtilityService
         string code,
         string message,
         int statusCode = 400,
-        string? target = null,
         ErrorDetail[]? details = null)
     {
         // Convert to standardized error response
@@ -407,9 +406,11 @@ internal static class ODataUtilityService
     }
 
     // A caller error surfaced while the query runs: a rejected argument or a filter value the
-    // database cannot evaluate (division by zero, overflow, bad conversion).
+    // database cannot evaluate (division by zero, overflow, bad conversion). A null or range guard is a
+    // server defect, as in ExceptionMapper.
     public static bool IsInvalidQueryException(Exception exception) =>
-        exception is ArgumentException or Honua.Core.Exceptions.ValidationException
+        exception is (ArgumentException or Honua.Core.Exceptions.ValidationException)
+            and not (ArgumentNullException or ArgumentOutOfRangeException)
         || ExceptionMapper.IsDataException(exception);
 
     public static bool IsParquetFormat(string? format)

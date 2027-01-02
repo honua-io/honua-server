@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text.Json;
 using Honua.Core.Features.FeatureStore.Abstractions;
@@ -58,11 +59,14 @@ internal sealed partial class FeatureServerQueryHandler
         CancellationToken cancellationToken)
     {
         var (classificationDef, where) = classification;
+        var requiredProtocol = string.IsNullOrWhiteSpace(classification.RequiredProtocol)
+            ? FeatureServerProtocol
+            : classification.RequiredProtocol;
         var (layerContext, validationError) = await ResolveQueryLayerContextV2Async(
             serviceId,
             layerId,
             context,
-            FeatureServerProtocol,
+            requiredProtocol,
             cancellationToken).ConfigureAwait(false);
         if (validationError != null)
         {
@@ -124,24 +128,27 @@ internal sealed partial class FeatureServerQueryHandler
                 ["classBreaksDef requires a 'classificationField'."]);
         }
 
-        if (!TryResolveNumericField(layer.Context.Resource, classificationField, out var fieldType))
+        if (!TryResolveNumericField(layer.Context.Resource, classificationField, out var resolvedField))
         {
             return StandardErrorHelpers.CreateBadRequest(context,
                 "Invalid classificationField",
                 [$"Field '{classificationField}' does not exist or is not numeric on the layer."]);
         }
 
+        classificationField = resolvedField.Name;
+        var fieldType = resolvedField.Type;
+
         string? normalizationField = null;
         if (TryGetStringProperty(classificationDef, "normalizationField", out var normField))
         {
-            if (!TryResolveNumericField(layer.Context.Resource, normField, out _))
+            if (!TryResolveNumericField(layer.Context.Resource, normField, out var resolvedNormField))
             {
                 return StandardErrorHelpers.CreateBadRequest(context,
                     "Invalid normalizationField",
                     [$"Field '{normField}' does not exist or is not numeric on the layer."]);
             }
 
-            normalizationField = normField;
+            normalizationField = resolvedNormField.Name;
         }
 
         var breakCount = 5;
@@ -266,15 +273,15 @@ internal sealed partial class FeatureServerQueryHandler
             }
 
             var fieldName = element.GetString();
-            if (string.IsNullOrWhiteSpace(fieldName) || !TryResolveField(layer.Context.Resource, fieldName, out var resolvedType))
+            if (string.IsNullOrWhiteSpace(fieldName) || !TryResolveField(layer.Context.Resource, fieldName, out var resolvedField))
             {
                 return StandardErrorHelpers.CreateBadRequest(context,
                     "Invalid uniqueValueFields",
                     [$"Field '{fieldName}' does not exist on the layer."]);
             }
 
-            fields.Add(fieldName);
-            typedFields.Add((fieldName, resolvedType));
+            fields.Add(resolvedField.Name);
+            typedFields.Add((resolvedField.Name, resolvedField.Type));
         }
 
         if (fields.Count == 0 || fields.Count > MaxUniqueValueFields)
@@ -455,12 +462,10 @@ internal sealed partial class FeatureServerQueryHandler
         var query = new FeatureQuery
         {
             Where = layer.Filter.Where,
-            SqlFilter = layer.Filter.SqlFilter,
+            SqlFilter = WithNonNullSqlFilter(layer, classificationField),
             OutFields = [classificationField],
             ExcludeAttributes = false,
             OrderBy = [new OrderByClause(classificationField, ascending: true)],
-            // Defensive bound; callers reject layers above this size before
-            // materializing, so the limit never truncates in practice.
             Limit = MaxClassificationValueCount
         };
 
@@ -472,12 +477,22 @@ internal sealed partial class FeatureServerQueryHandler
             query,
             cancellationToken).ConfigureAwait(false);
 
-        if (result.Items.IsDefaultOrEmpty)
+        if (result.HasMoreResults)
         {
-            return [];
+            throw new InvalidOperationException(
+                $"Quantile and natural-breaks classification does not support layers with more than {MaxClassificationValueCount} features; use esriClassifyEqualInterval or esriClassifyStandardDeviation instead.");
         }
 
-        var values = result.Items
+        return result.Items.IsDefaultOrEmpty
+            ? []
+            : ExtractSortedClassificationValues(result.Items, classificationField);
+    }
+
+    private static double[] ExtractSortedClassificationValues(
+        ImmutableArray<Feature> items,
+        string classificationField)
+    {
+        var values = items
             .Select(feature => feature.Attributes.TryGetValue(classificationField, out var raw) ? ToDouble(raw) : null)
             .Where(static value => value.HasValue)
             .Select(static value => value!.Value)
@@ -519,31 +534,47 @@ internal sealed partial class FeatureServerQueryHandler
             return [];
         }
 
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var seen = new HashSet<ImmutableArray<string?>>(UniqueValueRowComparer.Instance);
         var rows = ImmutableArray.CreateBuilder<ImmutableArray<string?>>();
         foreach (var feature in result.Items)
         {
-            var row = ImmutableArray.CreateBuilder<string?>(fields.Count);
-            foreach (var (fieldName, fieldType) in fields)
+            var rowValues = ExtractDistinctRow(feature, fields);
+            if (!seen.Add(rowValues))
             {
-                row.Add(feature.Attributes.TryGetValue(fieldName, out var raw)
-                    ? FormatValueForField(raw, fieldType)
-                    : null);
+                continue;
             }
 
-            var rowValues = row.ToImmutable();
-            var key = string.Join("\u001F", rowValues.Select(static v => v ?? " "));
-            if (seen.Add(key))
+            if (rows.Count >= MaxUniqueValueCount)
             {
-                rows.Add(rowValues);
-                if (rows.Count >= MaxUniqueValueCount)
-                {
-                    break;
-                }
+                throw new InvalidOperationException(
+                    $"Unique-value classification does not support more than {MaxUniqueValueCount} distinct values.");
             }
+
+            rows.Add(rowValues);
+        }
+
+        if (result.HasMoreResults)
+        {
+            throw new InvalidOperationException(
+                $"Unique-value classification does not support layers exceeding the {MaxClassificationValueCount}-row scan limit.");
         }
 
         return rows.ToImmutable();
+    }
+
+    private static ImmutableArray<string?> ExtractDistinctRow(
+        Feature feature,
+        List<(string Name, MetadataV2FieldType Type)> fields)
+    {
+        var row = ImmutableArray.CreateBuilder<string?>(fields.Count);
+        foreach (var (fieldName, fieldType) in fields)
+        {
+            row.Add(feature.Attributes.TryGetValue(fieldName, out var raw)
+                ? FormatValueForField(raw, fieldType)
+                : null);
+        }
+
+        return row.ToImmutable();
     }
 
     internal static string? FormatValueForField(object? value, MetadataV2FieldType fieldType)
@@ -653,19 +684,21 @@ internal sealed partial class FeatureServerQueryHandler
 
     internal static double[] BuildNaturalBreaks(double[] sortedValues, int breakCount)
     {
+        if (CollectDistinctIfAtMost(sortedValues, breakCount) is { } distinctValues)
+        {
+            return distinctValues;
+        }
+
         if (sortedValues.Length > MaxNaturalBreaksInputCount)
         {
-            // Evenly downsample the sorted values (keeping the extremes) so the
-            // O(n^2 * breakCount) dynamic program below stays bounded.
             sortedValues = DownsampleSortedValues(sortedValues, MaxNaturalBreaksInputCount);
+            if (CollectDistinctIfAtMost(sortedValues, breakCount) is { } sampledDistinct)
+            {
+                return sampledDistinct;
+            }
         }
 
         var n = sortedValues.Length;
-        if (n <= breakCount)
-        {
-            // Each distinct value becomes its own class boundary.
-            return [.. sortedValues.Distinct()];
-        }
 
         // Variance only ranks candidate classes, so dividing every value by one scale keeps the breaks
         // while the squared sums of very large values stay finite.
@@ -717,22 +750,51 @@ internal sealed partial class FeatureServerQueryHandler
             mat2[l, 1] = sumSquares - ((sum * sum) / count);
         }
 
-        var breaks = new double[breakCount];
-        var k = n;
-        for (var j = breakCount; j >= 1; j--)
+        return BacktrackNaturalBreaks(sortedValues, mat1, breakCount);
+    }
+
+    private static double[]? CollectDistinctIfAtMost(double[] sortedValues, int maxCount)
+    {
+        var distinct = new List<double>(Math.Min(sortedValues.Length, maxCount));
+        for (var i = 0; i < sortedValues.Length; i++)
         {
-            var id = mat1[k, j] - 1;
-            breaks[j - 1] = j == breakCount ? sortedValues[n - 1] : sortedValues[k - 1];
+            var value = sortedValues[i];
+            if (distinct.Count > 0 && value <= distinct[^1])
+            {
+                continue;
+            }
+
+            if (distinct.Count >= maxCount)
+            {
+                return null;
+            }
+
+            distinct.Add(value);
+        }
+
+        return [.. distinct];
+    }
+
+    private static double[] BacktrackNaturalBreaks(double[] sortedValues, int[,] lowerClassLimits, int breakCount)
+    {
+        var n = sortedValues.Length;
+        var reversedBreaks = new List<double>(breakCount);
+        var k = n;
+        for (var j = breakCount; j >= 1 && k > 0; j--)
+        {
+            var id = lowerClassLimits[k, j] - 1;
+            reversedBreaks.Add(j == breakCount ? sortedValues[n - 1] : sortedValues[k - 1]);
             k = id;
         }
 
-        // Deduplicate ascending boundaries. Not a Where(): the predicate compares
-        // each value against the last *accumulated* result (result[^1]), a
-        // stateful consecutive-dedup rather than a filter over `breaks`.
-        var result = new List<double>(breakCount);
-        foreach (var value in (breaks).Where(value => result.Count == 0 || value > result[^1]))
+        var result = new List<double>(reversedBreaks.Count);
+        for (var i = reversedBreaks.Count - 1; i >= 0; i--)
         {
-            result.Add(value);
+            var value = reversedBreaks[i];
+            if (result.Count == 0 || value > result[^1])
+            {
+                result.Add(value);
+            }
         }
 
         if (result.Count == 0 || result[^1] < sortedValues[n - 1])
@@ -789,30 +851,29 @@ internal sealed partial class FeatureServerQueryHandler
         return false;
     }
 
-    private static bool TryResolveField(MetadataV2Object resource, string fieldName, out MetadataV2FieldType fieldType)
+    private static bool TryResolveField(
+        MetadataV2Object resource,
+        string fieldName,
+        [NotNullWhen(true)] out MetadataV2Field? resolvedField)
     {
         // Publisher-hidden fields resolve exactly like unknown fields, matching /query
         // outStatistics: classifying or listing distinct values of a hidden column would
         // otherwise disclose it.
-        var match = resource.FindVisibleSchemaField(fieldName);
-        if (match is not null)
-        {
-            fieldType = match.Type;
-            return true;
-        }
-
-        fieldType = MetadataV2FieldType.Unknown;
-        return false;
+        resolvedField = resource.FindVisibleSchemaField(fieldName);
+        return resolvedField is not null;
     }
 
-    private static bool TryResolveNumericField(MetadataV2Object resource, string fieldName, out MetadataV2FieldType fieldType)
+    private static bool TryResolveNumericField(
+        MetadataV2Object resource,
+        string fieldName,
+        [NotNullWhen(true)] out MetadataV2Field? resolvedField)
     {
-        if (!TryResolveField(resource, fieldName, out fieldType))
+        if (!TryResolveField(resource, fieldName, out resolvedField))
         {
             return false;
         }
 
-        return fieldType is MetadataV2FieldType.Integer
+        return resolvedField.Type is MetadataV2FieldType.Integer
             or MetadataV2FieldType.BigInteger
             or MetadataV2FieldType.Double
             or MetadataV2FieldType.Float

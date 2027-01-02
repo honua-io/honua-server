@@ -14,7 +14,6 @@ using Honua.Infrastructure.Security;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Helpers;
-using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -39,7 +38,6 @@ public sealed class PortalTokenIssuerTests
     {
         var logger = Substitute.For<ILogger<PortalTokenIssuer>>();
         logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
-        using var cache = new MemoryCache(new MemoryCacheOptions());
         var issuer = new PortalTokenIssuer(new Honua.Infrastructure.Security.InMemorySecurityTokenStore(), logger);
         var issuance = await issuer.IssueAsync(
             new PortalTokenIssueRequest(
@@ -77,7 +75,6 @@ public sealed class PortalTokenIssuerTests
     {
         var logger = Substitute.For<ILogger<PortalTokenIssuer>>();
         logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
-        using var cache = new MemoryCache(new MemoryCacheOptions());
         var issuer = new PortalTokenIssuer(new Honua.Infrastructure.Security.InMemorySecurityTokenStore(), logger);
         var issuance = await issuer.IssueAsync(
             new PortalTokenIssueRequest(
@@ -109,7 +106,6 @@ public sealed class PortalTokenIssuerTests
     [UnitTest]
     public async Task ValidateAsync_BrowserRefererToken_StillRequiresRefererHeader()
     {
-        using var cache = new MemoryCache(new MemoryCacheOptions());
         var issuer = new PortalTokenIssuer(new Honua.Infrastructure.Security.InMemorySecurityTokenStore(), NullLogger<PortalTokenIssuer>.Instance);
         var issuance = await issuer.IssueAsync(
             new PortalTokenIssueRequest(
@@ -536,9 +532,11 @@ public sealed class PortalTokenIssuerTests
              "BindingValue":"192.0.2.35","ExpiresAt":"{{expiresAt:O}}"}
             """);
 
-        // "portal-auth:token:" is the issuer's storage prefix; a legacy entry is written here
-        // exactly as a pre-upgrade instance would have left it.
-        context.MemoryCache.Set("portal-auth:token:" + token, legacyPayload, expiresAt);
+        await context.TokenStore.StoreAsync(
+            new SecurityTokenKey(SecurityTokenKind.PortalToken, token),
+            legacyPayload,
+            TimeSpan.FromMinutes(30),
+            CancellationToken.None);
 
         (await context.Issuer.ValidateAsync(
                 token,
@@ -941,10 +939,12 @@ public sealed class PortalTokenIssuerTests
                 timeProvider))
             .BuildServiceProvider();
 
-        var issuer = new PortalTokenIssuer(new Honua.Infrastructure.Security.InMemorySecurityTokenStore(),
+        var tokenStore = new InMemorySecurityTokenStore();
+        var issuer = new PortalTokenIssuer(
+            tokenStore,
             NullLogger<PortalTokenIssuer>.Instance,
             serviceProvider: services);
-        return new SourceBoundIssuer(issuer, keyStore, memoryCache, apiKeyOptions);
+        return new SourceBoundIssuer(issuer, keyStore, tokenStore, apiKeyOptions);
     }
 
     private sealed class MutableTimeProvider(DateTimeOffset utcNow) : TimeProvider
@@ -959,14 +959,13 @@ public sealed class PortalTokenIssuerTests
     private sealed record SourceBoundIssuer(
         PortalTokenIssuer Issuer,
         InMemoryAdminApiKeyStore KeyStore,
-        MemoryCache MemoryCache,
+        InMemorySecurityTokenStore TokenStore,
         ApiKeyAuthenticationOptions ApiKeyOptions);
 
     // ────────────────────────────────────────────────────────────────────────────
 
     private static PortalTokenIssuer CreateIssuer()
     {
-        var memoryCache = new MemoryCache(new MemoryCacheOptions());
         return new PortalTokenIssuer(new Honua.Infrastructure.Security.InMemorySecurityTokenStore(), NullLogger<PortalTokenIssuer>.Instance);
     }
 
@@ -1015,5 +1014,4 @@ public sealed class PortalTokenIssuerTests
         }
     }
 
-    private const string TenantClaimType = PortalTokenIssuer.TenantClaimType;
 }

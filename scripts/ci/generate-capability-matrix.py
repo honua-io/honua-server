@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+EXPECTED_PAIRS_PATH = REPO_ROOT / "tests" / "baselines" / "client-compat" / "expected-pairs.json"
 COMPATIBILITY_MATRIX = REPO_ROOT / "docs" / "gis" / "data" / "compatibility-matrix.v1.json"
 CAPABILITY_PROJECTION = REPO_ROOT / "docs" / "gis" / "data" / "capability-projection.v1.json"
 FRESHNESS_MAX_AGE_DAYS = 14
@@ -125,7 +126,8 @@ def interop_freshness(cell: dict | None, anchor: dt.datetime | None) -> dict:
     if cell is None or anchor is None:
         return {"state": "unknown", "ageDays": None, "runDate": None}
     run_date = dt.datetime.fromisoformat(cell["runDate"].replace("Z", "+00:00"))
-    age_days = (anchor - run_date).days
+    # The anchor is the newest run in whole seconds, so that run itself can carry a later fraction.
+    age_days = (anchor - run_date.replace(microsecond=0)).days
     is_fresh = cell["state"] == "proven" and 0 <= age_days <= FRESHNESS_MAX_AGE_DAYS
     return {
         "state": "fresh" if is_fresh else "stale",
@@ -502,7 +504,7 @@ def _is_valid_fresh_interop(freshness: dict | None, max_age: int) -> bool:
     return isinstance(age, int) and not isinstance(age, bool) and 0 <= age <= max_age
 
 
-def _validate_ga_interop(capability: dict, freshness_meta: dict) -> list[str]:
+def _validate_interop(capability: dict, freshness_meta: dict) -> list[str]:
     key = capability["key"]
     errors: list[str] = []
     max_age = freshness_meta.get("maxAgeDays", FRESHNESS_MAX_AGE_DAYS)
@@ -521,6 +523,28 @@ def _validate_ga_interop(capability: dict, freshness_meta: dict) -> list[str]:
     if has_required and not freshness_meta.get("anchor"):
         errors.append(f"{key}: required interop evidence has no evidenceFreshness.anchor")
     return errors
+
+
+def _validate_required_interop_coverage(capabilities: list) -> list[str]:
+    """Every pair the client lanes must prove has to reach the matrix as a required cell."""
+    gated = {
+        (cell.get("clientLane"), cell.get("protocol"))
+        for capability in capabilities
+        if isinstance(capability, dict)
+        for cell in capability.get("interop") or []
+        if cell.get("required")
+    }
+    expected = {
+        (row["client_lane"], row["protocol"])
+        for row in load_json(EXPECTED_PAIRS_PATH)["expected_pairs"]
+        if not row.get("nightly_only")
+    }
+    if not expected:
+        return [f"{EXPECTED_PAIRS_PATH.name} names no required interop pair"]
+    return [
+        f"required interop pair {lane}/{protocol} is not a required cell of any capability"
+        for lane, protocol in sorted(expected - gated)
+    ]
 
 
 def _validate_ga_certification_summary(capability: dict) -> list[str]:
@@ -577,6 +601,10 @@ def validate_release_evidence(matrix: dict) -> list[str]:
     freshness_meta = matrix.get("evidenceFreshness") or {}
     capabilities_by_key = {row["key"]: row for row in capabilities if isinstance(row, dict) and row.get("key")}
     errors = _validate_manifest_projection(matrix, capabilities_by_key)
+    errors.extend(_validate_required_interop_coverage(capabilities))
+    # A required client must work whatever the maturity of the capability it is mapped to.
+    for capability in capabilities_by_key.values():
+        errors.extend(_validate_interop(capability, freshness_meta))
     ga_caps = [
         row for row in capabilities
         if isinstance(row, dict)
@@ -589,7 +617,6 @@ def validate_release_evidence(matrix: dict) -> list[str]:
         errors.extend(_validate_ga_definition_and_maturity(capability))
         errors.extend(_validate_ga_certification_summary(capability))
         errors.extend(_validate_ga_cite_and_parity(capability))
-        errors.extend(_validate_ga_interop(capability, freshness_meta))
     return errors
 
 
@@ -629,7 +656,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--validate-release",
         action="store_true",
-        help="Fail closed if any GA capability has a missing, unknown, stale, or failing required evidence cell.",
+        help="Fail closed if a GA capability lacks required evidence, or a required client pair is not proven and fresh.",
     )
     parser.add_argument(
         "--matrix",

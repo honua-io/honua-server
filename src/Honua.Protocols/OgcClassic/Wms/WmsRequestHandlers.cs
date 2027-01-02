@@ -493,7 +493,6 @@ internal static partial class WmsRequestHandlers
         IQueryCollection query,
         WmsLayer[] layers,
         IFeatureReader featureReader,
-        ILogger logger,
         CancellationToken cancellationToken)
     {
         var (declaredWarnings, dimensionFault) = ReadDeclaredDimensionValues(query, layers);
@@ -512,13 +511,16 @@ internal static partial class WmsRequestHandlers
                 continue;
             }
 
-            // Match GetCapabilities. Providers without a usable extent do not
-            // advertise TIME, even when temporal fields are configured.
-            var range = await ResolveTemporalRangeSafeAsync(
-                context,
-                layers[i],
-                featureReader,
-                logger,
+            // Match GetCapabilities for providers that do not support extent queries
+            // (TryResolveTemporalRangeV2Async returns null on NotSupportedException),
+            // while letting real query failures propagate to a 5xx service exception.
+            var range = await ResolveTemporalRangeAsync(
+                new WmsTemporalRangeRequest
+                {
+                    Context = context,
+                    Layer = layers[i],
+                    FeatureReader = featureReader,
+                },
                 cancellationToken).ConfigureAwait(false);
             if (range is { HasExtent: true, Min: not null, Max: DateTimeOffset defaultValue })
             {
@@ -626,34 +628,32 @@ internal static partial class WmsRequestHandlers
         DateTimeOffset requested,
         CancellationToken cancellationToken)
     {
-        if (!string.IsNullOrWhiteSpace(endFieldName) &&
-            await QueryWmsTemporalOverlapAsync(
-                featureReader,
-                layer,
-                fieldName,
-                endFieldName,
-                propertyType,
-                requested,
-                cancellationToken).ConfigureAwait(false))
+        var hasEndField = !string.IsNullOrWhiteSpace(endFieldName);
+        if (hasEndField && await QueryWmsTemporalOverlapAsync(
+                featureReader, layer, fieldName, endFieldName!, propertyType, requested, cancellationToken).ConfigureAwait(false))
         {
-            // An instant inside a row interval is already a valid value for the
-            // advertised dimension. Do not replace it with the row's start.
             return requested;
         }
 
         var before = await QueryNearestWmsTemporalValueAsync(
             featureReader, layer, fieldName, propertyType, requested, ascending: false, cancellationToken).ConfigureAwait(false);
+        if (hasEndField)
+        {
+            var endPropertyType = ResolveTemporalPropertyType(layer.Resource, endFieldName!);
+            var beforeEnd = await QueryNearestWmsTemporalValueAsync(
+                featureReader, layer, endFieldName!, endPropertyType, requested, ascending: false, cancellationToken).ConfigureAwait(false);
+            if (beforeEnd is DateTimeOffset endValue && (before is null || endValue > before.Value))
+            {
+                before = endValue;
+            }
+        }
+
         var after = await QueryNearestWmsTemporalValueAsync(
             featureReader, layer, fieldName, propertyType, requested, ascending: true, cancellationToken).ConfigureAwait(false);
 
-        if (before is null)
+        if (before is null || after is null)
         {
-            return after;
-        }
-
-        if (after is null)
-        {
-            return before;
+            return before ?? after;
         }
 
         return requested - before.Value <= after.Value - requested ? before : after;
@@ -1403,16 +1403,10 @@ internal static partial class WmsRequestHandlers
         public async Task ExecuteAsync(HttpContext httpContext)
         {
             var limiter = httpContext.RequestServices.GetService<RasterRenderCapacityLimiter>();
-            RasterRenderCapacityLimiter.Lease? lease = null;
-            if (limiter is not null)
-            {
-                lease = await limiter.TryAcquireAsync(
-                    width,
-                    height,
-                    httpContext.RequestAborted).ConfigureAwait(false);
-            }
-
-            if (lease is null)
+            using var lease = limiter is null
+                ? null
+                : await limiter.TryAcquireAsync(width, height, httpContext.RequestAborted).ConfigureAwait(false);
+            if (limiter is not null && lease is null)
             {
                 await WriteXmlFailureAsync(
                     httpContext,
@@ -1422,39 +1416,36 @@ internal static partial class WmsRequestHandlers
                 return;
             }
 
-            await using (lease.ConfigureAwait(false))
+            using var surface = SKSurface.Create(new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul));
+            if (surface is null)
             {
-                using var surface = SKSurface.Create(new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul));
-                if (surface is null)
-                {
-                    await WriteXmlFailureAsync(
-                        httpContext,
-                        StatusCodes.Status500InternalServerError,
-                        "NoApplicableCode",
-                        "Failed to allocate render surface.").ConfigureAwait(false);
-                    return;
-                }
-
-                surface.Canvas.Clear(!string.Equals(imageFormat, "jpg", StringComparison.OrdinalIgnoreCase) ? SKColors.Transparent : SKColors.White);
-                if (drawnText is not null)
-                {
-                    var textSize = Math.Max(12, Math.Min(width, height) / 12f);
-                    using var paint = new SKPaint
-                    {
-                        Color = SKColors.Red,
-                        IsAntialias = true
-                    };
-                    using var font = new SKFont(RenderingTypeface.Default, textSize);
-                    surface.Canvas.DrawText(drawnText, 4, Math.Min(height - 4, font.Size + 4), SKTextAlign.Left, font, paint);
-                }
-
-                var bytes = SkiaMapRenderer.EncodeSurface(surface, imageFormat);
-                ServedOutcome.RecordError(httpContext, errorCode, errorCode);
-                httpContext.Response.StatusCode = StatusCodes.Status200OK;
-                httpContext.Response.ContentType = contentType;
-                httpContext.Response.ContentLength = bytes.Length;
-                await httpContext.Response.Body.WriteAsync(bytes, httpContext.RequestAborted).ConfigureAwait(false);
+                await WriteXmlFailureAsync(
+                    httpContext,
+                    StatusCodes.Status500InternalServerError,
+                    "NoApplicableCode",
+                    "Failed to allocate render surface.").ConfigureAwait(false);
+                return;
             }
+
+            surface.Canvas.Clear(!string.Equals(imageFormat, "jpg", StringComparison.OrdinalIgnoreCase) ? SKColors.Transparent : SKColors.White);
+            if (drawnText is not null)
+            {
+                var textSize = Math.Max(12, Math.Min(width, height) / 12f);
+                using var paint = new SKPaint
+                {
+                    Color = SKColors.Red,
+                    IsAntialias = true
+                };
+                using var font = new SKFont(RenderingTypeface.Default, textSize);
+                surface.Canvas.DrawText(drawnText, 4, Math.Min(height - 4, font.Size + 4), SKTextAlign.Left, font, paint);
+            }
+
+            var bytes = SkiaMapRenderer.EncodeSurface(surface, imageFormat);
+            ServedOutcome.RecordError(httpContext, errorCode, errorCode);
+            httpContext.Response.StatusCode = StatusCodes.Status200OK;
+            httpContext.Response.ContentType = contentType;
+            httpContext.Response.ContentLength = bytes.Length;
+            await httpContext.Response.Body.WriteAsync(bytes, httpContext.RequestAborted).ConfigureAwait(false);
         }
 
         private static async Task WriteXmlFailureAsync(

@@ -3,6 +3,7 @@
 
 using Honua.Infrastructure.Logging;
 using Honua.Infrastructure.Middleware;
+using Honua.Server.Hosting;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Serilog;
 using Serilog.Context;
@@ -14,6 +15,8 @@ namespace Honua.Server.Startup;
 internal static class StructuredLoggingConfiguration
 {
     private const LogEventLevel LevelOff = (LogEventLevel)(1 + (int)LogEventLevel.Fatal);
+
+    internal static string ApplicationVersion { get; } = typeof(Program).Assembly.GetName().Version?.ToString() ?? "unknown";
 
     public static void ConfigureStructuredLogging(this WebApplicationBuilder builder)
     {
@@ -39,7 +42,7 @@ internal static class StructuredLoggingConfiguration
             .Enrich.WithThreadId()
             .Enrich.WithSpan()  // OpenTelemetry trace/span IDs
             .Enrich.WithProperty("Application", "Honua")
-            .Enrich.WithProperty("Version", typeof(Program).Assembly.GetName().Version?.ToString() ?? "unknown")
+            .Enrich.WithProperty("Version", ApplicationVersion)
             .ConfigureHonuaRequestDiagnostics();
 
         if (benchmarkQuietLogs)
@@ -47,20 +50,45 @@ internal static class StructuredLoggingConfiguration
             ConfigureQuietLogging(config);
         }
 
-        if (isDevelopment)
+        WriteToConsole(config, isDevelopment ? ProcessErrorLog.Format.PlainText : ProcessErrorLog.Format.Json);
+    }
+
+    // For work that runs before the host's logger exists. Its lines go to the same output as the server log.
+    internal static ILoggerFactory CreateBootstrapLoggerFactory()
+    {
+        var config = HostlessConfiguration();
+        WriteToConsole(config, ProcessErrorLog.CurrentFormat);
+        return LoggerFactory.Create(logging => logging.AddSerilog(config.CreateLogger(), dispose: true));
+    }
+
+    private static LoggerConfiguration HostlessConfiguration()
+        => new LoggerConfiguration()
+            .Enrich.WithProperty("Application", "Honua")
+            .Enrich.WithProperty("Version", ApplicationVersion);
+
+    // For a run that reports its result on standard output, which its log must leave alone.
+    internal static IServiceCollection AddCommandLogging(this IServiceCollection services, IConfiguration configuration)
+    {
+        var config = HostlessConfiguration();
+        ConfigureLogLevels(configuration, config);
+        WriteToConsole(config, ProcessErrorLog.CurrentFormat, standardErrorFromLevel: LogEventLevel.Verbose);
+        return services.AddLogging(logging =>
         {
-            // Development: Human-readable console output with exception redaction
-            config.WriteTo.Console(formatter: RequestLogRedaction.CreateRedactingFormatter(
-                new Serilog.Formatting.Display.MessageTemplateTextFormatter(
-                    "[{Timestamp:HH:mm:ss} {Level:u3}] {Message:lj} {Properties:j}{NewLine}{Exception}",
-                    System.Globalization.CultureInfo.InvariantCulture)));
-        }
-        else
-        {
-            // Production: Compact JSON for log aggregation with exception redaction
-            config.WriteTo.Console(formatter: RequestLogRedaction.CreateRedactingFormatter(
-                new Serilog.Formatting.Compact.CompactJsonFormatter()));
-        }
+            // Serilog applies the configured levels.
+            logging.SetMinimumLevel(LogLevel.Trace);
+            logging.AddSerilog(config.CreateLogger(), dispose: true);
+        });
+    }
+
+    private static void WriteToConsole(
+        LoggerConfiguration config, ProcessErrorLog.Format format, LogEventLevel? standardErrorFromLevel = null)
+    {
+        Serilog.Formatting.ITextFormatter formatter = format == ProcessErrorLog.Format.Json
+            ? new Serilog.Formatting.Compact.CompactJsonFormatter()
+            : new Serilog.Formatting.Display.MessageTemplateTextFormatter(
+                "[{Timestamp:HH:mm:ss} {Level:u3}] {Message:lj} {Properties:j}{NewLine}{Exception}",
+                System.Globalization.CultureInfo.InvariantCulture);
+        config.WriteTo.Console(formatter: RequestLogRedaction.CreateRedactingFormatter(formatter), standardErrorFromLevel: standardErrorFromLevel);
     }
 
     internal static void ConfigureLogLevels(IConfiguration configuration, LoggerConfiguration config)

@@ -1,9 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Globalization;
-using System.Text.Json;
-
 namespace Honua.Core.Features.Metadata.Domain.V2;
 
 
@@ -153,9 +150,8 @@ public static partial class MetadataCompatibilityAnalyzer
                 MetadataCompatibilityCoverageState.NotApplicable));
         }
 
-        foreach (var protocol in (source.EnabledProtocols ?? Array.Empty<string>())
-            .Where(protocol => target.EnabledProtocols is null ||
-                !target.EnabledProtocols.Contains(protocol, StringComparer.OrdinalIgnoreCase)))
+        foreach (var protocol in source.Protocols
+            .Where(protocol => !target.Protocols.Contains(protocol, StringComparer.OrdinalIgnoreCase)))
         {
             findings.Add(Finding(
                 MetadataCompatibilityCode.ServiceProtocolMissing,

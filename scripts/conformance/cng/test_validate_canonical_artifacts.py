@@ -8,6 +8,7 @@ import unittest
 import unittest.mock
 from argparse import Namespace
 from pathlib import Path
+from test_cog_metadata import gdal_cog_info, rio_cogeo_info, run_validate_cog
 
 
 SCRIPT = Path(__file__).with_name("validate-canonical-artifacts.py")
@@ -98,6 +99,42 @@ def args() -> Namespace:
         evidence_digest="sha256:" + "c" * 64,
         base_url="http://localhost:8094",
     )
+
+
+def _passing_row(identity: tuple[str, str, str], run_args: Namespace) -> dict:
+    assignment = MODULE.GOVERNED_ASSIGNMENTS[identity]
+    return {
+        **MODULE._observation(*identity, assignment.lane, "2026-10-28T00:00:00Z", run_args),
+        "observed_metadata": dict(MODULE.FORMAT_BUDGET_PROFILES[assignment.budget_profile]["expected_metadata"]),
+        "observed_transfer": {
+            "requests": 8, "range_requests": 8, "full_object_downloads": 0, "transferred_bytes": 3_386,
+        },
+    }
+
+
+def _run_main(overrides: dict) -> tuple[int, dict]:
+    import sys
+
+    validators = {k: (lambda _p, _a: []) for k in (*MODULE.FAILURE_IDENTITIES, *MODULE.DIAGNOSTIC_FAILURE_IDENTITIES)}
+    validators.update(
+        validate_cog=lambda _p, a: [_passing_row(i, a) for i in MODULE.HARD_GATED_CELLS if i[0] == "cog"],
+        validate_honua_zarr_subset=lambda _p, a: [_passing_row(("zarr", "subset-transcode", "xarray"), a)],
+    )
+    validators.update(overrides)
+    with tempfile.TemporaryDirectory() as tmp:
+        root, output, a = Path(tmp), Path(tmp) / "fragment.json", args()
+        (root / "artifacts").mkdir()
+        (root / "native").mkdir()
+        argv = [
+            "validate-canonical-artifacts.py", "--artifacts", str(root / "artifacts"),
+            "--native-results", str(root / "native"), "--output", str(output),
+            "--source-sha", a.source_sha, "--image-digest", a.image_digest, "--base-url", a.base_url,
+            "--candidate-cut-at", "2026-10-28T00:00:00Z", "--fixture-revision", a.fixture_revision,
+            "--evidence-uri", a.evidence_uri,
+        ]
+        with unittest.mock.patch.object(sys, "argv", argv), unittest.mock.patch.dict("os.environ", {}, clear=True), \
+                unittest.mock.patch.multiple(MODULE, **validators):
+            return MODULE.main(), json.loads(output.read_text(encoding="utf-8"))
 
 
 class CanonicalArtifactEvidenceTests(unittest.TestCase):
@@ -372,33 +409,22 @@ class CanonicalArtifactEvidenceTests(unittest.TestCase):
     def test_hard_gated_cell_that_does_not_pass_fails_the_run(self):
         """A rejected transcode becomes a `skip`, not a `fail`. Exiting non-zero only on
         `fail` would leave the lane green while its own oracles rejected the artifact."""
-        started = "2026-08-21T00:00:00Z"
-        rows = []
-        for identity in MODULE.HARD_GATED_CELLS:
-            surface, operation, client = identity
-            row = MODULE._observation(
-                surface, operation, client, "lane", started, args(),
-                MODULE.GOVERNED_ASSIGNMENTS[identity].version)
-            profile = MODULE.FORMAT_BUDGET_PROFILES[
-                MODULE.GOVERNED_ASSIGNMENTS[identity].budget_profile]
-            row["observed_metadata"] = dict(profile["expected_metadata"])
-            row["observed_transfer"] = {
-                "requests": 8, "range_requests": 8, "full_object_downloads": 0,
-                "transferred_bytes": 82_420,
-            }
-            rows.append(row)
+        pass_code, pass_fragment = _run_main({})
+        self.assertEqual(0, pass_code)
+        gated_pass = [row for row in pass_fragment["observations"] if row.get("hard_gated")]
+        self.assertEqual(len(MODULE.HARD_GATED_CELLS), len(gated_pass))
+        self.assertTrue(all(row["result"] == "pass" for row in gated_pass))
 
-        normalized = MODULE._normalize_observations(rows, args())
-        self.assertTrue(all(row["hard_gated"] for row in normalized))
-        self.assertTrue(all(row["result"] == "pass" for row in normalized))
+        def cog_with_unmet_oracle(_path, run_args):
+            rows = [_passing_row(i, run_args) for i in MODULE.HARD_GATED_CELLS if i[0] == "cog"]
+            rows[0]["observed_metadata"] = dict(rows[0]["observed_metadata"], crs="EPSG:4326")
+            return rows
 
-        # One unmet value oracle is enough to sink the run.
-        normalized[0]["result"] = "skip"
-        unmet = [
-            MODULE._cell_name(row) for row in normalized
-            if row.get("hard_gated") and row["result"] != "pass"
-        ]
-        self.assertEqual(1, len(unmet))
+        fail_code, fail_fragment = _run_main({"validate_cog": cog_with_unmet_oracle})
+        self.assertEqual(1, fail_code)
+        self.assertFalse(any(row["result"] == "fail" for row in fail_fragment["observations"]))
+        unmet = [row for row in fail_fragment["observations"] if row.get("hard_gated") and row["result"] != "pass"]
+        self.assertEqual(["skip"], [row["result"] for row in unmet])
 
     def test_offline_generated_evidence_is_refused_for_a_different_candidate(self):
         """#4398 review: on a candidate dispatch the checkout and the candidate image can
@@ -689,22 +715,16 @@ class CanonicalArtifactEvidenceTests(unittest.TestCase):
         self.assertIn("retry npm install -g 3d-tiles-validator@0.6.1", workflow)
         self.assertNotIn("retry npm install -g 3d-tiles-validator@latest", workflow)
 
-    def test_selftest_and_lane_do_not_share_a_concurrency_group(self):
-        """#4479: a push to trunk touching the lane paths shares `refs/heads/trunk` with
-        the scheduled run. With one group and cancel-in-progress the cheap self-test
-        cancelled the heavyweight lane and, because the `cng` job is schedule/dispatch
-        only, produced no conformance result to replace it."""
-        workflow = (SCRIPT.parents[3] / ".github" / "workflows" / "cng-conformance.yml").read_text(
-            encoding="utf-8"
-        )
-        group = next(
-            line.strip() for line in workflow.splitlines() if line.strip().startswith("group:")
-        )
-        self.assertNotEqual("group: cng-conformance-${{ github.ref }}", group)
-        self.assertIn("github.event_name == 'schedule'", group)
-        self.assertIn("github.event_name == 'workflow_dispatch'", group)
-        self.assertIn("'lane'", group)
-        self.assertIn("'selftest'", group)
+    def test_a_change_to_the_validator_cannot_cancel_or_stand_in_for_the_lane(self):
+        """The self-tests run in a workflow of their own, so their run is never a run of the lane."""
+        workflows = SCRIPT.parents[3] / ".github" / "workflows"
+        lane = (workflows / "cng-conformance.yml").read_text(encoding="utf-8")
+        selftest = (workflows / "cng-validator-selftest.yml").read_text(encoding="utf-8")
+        for trigger in ("  push:\n", "  pull_request:\n"):
+            self.assertNotIn(trigger, lane)
+            self.assertIn(trigger, selftest)
+        self.assertIn("uses: ./.github/workflows/cng-validator-selftest.yml", lane)
+        self.assertIn("group: cng-validator-selftest-", selftest)
 
 
 # The exact `geo` metadata `GeoParquetFeatureWriter.BuildGeoParquetMetadata` emits for a
@@ -1092,6 +1112,70 @@ class FlatGeobufConsumerMetadataTests(unittest.TestCase):
         normalized = MODULE._normalize_observations(rows, args())
         self.assertEqual("skip", normalized[0]["result"])
         self.assertFalse(normalized[0]["budget_results"]["met"])
+
+
+class FailureIdentityRetentionTests(unittest.TestCase):
+    def test_every_failure_identity_exists_in_governed_assignments(self):
+        self.assertTrue(MODULE.FAILURE_IDENTITIES)
+        for name, identity in MODULE.FAILURE_IDENTITIES.items():
+            self.assertIn(identity, MODULE.GOVERNED_ASSIGNMENTS, name)
+
+    def test_validator_exceptions_produce_failing_normalized_result_and_nonzero_exit(self):
+        self.assertEqual(0, _run_main({})[0])
+        stac_ok = MODULE._observation("stac", "collection-discovery", "PySTAC-Client", "pystac-client-live", "2026-10-28T00:00:00Z", args())
+        self.assertEqual([], MODULE._normalize_observations([stac_ok], args()))
+        for name, expected in (("validate_javascript", ("flatgeobuf", "feature-read", "flatgeobuf-js")),
+                               ("validate_stac", ("stac", "collection-discovery", "PySTAC-Client")),
+                               ("validate_hdf5_netcdf", ("hdf5-netcdf", "dataset-read", "h5py"))):
+            def exploding(_p, _a, label=name): raise RuntimeError(f"{label} exploded")
+            exploding.__name__ = name
+            rows = []
+            MODULE._collect(rows, exploding, Path("unused"), args())
+            norm = [r for r in MODULE._normalize_observations(rows, args()) if (r["surface"], r["operation"], r["canonical_client"]) == expected]
+            code, fragment = _run_main({name: exploding})
+            hit = [r for r in fragment["observations"] if (r["surface"], r["operation"], r["canonical_client"]) == expected]
+            self.assertEqual((["fail"], 1, ["fail"]), ([r["result"] for r in norm], code, [r["result"] for r in hit]))
+            self.assertIn(f"{name} exploded", hit[0]["failure_reason"])
+
+
+class CogConsumerMetadataTests(unittest.TestCase):
+    def test_validate_cog_records_isolated_metadata_for_each_client(self):
+        rows, normalized = run_validate_cog(MODULE, args(), json.dumps(gdal_cog_info()))
+        by_client = {row["canonical_client"]: row for row in normalized}
+        self.assertEqual({"Rasterio", "rio-cogeo", "GDAL"}, set(by_client))
+        for client, row in by_client.items():
+            self.assertEqual("pass", row["result"], (client, row.get("skip_reason")))
+        raw = {row["canonical_client"]: row["observed_metadata"] for row in rows}
+        self.assertIn("samples", raw["Rasterio"])
+        for client in ("rio-cogeo", "GDAL"):
+            self.assertNotIn("samples", raw[client])
+            self.assertNotIn("pixel_mismatches", raw[client])
+            self.assertIsNot(raw["Rasterio"], raw[client])
+
+    def test_invalid_or_mismatched_gdalinfo_fails_gdal_cog_cell_when_rasterio_passes(self):
+        _, invalid = run_validate_cog(MODULE, args(), "{not valid json")
+        invalid_by = {row["canonical_client"]: row for row in invalid}
+        self.assertEqual(("pass", "fail"), (invalid_by["Rasterio"]["result"], invalid_by["GDAL"]["result"]))
+        for label, override in (
+            ("crs", {"coordinateSystem": {"projjson": {"id": {"authority": "EPSG", "code": 4326}}}}),
+            ("dimensions", {"size": [512, 512], "geoTransform": [-20037508.342789244, 39135.75848201024, 0.0, 20037508.342789244, 0.0, -39135.75848201024]}),
+            ("bounds", {"geoTransform": [-20037508.342784244, 78271.51696402048, 0.0, 20037508.342789244, 0.0, -78271.51696402048]}),
+            ("nodata", {"bands": [{"band": 1, "type": "Float32", "noDataValue": 0.0, "overviews": []}]}),
+        ):
+            with self.subTest(mismatch=label):
+                _, normalized = run_validate_cog(MODULE, args(), json.dumps(gdal_cog_info(**override)))
+                by_client = {row["canonical_client"]: row for row in normalized}
+                self.assertEqual("pass", by_client["Rasterio"]["result"])
+                self.assertNotEqual("pass", by_client["GDAL"]["result"])
+                self.assertFalse(by_client["GDAL"]["budget_results"]["met"])
+
+    def test_rio_cogeo_does_not_reuse_rasterio_metadata_and_fails_on_mismatch(self):
+        _, normalized = run_validate_cog(MODULE, args(), (json.dumps(gdal_cog_info()), rio_cogeo_info(crs="EPSG:4326", width=128)))
+        by_client = {row["canonical_client"]: row for row in normalized}
+        self.assertEqual("pass", by_client["Rasterio"]["result"])
+        self.assertNotEqual("pass", by_client["rio-cogeo"]["result"])
+        self.assertEqual("EPSG:4326", by_client["rio-cogeo"]["observed_metadata"]["crs"])
+        self.assertNotIn("samples", by_client["rio-cogeo"]["observed_metadata"])
 
 
 if __name__ == "__main__":

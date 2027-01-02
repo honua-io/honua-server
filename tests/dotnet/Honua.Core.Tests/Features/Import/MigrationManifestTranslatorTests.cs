@@ -5,9 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Migration.Domain;
-using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.Migration.Services;
-using Honua.Core.Features.FileImport.Services;
 
 namespace Honua.Core.Tests.Features.Import;
 
@@ -810,7 +808,7 @@ public sealed class MigrationManifestTranslatorTests
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public void Translate_WithGeoServicesManyToManyRelationship_ClassifiesAsAssisted()
+    public void Translate_WithGeoServicesManyToManyRelationship_ClassifiesAsManualReview()
     {
         var inventory = CreateGeoServicesRelationshipInventory(
             classifications:
@@ -831,7 +829,7 @@ public sealed class MigrationManifestTranslatorTests
             .TargetResources.Should().ContainSingle().Subject
             .Relationships.Should().ContainSingle().Subject;
         record.Cardinality.Should().Be("esriRelCardinalityManyToMany");
-        record.Classification.Should().Be(MigrationManifestRelationshipClassifications.Assisted);
+        record.Classification.Should().Be(MigrationManifestRelationshipClassifications.ManualReview);
         record.Reason.Should().Contain("M:N");
         record.RelatedLayerIds.Should().Equal("0", "2", "5");
     }

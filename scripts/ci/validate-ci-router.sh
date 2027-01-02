@@ -68,6 +68,8 @@ if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture publish-authorization "${PYTHON_BIN}" scripts/ci/check-publish-authorization.py
   run_fixture trivy-release-gate "${PYTHON_BIN}" scripts/ci/trivy-release-gate.test.py
   run_fixture hygiene-cancellation "${PYTHON_BIN}" scripts/ci/fixtures/test-repo-hygiene-cancellation.py
+  run_fixture server-test-skips-tests "${PYTHON_BIN}" scripts/ci/check-server-test-skips.test.py
+  run_fixture independent-proof-steps "${PYTHON_BIN}" scripts/ci/test-independent-proof-steps.py
   run_fixture workflow-env-binding "${PYTHON_BIN}" scripts/ci/test_workflow_env_binding.py
   run_fixture cert-verify-fixture-manifest "${PYTHON_BIN}" scripts/certification/test_verify_fixture_manifest.py
   run_fixture cert-verify-fixture-expansion-v2 "${PYTHON_BIN}" scripts/certification/test_verify_fixture_expansion_v2.py
@@ -97,6 +99,7 @@ if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture ci-check-retired-terms "${PYTHON_BIN}" -m unittest discover -s scripts/ci/tests -p 'test_check_retired_terms.py' -v
   run_fixture conformance-edr-diagnostic "${PYTHON_BIN}" -m unittest discover -s scripts/conformance/edr/tests -p 'test_edr_diagnostic.py' -v
   run_fixture conformance-geozarr-profile "${PYTHON_BIN}" -m unittest discover -s scripts/conformance/geozarr -p 'test_validate_geozarr_profile.py' -v
+  run_fixture conformance-schemathesis-gate "${PYTHON_BIN}" -m unittest discover -s scripts/conformance/ogcapi -p 'test_run_schemathesis.py' -v
   run_fixture docker-day2-chaos-and-recovery "${PYTHON_BIN}" -m unittest discover -s scripts/docker/retired/day2-chaos -p 'test_day2_chaos_and_recovery.py' -v
   run_fixture docker-deterministic-aot-failure "${PYTHON_BIN}" -m unittest discover -s scripts/docker -p 'test_is_deterministic_aot_failure.py' -v
   run_fixture docker-production-compose "${PYTHON_BIN}" -m unittest discover -s scripts/docker -p 'test_production_compose.py' -v
@@ -333,6 +336,7 @@ echo "Validating PR Gate affected-shard selection..."
 if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture scripts/ci/fixtures/validate-affected-shards.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-affected-shards.py
   run_fixture scripts/ci/fixtures/validate-pr-gate-type-ranking.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-pr-gate-type-ranking.py
+  run_fixture scripts/ci/fixtures/validate-source-test-pins.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-source-test-pins.py
 else
   echo "⚠️  Skipping PR Gate affected-shard selection (no working Python 3)."
 fi

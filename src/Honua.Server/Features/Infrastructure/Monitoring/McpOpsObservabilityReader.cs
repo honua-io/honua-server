@@ -170,6 +170,27 @@ internal sealed partial class McpOpsObservabilityReader(
         return Serialize(response, ObservabilityJsonContext.Default.OperateEventPageResponse);
     }
 
+    public async Task<JsonElement> ListOpsEventsAsync(
+        ClaimsPrincipal principal,
+        McpOpsEventsArgument argument,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(argument);
+        await EnsureOpsReadAsync(principal, cancellationToken).ConfigureAwait(false);
+
+        var response = await _services.GetRequiredService<OpsStoredEventReader>().ListAsync(
+            new OpsStoredEventFilter
+            {
+                From = argument.From,
+                To = argument.To,
+                Kind = argument.Kind,
+                Cursor = argument.Cursor,
+                PageSize = argument.PageSize,
+            },
+            cancellationToken).ConfigureAwait(false);
+        return Serialize(response, OpsObservabilityJsonContext.Default.OpsStoredEventListResponse);
+    }
+
     private async Task EnsureOpsReadAsync(ClaimsPrincipal principal, CancellationToken cancellationToken)
     {
         await EnsurePolicyAuthorizedAsync(
@@ -305,9 +326,6 @@ internal sealed partial class McpOpsObservabilityReader(
         var generatedAt = DateTimeOffset.UtcNow;
         var values = observations.OrderBy(value => value).ToArray();
 
-        // A successful read of an empty window is observed at query time; a non-empty page is
-        // observed no later than its newest returned event.
-        var observedAt = values.LastOrDefault(generatedAt);
         var coverage = new EvidenceSourceCoverage
         {
             RequestedFrom = requestedFrom,
@@ -323,7 +341,7 @@ internal sealed partial class McpOpsObservabilityReader(
                 sourceId,
                 EvidencePostureVocabulary.BackendKinds.DurableStore,
                 backendId,
-                observedAt,
+                generatedAt,
                 EventWindowValidity,
                 EvidencePostureVocabulary.ReasonCodes.PartialResult,
                 coverage)
@@ -331,7 +349,7 @@ internal sealed partial class McpOpsObservabilityReader(
                 sourceId,
                 EvidencePostureVocabulary.BackendKinds.DurableStore,
                 backendId,
-                observedAt,
+                generatedAt,
                 EventWindowValidity,
                 coverage);
 

@@ -20,7 +20,7 @@ POOL = {"group": "honua-trunk-full", "labels": ["honua-trunk-full"]}
 LABEL = "honua-trunk-full"
 VARIABLE = "HONUA_TRUNK_FULL_RUNNER"
 OUTPUT = "trunk-full-runner"
-ROUTED_JOBS = {"build", "server-tests", "aot-build"}
+ROUTED_JOBS = {"build", "server-tests"}
 TRUNK = "refs/heads/trunk"
 SUMMARY = runpy.run_path(str(ROOT / "scripts/ci/summarize-runner-pools.py"))
 
@@ -94,7 +94,7 @@ class TrunkFullRunPoolTests(unittest.TestCase):
                 with self.subTest(job=name, run=run):
                     self.assertEqual(self.runner(name, run, selected), expected)
 
-    def test_build_shards_and_aot_build_use_the_pool_on_trunk_full_runs(self):
+    def test_build_and_shards_use_the_pool_on_trunk_full_runs(self):
         for name in ROUTED_JOBS:
             self.assertIn("producer-runner", self.jobs[name]["needs"])
         self.assert_every_routed_job_uses(TRUNK_FULL_RUNS, json.dumps(POOL), POOL)

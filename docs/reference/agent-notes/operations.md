@@ -9,7 +9,7 @@ Derived mechanically from `docs/gis/data/capability-matrix.v1.json`. Do not hand
 regenerate with `python3 scripts/ci/fixtures/generate_agent_notes.py --write-published`.
 
 - Schema: `honua.agent-note/v1`
-- Source catalog: `docs/gis/data/capability-matrix.v1.json` (`sha256:ceff5e06f24d8884fc92d70d33088987971b78cd4033eace2f0ec87d82c6a861`)
+- Source catalog: `docs/gis/data/capability-matrix.v1.json` (`sha256:6d0fc67a90bbb69dacb66fd87e0f0991634546cf57dda3bf97e97e50897d3707`)
 - Operation count: 121
 - Machine-readable bundle: `docs/reference/agent-notes/operations.v1.json`
 - Live per-layer notes: `GET /ogc/features/collections/{collectionId}/agents` and `honua://layers/{layerId}/agents`
@@ -422,14 +422,14 @@ regenerate with `python3 scripts/ci/fixtures/generate_agent_notes.py --write-pub
 - Title: Portal Sharing Read Surface
 - Metadata path: `/api/v1/capabilities/identity/portal-sharing/agents`
 - MCP resource: `honua://operations/identity/portal-sharing/agents`
-- Declared capabilities: `identity.portal-sharing`
+- Declared capabilities: `identity.portal-sharing`, `protocol:portal`
 
 ## `identity.portal-token`
 
 - Title: Portal Token Issuance
 - Metadata path: `/api/v1/capabilities/identity/portal-token/agents`
 - MCP resource: `honua://operations/identity/portal-token/agents`
-- Declared capabilities: `identity.portal-token`
+- Declared capabilities: `identity.portal-token`, `protocol:portal`
 
 ## `identity.saml`
 

@@ -2101,7 +2101,9 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                     properties = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
                     foreach (var property in propertiesProperty.EnumerateObject())
                     {
-                        properties[property.Name] = JsonElementConverter.ConvertToObject(property.Value);
+                        properties[property.Name] = property.Value.ValueKind == JsonValueKind.Null
+                            ? null
+                            : OgcPatchPayloadHelpers.ReadMember(property.Value);
                     }
                 }
                 else
@@ -2239,23 +2241,6 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 jsonObject = null;
                 return false;
         }
-    }
-
-    private static bool TryReadLong(JsonElement value, out long result)
-    {
-        if (value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out result))
-        {
-            return true;
-        }
-
-        if (value.ValueKind == JsonValueKind.String &&
-            long.TryParse(value.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out result))
-        {
-            return true;
-        }
-
-        result = 0;
-        return false;
     }
 
     private static bool TryGetBatchEventOperation(

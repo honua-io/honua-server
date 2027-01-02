@@ -5,16 +5,21 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[3]
-SPEC = importlib.util.spec_from_file_location(
-    "generate_capability_matrix", ROOT / "scripts/ci/generate-capability-matrix.py"
-)
-MODULE = importlib.util.module_from_spec(SPEC)
-assert SPEC.loader
-SPEC.loader.exec_module(MODULE)
 
+
+def load_script(name: str):
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), ROOT / f"scripts/ci/{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+MODULE = load_script("generate-capability-matrix")
+PROJECTION = load_script("generate-capability-projection")
 
 
 def cell(pair: tuple[str, str], run_date: str, extra: dict | None = None) -> dict:
@@ -42,6 +47,14 @@ class InteropEvidenceFreshnessTests(unittest.TestCase):
             {"state": "fresh", "ageDays": 3, "runDate": "2026-07-17T00:00:00Z"},
             MODULE.interop_freshness(cells[("cli", "wfs")], anchor),
         )
+
+    def test_the_newest_run_is_fresh_though_the_matrix_anchor_has_whole_seconds(self):
+        anchor = dt.datetime(2026, 12, 30, 16, 24, 27, tzinfo=dt.timezone.utc)
+        newest = cell(("desktop-qgis", "ogc-features"), "2026-12-30T16:24:27.814203+00:00")
+        self.assertEqual({"state": "fresh", "ageDays": 0}, {
+            key: value for key, value in MODULE.interop_freshness(newest, anchor).items() if key != "runDate"})
+        later = cell(("desktop-qgis", "ogc-features"), "2026-12-30T16:24:28+00:00")
+        self.assertEqual("stale", MODULE.interop_freshness(later, anchor)["state"])
 
     def test_failing_stale_and_unproven_cells_are_stale(self):
         documents = [cell(("js", "wms"), "2026-07-20T00:00:00Z", {"state": state}) for state in ("failing", "stale", "unproven")]
@@ -165,6 +178,38 @@ class SharedProjectionAndReleaseValidationTests(unittest.TestCase):
                 wms["interop"][0]["freshness"] = {"state": state, "ageDays": None, "runDate": None}
                 errors = MODULE.validate_release_evidence(broken)
                 self.assertTrue(any("required interop cell" in err for err in errors), errors)
+
+    def test_required_pair_that_reaches_no_capability_fails_release_validation(self):
+        for lane, protocol in sorted(PROJECTION.load_required_interop_pairs()):
+            with self.subTest(pair=f"{lane}/{protocol}"):
+                incomplete = copy.deepcopy(self.matrix)
+                for capability in incomplete["capabilities"]:
+                    capability["interop"] = [
+                        cell for cell in capability["interop"] if (cell["clientLane"], cell["protocol"]) != (lane, protocol)
+                    ]
+                errors = MODULE.validate_release_evidence(incomplete)
+                self.assertTrue(any(f"{lane}/{protocol}" in error for error in errors), errors)
+
+    def test_failing_required_client_lane_fails_release_validation(self):
+        sources = MODULE.load_live_sources()
+        cells, anchor = sources.interop_evidence
+        for lane, protocol in sorted(PROJECTION.load_required_interop_pairs()):
+            with self.subTest(pair=f"{lane}/{protocol}"):
+                failing = {**cells, (lane, protocol): {**cells[(lane, protocol)], "state": "failing"}}
+                matrix = MODULE.build_matrix(sources._replace(interop_evidence=(failing, anchor)))
+                errors = MODULE.validate_release_evidence(matrix)
+                self.assertTrue(any(f"required interop cell {lane}/{protocol}" in error for error in errors), errors)
+
+    def test_empty_list_of_required_pairs_fails_release_validation(self):
+        with mock.patch.object(MODULE, "load_json", return_value={"expected_pairs": []}):
+            errors = MODULE.validate_release_evidence(self.matrix)
+        self.assertTrue(any("names no required interop pair" in error for error in errors), errors)
+
+    def test_projection_refuses_a_required_pair_without_a_crosswalk_row(self):
+        keys = MODULE.load_json(PROJECTION.KEYS_PATH)
+        keys["crosswalks"]["interop"] = [row for row in keys["crosswalks"]["interop"] if row["clientLane"] != "r-sf"]
+        with self.assertRaisesRegex(RuntimeError, "r-sf/ogc-features, r-sf/wfs"):
+            PROJECTION._index_crosswalk_expectations(keys, PROJECTION.load_required_interop_pairs())
 
     def test_missing_evidence_anchor_or_out_of_window_age_fails_release_validation(self):
         no_anchor = copy.deepcopy(self.matrix)

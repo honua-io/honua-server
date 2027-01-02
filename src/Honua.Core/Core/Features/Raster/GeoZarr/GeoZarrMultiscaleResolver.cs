@@ -47,6 +47,8 @@ public sealed record GeoZarrTileMatrixSetInput
     public string? PreferredId { get; init; }
 
     public string? Title { get; init; }
+
+    public string? PrimaryVariable { get; init; }
 }
 
 public static class GeoZarrMultiscaleResolver
@@ -141,43 +143,46 @@ public static class GeoZarrMultiscaleResolver
         return bestIndex >= 0 ? layout[bestIndex] : FindFinestLevel(layout);
     }
 
-    private static GeoZarrMultiscaleLevel FindFinestLevel(GeoZarrMultiscaleLevel[] layout)
+    internal static int FindFinestLevelIndex(GeoZarrMultiscaleLevel[] layout)
     {
-        var finest = layout[0];
-        var finestRes = GeometricResolution(finest);
+        var finestIndex = 0;
+        var finestRes = GeometricResolution(layout[0]);
         for (var i = 1; i < layout.Length; i++)
         {
             var candidateRes = GeometricResolution(layout[i]);
             if (candidateRes > 0.0 && (finestRes <= 0.0 || candidateRes < finestRes))
             {
-                finest = layout[i];
+                finestIndex = i;
                 finestRes = candidateRes;
             }
         }
 
-        return finest;
+        return finestIndex;
     }
+
+    private static GeoZarrMultiscaleLevel FindFinestLevel(GeoZarrMultiscaleLevel[] layout)
+        => layout[FindFinestLevelIndex(layout)];
 
     private static GeoZarrSelectedLevel? TryMatchExplicitOverviewArray(
         ZarrStoreMetadata metadata,
         GeoZarrMultiscales multiscales,
         string requestedVariable)
     {
+        var trimmed = requestedVariable.Trim();
         var baseLevel = FindFinestLevel(multiscales.Layout);
         foreach (var level in multiscales.Layout)
         {
-            if (ReferenceEquals(level, baseLevel))
-            {
-                continue;
-            }
-
-            if (!Array.Exists(level.ArrayNames, name => string.Equals(name, requestedVariable, StringComparison.Ordinal)))
+            if (ReferenceEquals(level, baseLevel)
+                || !IsExplicitOverviewReference(level.AssetPath, trimmed)
+                || !Array.Exists(level.ArrayNames, name => string.Equals(name, trimmed, StringComparison.Ordinal)))
             {
                 continue;
             }
 
             var array = metadata.Arrays.FirstOrDefault(candidate =>
-                string.Equals(candidate.Name, requestedVariable, StringComparison.Ordinal));
+                string.Equals(candidate.Name, trimmed, StringComparison.Ordinal)
+                && (string.IsNullOrEmpty(candidate.RelativePath)
+                    || string.Equals(candidate.RelativePath, trimmed, StringComparison.Ordinal)));
             if (array is not null && IsConfinedRelativePath(array.RelativePath))
             {
                 return BuildSelectedLevel(metadata, level, array);
@@ -187,34 +192,83 @@ public static class GeoZarrMultiscaleResolver
         return null;
     }
 
+    private static bool IsExplicitOverviewReference(string assetPath, string requestedVariable)
+        => !string.IsNullOrEmpty(assetPath)
+            && (string.Equals(requestedVariable, assetPath, StringComparison.Ordinal)
+                || (requestedVariable.Length > assetPath.Length + 1
+                    && requestedVariable.StartsWith(assetPath, StringComparison.Ordinal)
+                    && requestedVariable[assetPath.Length] == '/'));
+
     private static ZarrArrayMetadata? ResolveArrayForLevel(
         ZarrStoreMetadata metadata,
         GeoZarrMultiscaleLevel level,
         string? requestedVariable)
     {
-        var logicalName = ExtractLogicalVariableName(metadata, requestedVariable);
-        foreach (var arrayName in level.ArrayNames)
+        var levelArrays = CollectLevelArrays(metadata.Arrays, level.ArrayNames);
+        if (levelArrays.Count == 0)
         {
-            var array = metadata.Arrays.FirstOrDefault(candidate =>
-                string.Equals(candidate.Name, arrayName, StringComparison.Ordinal));
-            if (array is null)
-            {
-                continue;
-            }
+            return null;
+        }
 
-            if (logicalName is null
-                || string.Equals(array.Name, logicalName, StringComparison.Ordinal)
-                || string.Equals(array.RelativePath, level.AssetPath, StringComparison.Ordinal)
-                || array.RelativePath.EndsWith("/" + logicalName, StringComparison.Ordinal))
+        var logicalName = ExtractLogicalVariableName(metadata.GeoZarr?.Multiscales?.Layout, requestedVariable);
+        if (logicalName is null)
+        {
+            var primaryLogical = ExtractLogicalVariableName(metadata.GeoZarr?.Multiscales?.Layout, metadata.PrimaryVariable);
+            return SelectDefaultLevelArray(levelArrays, primaryLogical, (metadata.SpatialXDimension, metadata.SpatialYDimension));
+        }
+
+        return levelArrays.FirstOrDefault(array =>
+            MatchesLogicalVariable(array, logicalName)
+            || string.Equals(array.RelativePath, level.AssetPath, StringComparison.Ordinal));
+    }
+
+    private static List<ZarrArrayMetadata> CollectLevelArrays(
+        IReadOnlyList<ZarrArrayMetadata> arrays,
+        string[] levelArrayNames)
+    {
+        var result = new List<ZarrArrayMetadata>(levelArrayNames.Length);
+        foreach (var arrayName in levelArrayNames)
+        {
+            var array = arrays.FirstOrDefault(candidate =>
+                string.Equals(candidate.Name, arrayName, StringComparison.Ordinal));
+            if (array is not null)
             {
-                return array;
+                result.Add(array);
             }
         }
 
-        return null;
+        return result;
     }
 
-    private static string? ExtractLogicalVariableName(ZarrStoreMetadata metadata, string? requestedVariable)
+    private static ZarrArrayMetadata? SelectDefaultLevelArray(
+        List<ZarrArrayMetadata> levelArrays,
+        string? primaryLogicalName,
+        (string? XDim, string? YDim) axes)
+    {
+        if (levelArrays.Count == 0)
+        {
+            return null;
+        }
+
+        if (primaryLogicalName is not null)
+        {
+            var primaryMatch = levelArrays.FirstOrDefault(array => MatchesLogicalVariable(array, primaryLogicalName));
+            if (primaryMatch is not null)
+            {
+                return primaryMatch;
+            }
+        }
+
+        return GeoZarrLevelGeometryBuilder.SelectSpatialArray(levelArrays, axes);
+    }
+
+    private static bool MatchesLogicalVariable(ZarrArrayMetadata array, string logicalName)
+        => string.Equals(array.Name, logicalName, StringComparison.Ordinal)
+            || array.RelativePath.EndsWith("/" + logicalName, StringComparison.Ordinal);
+
+    private static string? ExtractLogicalVariableName(
+        IReadOnlyList<GeoZarrMultiscaleLevel>? layout,
+        string? requestedVariable)
     {
         if (string.IsNullOrWhiteSpace(requestedVariable))
         {
@@ -228,7 +282,7 @@ public static class GeoZarrMultiscaleResolver
             return trimmed[(slash + 1)..];
         }
 
-        if (metadata.GeoZarr?.Multiscales?.Layout.Any(level =>
+        if (layout?.Any(level =>
                 string.Equals(level.AssetPath, trimmed, StringComparison.Ordinal)) == true)
         {
             return null;
@@ -294,8 +348,10 @@ public static class GeoZarrMultiscaleResolver
         (int Index, int Srid, double[] Origin) context)
     {
         var cellSize = GeometricResolution(level);
-        var array = input.Arrays.FirstOrDefault(candidate =>
-            Array.Exists(level.ArrayNames, name => string.Equals(name, candidate.Name, StringComparison.Ordinal)));
+        var levelArrays = CollectLevelArrays(input.Arrays, level.ArrayNames);
+        var axes = GeoZarrSpatialParser.ResolveAxisNames(input.Spatial.SpatialDimensions);
+        var primaryLogical = ExtractLogicalVariableName(input.Levels, input.PrimaryVariable);
+        var array = SelectDefaultLevelArray(levelArrays, primaryLogical, axes);
         var height = level.SpatialShape is { Length: 2 } shape ? shape[0] : (array is { Shape.Length: >= 2 } ? array.Shape[^2] : 1);
         var width = level.SpatialShape is { Length: 2 } shapeW ? shapeW[1] : (array is { Shape.Length: >= 1 } ? array.Shape[^1] : 1);
         var tileHeight = array is { Chunks.Length: >= 2 } ? Math.Max(1, array.Chunks[^2]) : Math.Min(256, height);
@@ -328,9 +384,7 @@ public static class GeoZarrMultiscaleResolver
             : 0.0;
 
     private static string FormatCrsUri(int srid)
-        => srid == 4326
-            ? "http://www.opengis.net/def/crs/OGC/1.3/CRS84"
-            : $"http://www.opengis.net/def/crs/EPSG/0/{srid.ToString(CultureInfo.InvariantCulture)}";
+        => CrsIdentifier.ToStorageCrsUri(srid);
 
     private static bool IsConfinedRelativePath(string relativePath)
         => string.IsNullOrEmpty(relativePath) || GeoZarrMultiscalesParser.IsSafeAssetPath(relativePath);

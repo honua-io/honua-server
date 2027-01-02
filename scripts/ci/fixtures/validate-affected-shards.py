@@ -288,6 +288,14 @@ def check_schema_changes_run_the_migration_tests(cap: int) -> None:
             raise FixtureError(f"{changed} does not run {sorted(missing)}")
 
 
+def check_admin_endpoint_tests_select_their_shard(cap: int) -> None:
+    """These files are named by no other shard of their family, so only their own paths select it."""
+    for name in ("RoleEndpointsTests", "RuntimeServerSettingsEndpointsTests"):
+        selected = run_selector([f"tests/dotnet/Honua.Server.Tests/Features/Admin/{name}.cs"], cap=cap)["shards"]
+        if "Server Features Admin Integrations and Automation 5" not in selected:
+            raise FixtureError(f"{name}.cs does not select the shard that runs it: {selected}")
+
+
 def check_run_all_pins_scope(config: dict[str, Any]) -> None:
     """The CLI passes pins to run_all only, and a pinned class no shard runs stops the selector."""
     pins = set(selector.resolve_run_all_pins(REPO_ROOT, config))
@@ -1010,6 +1018,9 @@ PROTOCOL_CLIENT_LANES = {
     "src/Honua.Protocols/OgcClassic/Wmts/RoutedClientLane.cs": {"owslib", "pyqgis"},
     "src/Honua.Protocols/OgcApi/Features/RoutedClientLane.cs": {"gdal", "owslib"},
     "src/Honua.Protocols/Stac/RoutedClientLane.cs": {"pystac"},
+    "src/Honua.Server/Features/Protocols/Elevation/RoutedClientLane.cs": {"cesium", "openlayers"},
+    "src/Honua.Server/Features/Protocols/Terrain/RoutedClientLane.cs": {"cesium", "openlayers"},
+    "src/Honua.Hosting/Features/Validation/LayerValidationHelpers.cs": {"cesium", "openlayers"},
 }
 
 
@@ -1031,6 +1042,7 @@ def main() -> int:
     check_run_all_pins_survive_the_cap(config)
     check_run_all_pins_scope(config)
     check_schema_changes_run_the_migration_tests(cap=6)
+    check_admin_endpoint_tests_select_their_shard(cap=6)
     check_explicit_source_priority(config)
     check_largest_impact_first(config)
     owned = check_changed_test_file_selects_its_running_shard(config)

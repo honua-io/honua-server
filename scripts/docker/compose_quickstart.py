@@ -72,7 +72,18 @@ def write_secret(path, value):
 
 
 def parse_environment(lines):
-    return dict(line.split('=', 1) for line in lines if line and not line.startswith('#'))
+    values = {}
+    for line_number, line in enumerate(lines, start=1):
+        stripped = line.lstrip()
+        if not stripped or stripped.startswith('#'):
+            continue
+        if '=' not in stripped:
+            raise ValueError(f'Invalid .env line {line_number}: expected KEY=VALUE')
+        key, value = stripped.split('=', 1)
+        if not key:
+            raise ValueError(f'Invalid .env line {line_number}: expected KEY=VALUE')
+        values[key] = value
+    return values
 
 
 def update_environment(path, updates, removed=()):
@@ -85,10 +96,11 @@ def update_environment(path, updates, removed=()):
         values.pop(key, None)
     lines, written = [], set()
     for line in source_lines:
-        if not line or line.startswith('#'):
+        stripped = line.lstrip()
+        if not stripped or stripped.startswith('#'):
             lines.append(line)
             continue
-        key = line.split('=', 1)[0]
+        key = stripped.split('=', 1)[0]
         if key in values and key not in written:
             lines.append(f'{key}={values[key]}')
             written.add(key)
@@ -488,6 +500,20 @@ def initialize(directory, profiles=()):
     return values
 
 
+def reload_console_edges(directory, env, marker):
+    # Renewed TLS keys get the operator's group; reapply gid 1001 before recreating the edge.
+    result = subprocess.call(['docker', 'compose', 'run', '--rm', '--no-deps', 'secrets-init'],
+                             cwd=directory, env=env)
+    if result != 0:
+        return result
+    # Single-file mounts keep the replaced file's old inode; a new container sees the new one.
+    result = subprocess.call(['docker', 'compose', 'up', '-d', '--wait', '--wait-timeout', '180',
+                              '--force-recreate', '--no-deps', 'console', 'console-manager'], cwd=directory, env=env)
+    if result == 0:
+        marker.unlink()
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--directory', type=Path, default=Path(__file__).resolve().parent)
@@ -504,11 +530,7 @@ def main():
                                  cwd=args.directory, env=env)
         marker = Path(args.directory) / CONSOLE_RELOAD_MARKER
         if result == 0 and marker.exists():
-            # Single-file mounts keep the replaced file's old inode; a new container sees the new one.
-            result = subprocess.call(['docker', 'compose', 'up', '-d', '--wait', '--wait-timeout', '180',
-                                      '--force-recreate', '--no-deps', 'console', 'console-manager'], cwd=args.directory, env=env)
-            if result == 0:
-                marker.unlink()
+            result = reload_console_edges(args.directory, env, marker)
         return result
     except (OSError, ValueError, RuntimeError, KeyError) as error:
         print('Quickstart initialization failed; check the image lock, Docker socket, OpenSSL and private install directory.',

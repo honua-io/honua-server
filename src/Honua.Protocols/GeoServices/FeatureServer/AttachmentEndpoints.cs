@@ -117,9 +117,14 @@ internal static partial class AttachmentEndpoints
         return endpoints;
     }
 
-    private static async Task HandleQueryAttachments(HttpContext context)
+    private static Task HandleQueryAttachments(HttpContext context)
+        => HandleQueryAttachmentsCoreAsync(context, "FeatureServer");
+
+    private static async Task HandleQueryAttachmentsCoreAsync(HttpContext context, string requiredProtocol)
     {
-        var resource = await TryValidateLayerAccessAsync(context);
+        var resource = await TryValidateLayerAccessAsync(
+            context,
+            new AttachmentLayerAccessRequest(RequiredProtocol: requiredProtocol));
         if (resource == null)
             return;
         using var definitionFilterScope = LayerDefinitionFilterScope.Push(resource.Value.Publication);

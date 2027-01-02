@@ -151,14 +151,14 @@ internal static partial class GPServerEndpoints
         }
 
         var routing = context.RequestServices.GetRequiredService<IRoutingProvider>();
-        var datasets = context.RequestServices.GetRequiredService<INetworkDatasetResolver>();
         var configuration = context.RequestServices.GetRequiredService<IOptions<RoutingConfiguration>>().Value;
-        var dataset = await NAServerEndpoints.ResolveDatasetAsync(datasets, configuration, ct).ConfigureAwait(false);
         var pretty = IsPrettyJsonRequest(context, parameters);
         var capabilities = await routing.GetCapabilitiesAsync(ct).ConfigureAwait(false);
 
         if (taskName.Equals(NAServerMetadata.GetTravelModesTask, StringComparison.OrdinalIgnoreCase))
         {
+            var datasets = context.RequestServices.GetRequiredService<INetworkDatasetResolver>();
+            var dataset = await NAServerEndpoints.ResolveDatasetAsync(datasets, configuration, ct).ConfigureAwait(false);
             return Results.Text(
                 NAServerMetadata.Serialize(NAServerMetadata.BuildGetTravelModesResult(dataset, capabilities), pretty),
                 NetworkAnalysisUtilitiesContentType);

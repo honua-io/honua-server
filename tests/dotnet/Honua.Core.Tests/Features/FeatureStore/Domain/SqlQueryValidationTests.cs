@@ -1,8 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Diagnostics;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
@@ -85,7 +85,7 @@ public sealed class SqlQueryValidationTests
     }
 
     [UnitTest]
-    public void Validate_EvilRedosPattern_RunsInLinearTimeUnderNonBacktracking()
+    public void Validate_EvilRedosPattern_RefusesTheValueWithoutBacktracking()
     {
         var binding = new MetadataV2SqlQueryBinding
         {
@@ -108,13 +108,11 @@ public sealed class SqlQueryValidationTests
             ["name"] = new string('a', 64) + "X"
         });
 
-        var stopwatch = Stopwatch.StartNew();
+        compiled.Parameters.Should().ContainSingle().Which.CompiledPattern!.Options
+            .Should().HaveFlag(RegexOptions.NonBacktracking, "only that engine matches in time proportional to the value's length");
         var action = () => SqlQueryParameterValidator.ResolveBoundValues(compiled, payload);
         action.Should().Throw<SqlQueryParameterException>()
             .Where(ex => ex.ErrorCode == SqlQueryParameterException.InvalidViewParamCode);
-        stopwatch.Stop();
-
-        stopwatch.ElapsedMilliseconds.Should().BeLessThan(200);
     }
 
     [UnitTest]

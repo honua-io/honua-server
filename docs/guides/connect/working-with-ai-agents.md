@@ -109,9 +109,9 @@ conflicts with a rule, stop and ask.
 2. Read the current state with `honua_platform_release_status` in the `operate` workflow view
    (`?view=operate` on the management endpoint, or on the serving endpoint when the management
    endpoint exposes no release tools).
-3. Set only the new release's pins in `.env` (`HONUA_RELEASE_IMAGE`, `HONUA_RELEASE_WORKER_IMAGE`,
-   `HONUA_RELEASE_VERSION`) from that release's lock, without displaying the file. Then pull the new
-   serving image.
+3. Set only the new release's pins in `.env` (`HONUA_RELEASE_IMAGE`, `HONUA_EXECUTOR_IMAGE`,
+   `HONUA_RELEASE_WORKER_IMAGE`, `HONUA_RELEASE_VERSION`) from that release's lock, without
+   displaying the file. Then pull the new serving image.
 4. Re-provision the management services: run `python3 quickstart.py` again. It restarts the manager
    and executor with the new release and keeps the serving container on its approved image. Check
    with `honua_platform_release_status` that the declared `releaseVersion` is now the target. Until
@@ -121,6 +121,8 @@ conflicts with a rule, stop and ask.
    until it reads `Succeeded` or `Completed` (success), or `Failed`, `Rejected` or `Cancelled` (stop).
 6. To roll back, use `honua_propose_rollback` (in the `operate` view). Review the selected revision
    and backup in the proposal's `diff` and `dryRun` before it goes to the approver.
+   After a rollback, the serving target runs the image named in that proposal and not the configured
+   release. It is then `skewed`, and its id is in `skewedIds`. Report that; the rollback did not fail.
 7. Confirm the running build, not the request. In `honua_platform_release_status`, the serving
    target's entry in `serving` must have the release's pinned image as its
    `observedArtifactReference`, with `skewed: false`. Top-level status must report
@@ -149,7 +151,7 @@ The package's `skills/` directory contains six optional Agent Skills:
 
 - `skills/honua-exports/SKILL.md`: cloud-native file Exports, approvals and public URL readback.
 - `skills/honua-install/SKILL.md`: install, readiness and secret files.
-- `skills/honua-ops/SKILL.md`: health, failed jobs and layers, keys and access, approvals, upgrades and rollback.
+- `skills/honua-ops/SKILL.md`: health, failed jobs and layers, keys and access, approvals, and upgrades and rollback of an AWS Launch Stack install.
 - `skills/honua-services/SKILL.md`: import, publish, filtered queries and readback.
 - `skills/honua-tuning/SKILL.md`: measured layer publication budgets.
 - `skills/honua-wildfire-burn-impact/SKILL.md`: burn-impact analysis with GPU packs, which are off by default.

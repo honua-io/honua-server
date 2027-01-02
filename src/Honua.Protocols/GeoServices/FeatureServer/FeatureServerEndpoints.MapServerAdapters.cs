@@ -12,13 +12,15 @@ namespace Honua.Protocols.GeoServices.FeatureServer;
 internal static partial class FeatureServerEndpoints
 {
     internal static Task<IResult> HandleGenerateRendererForMapServer(HttpContext context)
-        => HandleGenerateRenderer(context);
+        => HandleGenerateRendererCoreAsync(context, "MapServer");
 
     internal static Task<IResult> HandleGenerateRendererForMapServer(
         HttpContext context,
         IReadOnlyDictionary<string, Microsoft.Extensions.Primitives.StringValues> values,
         int layerId)
-        => HandleGenerateRenderer(context, values, layerId);
+        => HandleGenerateRendererCoreAsync(
+            context,
+            new GenerateRendererRequest(values, layerId, "MapServer"));
 
     internal static Task<IResult> HandleQueryRelatedRecordsGetForMapServer(
         string serviceId,

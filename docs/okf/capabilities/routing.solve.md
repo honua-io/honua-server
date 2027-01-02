@@ -17,9 +17,9 @@ Solve multi-stop routes with the configured routing engine (MCP honua_solve_rout
 | Category | Routing |
 | Edition | Pro |
 | Status | ga |
-| Surface maturity | 34 implemented |
-| Registry entries | 34 |
-| Proving tests | 153 |
+| Surface maturity | 35 implemented |
+| Registry entries | 35 |
+| Proving tests | 162 |
 
 The facts above come from the server's capability registry and capability matrix, which are generated from the server's own route catalog and test evidence rather than from prose.
 

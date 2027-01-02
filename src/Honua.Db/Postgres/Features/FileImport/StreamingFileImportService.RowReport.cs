@@ -46,7 +46,18 @@ internal sealed partial class StreamingFileImportService
         var results = batch.GeometryResults;
         for (var index = 0; index < results.Length; index++)
         {
-            if (results[index].IsValueCreated && results[index].Value.Issue is { } issue && !batch.UnwrittenRows.Contains(index))
+            if (!results[index].IsValueCreated || batch.UnwrittenRows.Contains(index))
+            {
+                continue;
+            }
+
+            var result = results[index].Value;
+            if (result.SplitAtAntimeridian && !result.Skipped)
+            {
+                batch.RowRecorder.RecordInformationalCategory(ImportRowCategories.AntimeridianSplit);
+            }
+
+            if (result.Issue is { } issue)
             {
                 var row = new SourceRow(batch.Features[index], batch.SourceRows[index]);
                 await batch.RowRecorder.RecordAsync(row.Describe(issue, batch.RowRecorder), cancellationToken).ConfigureAwait(false);
@@ -87,15 +98,24 @@ internal sealed partial class StreamingFileImportService
         => exception.MessageText.Contains("out of range", StringComparison.OrdinalIgnoreCase)
             || exception.MessageText.Contains("invalid coordinate", StringComparison.OrdinalIgnoreCase);
 
-    // Rows the reader could not read never reach a batch, so they are counted without a listed entry.
-    private static void ReportReaderRows(ImportRequest request, int readableRows, int unreadableRows)
+    // Rows the reader could not read never reach a batch. A WKT record that could not be parsed has no reason to list, only a count.
+    private static async ValueTask ReportReaderRowsAsync(
+        ImportReportRecorder? recorder,
+        (int Readable, UnreadableSourceFeatures Unreadable, int UnparseableRecords) rows,
+        CancellationToken cancellationToken)
     {
-        if (unreadableRows > 0)
+        if (recorder is null)
         {
-            request.RowRecorder?.RecordUnlisted(ImportRowCategories.UnreadableRow, unreadableRows);
+            return;
         }
 
-        request.RowRecorder?.RecordRowsRead(readableRows + unreadableRows);
+        await rows.Unreadable.RecordAsync(recorder, cancellationToken);
+        if (rows.UnparseableRecords > 0)
+        {
+            recorder.RecordUnlisted(ImportRowCategories.UnreadableRow, rows.UnparseableRecords);
+        }
+
+        recorder.RecordRowsRead(rows.Readable + rows.Unreadable.Count + rows.UnparseableRecords);
     }
 
     private readonly record struct SourceRow(IFeature Feature, int Number)

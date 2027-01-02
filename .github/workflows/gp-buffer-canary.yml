@@ -1,96 +1,22 @@
 name: GP Candidate Canary
+
+# Tests a deployed candidate. GP is Preview for 2026.1 and no candidate deployment exists, so there is no
+# schedule: a scheduled run would have nothing to test. When repository variable GP_CANARY_URL and secret
+# GP_CANARY_TOKEN name a deployment, add the six-hour schedule (cron 17 */6 * * *); the seven-interval streak
+# counts scheduled runs only. A run without a target fails.
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
-    paths:
-      - 'scripts/qualification/gp_canary*.py'
-      - 'scripts/qualification/gp-canary*.sh'
-      - 'scripts/qualification/test_gp_canary.py'
-      - '.github/workflows/gp-buffer-canary.yml'
-      - 'docker/gp-reliability/canary-rehearsal.yml'
-  schedule:
-    - cron: '17 */6 * * *'
   workflow_dispatch:
+
 permissions:
   contents: read
   actions: read
+
 concurrency:
-  group: gp-geometry-buffer-canary-${{ github.event.pull_request.number || 'scheduled' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: gp-geometry-buffer-canary
+  cancel-in-progress: false
+
 jobs:
-  harness-checks:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.12'
-      - run: python3 -m pip install PyYAML==6.0.2 Shapely==2.1.2
-      - name: Verify numerical mutations and scheduled receipt continuity
-        run: python3 -m unittest discover -s scripts/qualification -p 'test_gp_canary.py' -v
-  published-image-rehearsal:
-    if: github.event_name == 'pull_request'
-    needs: harness-checks
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      HONUA_SERVER_IMAGE: ghcr.io/honua-io/honua-server@sha256:e5c72b9d88d8484fe11ae04b76efbf38bddd642282c69363e965a17a7cda7278
-      # Compose requires this placeholder even though no worker service starts.
-      HONUA_WORKER_IMAGE: ghcr.io/honua-io/honua-server@sha256:e5c72b9d88d8484fe11ae04b76efbf38bddd642282c69363e965a17a7cda7278
-      HONUA_REHEARSAL_DIGEST: sha256:e5c72b9d88d8484fe11ae04b76efbf38bddd642282c69363e965a17a7cda7278
-      HONUA_REHEARSAL_SOURCE_SHA: 95fe8e29155f429e2cef3d772f93a0fdd8662662
-      HONUA_GP_OBJECT_ROOT: ${{ github.workspace }}/.gp-canary-rehearsal-objects
-      COMPOSE_FILE: docker/gp-reliability/compose.yml:docker/gp-reliability/canary-rehearsal.yml
-      COMPOSE_PROJECT_NAME: gp-canary-rehearsal
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.12'
-      - run: python3 -m pip install Shapely==2.1.2
-      - name: Start bounded published-image rehearsal topology
-        run: |
-          docker pull "$HONUA_SERVER_IMAGE"
-          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$HONUA_SERVER_IMAGE")" = "$HONUA_REHEARSAL_SOURCE_SHA"
-          python3 scripts/qualification/gp_canary_rehearsal.py --provision-store
-          docker compose up -d --wait --wait-timeout 240 postgres server
-      - name: Exercise real async API shape and both numerical oracles
-        run: python3 scripts/qualification/gp_canary_rehearsal.py
-      - name: Retain rehearsal diagnostics and dispose topology
-        if: always()
-        run: |
-          mkdir -p artifacts/gp-canary-rehearsal
-          docker compose logs --no-color > artifacts/gp-canary-rehearsal/topology.log
-          docker compose down --volumes --remove-orphans
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: gp-canary-rehearsal-${{ github.run_id }}-${{ github.run_attempt }}
-          path: artifacts/gp-canary-rehearsal/
-          if-no-files-found: error
-          retention-days: 30
-  # GP is Preview for 2026.1 and no candidate GP deployment is configured yet.
-  # Scheduled intervals only run once an operator sets GP_CANARY_URL (see
-  # docs/internal/ci/gp-canary-evidence.md); until then the schedule records an
-  # explicit not-configured notice instead of a failure receipt that cannot
-  # count toward any streak. A manual dispatch still runs the canary and fails
-  # closed on missing configuration.
-  canary-not-configured:
-    if: github.event_name == 'schedule' && vars.GP_CANARY_URL == ''
-    needs: harness-checks
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    steps:
-      - name: Record that no GP candidate deployment is configured
-        run: |
-          msg="GP Candidate Canary skipped: GP_CANARY_URL is not configured (GP is Preview; no candidate deployment to probe). No interval evidence was produced."
-          echo "::notice::${msg}"
-          echo "${msg}" >> "$GITHUB_STEP_SUMMARY"
   geometry-buffer:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && vars.GP_CANARY_URL != '')
-    needs: harness-checks
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -136,3 +62,19 @@ jobs:
           path: artifacts/gp-canary-bundle.tar.gz*
           if-no-files-found: error
           retention-days: 90
+
+  server-was-tested:
+    name: The server was tested
+    needs: geometry-buffer
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Fail unless the canary ran and passed
+        env:
+          RESULT: ${{ needs.geometry-buffer.result }}
+        run: |
+          if [[ "$RESULT" != success ]]; then
+            echo "::error::the canary ended '$RESULT', so this run proves nothing about the server."
+            exit 1
+          fi

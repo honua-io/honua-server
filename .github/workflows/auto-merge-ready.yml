@@ -7,12 +7,11 @@ name: auto-merge ready pull requests
 # events; a bridge run is only a wake-up, so every decision here comes from the live pull request.
 #
 # Trunk-red hold: while the newest full CI run on trunk that reached a verdict is red, also while it is
-# run again, a PR is not armed, so a second break cannot stack on the first. The PR gets the
-# trunk-red-hold label instead;
-# trunk-red-hold-release.yml removes it after the next green full run, and that unlabeled event
-# arms it here. A PR labelled trunk-fix is exempt. When the repository variable
-# CLIENT_INTEROP_BLOCKS_TRUNK is `true`, a red newest full Real-Client Interop
-# Matrix run on trunk holds PRs the same way.
+# run again, and while the issue "Trunk CI is red" is open, a PR is not armed, so a second break cannot
+# stack on the first. The PR gets the trunk-red-hold label instead; trunk-red-hold-release.yml removes it
+# once trunk is green and that issue is closed, and that unlabeled event arms it here. A PR labelled
+# trunk-fix is exempt. When the repository variable CLIENT_INTEROP_BLOCKS_TRUNK is `true`, a red newest
+# full Real-Client Interop Matrix run on trunk holds PRs the same way.
 on:
   workflow_run:
     workflows: ["Pull Request Event Bridge"]
@@ -37,6 +36,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       actions: read
+      issues: read
       pull-requests: read
     steps:
       - name: Resolve the pull request behind the bridge event
@@ -66,7 +66,8 @@ jobs:
           CLIENT_INTEROP_BLOCKS_TRUNK: ${{ vars.CLIENT_INTEROP_BLOCKS_TRUNK }}
         with:
           script: |
-            // Affected runs and lane-subset interop runs verify selectively, and a cancelled or skipped
+            // Affected runs and lane-subset interop runs verify selectively, so a green one proves nothing here
+            // and the alarm issue reports the red ones. A cancelled or skipped
             // full or routed run was superseded; none says whether trunk is red. A routed run carries a
             // full verdict.
             const verdicts = ['success', 'failure', 'timed_out', 'startup_failure'];
@@ -96,11 +97,17 @@ jobs:
               }
               return undefined;
             };
+            // The watchdog keeps this issue open while a job that failed in an affected run has not passed since.
+            const openRedTrunkAlarm = async () => (await github.paginate(github.rest.issues.listForRepo, {
+              ...context.repo, state: 'open', labels: 'trunk-signal', per_page: 100 }))
+              .find(issue => issue.title === 'Trunk CI is red' && issue.user?.login === 'github-actions[bot]');
             const runs = [await newestFull('ci.yml', ['CI full', 'CI routed '])];
             if (process.env.CLIENT_INTEROP_BLOCKS_TRUNK === 'true') {
               runs.push(await newestFull('client-interop-nightly.yml', ['Real-Client Interop full']));
             }
-            const newest = runs.find(run => run && run.conclusion !== 'success') ?? runs[0];
+            const alarm = await openRedTrunkAlarm();
+            const newest = runs.find(run => run && run.conclusion !== 'success')
+              ?? (alarm ? { conclusion: 'failure', html_url: alarm.html_url } : runs[0]);
             core.setOutput('conclusion', newest?.conclusion ?? 'unknown');
             core.setOutput('url', newest?.html_url ?? '');
       - name: Create repository-scoped bot token
@@ -189,7 +196,7 @@ jobs:
                 await github.rest.issues.addLabels({ ...context.repo, issue_number: prNumber,
                   labels: ['trunk-red-hold'] });
               }
-              core.notice(`Trunk is red (${process.env.TRUNK_FULL_RUN_URL}); auto-merge waits for a green full run. Label a trunk fix trunk-fix.`);
+              core.notice(`Trunk is red (${process.env.TRUNK_FULL_RUN_URL}); auto-merge waits until trunk is green. Label a trunk fix trunk-fix.`);
               return;
             }
             try {

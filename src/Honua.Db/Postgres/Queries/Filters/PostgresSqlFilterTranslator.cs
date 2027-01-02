@@ -102,13 +102,18 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
             return $"POWER({left}, {right})";
         }
 
+        if (binary.Operator == BinaryOperator.Modulo)
+        {
+            return $"MOD({CastNumeric(left)}, {CastNumeric(right)})";
+        }
+
         if (binary.Operator is BinaryOperator.Add or BinaryOperator.Subtract or
-            BinaryOperator.Multiply or BinaryOperator.Divide or BinaryOperator.Modulo)
+            BinaryOperator.Multiply or BinaryOperator.Divide)
         {
             return $"({left} {op} {right})";
         }
 
-        return $"{left} {op} {right}";
+        return $"{WrapPredicateOperand(binary.Left, left)} {op} {WrapPredicateOperand(binary.Right, right)}";
     }
 
     private string TranslateExactOperand(FilterExpression operand, FilterExpression other, FilterTranslationContext context)
@@ -150,8 +155,8 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
         return unary.Operator switch
         {
             UnaryOperator.Not => $"NOT ({operand})",
-            UnaryOperator.IsNull => $"{operand} IS NULL",
-            UnaryOperator.IsNotNull => $"{operand} IS NOT NULL",
+            UnaryOperator.IsNull => $"{WrapPredicateOperand(unary.Operand, operand)} IS NULL",
+            UnaryOperator.IsNotNull => $"{WrapPredicateOperand(unary.Operand, operand)} IS NOT NULL",
             UnaryOperator.Negate => $"-({operand})",
             _ => throw new NotSupportedException($"Unary operator {unary.Operator}")
         };
