@@ -49,6 +49,23 @@ public sealed class OgcClassicWmtsTemporalTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.Wmts)]
     [Endpoint("GET /rest/services/{serviceId}/MapServer/WMTS")]
+    public async Task Wmts_GetCapabilities_EmptyTimeAwareLayer_OmitsTimeDimensionAndTemplateParameter()
+    {
+        await ClearLayerFeaturesAsync();
+        await ConfigureLayerAsTimeAwareAsync();
+
+        var response = await _fixture.Client.GetAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMTS?SERVICE=WMTS&REQUEST=GetCapabilities");
+
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+        content.Should().NotContain("<ows:Identifier>time</ows:Identifier>");
+        content.Should().NotContain("{time}");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Wmts)]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/WMTS")]
     public async Task Wmts_GetCapabilities_NonTimeAwareLayer_DoesNotAdvertiseTimeDimension()
     {
         await ClearLayerTemporalAsync();
@@ -269,6 +286,16 @@ public sealed class OgcClassicWmtsTemporalTests : IAsyncLifetime
         var collection = JsonElement.Parse(content);
         collection.GetProperty("type").GetString().Should().Be("FeatureCollection");
         return [.. collection.GetProperty("features").EnumerateArray()];
+    }
+
+    private async Task ClearLayerFeaturesAsync()
+    {
+        var schema = _fixture.CurrentSchema ?? throw new InvalidOperationException("Schema was not initialized.");
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(schema);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM features WHERE layer_id = @layerId";
+        command.Parameters.AddWithValue("layerId", WebAppFixture.TestLayerId);
+        await command.ExecuteNonQueryAsync();
     }
 
     private async Task InsertFeatureAsync(long objectId, string timestamp)

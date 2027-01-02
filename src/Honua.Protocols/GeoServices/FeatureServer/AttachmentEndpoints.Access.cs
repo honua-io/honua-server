@@ -151,11 +151,23 @@ internal static partial class AttachmentEndpoints
         return null;
     }
 
-    private static async Task<AttachmentAccessContext?> TryValidateLayerAccessAsync(
+    private readonly record struct AttachmentLayerAccessRequest(
+        AccessScope Scope = AccessScope.Read,
+        AuthorizationOperation? WriteOperation = null,
+        string RequiredProtocol = "FeatureServer");
+
+    private static Task<AttachmentAccessContext?> TryValidateLayerAccessAsync(
         HttpContext context,
         AccessScope scope = AccessScope.Read,
         AuthorizationOperation? writeOperation = null)
+        => TryValidateLayerAccessAsync(context, new AttachmentLayerAccessRequest(scope, writeOperation));
+
+    private static async Task<AttachmentAccessContext?> TryValidateLayerAccessAsync(
+        HttpContext context,
+        AttachmentLayerAccessRequest access)
     {
+        var scope = access.Scope;
+        var writeOperation = access.WriteOperation;
         var routeValidator = context.RequestServices.GetRequiredService<IRouteParameterValidator>();
         var serviceResult = routeValidator.ValidateServiceId(context);
         if (!serviceResult.IsValid || string.IsNullOrWhiteSpace(serviceResult.Value))
@@ -186,6 +198,7 @@ internal static partial class AttachmentEndpoints
             layerId,
             context,
             logger,
+            access.RequiredProtocol,
             context.RequestAborted);
         if (!validationResult.IsValid)
         {

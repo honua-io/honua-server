@@ -17,7 +17,6 @@ using Honua.Db.Postgres.Features.Security;
 using Honua.Infrastructure.Helpers;
 using Honua.Server.Hosting.MigrateOnly;
 using Honua.Server.Startup;
-using Microsoft.Extensions.Logging.Console;
 using Npgsql;
 
 namespace Honua.Server.Hosting.KeyRingReset;
@@ -83,9 +82,7 @@ internal static class KeyRingResetCommand
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            await Console.Error.WriteLineAsync(
-                "Key-ring reset failed before it could report: " + ex.GetType().Name + ": " + ex.Message)
-                .ConfigureAwait(false);
+            ProcessErrorLog.Write(new("Key-ring reset failed before it could report.", ProcessErrorLog.UnhandledErrorEventKind, ex));
             var summary = new KeyRingResetSummary { MetadataSchema = ResolveMetadataSchema(configuration) };
             summary.Finish(KeyRingResetOutcome.Failed, "Key-ring reset failed (" + ex.GetType().Name + ").");
             await summaryWriter.WriteLineAsync(summary.ToJson().AsMemory(), CancellationToken.None).ConfigureAwait(false);
@@ -408,13 +405,7 @@ internal static class KeyRingResetCommand
     {
         var services = new ServiceCollection();
         services.AddSingleton(configuration);
-        services.AddLogging(logging =>
-        {
-            logging.AddConfiguration(configuration.GetSection("Logging"));
-            logging.AddSimpleConsole(options => options.SingleLine = true);
-            logging.Services.Configure<ConsoleLoggerOptions>(options =>
-                options.LogToStandardErrorThreshold = LogLevel.Trace);
-        });
+        services.AddCommandLogging(configuration);
         services.AddConnectionSecretResolution(configuration);
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
     }

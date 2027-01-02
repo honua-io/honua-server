@@ -18,8 +18,17 @@ internal static partial class FeatureServerEndpoints
 {
     private const string InvalidRendererJsonMessage = "classificationDef must be valid JSON.";
 
-    private static async Task<IResult> HandleGenerateRenderer(
-        HttpContext context)
+    private readonly record struct GenerateRendererRequest(
+        IReadOnlyDictionary<string, StringValues> Values,
+        int? LayerIdOverride,
+        string RequiredProtocol);
+
+    private static Task<IResult> HandleGenerateRenderer(HttpContext context)
+        => HandleGenerateRendererCoreAsync(context, FeatureServerProtocolName);
+
+    private static async Task<IResult> HandleGenerateRendererCoreAsync(
+        HttpContext context,
+        string requiredProtocol)
     {
         // GSR API for Python POSTs generateRenderer; accept the form/body payload
         // in addition to the query string so the POST companion behaves like the
@@ -47,14 +56,17 @@ internal static partial class FeatureServerEndpoints
             }
         }
 
-        return await HandleGenerateRenderer(context, values, layerIdOverride: null).ConfigureAwait(false);
+        return await HandleGenerateRendererCoreAsync(
+            context,
+            new GenerateRendererRequest(values, LayerIdOverride: null, requiredProtocol)).ConfigureAwait(false);
     }
 
-    private static async Task<IResult> HandleGenerateRenderer(
+    private static async Task<IResult> HandleGenerateRendererCoreAsync(
         HttpContext context,
-        IReadOnlyDictionary<string, StringValues> values,
-        int? layerIdOverride)
+        GenerateRendererRequest request)
     {
+        var values = request.Values;
+        var layerIdOverride = request.LayerIdOverride;
         var queryValidator = context.RequestServices.GetRequiredService<ICommonQueryValidator>();
         if (!TryValidateAllowedParameters(values, queryValidator, AllowedQueryParameters.GenerateRenderer, out var error))
         {
@@ -91,7 +103,8 @@ internal static partial class FeatureServerEndpoints
             layerId,
             context,
             logger: null,
-            cancellationToken: cancellationToken);
+            request.RequiredProtocol,
+            cancellationToken);
         if (!validationResult.IsValid)
         {
             return validationResult.ErrorResult!;
@@ -139,7 +152,12 @@ internal static partial class FeatureServerEndpoints
             return await classifiedHandler.HandleGenerateClassifiedRendererAsync(
                 serviceId,
                 layerId,
-                new FeatureServerQueryHandler.RendererClassification(classificationDocument.RootElement, GetValueString(values, "where")),
+                new FeatureServerQueryHandler.RendererClassification(
+                    classificationDocument.RootElement,
+                    GetValueString(values, "where"))
+                {
+                    RequiredProtocol = request.RequiredProtocol,
+                },
                 geometryType,
                 context,
                 cancellationToken);
