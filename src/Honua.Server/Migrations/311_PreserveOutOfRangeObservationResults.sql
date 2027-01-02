@@ -7,6 +7,24 @@
 DO $$
 DECLARE
     function_schema text;
+    function_body text := '
+BEGIN
+    IF NEW.result_json IS NULL THEN
+        NEW.result_json := to_jsonb(NEW.result);
+    ELSIF TG_OP = ''UPDATE'' AND NEW.result IS DISTINCT FROM OLD.result AND NEW.result_json IS NOT DISTINCT FROM OLD.result_json THEN
+        NEW.result_json := to_jsonb(NEW.result);
+    ELSIF jsonb_typeof(NEW.result_json) = ''number'' THEN
+        BEGIN
+            NEW.result := (NEW.result_json #>> ''{}'')::double precision;
+        EXCEPTION WHEN numeric_value_out_of_range OR invalid_text_representation THEN
+            NEW.result := NULL;
+        END;
+    ELSE
+        NEW.result := NULL;
+    END IF;
+    RETURN NEW;
+END;
+';
 BEGIN
     FOR function_schema IN
         SELECT n.nspname
@@ -16,27 +34,10 @@ BEGIN
           AND p.proname = 'sta_synchronize_result'
           AND p.pronargs = 0
     LOOP
-        EXECUTE format($definition$
-            CREATE OR REPLACE FUNCTION %I.sta_synchronize_result() RETURNS trigger
-            LANGUAGE plpgsql AS $body$
-            BEGIN
-                IF NEW.result_json IS NULL THEN
-                    NEW.result_json := to_jsonb(NEW.result);
-                ELSIF TG_OP = 'UPDATE' AND NEW.result IS DISTINCT FROM OLD.result AND NEW.result_json IS NOT DISTINCT FROM OLD.result_json THEN
-                    NEW.result_json := to_jsonb(NEW.result);
-                ELSIF jsonb_typeof(NEW.result_json) = 'number' THEN
-                    BEGIN
-                        NEW.result := (NEW.result_json #>> '{}')::double precision;
-                    EXCEPTION WHEN numeric_value_out_of_range OR invalid_text_representation THEN
-                        NEW.result := NULL;
-                    END;
-                ELSE
-                    NEW.result := NULL;
-                END IF;
-                RETURN NEW;
-            END;
-            $body$
-            $definition$, function_schema);
+        EXECUTE format(
+            'CREATE OR REPLACE FUNCTION %I.sta_synchronize_result() RETURNS trigger LANGUAGE plpgsql AS %L',
+            function_schema,
+            function_body);
     END LOOP;
 END
 $$;
