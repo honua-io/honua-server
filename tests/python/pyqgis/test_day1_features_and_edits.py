@@ -9,10 +9,8 @@ services and records certification evidence into the ``featureserver`` envelope.
 
 from __future__ import annotations
 
-import json
 import time
 import uuid
-from http import HTTPStatus
 
 import httpx
 import pytest
@@ -58,20 +56,6 @@ def _feature_layer_url(pyqgis_runtime: PyQgisCompatibilityRuntime, layer_id: str
         f"{pyqgis_runtime.base_url}/rest/services/"
         f"{pyqgis_runtime.service_id}/FeatureServer/{resolved_layer}"
     )
-
-
-def _apply_edits(layer_url: str, payload: dict[str, str]) -> dict:
-    resp = httpx.post(
-        f"{layer_url}/applyEdits",
-        data={"f": "json", **payload},
-        timeout=30.0,
-    )
-    assert resp.status_code == HTTPStatus.OK, (
-        f"applyEdits returned {resp.status_code}: {resp.text[:300]}"
-    )
-    body = resp.json()
-    assert "error" not in body, f"applyEdits returned GeoServices error: {body}"
-    return body
 
 
 def _cleanup_featureserver_record(layer_url: str, object_id: int) -> None:
@@ -124,46 +108,6 @@ def _run_native_qgis_edit_roundtrip(layer_url: str, marker: str, updated: str) -
         assert verified.commitChanges(), f"Delete commit failed: {verified.commitErrors()}"
         created_oid = None
         return "native-qgis-edit"
-    finally:
-        if created_oid is not None:
-            _cleanup_featureserver_record(layer_url, created_oid)
-
-
-def _run_apply_edits_with_qgis_reload(layer_url: str, marker: str, updated: str) -> str:
-    created_oid: int | None = None
-    try:
-        lon, lat = SCRATCH_POINT
-        adds = [{"geometry": {"x": lon, "y": lat}, "attributes": {"name": marker}}]
-        add_result = _apply_edits(layer_url, {"adds": json.dumps(adds)})
-        add_rows = add_result.get("addResults") or []
-        assert len(add_rows) == 1 and add_rows[0].get("success"), f"Add failed: {add_result}"
-        created_oid = int(add_rows[0]["objectId"])
-
-        _clear_qgis_network_cache()
-        after_add = _make_featureserver_layer(layer_url, "honua_fs_verify_add")
-        assert after_add.isValid(), after_add.error().message()
-        assert len(_find_feature_by_name(after_add, marker)) == 1
-
-        updates = [{"attributes": {"objectid": created_oid, "name": updated}}]
-        upd_result = _apply_edits(layer_url, {"updates": json.dumps(updates)})
-        upd_rows = upd_result.get("updateResults") or []
-        assert len(upd_rows) == 1 and upd_rows[0].get("success"), f"Update failed: {upd_result}"
-
-        _clear_qgis_network_cache()
-        after_upd = _make_featureserver_layer(layer_url, "honua_fs_verify_upd")
-        assert after_upd.isValid(), after_upd.error().message()
-        assert len(_find_feature_by_name(after_upd, updated)) == 1
-
-        del_result = _apply_edits(layer_url, {"deletes": str(created_oid)})
-        del_rows = del_result.get("deleteResults") or []
-        assert len(del_rows) == 1 and del_rows[0].get("success"), f"Delete failed: {del_result}"
-        created_oid = None
-
-        _clear_qgis_network_cache()
-        after_del = _make_featureserver_layer(layer_url, "honua_fs_verify_del")
-        assert after_del.isValid(), after_del.error().message()
-        assert not _find_feature_by_name(after_del, updated)
-        return "applyEdits-with-qgis-reload"
     finally:
         if created_oid is not None:
             _cleanup_featureserver_record(layer_url, created_oid)
@@ -434,11 +378,12 @@ def test_featureserver_round_trip_edit_on_scratch_layer(
     marker = f"pyqgis-day1-add-{token}"
     updated = f"pyqgis-day1-upd-{token}"
 
-    if probe.startEditing():
-        probe.rollBack()
-        mode = _run_native_qgis_edit_roundtrip(layer_url, marker, updated)
-    else:
-        mode = _run_apply_edits_with_qgis_reload(layer_url, marker, updated)
+    assert probe.startEditing(), (
+        f"Native QGIS editing is unavailable on scratch layer {EDIT_SCRATCH_LAYER_ID} "
+        f"({layer_url}): {probe.error().message()}"
+    )
+    probe.rollBack()
+    mode = _run_native_qgis_edit_roundtrip(layer_url, marker, updated)
 
     featureserver_evidence.record(
         "CERT-EDIT-01",
