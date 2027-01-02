@@ -225,6 +225,183 @@ public sealed class DegradedStartupMutationFenceTests
     }
 
     [UnitTest]
+    public async Task WfsFormPostOver4096Bytes_WithMutatingRequestAfterPrefix_IsRefused()
+    {
+        var executed = false;
+        var body = $"pad={new string('a', 4100)}&request=DropStoredQuery&STOREDQUERY_ID=x";
+        var context = Context(
+            HttpMethods.Post,
+            "/wfs",
+            Awaiting(null),
+            query: "?request=GetFeature",
+            body: body,
+            contentType: "application/x-www-form-urlencoded");
+
+        await InvokeAsync(context, () => executed = true);
+
+        executed.Should().BeFalse();
+        context.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        context.Response.Headers[ReadinessReasonCodes.HeaderName].ToString()
+            .Should().Be(ReadinessReasonCodes.DatabaseStartupDegraded);
+    }
+
+    [UnitTest]
+    public async Task WfsFormPostOver4096Bytes_WithTruncatedMutatingRequestAtBoundary_IsRefused()
+    {
+        var executed = false;
+        var prefix = $"pad={new string('a', 4073)}&request=";
+        var body = $"{prefix}GetFeatureWithLock";
+        var context = Context(
+            HttpMethods.Post,
+            "/wfs",
+            Awaiting(null),
+            query: "?request=GetFeature",
+            body: body,
+            contentType: "application/x-www-form-urlencoded");
+
+        await InvokeAsync(context, () => executed = true);
+
+        executed.Should().BeFalse();
+        context.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        context.Response.Headers[ReadinessReasonCodes.HeaderName].ToString()
+            .Should().Be(ReadinessReasonCodes.DatabaseStartupDegraded);
+    }
+
+    [UnitTest]
+    public async Task WfsFormPostAt4096Bytes_WithReadOperation_IsNotRefusedAndRewindsBody()
+    {
+        var executed = false;
+        var body = $"pad={new string('a', 4073)}&request=GetFeature";
+        Encoding.UTF8.GetByteCount(body).Should().Be(4096);
+        var context = Context(
+            HttpMethods.Post,
+            "/wfs",
+            Awaiting(null),
+            body: body,
+            contentType: "application/x-www-form-urlencoded");
+        string? seen = null;
+
+        await InvokeAsync(context, () =>
+        {
+            executed = true;
+            seen = ReadBody(context);
+        });
+
+        executed.Should().BeTrue();
+        seen.Should().Be(body);
+        context.Response.StatusCode.Should().Be(StatusCodes.Status204NoContent);
+    }
+
+    [UnitTest]
+    public async Task WfsFormPostAt4097Bytes_WithReadOperation_IsRefused()
+    {
+        var executed = false;
+        var body = $"pad={new string('a', 4074)}&request=GetFeature";
+        Encoding.UTF8.GetByteCount(body).Should().Be(4097);
+        var context = Context(
+            HttpMethods.Post,
+            "/wfs",
+            Awaiting(null),
+            body: body,
+            contentType: "application/x-www-form-urlencoded");
+
+        await InvokeAsync(context, () => executed = true);
+
+        executed.Should().BeFalse();
+        context.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        context.Response.Headers[ReadinessReasonCodes.HeaderName].ToString()
+            .Should().Be(ReadinessReasonCodes.DatabaseStartupDegraded);
+    }
+
+    [UnitTheory]
+    [InlineData(1)]
+    [InlineData(4100)]
+    public async Task WfsFormPost_StartingWithAngleBracket_DoesNotBypassAsXml(int padLength)
+    {
+        var executed = false;
+        var body = $"<GetFeature a={new string('1', padLength)}&service=WFS&version=2.0.0&request=DropStoredQuery&STOREDQUERY_ID=x";
+        var context = Context(
+            HttpMethods.Post,
+            "/wfs",
+            Awaiting(null),
+            body: body,
+            contentType: "application/x-www-form-urlencoded");
+
+        await InvokeAsync(context, () => executed = true);
+
+        executed.Should().BeFalse();
+        context.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        context.Response.Headers[ReadinessReasonCodes.HeaderName].ToString()
+            .Should().Be(ReadinessReasonCodes.DatabaseStartupDegraded);
+    }
+
+    [UnitTheory]
+    [InlineData("application/x-www-form-urlencoded; charset=utf-16")]
+    [InlineData("application/x-www-form-urlencoded; charset=utf-8; charset=utf-16")]
+    public async Task WfsFormPost_WithUnsupportedCharset_IsRefused(string contentType)
+    {
+        var executed = false;
+        var bytes = Encoding.Unicode.GetBytes("request=DropStoredQuery&STOREDQUERY_ID=x");
+        var context = FormBytesContext("?request=GetFeature", bytes, contentType);
+
+        await InvokeAsync(context, () => executed = true);
+
+        executed.Should().BeFalse();
+        context.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        context.Response.Headers[ReadinessReasonCodes.HeaderName].ToString()
+            .Should().Be(ReadinessReasonCodes.DatabaseStartupDegraded);
+    }
+
+    [UnitTheory]
+    [InlineData("application/x-www-form-urlencoded; charset=utf-8")]
+    [InlineData("application/x-www-form-urlencoded; charset=\"UTF-8\"")]
+    [InlineData("application/x-www-form-urlencoded; charset=us-ascii")]
+    public async Task WfsFormPost_WithUtf8OrAsciiCharset_IsNotRefused(string contentType)
+    {
+        var executed = false;
+        var context = Context(
+            HttpMethods.Post,
+            "/wfs",
+            Awaiting(null),
+            body: "service=WFS&request=GetFeature&version=2.0.0",
+            contentType: contentType);
+
+        await InvokeAsync(context, () => executed = true);
+
+        executed.Should().BeTrue();
+        context.Response.StatusCode.Should().Be(StatusCodes.Status204NoContent);
+    }
+
+    [UnitTheory]
+    [InlineData("----HonuaBoundary")]
+    [InlineData("----HonuaXmlBoundary")]
+    public async Task WfsMultipartFormPost_WithQueryGetFeatureAndFormDropStoredQuery_IsRefused(string boundary)
+    {
+        var executed = false;
+        var body = $"--{boundary}\r\n" +
+                   "Content-Disposition: form-data; name=\"request\"\r\n\r\n" +
+                   "DropStoredQuery\r\n" +
+                   $"--{boundary}\r\n" +
+                   "Content-Disposition: form-data; name=\"STOREDQUERY_ID\"\r\n\r\n" +
+                   "x\r\n" +
+                   $"--{boundary}--\r\n";
+        var context = Context(
+            HttpMethods.Post,
+            "/wfs",
+            Awaiting(null),
+            query: "?service=WFS&version=2.0.0&request=GetFeature",
+            body: body,
+            contentType: $"multipart/form-data; boundary={boundary}");
+
+        await InvokeAsync(context, () => executed = true);
+
+        executed.Should().BeFalse();
+        context.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        context.Response.Headers[ReadinessReasonCodes.HeaderName].ToString()
+            .Should().Be(ReadinessReasonCodes.DatabaseStartupDegraded);
+    }
+
+    [UnitTest]
     public async Task WfsTransaction_WhenDatabaseIsReady_IsNotRefused()
     {
         var executed = false;
@@ -278,6 +455,15 @@ public sealed class DegradedStartupMutationFenceTests
             context.Request.ContentLength = bytes.Length;
         }
 
+        return context;
+    }
+
+    private static DefaultHttpContext FormBytesContext(string? query, byte[] bytes, string contentType)
+    {
+        var context = Context(HttpMethods.Post, "/wfs", Awaiting(null), query: query);
+        context.Request.Body = new MemoryStream(bytes);
+        context.Request.ContentType = contentType;
+        context.Request.ContentLength = bytes.Length;
         return context;
     }
 
