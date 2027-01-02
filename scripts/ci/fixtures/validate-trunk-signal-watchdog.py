@@ -466,11 +466,7 @@ class WatchdogTests(unittest.TestCase):
         self.assertEqual(concurrency['cancel-in-progress'], 'false')
 
         watch = DEFINITION['jobs']['watch']
-        canonical = yaml.load(
-            (ROOT / '.github/workflows/flake-quarantine.yml').read_text(),
-            Loader=yaml.BaseLoader,
-        )['jobs']['publish']['runs-on']
-        self.assertEqual(watch['runs-on'], canonical)
+        self.assertEqual(watch['runs-on'], 'ubuntu-latest', 'the alarm must open while the build host is stopped')
         self.assertIn('github.event.workflow_run.head_repository.full_name == github.repository', watch['if'])
 
 

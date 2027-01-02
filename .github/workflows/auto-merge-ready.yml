@@ -9,9 +9,9 @@ name: auto-merge ready pull requests
 # Trunk-red hold: while the newest full CI run on trunk that reached a verdict is red, also while it is
 # run again, and while the issue "Trunk CI is red" is open, a PR is not armed, so a second break cannot
 # stack on the first. The PR gets the trunk-red-hold label instead; trunk-red-hold-release.yml removes it
-# once trunk is green and that issue is closed, and that unlabeled event arms it here. A PR labelled trunk-fix is exempt. When the repository variable
-# CLIENT_INTEROP_BLOCKS_TRUNK is `true`, a red newest full Real-Client Interop
-# Matrix run on trunk holds PRs the same way.
+# once trunk is green and that issue is closed, and that unlabeled event arms it here. A PR labelled
+# trunk-fix is exempt. When the repository variable CLIENT_INTEROP_BLOCKS_TRUNK is `true`, a red newest
+# full Real-Client Interop Matrix run on trunk holds PRs the same way.
 on:
   workflow_run:
     workflows: ["Pull Request Event Bridge"]
