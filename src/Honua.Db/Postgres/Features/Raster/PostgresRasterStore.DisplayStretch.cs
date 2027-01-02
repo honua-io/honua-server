@@ -85,8 +85,9 @@ internal sealed partial class PostgresRasterStore
     {
         var bands = string.Join(", ", Enumerable.Range(1, colorBands).Select(BuildByteBandExpression));
         var bytes = $"ST_AddBand(NULL::raster, ARRAY[{bands}]::raster[])";
+        var alphaBand = (colorBands + 1).ToString(CultureInfo.InvariantCulture);
         var withAlpha = colorBands is 1 or DefaultDisplayStretch.ColorBands
-            ? $"CASE WHEN ST_NumBands(u.rast) = {colorBands + 1} THEN ST_AddBand({bytes}, {BuildByteAlphaExpression("u.rast", colorBands + 1)}) ELSE {bytes} END"
+            ? $"CASE WHEN ST_NumBands(u.rast) = {alphaBand} THEN ST_AddBand({bytes}, {BuildByteAlphaExpression("u.rast", colorBands + 1)}) ELSE {bytes} END"
             : bytes;
         return $"(WITH u AS MATERIALIZED (SELECT {rasterExpression} AS rast) "
             + $"SELECT CASE WHEN ST_BandPixelType(u.rast, 1) = '16BUI' THEN {withAlpha} {BuildSignedNoDataBranch(colorBands, format)}ELSE u.rast END FROM u)";
