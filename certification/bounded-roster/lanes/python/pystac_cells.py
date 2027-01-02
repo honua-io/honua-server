@@ -84,8 +84,9 @@ def stac() -> None:
             outcomes["latitude-out-of-range"] = "served"
         except APIError as error:
             outcomes["latitude-out-of-range"] = _api_status(error) or str(error)[:80]
-        expect(outcomes["unknown-collection"] in (404, "404") or "404" in str(outcomes["unknown-collection"]), outcomes)
-        expect(outcomes["latitude-out-of-range"] != "served", outcomes)
+        expect(outcomes["unknown-collection"] == 404, outcomes)
+        expect(isinstance(outcomes["latitude-out-of-range"], int) and 400 <= outcomes["latitude-out-of-range"] < 500,
+               outcomes)
         c.detail = f"{outcomes}"
 
     with cell.check("auth", "protected collection is hidden and challenged without a valid credential") as c:
@@ -105,7 +106,10 @@ def stac() -> None:
             except APIError as error:
                 visible[label] = ("open-refused", _api_status(error) or "APIError")
         for label in ("anonymous", "wrong-api-key", "expired-bearer"):
-            expect(visible[label][0] is not True and visible[label][1] != 200, f"{label}: {visible[label]}")
+            listed, fetched = visible[label]
+            expected_statuses = {401, 403, 404} if label == "anonymous" else {401}
+            expect((listed == "open-refused" or listed is False) and fetched in expected_statuses,
+                   f"{label}: {visible[label]}")
         for label in ("api-key", "oidc-bearer"):
             expect(visible[label] == (True, 200), f"{label}: {visible[label]}")
         items = list(Client.open(endpoint, headers=api_key_headers()).search(

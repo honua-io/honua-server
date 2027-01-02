@@ -1,10 +1,19 @@
 """QGIS 3.44.13-Solothurn bounded-roster cells (lane ``desktop-qgis``)."""
 from __future__ import annotations
 
+from types import SimpleNamespace
 from urllib.parse import quote
 
 import qgiskit
 from cellkit import Cell, expect
+from qgis_assertions import (
+    BROWSER_BOUNDS_4326,
+    assert_map_crs,
+    assert_map_png,
+    assert_ows_negative,
+    assert_wfs_probe_refusal,
+    fetch_wfs_describe_probe,
+)
 from qgis.core import (
     Qgis,
     QgsFeature,
@@ -35,7 +44,7 @@ MAPSERVER = url("/rest/services/browser_compat/MapServer")
 
 NAMES = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "lambda"]
 LOCATIONS = {"alpha": (-122.49, 37.71), "gamma": (-122.46, 37.73), "iota": (-122.37, 37.79)}
-BROWSER_EXTENT_4326 = QgsRectangle(-122.45, 37.73, -122.38, 37.80)
+BROWSER_EXTENT_4326 = QgsRectangle(*BROWSER_BOUNDS_4326)
 BROWSER_EXTENT_3857 = QgsRectangle(-13631000, 4543000, -13622000, 4552000)
 UNAUTHENTICATED_CREDENTIALS = ("wrong-api-key", "expired-bearer")
 DENIED = ("anonymous", *UNAUTHENTICATED_CREDENTIALS)
@@ -384,9 +393,14 @@ def wfs_operation() -> None:
     cell.primary_request_url = WFS + "?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=" + WFS_TYPE
     _wfs_positive(cell)
     with cell.check("negative", "an unknown feature type yields an invalid layer") as c:
-        layer = _wfs("honua:no_such_type")
-        expect(not layer.isValid(), "an unknown type loaded")
-        c.detail = f"invalid: {layer.error().summary()[:160]!r}"
+        result = qgiskit.in_fresh_process("qgis_cells", "wfs_negative_probe")
+        expect(not result["valid"], "an unknown type loaded")
+        exchanges = [SimpleNamespace(**item) for item in result["exchanges"]]
+        statuses = assert_ows_negative(SimpleNamespace(exchanges=exchanges),
+                                       ("request=getfeature", "request=describefeaturetype"))
+        if result.get("probe") is not None:
+            statuses = f"{statuses}; DescribeFeatureType probe {assert_wfs_probe_refusal(result['probe'])}"
+        c.detail = f"invalid: {result['error']!r}; responses {statuses}"
     with cell.check("auth", "the protected type loads only with a valid credential (one QGIS process per credential)") as c:
         outcomes = {label: qgiskit.in_fresh_process("qgis_cells", "wfs_auth_probe", label)
                     for label in DENIED + ADMITTED}
@@ -405,6 +419,19 @@ def wfs_operation() -> None:
         c.detail = f"alpha {located['alpha']}; window {window}; {[item.url for item in recorder.matching('BBOX')][:1]}"
     _wfs_metadata_media_only_media(cell)
     cell.write()
+
+
+def wfs_negative_probe() -> dict:
+    with qgiskit.recording() as recorder:
+        layer = _wfs("honua:no_such_type")
+        valid = layer.isValid()
+        error = layer.error().summary()[:160]
+    exchanges = [{"method": item.method, "url": item.url, "status": item.status, "content_type": item.content_type}
+                 for item in recorder.exchanges]
+    data_fragments = ("request=getfeature", "request=describefeaturetype")
+    has_data = any(any(f in item["url"].lower() for f in data_fragments) for item in exchanges)
+    probe = fetch_wfs_describe_probe(WFS) if exchanges and not has_data else None
+    return {"valid": valid, "error": error, "exchanges": exchanges, "probe": probe}
 
 
 def wfs_auth_probe(label: str) -> object:
@@ -500,9 +527,9 @@ def wms_operation() -> None:
         with qgiskit.recording() as recorder:
             layer = _wms(layers="No Such Layer")
             outcome = "invalid" if not layer.isValid() else qgiskit.render(layer, BROWSER_EXTENT_4326, "EPSG:4326")
-        exceptions = [(item.status, item.content_type) for item in recorder.matching("REQUEST=GetMap")]
         expect(outcome == "invalid" or outcome[0] == 0, outcome)
-        c.detail = f"outcome {outcome}; GetMap responses {exceptions}"
+        statuses = assert_ows_negative(recorder, ("request=getmap",))
+        c.detail = f"outcome {outcome}; responses {statuses}"
     with cell.check("auth", "the protected WMS loads and renders only with a valid credential") as c:
         outcomes = {}
         for label in DENIED + ADMITTED:
@@ -563,9 +590,12 @@ def wmts_operation() -> None:
     cell.primary_request_url = WMTS + "?SERVICE=WMTS&REQUEST=GetCapabilities"
     _wmts_positive(cell)
     with cell.check("negative", "an unknown layer identifier is refused") as c:
-        layer = _wmts(layer="no-such-layer")
-        expect(not layer.isValid(), "unknown WMTS layer loaded")
-        c.detail = f"invalid: {layer.error().summary()[:160]!r}"
+        with qgiskit.recording() as recorder:
+            layer = _wmts(layer="no-such-layer")
+            valid = layer.isValid()
+        expect(not valid, "unknown WMTS layer loaded")
+        statuses = assert_ows_negative(recorder, ("request=gettile", "/wmts/"))
+        c.detail = f"invalid: {layer.error().summary()[:160]!r}; responses {statuses}"
     with cell.check("auth", "the protected mirror's WMTS requires a valid credential") as c:
         outcomes = {}
         for label in DENIED + ADMITTED:
@@ -763,14 +793,13 @@ def maps_service() -> None:
         c.detail = f"{outcomes}"
     with cell.check("crs-axis", "the map is georeferenced over the fixture's lon/lat extent") as c:
         layer, _ = open_map()
-        expect(layer.isValid(), layer.error().summary()[:200])
-        extent = layer.extent()
-        c.detail = f"crs {layer.crs().authid()}; extent {extent.toString(4)}"
-        expect(extent.xMinimum() < -122.38 and extent.yMaximum() > 37.73, extent.toString())
+        c.detail = assert_map_crs(layer)
     with cell.check("media-schema", "map responses decode as PNG") as c:
         layer, fetched = open_map()
-        expect(layer.isValid(), layer.error().summary()[:200])
-        c.detail = f"bands {layer.bandCount()}; fetched {fetched}"
+        map_url = next((item for item in fetched
+                        if item.split("?", 1)[0].split("#", 1)[0].rstrip("/").endswith("/collections/2000/map")),
+                       target + "/map?width=64&height=64&f=png")
+        c.detail = f"{assert_map_png(layer, map_url)}; fetched {fetched}"
     cell.write()
 
 
