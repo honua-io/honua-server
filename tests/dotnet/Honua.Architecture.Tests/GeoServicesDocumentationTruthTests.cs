@@ -223,6 +223,31 @@ public sealed class GeoServicesDocumentationTruthTests
         parity.Should().Contain("supports PNG, JPEG, and TIFF output, reprojection via `bboxSR`/`imageSR`");
     }
 
+    [ArchitectureTest]
+    public void ParityAndEditingDocs_DescribeDatumGdbVersionLocksAndReconcile()
+    {
+        var root = ArchitectureTestHelpers.ResolveRepositoryRoot();
+        var parity = File.ReadAllText(ArchitectureTestHelpers.CombinePath(root, "docs", "reference", "compatibility", "geoservices-parity.md"));
+        var editing = File.ReadAllText(ArchitectureTestHelpers.CombinePath(root, "docs", "reference", "compatibility", "editing-parity-conformance.md"));
+
+        parity.Should().NotContain("`gdbVersion`/`datumTransformation` are accepted for client compatibility and ignored.");
+        parity.Should().Contain("`datumTransformation` is resolved against the transformation catalog, applied through `ST_TransformPipeline`");
+        parity.Should().NotContain("`gdbVersion` and\n`datumTransformation` are rejected with 400");
+        parity.Should().Contain("`gdbVersion` resolves to a branch version context");
+        parity.Should().Contain("while `datumTransformation` is rejected with 400");
+        parity.Should().NotContain("Reserved for lock-aware providers; the default edit path produces no locks yet.");
+        parity.Should().Contain("Returned when another editor holds an active collaborative feature lease; see [feature locks](../collaboration/feature-locks.md).");
+
+        editing.Should().NotContain("reserved for lock-aware providers");
+        editing.Should().Contain("returned on collaborative feature-lease conflicts; see [feature locks](../collaboration/feature-locks.md)");
+        editing.Should().NotContain("byAttribute mode pending");
+        editing.Should().NotContain("withPost auto-post pending");
+        editing.Should().NotContain("resolution echo + byAttribute pending");
+        editing.Should().Contain("`byAttribute` is also implemented and is the default");
+        editing.Should().Contain("Supported inline via `withPost=true`");
+        editing.Should().Contain("Partial (resolution echo pending #2135)");
+    }
+
     private static System.Text.Json.JsonElement? FindProperty(System.Text.Json.JsonElement element, string name)
     {
         switch (element.ValueKind)
