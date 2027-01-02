@@ -143,7 +143,7 @@ functional recovery, or the outcome is **Needs attention**.
 
 Only after that gate passes, call discovered `honua_propose_finding` with
 `findingId` from the finding's `id` and `candidateId` from its `subject.targetId`.
-Both are required by the returned input schema. Here `candidateId` is the
+A finding without a target takes `findingId` alone. Here `candidateId` is the
 deployment target identifier, not the platform release ID or image digest;
 the server checks it matches the hidden Deploy action. A missing target is a
 stop condition. The deterministic REST

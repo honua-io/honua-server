@@ -205,8 +205,7 @@ internal sealed class McpPlatformOpsReader(
         var finding = evaluation.Findings
             .FirstOrDefault(candidate => string.Equals(candidate.Id, findingId, StringComparison.Ordinal));
         var action = finding?.RecommendedAction ?? throw new GeoprocessingNotFoundException($"Finding '{findingId}' was not found or has no recommended action.");
-        var candidateId = Clean(argument.CandidateId) ?? throw new GeoprocessingValidationException("'candidateId' is required.");
-        ValidateFindingCandidateBinding(action.Kind, action.ExecutionPayload, candidateId);
+        ValidateCandidate(finding, Clean(argument.CandidateId));
         if (!OpsFindingEvidenceMap.TryGetActionableRequiredSources(evaluation, finding, out var requiredSources))
             throw new GeoprocessingPreconditionFailedException(EvidenceNotActionableMessage(evaluation, finding));
         return await SealProposalAsync(principal, action.Kind, action.ExecutionPayload, action.Reason, findingId,
@@ -233,32 +232,33 @@ internal sealed class McpPlatformOpsReader(
             + $"Call {OpsFindingsTool.ToolName} again after the next complete observation of that evidence, then propose the finding.";
     }
 
-    // The refusal names the field to read and does not echo the candidate value.
-    internal const string FindingCandidateMismatchMessage =
-        "Finding action target does not match the certified candidate: for this finding, candidateId must be the finding's subject.targetId (the deploy target its recommended action acts on).";
-
-    internal static void ValidateFindingCandidateBinding(
-        OperationClass kind,
-        string executionPayload,
-        string candidateId)
+    // The caller names the target it read, so a finding that has moved to another target is not proposed by mistake.
+    internal static void ValidateCandidate(OpsFinding finding, string? candidateId)
     {
-        if (kind == OperationClass.AdminConfigChange)
+        if (finding.Subject.TargetId is not { } targetId)
         {
-            var action = OpsActionRequest.Parse(executionPayload);
-            if (action.Name == OpsActionNames.ComposeRestartService && action.Target != candidateId)
-                throw new GeoprocessingValidationException(FindingCandidateMismatchMessage);
-            return;
-        }
-        if (kind != OperationClass.Deploy)
-        {
+            if (candidateId is not null)
+                throw new GeoprocessingValidationException($"Finding '{finding.Id}' has no subject.targetId. Send 'findingId' without 'candidateId'.");
             return;
         }
 
-        var payload = DeployExecutionPayload.Parse(executionPayload);
-        if (payload is null || !string.Equals(payload.TargetId, candidateId, StringComparison.Ordinal))
+        if (!string.Equals(targetId, candidateId, StringComparison.Ordinal))
+            throw new GeoprocessingValidationException($"'candidateId' must be '{targetId}', the subject.targetId of finding '{finding.Id}'.");
+        if (BoundActionTarget(finding.RecommendedAction!) is { IsBound: true } bound && !string.Equals(bound.TargetId, targetId, StringComparison.Ordinal))
+            throw new GeoprocessingValidationException($"The recommended action of finding '{finding.Id}' acts on another target. Call {OpsFindingsTool.ToolName} again.");
+    }
+
+    private static (bool IsBound, string? TargetId) BoundActionTarget(OpsFindingRecommendedAction action)
+    {
+        if (action.Kind == OperationClass.Deploy)
         {
-            throw new GeoprocessingValidationException(FindingCandidateMismatchMessage);
+            return (true, DeployExecutionPayload.Parse(action.ExecutionPayload)?.TargetId);
         }
+
+        return action.Kind == OperationClass.AdminConfigChange
+            && OpsActionRequest.Parse(action.ExecutionPayload) is { Name: OpsActionNames.ComposeRestartService } restart
+            ? (true, restart.Target)
+            : default;
     }
 
     public async Task<McpProposeOperationOutput> ProposeDeployPlanAsync(ClaimsPrincipal principal, McpDeployPlanArgument argument, CancellationToken cancellationToken)
