@@ -500,6 +500,21 @@ public sealed class GdalRasterInterpolateExecutorTests
     }
 
     [UnitTest]
+    public void KrigingGridInputs_PointsWithZAndNoZField_TakeTheValueFromZ()
+    {
+        const string points3D = """
+            {"type":"FeatureCollection","features":[
+              {"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[0,0,10]}},
+              {"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[1,1,20]}}]}
+            """;
+
+        KrigingGridInputs.TryReadSamples(Encoding.UTF8.GetBytes(points3D), null, 10, out var samples, out var failure)
+            .Should().BeTrue(failure);
+
+        samples.Should().Equal(new KrigingSample(0, 0, 10), new KrigingSample(1, 1, 20));
+    }
+
+    [UnitTest]
     public async Task Idw_TwoDimensionalPointsWithoutZField_ReturnsInvalidInputWithoutRunningGdalGrid()
     {
         var runner = FakeGdalCommandRunner.Succeeding(Encoding.UTF8.GetBytes("idw-tif"));

@@ -158,7 +158,7 @@ public sealed class GdalWave4FixesTests
             ("1:16777217", new Dictionary<string, string>()));
         var withDefault = GdalReclassifyDataType.Resolve(
             float32ProbeJson,
-            ("1:16777217", new Dictionary<string, string> { ["defaultValue"] = "0" }));
+            ("1:16777217", new Dictionary<string, string> { [GdalWorkerParameterKeys.StepInputPrefix + "defaultValue"] = "0" }));
 
         withoutDefault.Should().Be("Float64");
         withDefault.Should().Be("UInt32");

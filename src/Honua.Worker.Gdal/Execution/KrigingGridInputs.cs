@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using NetTopologySuite;
 using NetTopologySuite.Features;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
@@ -107,13 +108,17 @@ internal static class KrigingGridInputs
         return null;
     }
 
+    // The library reader defaults to two dimensions and drops the Z ordinate.
+    private static GeoJsonReader CreateReaderWithZ()
+        => new(NtsGeometryServices.Instance.CreateGeometryFactory(), new Newtonsoft.Json.JsonSerializerSettings(), dimension: 3);
+
     private static (FeatureCollection? Features, string? Failure) ReadFeatureCollection(byte[] geoJsonBytes)
     {
         FeatureCollection features;
         try
         {
             using var reader = new StringReader(Encoding.UTF8.GetString(geoJsonBytes));
-            features = new GeoJsonReader().Read<FeatureCollection>(reader.ReadToEnd())
+            features = CreateReaderWithZ().Read<FeatureCollection>(reader.ReadToEnd())
                 ?? throw new InvalidOperationException("GeoJSON parser returned null.");
         }
         catch (Exception ex) when (ex is JsonException or Newtonsoft.Json.JsonException or ArgumentException or InvalidOperationException)
