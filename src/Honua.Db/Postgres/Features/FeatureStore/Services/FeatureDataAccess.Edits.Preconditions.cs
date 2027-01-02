@@ -193,6 +193,12 @@ internal sealed partial class FeatureDataAccess
         return updated;
     }
 
+    // ApplyBatchUpdateAsync advances the precondition of every row it writes.
+    private static string? WrittenStateTokenOf(long objectId, Dictionary<long, FeatureEditPrecondition>? preconditions)
+        => preconditions is not null && preconditions.TryGetValue(objectId, out var advanced)
+            ? advanced.ExpectedStateToken
+            : null;
+
     private async Task ReserveExpectedAbsenceKeyAsync(RowSecurityContext row, CancellationToken cancellationToken)
     {
         if (row.Transaction is null)

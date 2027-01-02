@@ -29,11 +29,23 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.IO;
 using NSubstitute;
+using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
 
 namespace Honua.Protocols.OgcClassic.UnitTests.Wfs20;
 
 public sealed partial class Wfs20TransactionRegressionTests
 {
+    private const string TwoLayerUpdateBody = """
+        <wfs:Update typeName="cities:layer1">
+          <wfs:Property><wfs:ValueReference>name</wfs:ValueReference><wfs:Value>a</wfs:Value></wfs:Property>
+          <fes:Filter><fes:ResourceId rid="cities.layer1.1"/></fes:Filter>
+        </wfs:Update>
+        <wfs:Update typeName="cities:layer2">
+          <wfs:Property><wfs:ValueReference>name</wfs:ValueReference><wfs:Value>b</wfs:Value></wfs:Property>
+          <fes:Filter><fes:ResourceId rid="cities.layer2.2"/></fes:Filter>
+        </wfs:Update>
+        """;
+
     [UnitTest]
     public async Task HandleTransactionAsync_InsertWithGmlPointProperty_PopulatesPrimaryGeometryField()
     {
@@ -67,6 +79,38 @@ public sealed partial class Wfs20TransactionRegressionTests
         var geom = new WKBReader().Read(wkb);
         geom.Coordinate.X.Should().BeApproximately(-122.4, 1e-6);
         geom.Coordinate.Y.Should().BeApproximately(37.8, 1e-6);
+    }
+
+    [UnitTest]
+    public async Task HandleTransactionAsync_GmlPointPropertyWithoutDeclaredGeometryField_StoresGeometry()
+    {
+        var provider = CreateSpatialAttributeOnlyProvider();
+        var reader = CreateFeatureReader(new Dictionary<(int, long), Feature>());
+        FeatureEditBatch? captured = null;
+        var writer = new OutboxCapableRecordingWriter((_, batch) =>
+        {
+            captured = batch;
+            return FeatureEditResult.Success(1, 0, 0, [101L], [EditOperationResult.Success(101)]);
+        });
+        var handler = CreateLoggedHandler((provider, writer, reader), NullLogger<Wfs20Handler>.Instance);
+
+        const string action = """
+            <wfs:Insert xmlns:gml="http://www.opengis.net/gml/3.2">
+              <cities:cities>
+                <cities:name>spatial-row</cities:name>
+                <gml:pointProperty>
+                  <gml:Point srsName="urn:ogc:def:crs:EPSG::4326"><gml:pos>37.8 -122.4</gml:pos></gml:Point>
+                </gml:pointProperty>
+              </cities:cities>
+            </wfs:Insert>
+            """;
+
+        var (status, response) = await ExecuteAsync(action, provider, handler);
+
+        status.Should().Be(StatusCodes.Status200OK, response);
+        var geometry = new WKBReader().Read(captured!.Value.Operations.Single().Feature!.Value.Geometry);
+        geometry.Coordinate.X.Should().BeApproximately(-122.4, 1e-6);
+        geometry.Coordinate.Y.Should().BeApproximately(37.8, 1e-6);
     }
 
     [UnitTest]
@@ -140,18 +184,8 @@ public sealed partial class Wfs20TransactionRegressionTests
 
         var logger = new RecordingLogger<Wfs20Handler>();
         var handler = CreateLoggedHandler((provider, writer, reader), logger);
-        const string body = """
-            <wfs:Update typeName="cities:layer1">
-              <wfs:Property><wfs:ValueReference>name</wfs:ValueReference><wfs:Value>a</wfs:Value></wfs:Property>
-              <fes:Filter><fes:ResourceId rid="cities.layer1.1"/></fes:Filter>
-            </wfs:Update>
-            <wfs:Update typeName="cities:layer2">
-              <wfs:Property><wfs:ValueReference>name</wfs:ValueReference><wfs:Value>b</wfs:Value></wfs:Property>
-              <fes:Filter><fes:ResourceId rid="cities.layer2.2"/></fes:Filter>
-            </wfs:Update>
-            """;
 
-        var (status, response) = await ExecuteAsync(body, provider, handler);
+        var (status, response) = await ExecuteAsync(TwoLayerUpdateBody, provider, handler);
 
         status.Should().Be(StatusCodes.Status500InternalServerError, response);
         response.Should().Contain("ExceptionReport");
@@ -162,9 +196,30 @@ public sealed partial class Wfs20TransactionRegressionTests
             entry.Message.Contains('2', StringComparison.Ordinal));
     }
 
+    [UnitTest]
+    public async Task HandleTransactionAsync_ClosedConnectionOnSecondLayer_Returns500()
+    {
+        var provider = CreateMultiLayerProvider();
+        var reader = CreateFeatureReader(new Dictionary<(int, long), Feature>
+        {
+            [(1, 1)] = Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("name", "old1")),
+            [(2, 2)] = Feature.Create(2, null, ImmutableDictionary<string, object?>.Empty.Add("name", "old2"))
+        });
+        var tx = new RecordingWriterTransaction(layerId => layerId == 1
+            ? FeatureEditResult.Success(0, 1, 0, updateResults: [EditOperationResult.Success(1)])
+            : throw new ObjectDisposedException("connection"));
+        var handler = CreateLoggedHandler((provider, new RecordingTransactionalWriter(tx), reader), NullLogger<Wfs20Handler>.Instance);
+
+        var (status, response) = await ExecuteAsync(TwoLayerUpdateBody, provider, handler);
+
+        status.Should().Be(StatusCodes.Status500InternalServerError, response);
+        tx.RollbackCount.Should().Be(1);
+    }
+
     private static Wfs20Handler CreateLoggedHandler(
         (IMetadataV2GraphProvider Provider, IFeatureWriter Writer, IFeatureReader Reader) deps,
-        ILogger<Wfs20Handler> logger)
+        ILogger<Wfs20Handler> logger,
+        FeatureMutationEventService? mutationEvents = null)
     {
         var coordinateTransform = Substitute.For<ICoordinateTransformService>();
         var queryServices = new Wfs20QueryServices(
@@ -184,7 +239,7 @@ public sealed partial class Wfs20TransactionRegressionTests
             new Wfs20EditParameterAdapter(NullLogger<Wfs20EditParameterAdapter>.Instance),
             new EditProcessor(NullLogger<EditProcessor>.Instance),
             new FeatureMutationValidator(geometryValidator),
-            new FeatureMutationEventService(Substitute.For<IFeatureChangeEventPublisher>()),
+            mutationEvents ?? new FeatureMutationEventService(Substitute.For<IFeatureChangeEventPublisher>()),
             Options.Create(new LimitsOptions()));
         var spatialServices = new Wfs20SpatialServices(
             new OgcFeaturesGeometryServices(
@@ -195,6 +250,21 @@ public sealed partial class Wfs20TransactionRegressionTests
             Substitute.For<ICrsRegistry>());
         return new Wfs20Handler(logger, queryServices, new Lazy<Wfs20EditServices>(editServices), spatialServices);
     }
+
+    private static TestMetadataV2GraphProvider CreateSpatialAttributeOnlyProvider()
+        => new TestMetadataV2GraphBuilder()
+            .AddResource("res-cities", "cities", MetadataV2ObjectType.FeatureDataset, fields: CreateCitiesResource().SchemaFields,
+                spatial: new MetadataV2ObjectSpatial
+                {
+                    GeometryType = MetadataV2GeometryType.Point,
+                    PrimaryGeometryField = "geom",
+                    SpatialReference = new MetadataV2SpatialReference { Srid = 4326, Crs = "EPSG:4326", IsGeographic = true }
+                })
+            .AddStorageBinding("bind-cities", "res-cities", "test.layers.1", storageLayerId: 1)
+            .AddService("svc-cities", "cities", protocols: [MetadataV2ServiceProtocols.Wfs20])
+            .AddPublication("pub-cities", "svc-cities", "res-cities", layerIndex: 0, storageBindingId: "bind-cities",
+                publicationType: MetadataV2LayerType.OgcCollection)
+            .BuildProvider();
 
     private static TestMetadataV2GraphProvider CreateSpatialSingleLayerProvider()
         => BuildSingleLayerProvider(CreateResourceWithFields(

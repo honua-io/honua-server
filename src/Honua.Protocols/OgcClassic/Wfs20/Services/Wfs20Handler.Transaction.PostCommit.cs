@@ -19,6 +19,7 @@ internal sealed partial class Wfs20Handler
         public ImmutableArray<PreparedTransactionOperation>.Builder Operations { get; } =
             ImmutableArray.CreateBuilder<PreparedTransactionOperation>();
         public HashSet<string> DistinctPublicationIds { get; } = new(StringComparer.Ordinal);
+        // Keyed by operation too, so a transaction that inserts and updates must pass both authorization gates.
         public HashSet<(string PublicationId, AuthorizationOperation Operation)> ValidatedPublications { get; } = [];
         public Dictionary<string, WfsFeatureTypeDescriptor> MaskedDescriptors { get; } = new(StringComparer.Ordinal);
 
@@ -91,15 +92,10 @@ internal sealed partial class Wfs20Handler
             return;
         }
 
-        var serviceIdsByLayer = await ResolveTransactionServiceIdsAsync(
-            context,
-            outcome.Prepared,
-            cancellationToken).ConfigureAwait(false);
         await PublishTransactionEventsAsync(
             context,
             outcome.Prepared,
             outcome.EditResult,
-            serviceIdsByLayer,
             cancellationToken).ConfigureAwait(false);
     }
 
@@ -192,7 +188,6 @@ internal sealed partial class Wfs20Handler
 
     private static bool IsTransactionValidationFailure(Exception exception)
         => exception is ArgumentException
-            or InvalidOperationException
             or InvalidDataException
             or Fes20ParseException
             or WfsTransactionException

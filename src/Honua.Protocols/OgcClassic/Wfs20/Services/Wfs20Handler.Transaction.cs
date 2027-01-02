@@ -155,6 +155,8 @@ internal sealed partial class Wfs20Handler
                     "Transaction");
             }
 
+            // A partial commit is a 200 with per-operation errors: a 400 would make clients send the whole
+            // request again and insert the committed features twice.
             RecordTransactionOutcomeTelemetry(activity, editResult);
 
             var responseXml = BuildTransactionResponseXml(prepared, editResult);
@@ -894,7 +896,8 @@ internal sealed partial class Wfs20Handler
 
             // Attribute-only schemas still advertise geometry for spatial resources.
             // Resolve that fallback before field lookup, without shadowing declared attributes.
-            if (geometryField is null && IsFallbackTransactionGeometryProperty(fieldTarget, propertyElement.Name.LocalName))
+            if (geometryField is null && IsFallbackTransactionGeometryProperty(
+                    fieldTarget, propertyElement.Name.LocalName, propertyElement.Name.NamespaceUri()))
             {
                 geometry = await ParseTransactionGeometryPropertyAsync(
                     propertyElement, resource, cancellationToken, actionSrsName).ConfigureAwait(false);
@@ -1006,7 +1009,7 @@ internal sealed partial class Wfs20Handler
                 continue;
             }
 
-            if (geometryField is null && IsFallbackTransactionGeometryProperty(fieldTarget, nameElement.Value))
+            if (geometryField is null && IsFallbackTransactionGeometryProperty(fieldTarget, nameElement.Value, propertyNamespace))
             {
                 geometrySpecified = true;
                 geometry = valueElement == null
@@ -1403,11 +1406,19 @@ internal sealed partial class Wfs20Handler
         MetadataV2Object Resource,
         IReadOnlyDictionary<string, string>? FieldAliases);
 
-    private static bool IsFallbackTransactionGeometryProperty(TransactionFieldTarget target, string rawName)
+    private static bool IsFallbackTransactionGeometryProperty(
+        TransactionFieldTarget target,
+        string rawName,
+        string? namespaceName)
     {
         if (ResolveGeometryPropertyName(target.Resource) is not { } geometryProperty)
         {
             return false;
+        }
+
+        if (IsGmlTransactionProperty(rawName, namespaceName) && IsStandardGmlGeometryProperty(LocalPropertyName(rawName)))
+        {
+            return true;
         }
 
         var exposedGeometry = OgcExposedFieldMapping.For(target.Resource, target.FieldAliases)
@@ -1564,6 +1575,12 @@ internal sealed partial class Wfs20Handler
     }
 
 
+    private static string LocalPropertyName(string propertyName)
+    {
+        var segment = ExtractTransactionPropertySegment(propertyName);
+        return segment[(segment.LastIndexOf(':') + 1)..];
+    }
+
     private static bool TryResolveGmlTransactionField(
         MetadataV2Object resource,
         string normalizedName,
@@ -1578,10 +1595,7 @@ internal sealed partial class Wfs20Handler
             return false;
         }
 
-        var localName = normalizedName.Contains(':', StringComparison.Ordinal)
-            ? normalizedName[(normalizedName.LastIndexOf(':') + 1)..]
-            : normalizedName;
-
+        var localName = LocalPropertyName(normalizedName);
         var geometryField = resource.FindPrimaryGeometryField();
         if (geometryField != null &&
             geometryField.Name.Equals(localName, StringComparison.OrdinalIgnoreCase))
@@ -2427,7 +2441,7 @@ internal sealed partial class Wfs20Handler
         bool rollbackOnFailure,
         CancellationToken cancellationToken)
     {
-        if (prepared.LayerIdCount <= 1)
+        if (prepared.PublicationCount <= 1)
         {
             // Pass each operation's request-intent geometry flag alongside the
             // EditOperation so the outbox payload tracks the request rather than the
@@ -2452,7 +2466,7 @@ internal sealed partial class Wfs20Handler
                     Operations = operations,
                     RequestGeometryChangedFlags = requestGeometryChangedFlags,
                     RollbackOnFailure = rollbackOnFailure,
-                    ServiceName = descriptor.Service?.Metadata.Name ?? descriptor.Service?.Metadata.Id,
+                    ServiceName = descriptor.ServiceName,
                     PublicLayerId = descriptor.Publication.LayerIndex,
                     StoredRows = BuildDeleteStoredRows(prepared.Operations),
                     Addressed = Addressing(prepared.Operations)
@@ -2501,11 +2515,10 @@ internal sealed partial class Wfs20Handler
         var updatedCount = 0;
         var deletedCount = 0;
 
-        foreach (var publicationGroup in prepared.Operations
-                     .GroupBy(static operation => operation.Descriptor.Publication.Metadata.Id, StringComparer.Ordinal)
-                     .OrderBy(static group => group.Min(operation => operation.Sequence)))
+        var writtenRows = new WrittenRowStates();
+        foreach (var publicationRun in SplitIntoPublicationRuns(prepared.Operations))
         {
-            var operations = publicationGroup.OrderBy(static operation => operation.Sequence).ToImmutableArray();
+            var operations = writtenRows.Advance(publicationRun);
             var descriptor = operations[0].Descriptor;
             var resource = descriptor.Resource;
             FeatureEditResult layerResult;
@@ -2526,7 +2539,7 @@ internal sealed partial class Wfs20Handler
                             .ToImmutableArray(),
                         RollbackOnFailure = rollbackOnFailure,
                         WriterTransaction = writerTransaction,
-                        ServiceName = descriptor.Service?.Metadata.Name ?? descriptor.Service?.Metadata.Id,
+                        ServiceName = descriptor.ServiceName,
                         PublicLayerId = descriptor.Publication.LayerIndex,
                         StoredRows = BuildDeleteStoredRows(operations),
                         Addressed = Addressing(operations)
@@ -2557,11 +2570,9 @@ internal sealed partial class Wfs20Handler
                     };
                 }
 
-                var safeError = ex switch
-                {
-                    InvalidOperationException or ArgumentException => "Invalid feature data.",
-                    _ => "Transaction failed."
-                };
+                // Earlier runs have already committed. Report this failure per operation so the response names
+                // what was saved and the caches of the committed layers are still invalidated.
+                var safeError = IsTransactionValidationFailure(ex) ? "Invalid feature data." : "Transaction failed.";
                 Wfs20Log.MultiLayerTransactionLayerFailed(_logger, ex, descriptor.StorageLayerId, safeError);
 
                 var failedCreates = operations.Count(static op => op.EditOperation.Kind == FeatureEditOperationKind.Create);
@@ -2585,6 +2596,7 @@ internal sealed partial class Wfs20Handler
                     layerResult.DeleteResults);
             }
 
+            writtenRows.Record(operations, layerResult);
             createdCount += layerResult.CreatedCount;
             updatedCount += layerResult.UpdatedCount;
             deletedCount += layerResult.DeletedCount;
@@ -2702,32 +2714,10 @@ internal sealed partial class Wfs20Handler
     }
 
 
-    private static async Task<IReadOnlyDictionary<int, string>> ResolveTransactionServiceIdsAsync(
-        HttpContext context,
-        TransactionPreparationResult prepared,
-        CancellationToken cancellationToken)
-    {
-        var serviceIdsByLayer = new Dictionary<int, string>();
-        foreach (var layerId in prepared.Operations
-                     .Select(static operation => operation.Descriptor.StorageLayerId)
-                     .Distinct())
-        {
-            serviceIdsByLayer[layerId] = await FeatureMutationEventService.ResolveServiceIdAsync(
-                context,
-                layerId,
-                MetadataV2ServiceProtocols.Wfs20,
-                cancellationToken).ConfigureAwait(false);
-        }
-
-        return serviceIdsByLayer;
-    }
-
-
     private async Task PublishTransactionEventsAsync(
         HttpContext context,
         TransactionPreparationResult prepared,
         FeatureEditResult editResult,
-        IReadOnlyDictionary<int, string> serviceIdsByLayer,
         CancellationToken cancellationToken)
     {
         var createIndex = 0;
@@ -2766,7 +2756,7 @@ internal sealed partial class Wfs20Handler
                             HonuaTelemetry.Protocols.Wfs20,
                             cancellationToken,
                             mutationFeature: createdFeature,
-                            serviceId: serviceIdsByLayer[layerId],
+                            serviceId: operation.Descriptor.ServiceName,
                             serviceProtocol: MetadataV2ServiceProtocols.Wfs20,
                             layerSrid: layerSrid).ConfigureAwait(false);
                         break;
@@ -2797,7 +2787,7 @@ internal sealed partial class Wfs20Handler
                             HonuaTelemetry.Protocols.Wfs20,
                             cancellationToken,
                             mutationFeature: operation.MutationFeature.Value,
-                            serviceId: serviceIdsByLayer[layerId],
+                            serviceId: operation.Descriptor.ServiceName,
                             serviceProtocol: MetadataV2ServiceProtocols.Wfs20,
                             layerSrid: layerSrid).ConfigureAwait(false);
                         break;
@@ -2828,7 +2818,7 @@ internal sealed partial class Wfs20Handler
                             HonuaTelemetry.Protocols.Wfs20,
                             cancellationToken,
                             mutationFeature: operation.DeleteSnapshot,
-                            serviceId: serviceIdsByLayer[layerId],
+                            serviceId: operation.Descriptor.ServiceName,
                             serviceProtocol: MetadataV2ServiceProtocols.Wfs20,
                             layerSrid: layerSrid).ConfigureAwait(false);
                         break;
@@ -3109,7 +3099,7 @@ internal sealed partial class Wfs20Handler
     private readonly record struct TransactionPreparationResult(
         ImmutableArray<PreparedTransactionOperation> Operations,
         int LayerId,
-        int LayerIdCount,
+        int PublicationCount,
         IResult? ErrorResult,
         int InsertCount,
         int UpdateCount,
@@ -3124,10 +3114,13 @@ internal sealed partial class Wfs20Handler
     {
         public bool IsValid => ErrorResult is null;
 
+        public bool TargetsOneStorageLayer
+            => Operations.Select(static operation => operation.Descriptor.StorageLayerId).Distinct().Take(2).Count() <= 1;
+
         public static TransactionPreparationResult Success(
             ImmutableArray<PreparedTransactionOperation> operations,
             int layerId,
-            int layerIdCount,
+            int publicationCount,
             bool hasAnyRecognisedActions,
             int parsedDeleteActions,
             int parsedUpdateActions)

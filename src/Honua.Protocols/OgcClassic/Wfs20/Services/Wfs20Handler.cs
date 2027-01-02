@@ -1960,6 +1960,8 @@ internal sealed partial class Wfs20Handler
     {
         public PublicationEditStore? EditStore { get; set; }
 
+        public string? ServiceName => Service?.Metadata.Name ?? Service?.Metadata.Id;
+
         public string FeatureIdPrefix { get; } = $"{NamespacePrefix}.{LocalName}.";
 
         // Feature id prefixes of other types that extend this one, such as "roads.a.b." for "roads.a.";
