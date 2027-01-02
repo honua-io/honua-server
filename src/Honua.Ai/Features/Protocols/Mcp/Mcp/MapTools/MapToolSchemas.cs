@@ -84,6 +84,7 @@ internal static class MapToolSchemas
             },
             "bboxSrid": {
               "type": "integer",
+              "minimum": 1,
               "default": 4326,
               "description": "Spatial reference (SRID/WKID) of the bbox ordinates."
             },

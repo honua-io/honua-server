@@ -28,7 +28,7 @@ using NSubstitute;
 namespace Honua.Server.Tests.Features.Protocols.Mcp;
 
 [Protocol(TestProtocols.Mcp)]
-public sealed class QueryFeaturesToolTests
+public sealed partial class QueryFeaturesToolTests
 {
     private const string ServiceId = "svc-parcels";
     private const string HiddenField = "salary";

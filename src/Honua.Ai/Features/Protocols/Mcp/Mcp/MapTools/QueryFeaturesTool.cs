@@ -501,6 +501,11 @@ internal sealed class QueryFeaturesTool : IMcpTool, IChecksOwnArgumentNames
         }
 
         var srid = bboxSrid ?? 4326;
+        if (srid <= 0)
+        {
+            throw new GeoprocessingValidationException("'bboxSrid' must be a positive SRID/WKID.");
+        }
+
         var wkt = string.Format(
             CultureInfo.InvariantCulture,
             "POLYGON(({0} {1},{2} {1},{2} {3},{0} {3},{0} {1}))",
@@ -748,9 +753,12 @@ internal sealed class QueryFeaturesTool : IMcpTool, IChecksOwnArgumentNames
         long l => JsonValue.Create(l),
         short sh => JsonValue.Create(sh),
         byte bt => JsonValue.Create(bt),
-        double d => JsonValue.Create(d),
-        float f => JsonValue.Create(f),
+        double d => double.IsFinite(d) ? JsonValue.Create(d) : null,
+        float f => float.IsFinite(f) ? JsonValue.Create(f) : null,
         decimal m => JsonValue.Create(m),
+        byte[] bytes => JsonValue.Create(Convert.ToBase64String(bytes)),
+        DateOnly date => JsonValue.Create(date.ToString("O", CultureInfo.InvariantCulture)),
+        TimeOnly time => JsonValue.Create(time.ToString("O", CultureInfo.InvariantCulture)),
         DateTime dt => JsonValue.Create(dt.ToString("O", CultureInfo.InvariantCulture)),
         DateTimeOffset dto => JsonValue.Create(dto.ToString("O", CultureInfo.InvariantCulture)),
         Guid g => JsonValue.Create(g.ToString()),
