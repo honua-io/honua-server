@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json;
@@ -13,14 +14,17 @@ using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Db.Postgres.Features.Geoprocessing;
 using Honua.Geoprocessing.Execution;
 using Honua.Geoprocessing;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using NSubstitute;
 using NetTopologySuite.IO;
 using Npgsql;
@@ -193,6 +197,66 @@ public sealed partial class CopyFeaturesExecutionProofTests : IAsyncLifetime
         using var secondDoc = JsonDocument.Parse(Convert.FromBase64String(artifacts[1][(artifacts[1].IndexOf(',') + 1)..]));
         secondDoc.RootElement.GetProperty("layerId").GetInt32().Should().Be(firstDoc.RootElement.GetProperty("layerId").GetInt32());
         secondDoc.RootElement.GetProperty("featureCount").GetInt64().Should().Be(3);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task CopyAsync_WhenMetadataSaveAndCleanupBothFail_PropagatesOriginalException()
+    {
+        var realMetadata = _fixture.GetService<IMetadataV2GraphStore>();
+        var failingMetadata = Substitute.For<IMetadataV2GraphStore>();
+        failingMetadata.GetCurrentAsync(Arg.Any<CancellationToken>())
+            .Returns(call => realMetadata.GetCurrentAsync(call.Arg<CancellationToken>()));
+        var saveCalls = 0;
+        var originalError = new InvalidOperationException("original metadata save conflict");
+        var cleanupError = new InvalidOperationException("cleanup metadata failure");
+        failingMetadata.SaveAsync(Arg.Any<MetadataV2Graph>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                saveCalls++;
+                return Task.FromException<MetadataV2GraphSnapshot>(saveCalls == 1 ? originalError : cleanupError);
+            });
+
+        var logger = new CapturingLogger<PostgresFeatureLayerCopyService>();
+        var copyService = new PostgresFeatureLayerCopyService(new FeatureLayerCopyServices
+        {
+            Router = _fixture.GetService<FeatureProviderQueryRouter>(),
+            Connections = _fixture.GetService<IAdoNetDatabaseConnectionProvider>(),
+            Metadata = failingMetadata,
+            Publisher = _fixture.GetService<ILayerPublishingService>(),
+            Logger = logger
+        });
+
+        var act = () => copyService.CopyAsync(
+            _sourceId,
+            "Failed copy " + Guid.NewGuid().ToString("N"),
+            new FeatureQuery(),
+            Guid.NewGuid().ToString("N"),
+            10_000_000,
+            CancellationToken.None);
+
+        var thrown = (await act.Should().ThrowAsync<InvalidOperationException>()).Which;
+        thrown.Should().BeSameAs(originalError);
+        saveCalls.Should().BeGreaterThanOrEqualTo(2);
+        logger.Entries.Should().Contain(entry =>
+            entry.Level == LogLevel.Warning && ReferenceEquals(entry.Exception, cleanupError));
+    }
+
+    private sealed class CapturingLogger<T> : ILogger<T>
+    {
+        public ConcurrentQueue<(LogLevel Level, string Message, Exception? Exception)> Entries { get; } = new();
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+            => Entries.Enqueue((logLevel, formatter(state, exception), exception));
     }
 
     private ExecutionJobRecord CreateCopyJob(string operationId, string targetLayerName)

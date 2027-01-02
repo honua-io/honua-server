@@ -191,6 +191,7 @@ internal static partial class ServiceCollectionExtensions
                 FieldMasks = serviceProvider.GetService<Honua.Core.Features.Authorization.Abstractions.IFieldMaskSource>(),
                 RlsPolicies = serviceProvider.GetService<Honua.Core.Features.Authorization.Abstractions.IRlsPolicyStore>(),
                 FieldMaskPolicies = serviceProvider.GetService<Honua.Core.Features.Authorization.Abstractions.IFieldMaskPolicyStore>(),
+                Logger = serviceProvider.GetService<ILogger<Features.Geoprocessing.PostgresFeatureLayerCopyService>>(),
             }));
         services.TryAddSingleton<Honua.Core.Features.Geoprocessing.Abstractions.IHonuaLayerSink>(
             serviceProvider => new Features.Geoprocessing.PostgresHonuaLayerSink(
