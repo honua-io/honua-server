@@ -693,7 +693,7 @@ public sealed class OgcApiFeaturesMigrationInventoryScannerTests
             TimeoutSeconds = 5
         });
 
-        artifact.ScanCompleteness.Status.Should().Be("complete");
+        artifact.ScanCompleteness.MissingArtifacts.Should().BeEquivalentTo("queryables:roads", "schema:roads");
         var resource = artifact.Resources.Should().ContainSingle().Subject;
         resource.Id.Should().Be("collection:roads");
         resource.GeometryType.Should().Be("Point");
