@@ -184,7 +184,19 @@ get_preflight_flag() {
         return 0
     fi
 
-    echo "$response" | grep -o '"readyForCoordinatedDeploy":[^,}]*' | cut -d':' -f2 | tr -d '[:space:]'
+    local flag
+    if command -v jq >/dev/null 2>&1; then
+        flag=$(printf '%s' "$response" | jq -r 'if type == "object" and has("readyForCoordinatedDeploy") then (.readyForCoordinatedDeploy | tostring) else empty end' 2>/dev/null || true)
+    else
+        flag=$(printf '%s' "$response" | grep -o '"readyForCoordinatedDeploy":[^,}]*' | cut -d':' -f2 | tr -d '[:space:]"' || true)
+    fi
+
+    if [ -z "$flag" ]; then
+        echo "unavailable"
+        return 0
+    fi
+
+    echo "$flag"
 }
 
 wait_for_preflight_state() {
@@ -215,20 +227,32 @@ test_load_balancing() {
     log_info "Testing load balancing across instances..."
 
     local instances=()
+    local i
     for i in {1..20}; do
-        instance=$(curl -s "${BASE_URL}/healthz/live" -H "X-Test-Request: $i" | grep -o '"instance":"[^"]*"' | cut -d'"' -f4 || echo "unknown")
+        local instance
+        instance=$(curl -sS -D - -o /dev/null "${BASE_URL}/healthz/live" -H "X-Test-Request: $i" \
+            | tr -d '\r' \
+            | awk -F': ' 'tolower($1)=="x-instance-id"{print $2}' \
+            | tail -n1 \
+            | tr -d '[:space:]' || true)
+        if [ -z "$instance" ]; then
+            log_error "✗ Missing X-Instance-ID header on load-balancing request $i"
+            return 1
+        fi
         instances+=("$instance")
         sleep 0.1
     done
 
     # Count unique instances
-    unique_instances=$(printf '%s\n' "${instances[@]}" | sort -u | wc -l)
+    local unique_instances
+    unique_instances=$(printf '%s\n' "${instances[@]}" | sort -u | wc -l | tr -d '[:space:]')
     log_info "Detected $unique_instances unique instances serving requests"
 
     if [ "$unique_instances" -gt 1 ]; then
         log_info "✓ Load balancing is working (multiple instances serving)"
     else
-        log_warn "⚠ Only 1 instance detected - load balancing may not be working properly"
+        log_error "✗ Only $unique_instances unique instance detected - load balancing is not working"
+        return 1
     fi
 }
 
