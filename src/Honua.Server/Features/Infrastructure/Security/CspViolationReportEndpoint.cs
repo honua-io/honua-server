@@ -62,10 +62,12 @@ public static class CspViolationReportEndpoint
             {
                 var violation = violationReport.CspReport;
 
+                var blockedUri = SanitizeForLog(violation.BlockedUri, MaxLogFieldLength);
+
                 // Log the violation with structured data
                 CspViolationReportLog.CspViolationReported(
                     logger,
-                    SanitizeForLog(violation.BlockedUri, MaxLogFieldLength),
+                    blockedUri,
                     SanitizeForLog(violation.ViolatedDirective, MaxLogFieldLength),
                     SanitizeForLog(violation.OriginalPolicy, MaxLogFieldLength),
                     SanitizeForLog(violation.DocumentUri, MaxLogFieldLength),
@@ -79,12 +81,13 @@ public static class CspViolationReportEndpoint
                 // 4. Rate limit violation reports to prevent abuse
 
                 // Example: Check for potentially malicious patterns
-                if (IsSuspiciousViolation(violation))
+                if (IsSuspiciousViolation(violation) && logger.IsEnabled(LogLevel.Information))
                 {
+                    var sourceFile = SanitizeForLog(violation.SourceFile, MaxLogFieldLength);
                     CspViolationReportLog.SuspiciousCspViolation(
                         logger,
-                        SanitizeForLog(violation.BlockedUri, MaxLogFieldLength),
-                        SanitizeForLog(violation.SourceFile, MaxLogFieldLength),
+                        blockedUri,
+                        sourceFile,
                         clientInfo.IpAddress,
                         clientInfo.UserAgent);
                 }

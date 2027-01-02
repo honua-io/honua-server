@@ -34,7 +34,7 @@ public sealed class CspViolationReportEndpointTests : IClassFixture<TestWebAppli
         PropertyNamingPolicy = JsonNamingPolicy.KebabCaseLower
     };
 
-    private readonly ILogger _cspLogger = CreateEnabledLogger();
+    private readonly ILogger<CspViolationReport> _cspLogger = CreateEnabledLogger();
     private readonly WebApplicationFactory<Program> _factory;
     private readonly HttpClient _client;
 
@@ -385,9 +385,9 @@ public sealed class CspViolationReportEndpointTests : IClassFixture<TestWebAppli
 
     private sealed record CspLogEntry(EventId EventId, LogLevel Level, string Message);
 
-    private static ILogger CreateEnabledLogger()
+    private static ILogger<CspViolationReport> CreateEnabledLogger()
     {
-        var logger = Substitute.For<ILogger>();
+        var logger = Substitute.For<ILogger<CspViolationReport>>();
         logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
         return logger;
     }
