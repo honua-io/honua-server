@@ -304,6 +304,10 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         {
             throw;
         }
+        catch (ResourceAccessDeniedException ex)
+        {
+            return OgcFeatureEditFailureMapper.MapKnownException(context, ex);
+        }
         catch (Exception ex) when (OgcFeatureEditFailureMapper.IsKnownRequestException(ex))
         {
             return OgcFeatureEditFailureMapper.MapKnownException(context, ex);
@@ -705,6 +709,10 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         {
             throw;
         }
+        catch (ResourceAccessDeniedException ex)
+        {
+            return OgcFeatureEditFailureMapper.MapKnownException(context, ex);
+        }
         catch (Exception ex) when (OgcFeatureEditFailureMapper.IsKnownRequestException(ex))
         {
             return OgcFeatureEditFailureMapper.MapKnownException(context, ex);
@@ -1010,6 +1018,10 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
+        }
+        catch (ResourceAccessDeniedException ex)
+        {
+            return OgcFeatureEditFailureMapper.MapKnownException(context, ex);
         }
         catch (Exception ex) when (OgcFeatureEditFailureMapper.IsKnownRequestException(ex))
         {

@@ -179,12 +179,13 @@ public sealed class OgcProcessesDurableRuntimeTests
         logger.ReceivedCalls()
             .Where(call => call.GetMethodInfo().Name == nameof(ILogger.Log))
             .Select(call => call.GetArguments())
-            .Should().Contain(args =>
-                args[0] is LogLevel.Error or LogLevel.Warning
-                && args[2] != null
-                && args[2]!.ToString()!.Contains(jobId, StringComparison.Ordinal)
-                && args[3] is IOException);
+            .Should().Contain(args => IsFeatureStreamFailureEntry(args, jobId));
     }
+
+    private static bool IsFeatureStreamFailureEntry(object?[] logArguments, string jobId)
+        => logArguments[0] is LogLevel.Error or LogLevel.Warning
+            && logArguments[2]?.ToString()?.Contains(jobId, StringComparison.Ordinal) == true
+            && logArguments[3] is IOException;
 
     private static async Task<string> SubmitAsyncBufferJobAsync(HttpClient client)
     {

@@ -502,6 +502,9 @@ public sealed class OgcFeaturesBatchOperationTests : IClassFixture<OgcFeaturesBa
         var writer = Substitute.For<IFeatureWriter>();
         writer.ApplyEditsAsync(default, default, default).ReturnsForAnyArgs(Task.FromResult(new FeatureEditResult
         {
+            CreatedCount = 0,
+            UpdatedCount = 0,
+            DeletedCount = 0,
             CreateResults = [EditOperationResult.Failure("Database write error.", errorCode: 500)],
             WasRolledBack = true
         }));
@@ -530,7 +533,7 @@ public sealed class OgcFeaturesBatchOperationTests : IClassFixture<OgcFeaturesBa
             .Where(call => call.GetMethodInfo().Name == nameof(ILogger.Log))
             .Should().Contain(call =>
                 Equals(call.GetArguments()[0], LogLevel.Error) &&
-                call.GetArguments()[2]!.ToString()!.Contains("0", StringComparison.Ordinal));
+                call.GetArguments()[2]!.ToString()!.Contains($"failed for collection {TestLayerId} with status 500", StringComparison.Ordinal));
     }
 
     private static (ILogger Logger, ILoggerProvider Provider) CreateCapturingLogger()

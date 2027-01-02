@@ -15,6 +15,7 @@ using Honua.Protocols.Ogc.Common;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.TestKit.Helpers;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Features;
@@ -75,6 +76,9 @@ public sealed partial class OgcFeaturesTransactionTests
         writer.ApplyEditsAsync(default, default, default).ReturnsForAnyArgs(_ =>
             Task.FromResult(new FeatureEditResult
             {
+                CreatedCount = 0,
+                UpdatedCount = 0,
+                DeletedCount = 0,
                 UpdateResults = [EditOperationResult.PreconditionFailed(concurrentFeature!.Value.Id) with { PreconditionFailureFeature = concurrentFeature }],
                 WasRolledBack = true
             }));

@@ -151,15 +151,15 @@ public sealed partial class OgcCoveragesEndpointsTests
         using var document = JsonDocument.Parse(body);
         var coverageGet = document.RootElement.GetProperty("paths").GetProperty("/collections/{collectionId}/coverage").GetProperty("get");
         var parameters = coverageGet.GetProperty("parameters").EnumerateArray().ToArray();
-        parameters.Should().Contain(param => param.TryGetProperty("name", out var name) && name.GetString() == "datetime");
+        parameters.Select(ParameterName).Should().Contain("datetime");
 
         var formatValues = parameters
-            .Single(param => param.TryGetProperty("name", out var name) && name.GetString() == "f")
+            .Single(param => ParameterName(param) == "f")
             .GetProperty("schema").GetProperty("enum").EnumerateArray().Select(item => item.GetString()).ToArray();
         formatValues.Should().Contain(["covjson", "coveragejson", "json", "application/prs.coverage+json"]);
 
         var subsetDescription = parameters
-            .Single(param => param.TryGetProperty("name", out var name) && name.GetString() == "subset")
+            .Single(param => ParameterName(param) == "subset")
             .GetProperty("description").GetString();
         subsetDescription.Should().NotContain("dimension-index subset contract").And.Contain("coordinate");
         coverageGet.GetProperty("responses").GetProperty("200").GetProperty("content")
@@ -171,6 +171,9 @@ public sealed partial class OgcCoveragesEndpointsTests
         collectionProperties.TryGetProperty("rangetype", out _).Should().BeTrue();
         collectionProperties.TryGetProperty("geozarr", out _).Should().BeTrue();
     }
+
+    private static string? ParameterName(JsonElement parameter)
+        => parameter.TryGetProperty("name", out var name) ? name.GetString() : null;
 
     [IntegrationTest]
     [Operation(Operations.ErrorHandling)]

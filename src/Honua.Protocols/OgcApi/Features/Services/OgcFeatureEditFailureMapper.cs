@@ -39,7 +39,7 @@ internal static class OgcFeatureEditFailureMapper
         => EditOperationFailureStatus.Of(editResult);
 
     internal static bool IsKnownRequestException(Exception ex)
-        => ex is ValidationException or ResourceAccessDeniedException or NotSupportedException
+        => ex is ValidationException or NotSupportedException
             || ExceptionMapper.IsLayerSourceRefusal(ex);
 
     internal static IResult MapKnownException(HttpContext context, Exception ex)

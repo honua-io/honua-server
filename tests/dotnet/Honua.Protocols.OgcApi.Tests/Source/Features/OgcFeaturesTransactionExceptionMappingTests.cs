@@ -166,6 +166,9 @@ public sealed class OgcFeaturesTransactionExceptionMappingTests
             : EditOperationResult.Failure(EditOperationResult.ConcurrentChangeMessage, EditOperationResult.ConcurrentChangeErrorCode, existingId);
         writer.ApplyEditsAsync(default, default, default).ReturnsForAnyArgs(Task.FromResult(new FeatureEditResult
         {
+            CreatedCount = 0,
+            UpdatedCount = 0,
+            DeletedCount = 0,
             UpdateResults = operationType == "UPDATE" ? [failure] : [],
             DeleteResults = operationType == "DELETE" ? [failure] : [],
             WasRolledBack = true
