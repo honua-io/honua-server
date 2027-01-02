@@ -40,12 +40,15 @@ internal static partial class ZarrCfGeoreferencing
         {
             return await GeoreferenceAsync(scan, cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or ArgumentException
-            or OverflowException or NotSupportedException)
+        catch (Exception ex) when (IsUndecodableArray(ex))
         {
             return metadata;
         }
     }
+
+    private static bool IsUndecodableArray(Exception exception)
+        => exception is InvalidOperationException or InvalidDataException or ArgumentException
+            or OverflowException or NotSupportedException;
 
     private static async Task<ZarrStoreMetadata> GeoreferenceAsync(ZarrCfScan scan, CancellationToken cancellationToken)
     {
@@ -94,15 +97,29 @@ internal static partial class ZarrCfGeoreferencing
         };
     }
 
-    // The time axis is described even when the horizontal axes cannot be georeferenced.
+    // The time axis is described even when the horizontal axes cannot be georeferenced, and one that
+    // cannot be decoded is named without an extent, so it does not hide the data variable or the grid.
     private static async Task<ZarrStoreMetadata> WithTimeAxisAsync(
         ZarrCfScan scan, CfCoordinate? time, ZarrStoreMetadata described, CancellationToken cancellationToken)
     {
         var cfTemporal = time is null
             ? null
-            : await ResolveTemporalAsync(scan, time, cancellationToken).ConfigureAwait(false);
+            : await ReadTemporalOrNullAsync(scan, time, cancellationToken).ConfigureAwait(false);
         var (temporalDimension, temporal) = ResolveEffectiveTemporal(described, time, cfTemporal);
         return described with { TemporalDimension = temporalDimension, Temporal = temporal };
+    }
+
+    private static async Task<TemporalExtent?> ReadTemporalOrNullAsync(
+        ZarrCfScan scan, CfCoordinate time, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await ResolveTemporalAsync(scan, time, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (IsUndecodableArray(ex))
+        {
+            return null;
+        }
     }
 
     private static (string? Dimension, TemporalExtent? Extent) ResolveEffectiveTemporal(

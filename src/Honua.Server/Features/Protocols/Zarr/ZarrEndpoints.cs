@@ -496,7 +496,8 @@ internal static class ZarrEndpoints
 
     private static bool HasCoordinateArray(ZarrStoreMetadata metadata, string? dimensionName)
         => dimensionName is not null && metadata.Arrays.Any(array =>
-            array.Shape.Length == 1 && string.Equals(array.Name, dimensionName, StringComparison.Ordinal));
+            array.Shape.Length == 1
+            && string.Equals(array.Name[(array.Name.LastIndexOf('/') + 1)..], dimensionName, StringComparison.OrdinalIgnoreCase));
 
     private static string? MatchExistingDimension(ZarrArrayMetadata primary, string? dimensionName)
         => FindDimensionIndex(primary, dimensionName) >= 0 ? dimensionName : null;

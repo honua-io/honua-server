@@ -207,7 +207,7 @@ from the previous scan. Vertical axes that the refreshed files omit are retained
 dimensions still match, including on a retry after a failed scan. Source georeferencing and time
 are retained the same way, but only for a derived Zarr whose metadata was enriched from its
 HDF5/NetCDF/GRIB source; any other store always follows its own files. A time axis that the files
-declare or hold as a coordinate array is never replaced by an earlier time extent, even when readers
+declare or list as a coordinate array is never replaced by an earlier time extent, even when readers
 cannot index it (irregular, descending, non-Gregorian, or not decoded, as in a v3 store). Derived stores scanned before this rule was added are recognized after the
 next `/api/v1/admin/multidim-coverages/{id}/refresh`.
 
