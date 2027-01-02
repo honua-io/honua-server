@@ -280,8 +280,12 @@ public sealed class GeoprocessingDispatchJobExecutorTests
             .GetOrCreateNamedAsync(Arg.Any<Workspace>(), Arg.Any<int?>(), Arg.Any<CancellationToken>())
             .Returns(new Workspace
             {
-                WorkspaceId = "ws-1-resolved", Kind = WorkspaceKind.Scratch, Label = "ws-1",
-                OwnerId = "admin", State = WorkspaceLifecycleState.Active, CreatedAt = DateTimeOffset.UtcNow
+                WorkspaceId = "ws-1-resolved",
+                Kind = WorkspaceKind.Scratch,
+                Label = "ws-1",
+                OwnerId = "admin",
+                State = WorkspaceLifecycleState.Active,
+                CreatedAt = DateTimeOffset.UtcNow
             });
         ConfigureAtomicPublish(harness);
         harness.Service = new WorkspaceLifecycleService(
