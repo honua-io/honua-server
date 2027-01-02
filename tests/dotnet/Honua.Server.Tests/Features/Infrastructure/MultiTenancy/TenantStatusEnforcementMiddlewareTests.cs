@@ -4,13 +4,18 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.ControlPlane;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.MultiTenancy.Domain;
 using Honua.Infrastructure.MultiTenancy;
 using Honua.Infrastructure.Middleware;
+using Honua.Server.Startup;
 using Honua.TestKit.Attributes;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 
 namespace Honua.Server.Tests.Features.Infrastructure.MultiTenancy;
 
@@ -102,6 +107,22 @@ public sealed class TenantStatusEnforcementMiddlewareTests
 
         nextCalled.Should().BeTrue();
         context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+    }
+
+    [UnitTest]
+    public async Task AddPostgresSharedState_WithSystemDataSource_ReplacesInMemoryTenantCatalog()
+    {
+        await using var dataSource = NpgsqlDataSource.Create("Host=localhost;Database=honua;Username=honua;Password=honua");
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
+        services.AddSingleton<IExecutionJobSecretProtector>(static provider => new DataProtectionExecutionJobSecrets(provider));
+        services.AddSingleton(dataSource);
+        services.AddHonuaTenantLifecycle();
+        services.AddPostgresSharedState(new ConfigurationBuilder().Build());
+        await using var provider = services.BuildServiceProvider();
+
+        provider.GetRequiredService<ITenantCatalog>().Should().NotBeOfType<InMemoryTenantCatalog>();
     }
 
     private static DefaultHttpContext CreateContext(string tenantId, TenantStatus catalogStatus)
