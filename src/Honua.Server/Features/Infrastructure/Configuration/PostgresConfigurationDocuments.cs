@@ -120,6 +120,22 @@ internal sealed partial class PostgresConfigurationDocuments(
             return revision == 0 ? null : revision;
         }, StatementRepeat.SafeToRepeat, cancellationToken);
 
+    // Keys ever saved for the kind, including documents that are gone.
+    public Task<IReadOnlySet<string>> FindKeysEverSavedAsync(string kind, CancellationToken cancellationToken)
+        => database.ExecuteAsync<IReadOnlySet<string>>(async (connection, _, token) =>
+        {
+            await using var command = new NpgsqlCommand($"SELECT key FROM {_watermarks} WHERE kind = @kind", connection);
+            command.Parameters.AddWithValue("kind", kind);
+            await using var reader = await command.ExecuteReaderAsync(token).ConfigureAwait(false);
+            var keys = new HashSet<string>(StringComparer.Ordinal);
+            while (await reader.ReadAsync(token).ConfigureAwait(false))
+            {
+                keys.Add(reader.GetString(0));
+            }
+
+            return keys;
+        }, StatementRepeat.SafeToRepeat, cancellationToken);
+
     // Entitlement admission counts the stored entries even if a replica cannot open their payloads.
     public Task<int> CountAsync(string kind, CancellationToken cancellationToken)
         => database.ExecuteAsync(async (connection, _, token) =>
