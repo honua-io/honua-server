@@ -14,7 +14,7 @@ using Npgsql;
 namespace Honua.Db.Postgres.Tests.Features.Metadata;
 
 [Collection("Database")]
-public sealed class PostgresMetadataV2GraphStoreCompatFallbackTests(PostgresFixture fixture)
+public sealed partial class PostgresMetadataV2GraphStoreCompatFallbackTests(PostgresFixture fixture)
 {
     [IntegrationTest]
     public async Task SaveAsync_RootBootstrapWithNullLegacyBounds_PersistsSnapshot()
@@ -678,6 +678,8 @@ public sealed class PostgresMetadataV2GraphStoreCompatFallbackTests(PostgresFixt
                 srid INT NOT NULL DEFAULT 4326,
                 extent GEOMETRY,
                 default_visibility BOOLEAN NOT NULL DEFAULT TRUE,
+                enabled BOOLEAN NOT NULL DEFAULT TRUE,
+                source_connection_id UUID,
                 metadata JSONB
             );
             """);
@@ -699,6 +701,7 @@ public sealed class PostgresMetadataV2GraphStoreCompatFallbackTests(PostgresFixt
                 field_order INT NOT NULL,
                 max_length INT,
                 nullable BOOLEAN NOT NULL DEFAULT TRUE,
+                hidden BOOLEAN NOT NULL DEFAULT FALSE,
                 default_value TEXT,
                 description TEXT,
                 PRIMARY KEY (layer_id, field_name)

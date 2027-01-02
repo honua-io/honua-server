@@ -171,7 +171,7 @@ internal partial class PostgresSqlFilterTranslator
     private string TranslateExactPropertySql(PropertyReference property, FilterTranslationContext context)
     {
         var field = context.TryGetField(property.PropertyName)!.Value;
-        var text = $"NULLIF({QuoteIdentifier(_attributesColumn)} ->> '{EscapeSqlLiteral(field.Name)}', '')";
+        var text = FormatJsonAttributeText(field.Name);
         return field.Type == MetadataV2FieldType.Time
             ? ExactTemporalSql.Time(text)
             : ExactTemporalSql.Timestamp(text);

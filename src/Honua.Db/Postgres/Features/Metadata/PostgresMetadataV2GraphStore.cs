@@ -52,6 +52,8 @@ internal sealed partial class PostgresMetadataV2GraphStore
 
     public IConfigurationGenerationRefresher? GenerationRefresher { get; init; }
 
+    public string? ManagedFeatureSchema { get; init; }
+
     public PostgresMetadataV2GraphStore(
         IAdoNetDatabaseConnectionProvider connectionProvider,
         string environment,
@@ -371,7 +373,7 @@ internal sealed partial class PostgresMetadataV2GraphStore
         await PruneSnapshotsAsync(connection, transaction, graph.Revision, cancellationToken).ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
 
-        return new MetadataV2GraphSnapshot(graph, etag, DateTimeOffset.UtcNow);
+        return LoadedSnapshot(graph, etag);
     }
 
     public async Task<bool> DiscardStagedAsync(
@@ -964,6 +966,9 @@ internal sealed partial class PostgresMetadataV2GraphStore
         return (bool)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
     }
 
+    private MetadataV2GraphSnapshot LoadedSnapshot(MetadataV2Graph graph, string etag)
+        => new MetadataV2GraphSnapshot(graph, etag, DateTimeOffset.UtcNow).WithManagedFeatureSchema(ManagedFeatureSchema ?? _schemaName);
+
     private MetadataV2GraphSnapshot BuildEmptySnapshot()
     {
         var graph = new MetadataV2Graph
@@ -973,17 +978,17 @@ internal sealed partial class PostgresMetadataV2GraphStore
             GeneratedAt = DateTimeOffset.UtcNow,
         };
 
-        return new MetadataV2GraphSnapshot(graph, "\"empty\"", DateTimeOffset.UtcNow);
+        return LoadedSnapshot(graph, "\"empty\"");
     }
 
-    private static MetadataV2GraphSnapshot MaterializeSnapshot(string json, string etag)
+    private MetadataV2GraphSnapshot MaterializeSnapshot(string json, string etag)
     {
         var graph = JsonSerializer.Deserialize(json, MetadataV2JsonContext.Default.MetadataV2Graph);
         if (graph is null)
         {
             throw new InvalidDataException("Stored Metadata v2 document is empty.");
         }
-        return new MetadataV2GraphSnapshot(MetadataV2EditingConsistency.RepairCanModify(graph), etag, DateTimeOffset.UtcNow);
+        return LoadedSnapshot(MetadataV2EditingConsistency.RepairCanModify(graph), etag);
     }
 
     private async Task<MetadataV2Graph> ReconcileReservationsAsync(

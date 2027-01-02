@@ -31,7 +31,7 @@ public sealed partial class CrossProtocolPermissionMatrixTests
                     ["layerDiscriminatorColumn"] = JsonSerializer.SerializeToElement("layer_id")
                 }
             };
-            FeatureStorageMapping.FromMetadata(resource, binding).SupportsManagedWrites.Should().BeTrue();
+            FeatureStorageMapping.FromMetadata(resource, binding).SupportsManagedWritesInSchema("honua").Should().BeTrue();
             var provider = new TestMetadataV2GraphProvider(graph with
             {
                 Resources = graph.Resources.Select(candidate => candidate.Metadata.Id == resource.Metadata.Id

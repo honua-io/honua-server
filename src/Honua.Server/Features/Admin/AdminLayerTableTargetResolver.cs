@@ -29,7 +29,7 @@ internal static class AdminLayerTableTargetResolver
         }
 
         var mapping = TryMap(resource, binding);
-        if (mapping is null || mapping.IsManagedFeatureTable)
+        if (mapping is null || mapping.IsManagedFeatureTableInSchema(snapshot.ManagedFeatureSchema))
         {
             return new(null, $"Layer {storageLayerId} keeps its features in the managed feature store, which has no table of its own.");
         }

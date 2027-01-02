@@ -10,6 +10,13 @@ internal static class MetadataV2CompatSnapshotSql
     internal const string BuildDocumentFromV1Catalog =
         """
             WITH
+            catalog_schema AS (
+                SELECT CASE
+                    WHEN left('__CATALOG_SCHEMA__', 1) = '"'
+                        THEN replace(substring('__CATALOG_SCHEMA__' FROM 2 FOR length('__CATALOG_SCHEMA__') - 2), '""', '"')
+                    ELSE '__CATALOG_SCHEMA__'
+                END AS value
+            ),
             status_doc AS (
                 SELECT jsonb_build_object('lifecycle', 'active', 'state', 'ready') AS value
             ),
@@ -49,32 +56,34 @@ internal static class MetadataV2CompatSnapshotSql
                     l.layer_id,
                     l.layer_name,
                     COALESCE(l.description, '') AS layer_description,
-                    COALESCE(NULLIF(l.table_schema, ''), 'public') AS table_schema,
+                    COALESCE(
+                        NULLIF(l.table_schema, ''),
+                        CASE WHEN l.table_name = 'features' THEN (SELECT value FROM catalog_schema) ELSE 'public' END
+                    ) AS table_schema,
                     l.table_name,
                     l.geometry_type,
-                    -- Storage binding options. Layers published onto the shared 'features'
-                    -- table store attributes in the JSONB 'attributes' column and share the
-                    -- table across layers via the 'layer_id' discriminator. Mirror the
-                    -- production BuildPublishedStorageBinding path
-                    -- (PostgreSqlLayerPublishingService.MetadataV2Graph) so the storage-mapped
-                    -- reader projects attributes/geometry and constrains reads to this layer's
-                    -- rows (WHERE layer_id = StorageLayerId). Declare the full physical column
-                    -- set (schema/table/primaryKey/geometry/attributes/discriminator) so
-                    -- FeatureStorageMapping.FromMetadata does NOT fall back to the
-                    -- `geometry.primary` schema field name (`shape`) or bare per-field column
-                    -- projection — either fallback produces Postgres 42703
-                    -- "column ... does not exist" at query time. (honua-server#1312, #1356.)
                     CASE
-                        WHEN l.table_name = 'features' THEN
-                            COALESCE(l.storage_options, '{}'::jsonb) || jsonb_build_object(
-                                'schemaName', COALESCE(NULLIF(l.table_schema, ''), 'honua'),
+                        WHEN l.table_name = 'features'
+                             AND (NULLIF(l.table_schema, '') IS NULL
+                                  OR l.table_schema = (SELECT value FROM catalog_schema)) THEN
+                            COALESCE(l.storage_options, '{}'::jsonb) || jsonb_strip_nulls(jsonb_build_object(
+                                'schemaName', COALESCE(NULLIF(l.table_schema, ''), (SELECT value FROM catalog_schema)),
                                 'tableName', l.table_name,
-                                'primaryKeyColumn', COALESCE(NULLIF(l.primary_key_column, ''), 'objectid'),
+                                'primaryKeyColumn', COALESCE(NULLIF(to_jsonb(l) ->> 'primary_key_column', ''), 'objectid'),
                                 'attributesColumn', 'attributes',
-                                'geometryColumn', 'geometry',
-                                'layerDiscriminatorColumn', 'layer_id'
-                            )
-                        ELSE COALESCE(l.storage_options, '{}'::jsonb)
+                                'geometryColumn', COALESCE(NULLIF(to_jsonb(l) ->> 'geometry_column', ''), 'geometry'),
+                                'layerDiscriminatorColumn', 'layer_id',
+                                'storageSrid', COALESCE(NULLIF(NULLIF(to_jsonb(l) ->> 'storage_srid', '')::integer, 0), l.srid)
+                            ))
+                        ELSE
+                            jsonb_strip_nulls(jsonb_build_object(
+                                'sourceBacked', 'true',
+                                'schemaName', COALESCE(NULLIF(l.table_schema, ''), 'public'),
+                                'tableName', l.table_name,
+                                'primaryKeyColumn', COALESCE(NULLIF(to_jsonb(l) ->> 'primary_key_column', ''), 'objectid'),
+                                'geometryColumn', NULLIF(to_jsonb(l) ->> 'geometry_column', ''),
+                                'storageSrid', COALESCE(NULLIF(NULLIF(to_jsonb(l) ->> 'storage_srid', '')::integer, 0), l.srid)
+                            )) || COALESCE(l.storage_options, '{}'::jsonb)
                     END AS storage_options,
                     -- Access policy carried through from v1 service/layer metadata so a
                     -- service declared non-anonymous stays protected after compile. Defaults
@@ -111,12 +120,20 @@ internal static class MetadataV2CompatSnapshotSql
                              THEN jsonb_build_object('wfs', l.metadata -> 'wfs')
                              ELSE '{}'::jsonb END) AS layer_extensions,
                     l.srid,
-                    CASE WHEN l.extent IS NOT NULL THEN jsonb_build_object(
-                        'west', ST_XMin(l.extent)::double precision,
-                        'south', ST_YMin(l.extent)::double precision,
-                        'east', ST_XMax(l.extent)::double precision,
-                        'north', ST_YMax(l.extent)::double precision
-                    ) END AS bbox,
+                    CASE
+                        WHEN l.extent IS NULL THEN NULL
+                        WHEN l.srid IS NULL OR l.srid <= 0 OR ST_SRID(l.extent) = l.srid THEN l.extent
+                        WHEN l.srid IN (3857, 102100, 102113, 900913, 3785) AND ST_SRID(l.extent) IN (0, 4326) THEN
+                            ST_Transform(
+                                ST_Intersection(
+                                    CASE WHEN ST_SRID(l.extent) = 0 THEN ST_SetSRID(l.extent, 4326) ELSE l.extent END,
+                                    ST_MakeEnvelope(-180.0, -85.05112878, 180.0, 85.05112878, 4326)
+                                ),
+                                3857
+                            )
+                        WHEN ST_SRID(l.extent) = 0 AND l.srid = 4326 THEN l.extent
+                        ELSE NULL
+                    END AS projected_extent,
                     COALESCE(
                         NULLIF(trim(both '-' from regexp_replace(lower(sl.service_name), '[^a-z0-9]+', '-', 'g')), ''),
                         'layer-' || l.layer_id::text
@@ -125,6 +142,8 @@ internal static class MetadataV2CompatSnapshotSql
                 FROM __CATALOG_SCHEMA__.layers l
                 LEFT JOIN __CATALOG_SCHEMA__.service_layers sl ON sl.layer_id = l.layer_id
                 LEFT JOIN __CATALOG_SCHEMA__.services s ON s.service_name = sl.service_name
+                WHERE COALESCE((to_jsonb(l) ->> 'enabled')::boolean, true)
+                  AND NULLIF(to_jsonb(l) ->> 'source_connection_id', '') IS NULL
             ),
             layer_rows AS (
                 SELECT
@@ -152,7 +171,14 @@ internal static class MetadataV2CompatSnapshotSql
                             WHEN 'mixed' THEN 'mixed'
                             ELSE 'mixed'
                         END,
-                        'bbox', bbox
+                        'bbox', CASE
+                            WHEN projected_extent IS NOT NULL AND NOT ST_IsEmpty(projected_extent) THEN jsonb_build_object(
+                                'west', ST_XMin(projected_extent)::double precision,
+                                'south', ST_YMin(projected_extent)::double precision,
+                                'east', ST_XMax(projected_extent)::double precision,
+                                'north', ST_YMax(projected_extent)::double precision
+                            )
+                        END
                     ) AS spatial
                 FROM legacy_layer_rows
             ),
@@ -210,6 +236,7 @@ internal static class MetadataV2CompatSnapshotSql
                                     END,
                                     'description', lf.description,
                                     'nullable', lf.nullable,
+                                    'hidden', COALESCE((to_jsonb(lf) ->> 'hidden')::boolean, false),
                                     'editable', CASE regexp_replace(lower(COALESCE(lf.field_type, '')), '[^a-z0-9]+', '', 'g')
                                         WHEN 'geometry' THEN false
                                         WHEN 'geography' THEN false
@@ -296,11 +323,7 @@ internal static class MetadataV2CompatSnapshotSql
                         'resourceId', 'res-image-layer-' || layer_part,
                         'connectionId', NULL,
                         'storageType', 'relational-table',
-                        'locator', CASE
-                            WHEN left('__CATALOG_SCHEMA__', 1) = '"'
-                                THEN replace(substring('__CATALOG_SCHEMA__' FROM 2 FOR length('__CATALOG_SCHEMA__') - 2), '""', '"')
-                            ELSE '__CATALOG_SCHEMA__'
-                        END || '.raster_data',
+                        'locator', (SELECT value FROM catalog_schema) || '.raster_data',
                         'storageLayerId', layer_id,
                         'capabilities', to_jsonb(ARRAY['query', 'filter', 'render', 'tile', 'download']::text[]),
                         'options', '{}'::jsonb,

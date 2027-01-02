@@ -77,7 +77,9 @@ internal sealed partial class LayerValidationService(
             return ResourceValidationResult.Success(BuildResponse(storageLayerId, resource, null, checks));
         }
 
-        var storageMapping = ResolveStorageMapping(resource, storageBinding, checks);
+        var storageMapping = ResolveStorageMapping(resource, storageBinding, checks) is { } storage
+            ? BuildStorageValidationMapping(storageBinding, storage, snapshot.ManagedFeatureSchema)
+            : null;
         if (storageMapping == null)
         {
             return ResourceValidationResult.Success(BuildResponse(storageLayerId, resource, null, checks));
@@ -531,7 +533,7 @@ internal sealed partial class LayerValidationService(
             permanentFilter.Language));
     }
 
-    private static StorageValidationMapping? ResolveStorageMapping(
+    private static FeatureStorageMapping? ResolveStorageMapping(
         MetadataV2Object resource,
         MetadataV2StorageBinding storageBinding,
         List<LayerValidationCheck> checks)
@@ -566,15 +568,16 @@ internal sealed partial class LayerValidationService(
             return null;
         }
 
-        return BuildStorageValidationMapping(storageBinding, FeatureStorageMapping.FromMetadata(resource, storageBinding));
+        return FeatureStorageMapping.FromMetadata(resource, storageBinding);
     }
 
     private static StorageValidationMapping BuildStorageValidationMapping(
         MetadataV2StorageBinding storageBinding,
-        FeatureStorageMapping storage)
+        FeatureStorageMapping storage,
+        string? managedFeatureSchema)
     {
         var usesServerFeatureTable = string.IsNullOrWhiteSpace(storageBinding.ConnectionId)
-            && storage.IsManagedFeatureTable
+            && storage.IsManagedFeatureTableInSchema(managedFeatureSchema)
             && !storage.IsSourceBacked;
 
         return new StorageValidationMapping

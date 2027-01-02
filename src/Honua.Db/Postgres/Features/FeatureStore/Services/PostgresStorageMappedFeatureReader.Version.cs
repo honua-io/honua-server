@@ -14,7 +14,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IBranchVersio
     private bool HasManagedFeatureMapping =>
         // The managed writer stores deltas in this fixed column shape. An arbitrary
         // source table (or a column-per-field mapping) cannot consume those deltas.
-        _mapping.SupportsManagedWrites
+        _mapping.SupportsManagedWritesInSchema(_managedFeatureSchema)
         && _mapping.TableName == FeatureStorageMapping.ManagedFeaturesTableName
         && _mapping.PrimaryKeyColumn == "objectid"
         && _mapping.AttributesColumn == "attributes"
