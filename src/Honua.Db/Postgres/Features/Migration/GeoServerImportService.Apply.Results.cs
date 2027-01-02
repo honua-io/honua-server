@@ -290,6 +290,82 @@ internal sealed partial class GeoServerImportService
             ApplyExecution = applyExecution
         };
 
+    private sealed record DryRunLayerNotesContext
+    {
+        public required ILookup<string, GeoServerDataStoreInfo> DataStoresByKey { get; init; }
+        public required Dictionary<string, MigrationApplyPlanStep> StepsBySourceId { get; init; }
+        public required ILookup<string, MigrationManifestReviewItem> SourceReview { get; init; }
+        public required ILookup<string, MigrationManifestReviewItem> ManualReviewBySourceId { get; init; }
+        public required ILookup<string, MigrationManifestReviewItem> UnsupportedBySourceId { get; init; }
+    }
+
+    private static DryRunLayerNotesContext BuildDryRunLayerNotesContext(
+        FilteredResources resources,
+        MigrationApplyPlanArtifact dryRunPlan)
+        => new()
+        {
+            DataStoresByKey = resources.DataStores.ToLookup(
+                static store => GetStoreKey(store.WorkspaceName, store.Name),
+                StringComparer.OrdinalIgnoreCase),
+            StepsBySourceId = dryRunPlan.Steps.ToDictionary(static step => step.SourceId, StringComparer.Ordinal),
+            SourceReview = resources.SourceReview,
+            ManualReviewBySourceId = dryRunPlan.ManualReviewItems.ToLookup(static item => item.SourceId, StringComparer.Ordinal),
+            UnsupportedBySourceId = dryRunPlan.UnsupportedItems.ToLookup(static item => item.SourceId, StringComparer.Ordinal)
+        };
+
+    private static string DescribeDryRunLayerNotes(GeoServerLayerInfo layer, DryRunLayerNotesContext ctx)
+    {
+        var layerId = GetLayerId(layer);
+        if (ctx.StepsBySourceId.TryGetValue(layerId, out var step))
+        {
+            if (string.Equals(step.Disposition, "unsupported", StringComparison.Ordinal))
+            {
+                var reasons = JoinReasons(ctx.UnsupportedBySourceId[layerId].Select(static item => item.Reason), step.Compatibility.Reason);
+                return reasons.Length > 0 ? $"Would be unsupported. {reasons}" : "Would be unsupported.";
+            }
+
+            if (string.Equals(step.Disposition, "manual-review", StringComparison.Ordinal))
+            {
+                var reasons = JoinReasons(
+                    ctx.SourceReview[layerId].Concat(ctx.ManualReviewBySourceId[layerId]).Select(static item => item.Reason),
+                    step.Compatibility.Reason);
+                return reasons.Length > 0 ? $"Would need manual review. {reasons}" : "Would need manual review.";
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(layer.DataStoreName))
+        {
+            return "Would need manual review. The source layer is not backed by a GeoServer feature datastore; raster and virtual layers are not applied by this slice.";
+        }
+
+        var dataStore = ResolveDataStore(ctx.DataStoresByKey, layer.WorkspaceName, layer.DataStoreName);
+        if (dataStore is null)
+        {
+            return "Would need manual review. The source layer references a datastore that was not present in the filtered GeoServer discovery result.";
+        }
+
+        if (!IsPostGisDataStore(dataStore))
+        {
+            return "Would need manual review. Only PostGIS-backed GeoServer layers can be published directly to the Honua catalog by this apply slice.";
+        }
+
+        return TryResolveCatalogTarget(layer, dataStore, out _, out var targetError)
+            ? "Would be created"
+            : $"Would need manual review. {targetError}";
+    }
+
+    private static string JoinReasons(IEnumerable<string?> reasons, string? fallback)
+    {
+        var distinct = reasons
+            .Where(static reason => !string.IsNullOrWhiteSpace(reason))
+            .Select(static reason => reason!.Trim())
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        return distinct.Length > 0
+            ? string.Join(' ', distinct)
+            : (fallback?.Trim() ?? string.Empty);
+    }
+
     private static GeoServerImportResult CreateFailedApplyPlanResult(
         GeoServerServiceInfo serviceInfo,
         MigrationApplyPlanArtifact applyPlan,

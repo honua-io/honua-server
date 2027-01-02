@@ -27,4 +27,57 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
         ops.Warnings.Should().NotContain(warning => warning.Contains("incompatible", StringComparison.Ordinal));
         teamB.Warnings.Should().ContainSingle(warning => warning.StartsWith("1 resources are incompatible", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public async Task ImportConfigurationAsync_DryRunWithRasterAndNonPostGisLayers_ReportsManualReviewInsteadOfWouldBeCreated()
+    {
+        var fixture = WithRasterElevationLayer(LoadFixture("MixedCatalog"));
+        var service = CreateService(
+            new FixtureHttpHandler(fixture.Responses),
+            new RecordingLayerPublishingService(),
+            new RecordingMigrationCatalogWriter());
+
+        var result = await service.ImportConfigurationAsync(new Honua.Core.Features.Migration.Domain.GeoServerImportRequest
+        {
+            GeoServerRestUrl = fixture.ServiceUrl,
+            TargetHonuaUrl = "https://honua.example.test",
+            DryRun = true,
+            ApplyMode = false,
+            ImportStyles = false,
+            WorkspaceNames = ["demo"],
+            RequestTimeoutSeconds = 5
+        });
+
+        result.Success.Should().BeTrue();
+        var layerNotes = result.ImportedResources
+            .Where(static resource => resource.ResourceType == "Layer")
+            .ToDictionary(static resource => resource.Name, static resource => resource.Notes, StringComparer.Ordinal);
+        layerNotes["elevation"].Should().NotBe("Would be created").And.Contain("manual review");
+        layerNotes["closed"].Should().NotBe("Would be created");
+        layerNotes["roads"].Should().Be("Would be created");
+    }
+
+    private static FixtureScenario WithRasterElevationLayer(FixtureScenario fixture)
+    {
+        var responses = new Dictionary<string, string>(fixture.Responses, StringComparer.Ordinal)
+        {
+            ["/geoserver/rest/workspaces/demo/layers.json"] = """{"layers":{"layer":[{"name":"closed"},{"name":"elevation"},{"name":"roads"}]}}""",
+            ["/geoserver/rest/workspaces/demo/layers/elevation.json"] = """
+                {
+                  "layer": {
+                    "name": "elevation",
+                    "title": "Elevation DEM",
+                    "type": "RASTER",
+                    "enabled": true,
+                    "queryable": true,
+                    "resource": {
+                      "href": "https://example.com/geoserver/rest/workspaces/demo/coveragestores/imagery/coverages/elevation.json"
+                    }
+                  }
+                }
+                """,
+            ["/geoserver/rest/workspaces/demo/coveragestores/imagery/coverages/elevation.json"] = """{"coverage":{"name":"elevation"}}"""
+        };
+        return fixture with { Responses = responses };
+    }
 }

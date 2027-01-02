@@ -64,6 +64,7 @@ internal sealed partial class GeoServerImportService
         {
             dryRunPlan = await CreateApplyPlanAsync(flow.ServiceInfo, flow.FilteredResources, flow.Request, cancellationToken)
                 .ConfigureAwait(false);
+            flow.MetricsRecorder.RecordResourceCount(dryRunPlan.Summary.TotalStepCount);
             flow.MetricsRecorder.RecordManualReview(dryRunPlan.Summary.ManualReviewStepCount, dryRunPlan.Summary.TotalStepCount);
             flow.MetricsRecorder.SampleResources();
         }
@@ -80,7 +81,7 @@ internal sealed partial class GeoServerImportService
             RunMetrics = dryRunMetrics
         });
 
-        return CreateDryRunResult(flow.ServiceInfo, flow.FilteredResources, flow.Request, flow.Stopwatch.Elapsed) with
+        return CreateDryRunResult(flow, dryRunPlan) with
         {
             ApplyPlan = dryRunPlan,
             ResourcesPlanned = dryRunPlan.Summary.TotalStepCount,
@@ -104,6 +105,7 @@ internal sealed partial class GeoServerImportService
             flow.MetricsRecorder.SampleResources();
         }
 
+        flow = WithPlannedTotal(flow, applyPlan.Summary.TotalStepCount);
         var migrationRunId = GeoServerImportProgress.MigrationRunIdFor(flow.JobId);
         await TryRecordMigrationRunStartedAsync(migrationRunId, flow.ServiceInfo, cancellationToken).ConfigureAwait(false);
 
@@ -113,7 +115,6 @@ internal sealed partial class GeoServerImportService
             applyExecution = await ExecuteApplyPlanAsync(
                     flow.FilteredResources, flow.Request, applyPlan, flow.CurrentProgress, flow.Progress, cancellationToken)
                 .ConfigureAwait(false);
-            flow.MetricsRecorder.RecordResourceCount(applyExecution.Summary.AppliedStepCount);
             flow.MetricsRecorder.RecordResume(applyPlan.ReplayToken, applyExecution.Summary.AlreadyAppliedStepCount);
             flow.MetricsRecorder.SampleResources();
         }
@@ -124,6 +125,15 @@ internal sealed partial class GeoServerImportService
         };
         return await FinalizeApplyFlowAsync(flow, outcome, cancellationToken).ConfigureAwait(false);
     }
+
+    private static ImportFlowContext WithPlannedTotal(ImportFlowContext flow, int totalStepCount)
+        => flow with
+        {
+            CurrentProgress = flow.CurrentProgress with
+            {
+                EstimatedTotalResources = totalStepCount
+            }
+        };
 
     private static int CountUnpublishedReadyLayers(MigrationApplyExecutionArtifact applyExecution)
         => applyExecution.StepResults.Count(static step =>
@@ -168,7 +178,12 @@ internal sealed partial class GeoServerImportService
             Bundle = ctx.Artifacts.Bundle,
             StatusNote = failureMessage
         };
-        await TryRecordMigrationRunCompletedAsync(record, cancellationToken).ConfigureAwait(false);
+        if (!await TryRecordMigrationRunCompletedAsync(record, cancellationToken).ConfigureAwait(false))
+        {
+            ctx.Artifacts.Warnings.Add(
+                $"Migration run '{ctx.Outcome.MigrationRunId}' completion and reconciliation evidence could not be recorded in the run catalog; inspect the returned result and evidence bundle.");
+        }
+
         ReportTerminalApplyProgress(ctx, new TerminalProgressUpdate(GeoServerImportStatus.Failed, "Apply plan failed", failureMessage));
         return CreateFailedApplyPlanResult(
                 ctx.Flow.ServiceInfo, ctx.Outcome.ApplyPlan, ctx.Outcome.ApplyExecution,
@@ -192,7 +207,12 @@ internal sealed partial class GeoServerImportService
             Bundle = ctx.Artifacts.Bundle,
             StatusNote = "GeoServer apply plan executed."
         };
-        await TryRecordMigrationRunCompletedAsync(record, cancellationToken).ConfigureAwait(false);
+        if (!await TryRecordMigrationRunCompletedAsync(record, cancellationToken).ConfigureAwait(false))
+        {
+            ctx.Artifacts.Warnings.Add(
+                $"Migration run '{ctx.Outcome.MigrationRunId}' completion and reconciliation evidence could not be recorded in the run catalog; inspect the returned result and evidence bundle.");
+        }
+
         ReportTerminalApplyProgress(ctx, new TerminalProgressUpdate(GeoServerImportStatus.Completed, "Apply plan executed", null));
         Log.ApplyPlanExecuted(
             _logger,
@@ -275,27 +295,36 @@ internal sealed partial class GeoServerImportService
         }
     }
 
-    private async Task TryRecordMigrationRunCompletedAsync(
+    private async Task<bool> TryRecordMigrationRunCompletedAsync(
         RunCompletionRecord completion,
         CancellationToken cancellationToken)
     {
         if (MigrationRunCatalog is null)
         {
-            return;
+            return true;
         }
 
-        var evidenceJson = GeoServerReconciliationWriter.SerializeBundle(completion.Bundle);
-        var fingerprint = $"sha256:{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(evidenceJson))).ToLowerInvariant()}";
-        await MigrationRunCatalog.RecordCompletedAsync(
-                completion.RunId,
-                completion.Status,
-                DateTimeOffset.UtcNow,
-                evidencePackRef: $"geoserver-reconciliation:{completion.RunId}",
-                evidencePackFingerprint: fingerprint,
-                evidencePackBody: evidenceJson,
-                statusNote: completion.StatusNote,
-                cancellationToken: cancellationToken)
-            .ConfigureAwait(false);
+        try
+        {
+            var evidenceJson = GeoServerReconciliationWriter.SerializeBundle(completion.Bundle);
+            var fingerprint = $"sha256:{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(evidenceJson))).ToLowerInvariant()}";
+            await MigrationRunCatalog.RecordCompletedAsync(
+                    completion.RunId,
+                    completion.Status,
+                    DateTimeOffset.UtcNow,
+                    evidencePackRef: $"geoserver-reconciliation:{completion.RunId}",
+                    evidencePackFingerprint: fingerprint,
+                    evidencePackBody: evidenceJson,
+                    statusNote: completion.StatusNote,
+                    cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+        {
+            Log.MigrationRunCompletionNotRecorded(_logger, completion.RunId, ex);
+            return false;
+        }
     }
 
     private static string SanitizeUrlForRunCatalog(string url)
