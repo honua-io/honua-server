@@ -98,7 +98,7 @@ internal static partial class RasterMapRenderingPipeline
         while (!points.IsDefaultOrEmpty)
         {
             var full = points.Length == source.PageSize;
-            total += points.Length;
+            total = AddProjectedPointCounts(total, points);
             if (full)
             {
                 offset = checked(offset + points.Length);
@@ -118,6 +118,17 @@ internal static partial class RasterMapRenderingPipeline
             points = await (next ?? source.ReadAsync(draw.LayerId, offset, cancellationToken)).ConfigureAwait(false);
             draw.Trace.Record(RasterRenderTrace.Read, started);
             cancellationToken.ThrowIfCancellationRequested();
+        }
+
+        return total;
+    }
+
+    private static int AddProjectedPointCounts(int total, ImmutableArray<ProjectedPoint> points)
+    {
+        foreach (var point in points)
+        {
+            var count = point.FeatureCount > 0 ? point.FeatureCount : 1;
+            total = checked(total + count);
         }
 
         return total;

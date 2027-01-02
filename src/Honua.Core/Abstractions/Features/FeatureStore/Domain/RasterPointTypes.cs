@@ -3,7 +3,13 @@
 
 namespace Honua.Core.Features.FeatureStore.Domain;
 
-public readonly record struct ProjectedPoint(double X, double Y);
+public readonly record struct ProjectedPoint(double X, double Y, int FeatureCount = 1)
+{
+    public ProjectedPoint()
+        : this(0, 0, 1)
+    {
+    }
+}
 
 public readonly record struct RasterPointGrid
 {

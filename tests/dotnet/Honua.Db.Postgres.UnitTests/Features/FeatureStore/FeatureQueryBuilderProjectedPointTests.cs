@@ -33,11 +33,34 @@ public sealed class FeatureQueryBuilderProjectedPointTests
 
         result.Sql.Should().Contain("WITH point_source AS");
         result.Sql.Should().Contain("projected_points AS");
-        result.Sql.Should().Contain("SELECT AVG(x)::double precision AS x, AVG(y)::double precision AS y FROM snapped_points GROUP BY cell_x, cell_y ORDER BY cell_x, cell_y");
+        result.Sql.Should().Contain("SELECT AVG(x)::double precision AS x, AVG(y)::double precision AS y, COUNT(*) AS feature_count FROM snapped_points GROUP BY cell_x, cell_y ORDER BY cell_x, cell_y");
         result.Sql.Should().Contain("FLOOR((x - $2) / $3)::bigint AS cell_x");
         result.Sql.Should().Contain("FLOOR(($4 - y) / $5)::bigint AS cell_y");
         result.Sql.Should().Contain("LIMIT $6");
         result.WhereParameters.Should().Equal(-180d, 1.5d, 90d, 1.5d);
+    }
+
+    [Fact]
+    public void BuildProjectedPointQuery_WithRasterGrid_SelectsPerCellFeatureCount()
+    {
+        var queryBuilder = CreateQueryBuilder();
+        var query = new FeatureQuery
+        {
+            SpatialReferenceSrid = 4326,
+            OutputSrid = 4326,
+            Limit = 10,
+            RasterPointGrid = new RasterPointGrid
+            {
+                OriginX = -180,
+                OriginY = 90,
+                CellWidth = 1.5,
+                CellHeight = 1.5
+            }
+        };
+
+        var result = queryBuilder.BuildProjectedPointQuery(layerId: 1, query);
+
+        result.Sql.Should().Contain("COUNT(*)");
     }
 
     [Fact]
