@@ -18,14 +18,21 @@
       "reasonCode": "cross-cutting-gate",
       "reason": "Validation-layer gate applied across several existing MCP/spec routes rather than a distinct route of its own; see ai.spec-apply for the gated route surface.",
       "category": "Ai",
-      "edition": "Pro"
+      "edition": "Pro",
+      "provingTests": [
+        "Honua.Server.Tests.Features.Protocols.Mcp.StartProcessToolGuardrailTests.InvokeAsync_WhenGuardrailRequiresValidationAndAiOperationsInactive_ThrowsPreconditionFailed",
+        "Honua.Server.Tests.Features.Protocols.Mcp.StartProcessToolGuardrailTests.InvokeAsync_WhenAllGuardrailEntitlementsActive_EvaluatesDescriptorAndSubmitsJob"
+      ]
     },
     {
       "capability": "ai.approval-workflows",
       "reasonCode": "cross-cutting-gate",
       "reason": "Human-in-the-loop approval policy layered over ai.agent-operations routes; no distinct route of its own.",
       "category": "Ai",
-      "edition": "Enterprise"
+      "edition": "Enterprise",
+      "provingTests": [
+        "Honua.Server.Tests.Features.Protocols.Mcp.StartProcessToolGuardrailTests.ProposeAsync_WhenGuardrailRequiresApprovalAndApprovalWorkflowsInactive_ThrowsPreconditionFailed"
+      ]
     },
     {
       "capability": "alerts.dwell",
@@ -53,7 +60,12 @@
       "reasonCode": "config-flag",
       "reason": "Output caching is a server configuration setting (Cache:ResponseCachingEnabled), not a distinct route.",
       "category": "Caching",
-      "edition": "Pro"
+      "edition": "Pro",
+      "provingTests": [
+        "Honua.Server.Tests.Features.Licensing.OutputCacheEntitlementGateTests.OutputCacheGate_ProEdition_EntitlesOutputCache",
+        "Honua.Server.Tests.Features.Licensing.OutputCacheEntitlementGateTests.OutputCacheGate_CommunityEdition_DoesNotEntitleOutputCache",
+        "Honua.Server.Tests.Features.Caching.BaseOutputCachePolicyTests.RouteWithANamedCachePolicy_IsStillServedFromTheSharedCache"
+      ]
     },
     {
       "capability": "channels.aws-sns",
@@ -137,70 +149,113 @@
       "reasonCode": "content-negotiation",
       "reason": "GeoArrow is selected with f=arrow on the shared FeatureServer query route and is proven by the formatter/query conformance tests; it has no separate route.",
       "category": "Format",
-      "edition": "Community"
+      "edition": "Community",
+      "provingTests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.Services.GeoArrowQueryFormatterTests.FormatAsGeoArrowAsync_EmptyWkbDeclaredDimensions_PreservesTypeAndMetadata",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.Services.GeoArrowQueryFormatterTests.FormatAsGeoArrowAsync_WithCorruptWkb_RejectsOnlyWhenGeometryRequested"
+      ]
     },
     {
       "capability": "format.geoparquet",
       "reasonCode": "content-negotiation",
       "reason": "GeoParquet is selected with f=parquet on FeatureServer, $format=parquet on OData, format=geoparquet on bulk export, and file upload import; it has no separate route.",
       "category": "Format",
-      "edition": "Community"
+      "edition": "Community",
+      "provingTests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.Services.GeoParquetSdkInteropConformanceTests.GeoParquet_Wgs84Output_GeoMetadataValidatesAgainstGeoParquet11Schema",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.Services.GeoParquetSdkInteropConformanceTests.GeoParquet_Non4326Output_GeoMetadataAndProjJsonCrsValidateAgainstSchema",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.Services.GeoParquetSdkInteropConformanceTests.GeoParquet_EmptyResult_GeoMetadataValidatesAgainstSchema"
+      ]
     },
     {
       "capability": "geocoding.failover",
       "reasonCode": "config-flag",
       "reason": "Provider failover is a configuration behavior of the geocoding.forward/reverse routes, not a distinct route.",
       "category": "Geocoding",
-      "edition": "Pro"
+      "edition": "Pro",
+      "provingTests": [
+        "Honua.Core.Tests.Features.Geocoding.GeocodeCoordinatorFailoverTests.ForwardGeocodeAsync_FailoverBudgetCapsRealAttempts",
+        "Honua.Core.Tests.Features.Geocoding.GeocodeCoordinatorFailoverTests.GeocodeProviderCoordinator_Operations_PassFailoverEntitlementToCanonicalCoordinator"
+      ]
     },
     {
       "capability": "gp.gpu-packs",
       "reasonCode": "cross-cutting-gate",
       "reason": "Managed GPU geoprocessing packs and built-in GPU raster routing are gated across existing MCP, OGC API Processes, and GeoServices GPServer routes via Features:GpuPacks configuration and gp.gpu-packs entitlement rather than a distinct HTTP route of their own.",
       "category": "Analytics",
-      "edition": "Pro"
+      "edition": "Pro",
+      "provingTests": [
+        "Honua.Server.Tests.Features.Geoprocessing.RasterGpuRoutingTests.Evaluate_UnentitledTenant_RefusesGpuTier_AndKeepsAutoOnNative",
+        "Honua.Server.Tests.Features.Geoprocessing.RasterGpuRoutingTests.SubmitJobAsync_BuiltInRasterGpuEscalation_BridgesToBakedGpuRasterOpsWithOwnerScopeAndClampedTimeout"
+      ]
     },
     {
       "capability": "identity.claims-mapping",
       "reasonCode": "config-flag",
       "reason": "Claims-to-role mapping is an OIDC configuration setting under identity.oidc admin routes, not a distinct route.",
       "category": "Identity",
-      "edition": "Enterprise"
+      "edition": "Enterprise",
+      "provingTests": [
+        "Honua.Server.Tests.Infrastructure.Authentication.OidcClaimsMappingEntitlementTests.TransformAsync_WithEntitlement_CustomRoleClaimTypeApplies",
+        "Honua.Server.Tests.Infrastructure.Authentication.OidcClaimsMappingEntitlementTests.TransformAsync_ProWithoutClaimsMappingEntitlement_MapsRoleClaimsAndSkipsCustomMappings"
+      ]
     },
     {
       "capability": "identity.oidc-multi-provider",
       "reasonCode": "config-flag",
       "reason": "Multi-provider configuration is a setting on the identity.oidc admin routes, not a distinct route.",
       "category": "Identity",
-      "edition": "Enterprise"
+      "edition": "Enterprise",
+      "provingTests": [
+        "Honua.Server.Tests.Features.Identity.OidcEntitlementGateTests.Providers_WithEnterpriseEntitlement_AllowsMultipleProviders",
+        "Honua.Server.Tests.Features.Identity.OidcEntitlementGateTests.Providers_WithProEntitlement_AllowsSingleProviderButBlocksSecond"
+      ]
     },
     {
       "capability": "jobs.durable-runtime",
       "category": "Jobs",
       "edition": "Community",
       "reasonCode": "ops-background-job",
-      "reason": "The durable job substrate is a background runtime behind the import, tile, geoprocessing and workflow routes rather than a route of its own; those routes are catalogued against their own capabilities. It is advertised as jobs.runner on the capability manifest and named by typed dependency-unavailable refusals, which is why it needs a key a client can resolve."
+      "reason": "The durable job substrate is a background runtime behind the import, tile, geoprocessing and workflow routes rather than a route of its own; those routes are catalogued against their own capabilities. It is advertised as jobs.runner on the capability manifest and named by typed dependency-unavailable refusals, which is why it needs a key a client can resolve.",
+      "provingTests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GPServer.GPServerDurableRuntimeTests.SubmitJob_WithPostgresJobSubstrateAndNoRedis_CompletesAndReturnsDurableResult",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.GPServer.GPServerDegradedJobStoreTests.SubmitJob_WithoutDurableJobStore_ReturnsCapabilityUnavailableReceiptInDetails",
+        "Honua.Server.Tests.Features.Infrastructure.ControlPlane.PostgresJobStoreClockTests.ClaimLeaseAndHeartbeatExpiry_UnderSkewedNodeClocks_FollowDatabaseTime"
+      ]
     },
     {
       "capability": "operations.proposals",
       "category": "ControlPlane",
       "edition": "Community",
       "reasonCode": "cross-cutting-gate",
-      "reason": "The proposal/approval control plane is a durable-persistence posture across existing routes (the /api/v1/admin/proposals review routes and the approval-gated admin operations are catalogued against admin.control-plane) rather than a route of its own. It is advertised as operations.proposals on the capability manifest so an agent can learn, before calling a governed honua_admin_* tool, that a Redis-off host refuses it with a typed capability-unavailable receipt."
+      "reason": "The proposal/approval control plane is a durable-persistence posture across existing routes (the /api/v1/admin/proposals review routes and the approval-gated admin operations are catalogued against admin.control-plane) rather than a route of its own. It is advertised as operations.proposals on the capability manifest so an agent can learn, before calling a governed honua_admin_* tool, that a Redis-off host refuses it with a typed capability-unavailable receipt.",
+      "provingTests": [
+        "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.ListProposals_ReturnsActiveProposals",
+        "Honua.Server.Tests.Features.Admin.ProposalEndpointsDegradedTests.ListProposals_WithoutDurableControlPlane_ReturnsTypedCapabilityUnavailableRefusal",
+        "Honua.Server.Tests.Features.Infrastructure.ControlPlane.PostgresOperationProposalStoreTests.TryCreateAsync_SameIdOnTwoStores_SecondIsRefused"
+      ]
     },
     {
       "capability": "plugin.sdk",
       "reasonCode": "sdk-only",
       "reason": "Server plugin/extension SDK is a compile-time, AOT-safe registration surface, not an HTTP route.",
       "category": "Extensibility",
-      "edition": "Enterprise"
+      "edition": "Enterprise",
+      "provingTests": [
+        "Honua.Plugins.Tests.AddHonuaPluginsTests.RegistersPipelineAndCatalog_WithSamplePlugin",
+        "Honua.Plugins.Tests.AddHonuaPluginsTests.PluginSdk_EntitlementIsEnterprise"
+      ]
     },
     {
       "capability": "printing.layout-templates",
       "reasonCode": "config-flag",
       "reason": "Layout template selection is a parameter on the printing.pdf-output GPServer route, not a distinct route.",
       "category": "Printing",
-      "edition": "Pro"
+      "edition": "Pro",
+      "provingTests": [
+        "Honua.Server.Tests.Features.PrintingTools.PrintingToolsEndpointTests.GetLayoutTemplatesInfo_ReturnsTemplateMetadata",
+        "Honua.Server.Tests.Features.PrintingTools.PrintingToolsRequestHandlerTests.ValidateEdition_CommunityLayoutTemplate_Blocked"
+      ]
     },
     {
       "capability": "provider.databricks",
@@ -228,63 +283,101 @@
       "reasonCode": "config-flag",
       "reason": "Cloud storage provider selection (AWS S3 / Azure Blob) is process-startup dependency-injection wiring driven by configuration/environment variables (for example HONUA_STORAGE_PROVIDER; see FileStorageServiceCollectionExtensions.AddCloudFileStorage), not a request-time HTTP route. Verified: no LicenseGate call checks this entitlement key anywhere in the codebase. Paid-tier enforcement for cloud-served COG/raster delivery happens at request time through the distinct raster.cloud-cog-serving entitlement gate (CogTileResolver); raster.cloud-storage-config exists only as a descriptive FeatureCatalog entry today, not an enforced gate.",
       "category": "Raster",
-      "edition": "Pro"
+      "edition": "Pro",
+      "provingTests": [
+        "Honua.Server.Tests.Features.FileStorage.FileStorageServiceExtensionsTests.AddCloudFileStorage_AwsS3Provider_StagesUploadsInS3",
+        "Honua.Server.Tests.Features.FileStorage.FileStorageServiceExtensionsTests.AddCloudFileStorage_UnrecognisedProvider_RefusesNamingTheAcceptedValues"
+      ]
     },
     {
       "capability": "raster.temporal-mosaic",
       "reasonCode": "config-flag",
       "reason": "Temporal mosaic selection is a query parameter on ImageServer/raster serve routes (serve.geoservices-imageserver), not a distinct route.",
       "category": "Raster",
-      "edition": "Pro"
+      "edition": "Pro",
+      "provingTests": [
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Maps.OgcMapsTemporalMosaicTests.GetCollectionMap_WithDatetimeOnProEdition_RendersTemporalRasterMosaic",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Maps.OgcMapsTemporalMosaicTests.GetCollectionMap_WithDatetimeOnCommunityEdition_ReturnsPaymentRequired"
+      ]
     },
     {
       "capability": "serve.grpc",
       "category": "Serve",
       "edition": "Community",
       "reasonCode": "non-http-transport",
-      "reason": "The geospatial.v1 services are served over native h2c gRPC on port 8081 and gRPC-Web on 8080. feature-catalog.json catalogues HTTP routes, so a protocol whose surface is a set of protobuf service methods has no entry there. This was the reason gRPC — alone among the 25 served protocols — had no capability key at all until #3607."
+      "reason": "The geospatial.v1 services are served over native h2c gRPC on port 8081 and gRPC-Web on 8080. feature-catalog.json catalogues HTTP routes, so a protocol whose surface is a set of protobuf service methods has no entry there. This was the reason gRPC — alone among the 25 served protocols — had no capability key at all until #3607.",
+      "provingTests": [
+        "Honua.Server.Tests.Features.Protocols.Grpc.GrpcFeatureServiceTests.QueryFeatures_WithUsePackedCoordinates_EncodesPackedOrdinatesAndLeavesCoordsEmpty",
+        "Honua.Server.Tests.Features.Protocols.Grpc.GrpcFeatureServiceTests.QueryFeaturesStream_LargeFeatures_FlushesPagesUnderTheSendLimit",
+        "Honua.Server.Tests.Infrastructure.Authentication.ClientCertificateGrpcWebPipelineTests.RequiredForNative_WithGrpcWebContentType_DoesNotReturn401"
+      ]
     },
     {
       "capability": "staticmap.high-dpi",
       "reasonCode": "config-flag",
       "reason": "DPI is a request parameter on the static-map export route, not a distinct route.",
       "category": "StaticMap",
-      "edition": "Pro"
+      "edition": "Pro",
+      "provingTests": [
+        "Honua.Server.Tests.Features.StaticMap.StaticMapEndpointTests.CenterZoom_ProEditionHighDpi_ScalesOutputResolution",
+        "Honua.Server.Tests.Features.StaticMap.StaticMapEndpointTests.CenterZoom_CommunityEdition_HighDpi_ReturnsPaymentRequired"
+      ]
     },
     {
       "capability": "staticmap.large-dimensions",
       "reasonCode": "config-flag",
       "reason": "Image dimensions are a request parameter on the static-map export route, not a distinct route.",
       "category": "StaticMap",
-      "edition": "Pro"
+      "edition": "Pro",
+      "provingTests": [
+        "Honua.Server.Tests.Features.StaticMap.StaticMapEndpointTests.CenterZoom_ProEdition_DimensionWithinEntitlementBand_ReturnsImage",
+        "Honua.Server.Tests.Features.StaticMap.StaticMapEndpointTests.CenterZoom_CommunityEdition_DimensionAboveCommunityMax_ReturnsPaymentRequired"
+      ]
     },
     {
       "capability": "staticmap.rich-overlays",
       "reasonCode": "config-flag",
       "reason": "Marker/path overlay counts are a request parameter on the static-map export route, not a distinct route.",
       "category": "StaticMap",
-      "edition": "Pro"
+      "edition": "Pro",
+      "provingTests": [
+        "Honua.Server.Tests.Features.StaticMap.StaticMapEndpointTests.CenterZoom_ProEdition_MarkersAboveCommunityLimit_ReturnsImage",
+        "Honua.Server.Tests.Features.StaticMap.StaticMapEndpointTests.CenterZoom_CommunityEdition_MarkersAboveCommunityLimit_ReturnsPaymentRequired",
+        "Honua.Server.Tests.Features.StaticMap.StaticMapEndpointTests.CenterZoom_ProEdition_PathAboveCommunityLimit_ReturnsImage"
+      ]
     },
     {
       "capability": "styling.defaults",
       "reasonCode": "cross-cutting-default",
       "reason": "Smart style defaults apply automatically when a layer publishes; not a distinct route of their own.",
       "category": "Styling",
-      "edition": "Community"
+      "edition": "Community",
+      "provingTests": [
+        "Honua.Server.Tests.FeatureServerEndpointTests.GetLayerMetadata_WithoutSavedStyle_SynthesizesDefaultRenderer",
+        "Honua.Server.Tests.Features.Styling.CategorisedRendererProtocolTests.LayerWithOnlyTheDefaultStyle_AdvertisesTheSameDefaultRendererOnMapServerAndFeatureServer"
+      ]
     },
     {
       "capability": "temporal.animation-api",
       "reasonCode": "sdk-only",
       "reason": "Capability flag advertised for SDK/admin TimeSlider integration; no server-side route of its own.",
       "category": "Temporal",
-      "edition": "Pro"
+      "edition": "Pro",
+      "provingTests": [
+        "Honua.Server.Tests.Features.Capabilities.CapabilityManifestEndpointTests.GetManifest_AsAdminWithEnvironmentAndWorkspace_ReturnsFilteredManifest",
+        "Honua.Server.Tests.Features.Capabilities.CapabilityManifestEndpointTests.GetManifest_WithCommunityLicense_MarksOfflineSyncAndAiOperationsUnavailable"
+      ]
     },
     {
       "capability": "temporal.time-series-tiles",
       "reasonCode": "config-flag",
       "reason": "Time-range filtering is a query parameter (time) on tile routes (serve.vector-tiles / serve.ogc-api-tiles), not a distinct route.",
       "category": "Temporal",
-      "edition": "Pro"
+      "edition": "Pro",
+      "provingTests": [
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.MvtTileTemporalEndpointTests.GetTile_WithTimeRangeIso8601_ReturnsTile",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.MvtTileTemporalEndpointTests.GetTile_WithTimeRangeBeforeAnySeededFeature_ReturnsNoContent"
+      ]
     }
   ]
 }
