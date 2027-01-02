@@ -54,7 +54,7 @@ matching server candidate passes.
 ## Operations notices in alert events (pre-merge pin)
 
 `tools/alert_events.result.schema.json` and its result fixture come from geospatial-mcp commit
-**`b529fcc4d2187700377217fc523a2962cd69dad8`**. An operations notice carries its title, body, next step
+**`d86d939dcb70a5b5eab01955ae03b604f302268e`**. An operations notice carries its title, body, next step
 and subject, and has no layer, object or trigger. Refresh this pin to the merged upstream commit.
 
 ## Honua catalog extensions

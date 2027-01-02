@@ -65,6 +65,8 @@ API-key creation and rotation are excluded from the MCP catalog because they pro
 
 Clients may send one printable `Idempotency-Key` header of up to 128 characters on proposal calls. The runtime binds it to the authenticated principal, tenant, proposal mode and request fingerprint. An identical retry returns the existing proposal; changed input cannot reuse that key. Proposal calls bypass the published response cache. Missing durable proposal, audit or secret-aware runtime support fails closed. This source behavior does not establish installed qualification.
 
+Without a key, an agent that files the same change again while its first request is still open gets that request back, with the same `proposalId`, and the answer says that it was already filed. Once the request has ended, the same change files a new one.
+
 ## Folder management
 
 The `folders` view exposes `honua_list_folders`, `honua_create_folder`,
