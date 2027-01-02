@@ -56,6 +56,7 @@ internal sealed partial class LayerValidationService
         }
         catch (LayerPublishingException ex)
         {
+            LogSqlQueryIntrospectionFailed(storageMapping.StorageLayerId, storageMapping.ConnectionId, ex);
             return (null, ClassifySqlQueryIntrospectionError(ex, storageMapping));
         }
         catch (Exception ex) when (IsExternalDatabaseFailure(ex) && !string.IsNullOrWhiteSpace(storageMapping.ConnectionId))

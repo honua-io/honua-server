@@ -6,7 +6,9 @@ using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Db.Postgres.Features.Admin;
+using Honua.Server.Features.Admin.Services;
 using Honua.TestKit.Attributes;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using NSubstitute;
 
@@ -47,9 +49,35 @@ public sealed partial class LayerSourceDriftProbeTests
     }
 
     [UnitTest]
-    public async Task ScanAsync_SqlQueryStatementTimeout_MarksLayerInconclusiveNotDrifted()
+    public Task ScanAsync_SqlQueryStatementTimeout_MarksLayerInconclusiveAndLogsCause()
+        => ScanTimedOutSqlQueryAndExpectLoggedCauseAsync(connectionId: null);
+
+    [IntegrationTest]
+    public async Task ScanAsync_SqlQueryStatementTimeoutOnExternalConnection_LogsCauseWithConnectionId()
     {
-        var layer = new LayerSource(1)
+        var database = new DatabaseFixtureAdapter();
+        await database.InitializeAsync();
+        try
+        {
+            var connectionId = Guid.NewGuid();
+            _connections.ResolveConnectionStringAsync(connectionId, Arg.Any<CancellationToken>()).Returns(database.ConnectionString);
+
+            await ScanTimedOutSqlQueryAndExpectLoggedCauseAsync(connectionId);
+        }
+        finally
+        {
+            await database.DisposeAsync();
+        }
+    }
+
+    private async Task ScanTimedOutSqlQueryAndExpectLoggedCauseAsync(Guid? connectionId)
+    {
+        var logger = new MockLogger<LayerValidationService>();
+        var failure = new LayerPublishingException(
+            LayerPublishingErrorKind.Validation,
+            "canceling statement due to statement timeout",
+            new PostgresException("canceling statement due to statement timeout", "ERROR", "ERROR", "57014"));
+        var layer = new LayerSource(42, connectionId)
         {
             StorageType = MetadataV2StorageType.SqlQuery,
             SqlQuery = new MetadataV2SqlQueryBinding { Sql = "SELECT id FROM parcels" },
@@ -58,19 +86,19 @@ public sealed partial class LayerSourceDriftProbeTests
             [layer],
             new ProbeOverrides
             {
-                SqlQueryIntrospector = (_, _, _) =>
-                {
-                    var pgEx = new PostgresException("canceling statement due to statement timeout", "ERROR", "ERROR", "57014");
-                    return Task.FromException<SqlQueryIntrospectionResult>(
-                        new LayerPublishingException(LayerPublishingErrorKind.Validation, pgEx.MessageText, pgEx));
-                },
+                SqlQueryIntrospector = (_, _, _) => Task.FromException<SqlQueryIntrospectionResult>(failure),
+                ValidationLogger = logger,
             });
 
         var scan = await probe.ScanAsync(CancellationToken.None);
 
         Assert.Empty(scan.DriftedLayers);
-        Assert.Equal([1], scan.UncheckedLayerIds);
+        Assert.Equal([42], scan.UncheckedLayerIds);
         Assert.Equal(1, scan.FailedLayerChecks);
+        var warning = Assert.Single(logger.LogCalls, call => call.LogLevel == LogLevel.Warning);
+        Assert.Same(failure, warning.Exception);
+        Assert.Contains("42", warning.Message, StringComparison.Ordinal);
+        Assert.Contains(connectionId?.ToString("D") ?? string.Empty, warning.Message, StringComparison.Ordinal);
     }
 
     [UnitTest]
@@ -216,14 +244,17 @@ public sealed partial class LayerSourceDriftProbeTests
     public async Task ScanAsync_ChangeLogReadFails_PreservesSweepDriftAndMarksPartial()
     {
         _layersWithoutTable.Add(1);
+        var logger = new MockLogger<LayerValidationSourceDriftProbe>();
+        var failure = new InvalidOperationException("change log down");
         var failingLog = Substitute.For<ILayerSourceChangeLog>();
         failingLog.ListAsync(Arg.Any<IReadOnlyCollection<int>>(), Arg.Any<CancellationToken>())
-            .Returns(_ => Task.FromException<IReadOnlyList<LayerSourceChange>>(new InvalidOperationException("change log down")));
-        var probe = CreateProbe([new(1)], new ProbeOverrides { ChangeLog = failingLog });
+            .Returns(_ => Task.FromException<IReadOnlyList<LayerSourceChange>>(failure));
+        var probe = CreateProbe([new(1)], new ProbeOverrides { ChangeLog = failingLog, Logger = logger });
 
         var scan = await probe.ScanAsync(CancellationToken.None);
 
         Assert.Equal(1, Assert.Single(scan.DriftedLayers).StorageLayerId);
-        Assert.True(scan.FailedLayerChecks >= 1);
+        Assert.Equal(1, scan.FailedLayerChecks);
+        Assert.Same(failure, Assert.Single(logger.LogCalls, call => call.LogLevel == LogLevel.Warning).Exception);
     }
 }

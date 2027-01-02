@@ -364,6 +364,8 @@ public sealed partial class LayerSourceDriftProbeTests
         public ILayerSourceChangeLog? ChangeLog { get; init; }
 
         public ILogger<LayerValidationSourceDriftProbe>? Logger { get; init; }
+
+        public ILogger<LayerValidationService>? ValidationLogger { get; init; }
     }
 
     [UnitTest]
@@ -445,6 +447,7 @@ public sealed partial class LayerSourceDriftProbeTests
             new LayerValidationDependencies(_discovery, Substitute.For<IAdoNetDatabaseConnectionProvider>(), _connections)
             {
                 SqlQueryIntrospector = overrides?.SqlQueryIntrospector,
+                Logger = overrides?.ValidationLogger,
             },
             Substitute.For<IFilterExpressionService>(),
             graph);

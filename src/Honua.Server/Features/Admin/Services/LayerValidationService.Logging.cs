@@ -26,4 +26,9 @@ internal sealed partial class LayerValidationService
         Level = LogLevel.Warning,
         Message = "Tables on external storage connection {ConnectionId} for layer {StorageLayerId} could not be read.")]
     private partial void LogExternalTableReadFailed(int storageLayerId, string connectionId, Exception exception);
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "Mapped SQL query for layer {StorageLayerId} on storage connection {ConnectionId} could not be introspected.")]
+    private partial void LogSqlQueryIntrospectionFailed(int storageLayerId, string? connectionId, Exception exception);
 }

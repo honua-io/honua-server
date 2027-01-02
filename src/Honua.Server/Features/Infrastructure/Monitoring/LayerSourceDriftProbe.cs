@@ -130,6 +130,7 @@ internal sealed partial class LayerValidationSourceDriftProbe(
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
         {
+            LogRecordedChangesReadFailed(Logger ?? NullLogger<LayerValidationSourceDriftProbe>.Instance, ex);
             return ([], true);
         }
     }
@@ -316,6 +317,11 @@ internal sealed partial class LayerValidationSourceDriftProbe(
         Level = LogLevel.Debug,
         Message = "Layer source drift check cancelled for storage layer {StorageLayerId}; marking check inconclusive.")]
     private static partial void LogLayerCheckCancelled(ILogger logger, int storageLayerId, Exception exception);
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "Recorded layer source changes could not be read; reporting a partial layer source drift scan.")]
+    private static partial void LogRecordedChangesReadFailed(ILogger logger, Exception exception);
 
     private static bool HasError(LayerValidationResponse response, string code)
         => response.Checks.Any(check =>
