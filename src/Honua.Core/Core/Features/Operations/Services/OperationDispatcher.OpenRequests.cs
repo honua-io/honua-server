@@ -8,8 +8,8 @@ namespace Honua.Core.Features.Operations.Services;
 
 public sealed partial class OperationDispatcher
 {
-    private const string AlreadyFiledReason =
-        "This request was already filed and is still open. Nothing new was stored.";
+    public const string AlreadyFiledReason =
+        "This request was already filed and has not ended yet. Nothing new was stored.";
 
     private async Task<OperationHandle> SubmitOnceWhileOpenAsync(
         AgentSubmission submission,
@@ -20,9 +20,9 @@ public sealed partial class OperationDispatcher
             return await submission.SubmitAsync(submission.Context).ConfigureAwait(false);
         }
 
-        var requests = new OpenAgentRequests(_instanceStore, _approvalBridge!, _clock);
+        var requests = new OpenAgentRequests(_instanceStore, _approvalBridge!);
         var requestHash = HashRequest(submission.Request, submission.Context);
-        await using var turn = await requests.TakeTurnAsync(requestHash, cancellationToken).ConfigureAwait(false);
+        await using var turn = await SameRequestTurn.TakeAsync(_instanceStore, requestHash, _clock, cancellationToken).ConfigureAwait(false);
         var identity = new AgentRequestIdentity(
             submission.Request.OperationId, submission.Context.TenantId, submission.Context.PrincipalId, requestHash);
         var open = await requests.FindAsync(identity, cancellationToken).ConfigureAwait(false);
@@ -58,7 +58,6 @@ public sealed partial class OperationDispatcher
 
     private OperationHandle StillBeingFiled(AgentSubmission submission)
     {
-        const string reason = "The same request is being filed by another call; ask again for its proposal.";
         var now = _clock.GetUtcNow();
         return new OperationHandle
         {
@@ -69,10 +68,10 @@ public sealed partial class OperationDispatcher
             Status = OperationHandleStatus.Failed,
             CreatedAt = now,
             UpdatedAt = now,
-            Reason = reason,
+            Reason = SameRequestTurn.TakenReason,
             Result = new OperationResultSummary
             {
-                Summary = reason,
+                Summary = SameRequestTurn.TakenReason,
                 Details = new Dictionary<string, string>(StringComparer.Ordinal)
                 {
                     ["statusCode"] = "409",
