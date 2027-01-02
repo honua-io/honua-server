@@ -39,10 +39,7 @@ internal static class ShapefileExportWriter
                 "Shapefile format does not support mixed geometry types (GeometryCollection).");
         }
 
-        // "honua-export" is a compile-time relative literal and Guid.NewGuid().ToString("N")
-        // is a fixed-format hex string (no separators, never rooted), so this combine cannot
-        // silently drop Path.GetTempPath().
-        var scratchDir = Path.Join(Path.GetTempPath(), "honua-export", Guid.NewGuid().ToString("N"));
+        var scratchDir = ExportScratch.NewPath();
         ExportScratch.Create(scratchDir);
 
         try

@@ -33638,13 +33638,14 @@
         "properties": {
           "sourceKind": {
             "type": "string",
-            "description": "Source kind alias. Accepted values normalize to either geoserver-rest or geoservices-rest in the response artifact; the legacy value arcgis-geoservices-rest is still accepted.",
+            "description": "Source kind alias. GeoServer and GeoServices values normalize to geoserver-rest or geoservices-rest in the response artifact; the legacy value arcgis-geoservices-rest is still accepted.",
             "enum": [
               "geoserver",
               "geoserver-rest",
               "geoservices",
               "geoservices-rest",
-              "arcgis-geoservices-rest"
+              "arcgis-geoservices-rest",
+              "ogc-api-features"
             ]
           },
           "sourceUrl": {
@@ -33666,6 +33667,14 @@
             "format": "int32",
             "minimum": 1,
             "description": "Optional scan timeout in seconds. Defaults to 120 for GeoServer and 30 for GeoServices."
+          },
+          "maxCollections": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 1000,
+            "default": 100,
+            "description": "OGC API Features only. The largest number of collections to inspect. The report says so when the source has more."
           },
           "includeStyleContent": {
             "type": "boolean",
