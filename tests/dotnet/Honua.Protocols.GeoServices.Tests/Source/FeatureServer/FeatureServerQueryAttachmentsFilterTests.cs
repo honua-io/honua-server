@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
+using System.Net.Http.Headers;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -23,6 +25,7 @@ public sealed class FeatureServerQueryAttachmentsFilterFixture : IAsyncLifetime
     public async Task InitializeAsync()
     {
         await App.InitializeAsync();
+        App.EnableV2ServiceEditingCapabilities("test", ["Query", "Create", "Update", "Delete"]);
         var storage = App.GetService<ICloudFileStorage>();
         await AttachmentTestData.SeedAsync(App.Postgres, storage, TestLayerId, TestFeatureId);
     }
@@ -49,10 +52,13 @@ public sealed class FeatureServerQueryAttachmentsFilterTests : IClassFixture<Fea
         _fixture = wrapper.App;
     }
 
-    private async Task<AttachmentQueryResponse> QueryAsync(string queryString)
+    private Task<AttachmentQueryResponse> QueryAsync(string queryString)
+        => QueryForFeatureAsync(TestFeatureId, queryString);
+
+    private async Task<AttachmentQueryResponse> QueryForFeatureAsync(long featureId, string queryString)
     {
         var response = await _fixture.Client.GetAsync(
-            $"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/queryAttachments?objectIds={TestFeatureId}&{queryString}");
+            $"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/queryAttachments?objectIds={featureId}&{queryString}");
 
         response.BeSuccessful();
         var content = await response.Content.ReadAsStringAsync();
@@ -178,5 +184,98 @@ public sealed class FeatureServerQueryAttachmentsFilterTests : IClassFixture<Fea
 
         result.Should().NotBeNull();
         result!.AttachmentGroups.Should().BeEmpty();
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.QueryAttachments)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/queryAttachments")]
+    public async Task QueryAttachments_WithOrAndParenthesesDefinitionExpression_ReturnsMatchingAttachments()
+    {
+        var matching = await QueryAsync(
+            "definitionExpression=" + Uri.EscapeDataString("(category = 'sample' OR category = 'test') AND objectid = 1"));
+        matching.AttachmentInfos.Should().HaveCount(2);
+
+        var excluded = await QueryAsync(
+            "definitionExpression=" + Uri.EscapeDataString("(category = 'sample' OR category = 'other')"));
+        excluded.AttachmentGroups.Should().BeEmpty();
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.QueryAttachments)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/queryAttachments")]
+    public async Task QueryAttachments_WithSqlFunctionDefinitionExpression_ReturnsMatchingAttachments()
+    {
+        var matching = await QueryAsync(
+            "definitionExpression=" + Uri.EscapeDataString("UPPER(name) = 'TEST FEATURE'"));
+        matching.AttachmentInfos.Should().HaveCount(2);
+
+        var excluded = await QueryAsync(
+            "definitionExpression=" + Uri.EscapeDataString("UPPER(name) = 'NO MATCH'"));
+        excluded.AttachmentGroups.Should().BeEmpty();
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.QueryAttachments)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/queryAttachments")]
+    public async Task QueryAttachments_WithAttachmentTypesBareMime_MatchesAttachmentStoredWithMimeParameters()
+    {
+        const long uploadFeatureId = 2;
+        var attachmentId = await UploadAttachmentAsync(uploadFeatureId, "notes.txt", "text/plain; charset=utf-8");
+        try
+        {
+            var bareMatch = await QueryForFeatureAsync(uploadFeatureId, "attachmentTypes=text/plain");
+            bareMatch.AttachmentInfos.Should().ContainSingle();
+            bareMatch.AttachmentInfos![0].Name.Should().Be("notes.txt");
+            bareMatch.AttachmentInfos[0].ContentType.Should().StartWith("text/plain");
+
+            var parameterizedMatch = await QueryForFeatureAsync(
+                uploadFeatureId,
+                "attachmentTypes=" + Uri.EscapeDataString("TEXT/PLAIN; charset=iso-8859-1"));
+            parameterizedMatch.AttachmentInfos.Should().ContainSingle();
+            parameterizedMatch.AttachmentInfos![0].Name.Should().Be("notes.txt");
+
+            var unmatched = await QueryForFeatureAsync(uploadFeatureId, "attachmentTypes=image/jpeg");
+            unmatched.AttachmentInfos.Should().BeEmpty();
+            unmatched.AttachmentGroups.Should().ContainSingle().Which.AttachmentInfos.Should().BeEmpty();
+        }
+        finally
+        {
+            await DeleteAttachmentAsync(uploadFeatureId, attachmentId);
+        }
+    }
+
+    private async Task<long> UploadAttachmentAsync(long featureId, string fileName, string contentType)
+    {
+        var byteContent = new ByteArrayContent("Notes with charset"u8.ToArray());
+        byteContent.Headers.ContentType = MediaTypeHeaderValue.Parse(contentType);
+
+        using var form = new MultipartFormDataContent
+        {
+            { new StringContent(featureId.ToString(CultureInfo.InvariantCulture)), "objectId" },
+            { byteContent, "attachment", fileName }
+        };
+
+        var response = await _fixture.Client.PostAsync(
+            $"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/{featureId}/addAttachment", form);
+        response.BeSuccessful();
+
+        var body = await response.Content.ReadAsStringAsync();
+        var added = JsonSerializer.Deserialize(body, FeatureServerJsonContext.Default.AddAttachmentResponse);
+        added.Should().NotBeNull();
+        added!.AddAttachmentResult.Success.Should().BeTrue();
+        return added.AddAttachmentResult.ObjectId;
+    }
+
+    private async Task DeleteAttachmentAsync(long featureId, long attachmentId)
+    {
+        using var form = new MultipartFormDataContent
+        {
+            { new StringContent(featureId.ToString(CultureInfo.InvariantCulture)), "objectId" },
+            { new StringContent(attachmentId.ToString(CultureInfo.InvariantCulture)), "attachmentIds" }
+        };
+
+        var response = await _fixture.Client.PostAsync(
+            $"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/{featureId}/deleteAttachments", form);
+        response.BeSuccessful();
     }
 }

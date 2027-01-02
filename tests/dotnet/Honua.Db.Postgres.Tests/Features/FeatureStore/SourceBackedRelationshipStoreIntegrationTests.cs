@@ -96,6 +96,26 @@ public sealed class SourceBackedRelationshipStoreIntegrationTests(PostgresFixtur
             ((long[])row.Attributes[RelatedQuery.OriginObjectIdsAttribute]!).SequenceEqual(new long[] { key ? 901 : 903 }));
     }
 
+    [Theory]
+    [InlineData(MetadataV2FieldType.Double)]
+    [InlineData(MetadataV2FieldType.Decimal)]
+    public async Task QueryRelatedAsync_NumericKeysWithTrailingZeros_MatchesEveryChild(MetadataV2FieldType keyType)
+    {
+        await fixture.ExecuteAsync($"""
+            ALTER TABLE {_schema}.parents ALTER COLUMN join_id TYPE numeric(10,2) USING CASE WHEN join_id = 2055 THEN 5.00 ELSE 5.50 END;
+            ALTER TABLE {_schema}.children ALTER COLUMN join_id TYPE numeric(10,3) USING CASE WHEN join_id = 2055 THEN 5.000 ELSE 5.500 END;
+            """);
+
+        var result = await CreateStore(keyType).QueryRelatedAsync(13,
+            RelatedQuery.ForObjects([901, 902, 903], 14, "join_id", "join_id"));
+
+        result.Items.Select(row => row.Id).Should().BeEquivalentTo([81L, 82L, 83L, 84L]);
+        result.Items.Single(row => row.Id == 81).Attributes[RelatedQuery.OriginObjectIdsAttribute]
+            .Should().BeEquivalentTo(new long[] { 901, 902 });
+        result.Items.Where(row => row.Id != 81).Should().OnlyContain(row =>
+            ((long[])row.Attributes[RelatedQuery.OriginObjectIdsAttribute]!).SequenceEqual(new long[] { 903 }));
+    }
+
     [Fact]
     public async Task QueryRelatedAsync_CanonicalWhere_PreservesCallerPredicate()
     {
