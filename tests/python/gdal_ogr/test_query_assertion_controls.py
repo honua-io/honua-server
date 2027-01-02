@@ -8,6 +8,9 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+from . import test_featureserver_errors as fs_errors
+from . import test_raster_cog_wcs_roundtrip as raster_roundtrip
+from . import test_wcs_read as wcs_read
 from .conftest import OgrResult
 from .controlled_wfs import source_document
 from .query_oracles import (
@@ -15,6 +18,9 @@ from .query_oracles import (
     identity,
     source_subset,
 )
+from .test_oapif_discovery import TestOapifDiscovery as OapifDiscovery
+from .test_oapif_query import TestOapifQuery as OapifQueries
+from .test_wfs_discovery import TestWfsDiscovery as WfsDiscovery
 from .test_wfs_export import TestWfsExport as WfsExports
 from .test_wfs_query import TestWfsQuery as WfsQueries
 
@@ -307,3 +313,207 @@ def test_canonical_lane_does_not_swallow_failed_assertion_controls(tmp_path):
     assert result.returncode == 17
     assert calls.read_text().splitlines() == [
         'tests/python/gdal_ogr/test_query_assertion_controls.py tests/python/gdal_ogr/test_wfs_query_native_controls.py --tb=short -v --override-ini=addopts=']
+
+
+def _collector():
+    collector = SimpleNamespace(records=[])
+    collector.record = lambda *args, **kwargs: collector.records.append((args, kwargs))
+    return collector
+
+
+def _fake_request(fixtures):
+    return SimpleNamespace(getfixturevalue=fixtures.__getitem__)
+
+
+def _geotiff_info(size, geo_transform, pixel_value):
+    return {
+        "driverShortName": "GTiff",
+        "size": size,
+        "geoTransform": geo_transform,
+        "coordinateSystem": {"wkt": 'GEOGCRS["WGS 84",ID["EPSG",4326]]'},
+        "bands": [{"computedMin": pixel_value, "computedMax": pixel_value}],
+    }
+
+
+def _run_missing_layer(monkeypatch, error_code):
+    collector, dsn_calls, original_dsn = _collector(), 0, fs_errors.gsrjson_dsn
+
+    def counting_dsn(layer_url, **params):
+        nonlocal dsn_calls
+        dsn_calls += 1
+        return original_dsn(layer_url, **params)
+
+    monkeypatch.setattr(fs_errors, "gsrjson_dsn", counting_dsn)
+    monkeypatch.setattr(fs_errors, "geoservices_error_code", lambda _dsn: error_code)
+    fs_errors.TestFeatureServerErrors().test_missing_layer_fails_to_open(
+        "http://controlled/rest/services/browser_compat/FeatureServer/2000",
+        lambda args: OgrResult(args, 1, "", "FAILURE: Unable to open datasource"),
+        collector,
+    )
+    return collector.records, dsn_calls
+
+
+@pytest.mark.parametrize("error_code", [500, 403, None])
+def test_featureserver_missing_layer_rejects_unexpected_error_codes(monkeypatch, error_code):
+    with pytest.raises(AssertionError):
+        _run_missing_layer(monkeypatch, error_code)
+
+
+@pytest.mark.parametrize("error_code", [400, 404])
+def test_featureserver_missing_layer_accepts_400_and_404_with_single_dsn(monkeypatch, error_code):
+    records, dsn_calls = _run_missing_layer(monkeypatch, error_code)
+    assert dsn_calls == 1 and len(records) == 1
+
+
+@pytest.mark.parametrize("cls", [OapifDiscovery, WfsDiscovery])
+@pytest.mark.parametrize("stdout", [
+    "Layer name: 0\nFeature Count: 0\n",
+    "Layer name: 0\nFeature Count: -1\n",
+    "Layer name: 0\nFeature Count: unknown\n",
+    "Layer name: 0\nGeometry: Point\n",
+])
+def test_discovery_feature_count_rejects_non_positive_and_missing(cls, stdout):
+    collector = _collector()
+    with pytest.raises(AssertionError):
+        cls().test_feature_count("OAPIF:http://controlled/ogc/features", lambda args: OgrResult(args, 0, stdout, ""), "0", collector)
+    assert collector.records == []
+
+
+@pytest.mark.parametrize("cls", [OapifDiscovery, WfsDiscovery])
+def test_discovery_feature_count_accepts_positive(cls):
+    collector = _collector()
+    cls().test_feature_count("OAPIF:http://controlled/ogc/features", lambda args: OgrResult(args, 0, "Layer name: 0\nFeature Count: 10\n", ""), "0", collector)
+    assert len(collector.records) == 1
+
+
+def _corrupt_oapif_subset(document, subset, fault):
+    if fault == "ogr-unfiltered":
+        return deepcopy(document)
+    if fault == "ogr-includes-null":
+        return {"type": "FeatureCollection", "features": [*subset["features"], deepcopy(document["features"][-1])]}
+    if fault == "empty":
+        return {"type": "FeatureCollection", "features": []}
+    if fault == "wrong-name":
+        subset["features"][0]["properties"]["name"] = "theta"
+    elif fault == "shifted-geometry":
+        subset["features"][0]["geometry"]["coordinates"][0] += 0.001
+    return subset
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [None, "server-unfiltered", "server-missing-null", "ogr-unfiltered", "ogr-includes-null", "empty", "wrong-name", "shifted-geometry"],
+)
+def test_oapif_bbox_probe_enforces_server_and_ogr_filtering(monkeypatch, fault):
+    monkeypatch.setenv("HONUA_BASE_URL", "http://controlled")
+    document = source_document()
+    selected = {"type": "FeatureCollection", "features": deepcopy(document["features"][:3])}
+    null_feature = deepcopy(document["features"][-1])
+    assert null_feature["geometry"] is None
+    server_expected = {"type": "FeatureCollection", "features": [*deepcopy(selected["features"]), null_feature]}
+    if fault == "server-unfiltered":
+        server_bbox = deepcopy(document)
+    elif fault == "server-missing-null":
+        server_bbox = deepcopy(selected)
+    else:
+        server_bbox = server_expected
+    ogr_output = _corrupt_oapif_subset(document, deepcopy(selected), fault)
+    seen_bbox, captured_args, collector = [], [], _collector()
+
+    def respond(request):
+        if "bbox" in request.url.params:
+            seen_bbox.append(request.url.params["bbox"])
+            return httpx.Response(200, json=server_bbox)
+        return httpx.Response(200, json=document)
+
+    with httpx.Client(base_url="http://controlled", trust_env=False, transport=httpx.MockTransport(respond)) as client:
+        req = _fake_request({"http_client": client, "oapif_dsn": "OAPIF:http://controlled/ogc/features", "test_collection_id": "0", "evidence_collector": collector})
+        def ogr(args):
+            captured_args.extend(args)
+            return OgrResult(args, 0, json.dumps(ogr_output), "")
+        if fault:
+            with pytest.raises(AssertionError):
+                OapifQueries().test_spatial_query_bbox(req, ogr)
+            assert collector.records == []
+        else:
+            OapifQueries().test_spatial_query_bbox(req, ogr)
+            assert seen_bbox == ["-122.495,37.705,-122.455,37.735"]
+            assert "-preserve_fid" in captured_args
+            assert captured_args[captured_args.index("-spat") + 1 : captured_args.index("-spat") + 5] == ["-122.495", "37.705", "-122.455", "37.735"]
+            assert len(collector.records) == 1
+
+
+@pytest.mark.parametrize("case", [
+    (wcs_read.BROWSER_COMPAT_BOUNDS, (-122.44, 37.75, -122.40, 37.78), [-122.44015625, 0.04046875 / 32, 0.0, 37.7803125, 0.0, -0.030625 / 32], wcs_read.BROWSER_COMPAT_PIXEL),
+    (wcs_read.TEST_SERVICE_BOUNDS, (-122.48, 37.72, -122.38, 37.82), [-122.48125, 0.103125 / 32, 0.0, 37.8203125, 0.0, -0.100625 / 32], wcs_read.TEST_SERVICE_PIXEL),
+])
+def test_geotiff_bounds_accept_whole_cell_snapped_wcs_subsets(case):
+    bounds, subset, snapped_gt, pixel = case
+    tol = ((bounds[2] - bounds[0]) / wcs_read.SEEDED_RASTER_DIM, (bounds[3] - bounds[1]) / wcs_read.SEEDED_RASTER_DIM)
+    expected = wcs_read.ExpectedGeoTiff(size=[32, 32], pixel_value=pixel, bounds=subset, bounds_tolerance=tol)
+    wcs_read.assert_valid_geotiff_info(_geotiff_info([32, 32], snapped_gt, pixel), expected)
+
+
+@pytest.mark.parametrize("gt", [
+    [-122.45, 0.07 / 32, 0.0, 37.80, 0.0, -0.07 / 32],
+    [-122.445, 0.04 / 32, 0.0, 37.78, 0.0, -0.03 / 32],
+    [-122.44, 0.04 / 32, 0.0, 37.79, 0.0, -0.03 / 32],
+    [-122.44, 0.06 / 32, 0.0, 37.78, 0.0, -0.03 / 32],
+    [-122.44, 0.04 / 32, 0.0, 37.78, 0.0, -0.05 / 32],
+    [-122.44, 0.04 / 32, 0.001, 37.78, 0.0, -0.03 / 32],
+])
+def test_geotiff_bounds_reject_full_extent_wrong_origin_scale_and_skew(gt):
+    expected = wcs_read.ExpectedGeoTiff(size=[32, 32], pixel_value=wcs_read.BROWSER_COMPAT_PIXEL, bounds=(-122.44, 37.75, -122.40, 37.78), bounds_tolerance=(0.07 / 64, 0.07 / 64))
+    with pytest.raises(AssertionError):
+        wcs_read.assert_valid_geotiff_info(_geotiff_info([32, 32], gt, wcs_read.BROWSER_COMPAT_PIXEL), expected)
+
+
+def test_wcs_subset_roundtrip_enforces_geotransform_bounds(monkeypatch, tmp_path):
+    monkeypatch.setenv("HONUA_GDAL_WCS_SERVICE", "svc-browser-compat-image")
+    monkeypatch.setattr(raster_roundtrip, "_download_geotiff", lambda _url, dest: dest)
+
+    def run_case(gt):
+        collector = _collector()
+        info = _geotiff_info([32, 32], gt, 180.0)
+        ogr = lambda args, timeout=30.0: OgrResult(args, 0, json.dumps(info) if args[0] == "gdalinfo" else "", "")
+        raster_roundtrip.test_wcs_subset_and_scalesize_geotiff(_fake_request({"base_url": "http://controlled", "evidence_collector": collector}), ogr, tmp_path)
+        return collector.records
+
+    with pytest.raises(AssertionError):
+        run_case([-122.45, 0.07 / 32, 0.0, 37.80, 0.0, -0.07 / 32])
+    records = run_case([-122.44015625, 0.04046875 / 32, 0.0, 37.7803125, 0.0, -0.030625 / 32])
+    assert len(records) == 1 and records[0][0] == ("test_wcs_subset_and_scalesize_geotiff", "wcs", "read", "pass")
+
+
+def test_imageserver_export_requests_subwindow_and_enforces_bounds(monkeypatch, tmp_path):
+    monkeypatch.setenv("HONUA_GDAL_GEOSERVICES_SERVICE", "browser_compat")
+    monkeypatch.setattr(raster_roundtrip, "_imageserver_available", lambda _b, _s: True)
+    seen_urls = []
+    monkeypatch.setattr(raster_roundtrip, "_download_geotiff", lambda url, dest: (seen_urls.append(url), dest)[1])
+
+    def run_case(gt):
+        collector = _collector()
+        info = _geotiff_info([32, 32], gt, 180.0)
+        ogr = lambda args, timeout=30.0: OgrResult(args, 0, json.dumps(info) if args[0] == "gdalinfo" else "", "")
+        raster_roundtrip.test_imageserver_export_geotiff_via_gdalinfo(_fake_request({"base_url": "http://controlled", "evidence_collector": collector}), ogr, tmp_path)
+        return collector.records
+
+    with pytest.raises(AssertionError):
+        run_case([-122.45, 0.07 / 32, 0.0, 37.80, 0.0, -0.07 / 32])
+    assert len(run_case([-122.4325, 0.035 / 32, 0.0, 37.7825, 0.0, -0.035 / 32])) == 1
+    assert "bbox=-122.4325%2C37.7475%2C-122.3975%2C37.7825" in seen_urls[-1] and "size=32%2C32" in seen_urls[-1]
+
+
+def test_published_cog_roundtrip_enforces_window_geotransform_bounds(monkeypatch, tmp_path):
+    monkeypatch.setattr(raster_roundtrip, "http_status", lambda _u, method="GET": 200)
+    full_info = _geotiff_info([64, 64], [-122.5, 0.15 / 64, 0.0, 37.84, 0.0, -0.14 / 64], 128.0)
+
+    def run_case(window_gt):
+        collector, infos = _collector(), [full_info, _geotiff_info([32, 32], window_gt, 128.0)]
+        ogr = lambda args, timeout=30.0: OgrResult(args, 0, json.dumps(infos.pop(0)) if args[0] == "gdalinfo" else "", "")
+        raster_roundtrip.test_published_cog_vsicurl_roundtrip(_fake_request({"base_url": "http://controlled", "evidence_collector": collector}), ogr, tmp_path)
+        return collector.records
+
+    with pytest.raises(AssertionError):
+        run_case([-122.5, 0.15 / 32, 0.0, 37.84, 0.0, -0.14 / 32])
+    assert len(run_case([-122.5, 0.15 / 64, 0.0, 37.84, 0.0, -0.14 / 64])) == 1

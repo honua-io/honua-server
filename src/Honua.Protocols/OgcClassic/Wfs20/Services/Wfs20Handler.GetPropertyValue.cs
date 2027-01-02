@@ -44,6 +44,7 @@ internal sealed partial class Wfs20Handler
         string? resultType = null,
         CancellationToken cancellationToken = default)
     {
+        var requestFilters = WfsCqlFilterHelper.ReadRequestFilters(context);
         using var activity = HonuaTelemetry.ActivitySource.StartActivity(
             "wfs20.get_property_value", ActivityKind.Internal);
         activity?.SetTag(HonuaTelemetry.Tags.Protocol, HonuaTelemetry.Protocols.Wfs20);
@@ -146,34 +147,39 @@ internal sealed partial class Wfs20Handler
                     : CreateEmptyValueCollectionResult(normalizedOutputFormat);
             }
 
-            var wfsUrl = $"{BaseUrlResolver.GetBaseUrl(context)}/wfs";
+            var wfsUrl = BaseUrlResolver.PreserveToken(context.Request, $"{BaseUrlResolver.GetBaseUrl(context)}/wfs");
             var planSet = await BuildLayerValuePlansAsync(
                 selectedTypes,
-                resolvedValueReference,
-                sortBy,
-                bbox,
-                filter,
-                resourceId,
-                srsName,
-                offset,
-                maxFeatures,
+                new ValueQueryRequest(resolvedValueReference, offset, maxFeatures)
+                {
+                    SortBy = sortBy,
+                    Bbox = bbox,
+                    Filter = filter,
+                    ResourceId = resourceId,
+                    SrsName = srsName,
+                    RequestFilters = requestFilters
+                },
                 cancellationToken);
 
             var pagingLinks = isHitsRequest
                 ? new PagingLinks(null, null)
-                : BuildValueCollectionPagingLinks(
-                    wfsUrl,
-                    selectedTypes,
-                    resolvedValueReference,
-                    outputFormat,
-                    sortBy,
-                    bbox,
-                    filter,
-                    resourceId,
-                    srsName,
-                    offset,
-                    maxFeatures,
-                    planSet.TotalMatched);
+                : BuildValueCollectionPagingLinks(new ValuePagingRequest
+                {
+                    WfsUrl = wfsUrl,
+                    SelectedTypes = selectedTypes,
+                    ValueReference = resolvedValueReference,
+                    OutputFormat = outputFormat,
+                    SortBy = sortBy,
+                    Bbox = bbox,
+                    Filter = filter,
+                    CqlFilter = requestFilters.CqlFilter,
+                    ViewParams = requestFilters.ViewParams,
+                    ResourceId = resourceId,
+                    SrsName = srsName,
+                    Offset = offset,
+                    PageSize = maxFeatures,
+                    TotalMatched = planSet.TotalMatched
+                });
 
             if (isHitsRequest)
             {
@@ -224,37 +230,49 @@ internal sealed partial class Wfs20Handler
         }
     }
 
+    private sealed record ValueQueryRequest(string ValueReference, int Offset, int Count)
+    {
+        public string? SortBy { get; init; }
+        public string? Bbox { get; init; }
+        public string? Filter { get; init; }
+        public string? ResourceId { get; init; }
+        public string? SrsName { get; init; }
+        public WfsRequestFilters RequestFilters { get; init; }
+    }
+
+    private sealed record ValueFeatureQueryRequest(
+        WfsFeatureTypeDescriptor Descriptor,
+        ValueReferenceResolution ValueReference,
+        ValueQueryRequest Query)
+    {
+        public string? CqlFilter { get; init; }
+        public bool EnforceResourceIdTypeMatch { get; init; } = true;
+        public bool RequireResourceIdQualifier { get; init; }
+    }
+
     private async Task<LayerValuePlanSet> BuildLayerValuePlansAsync(
         IReadOnlyList<WfsFeatureTypeDescriptor> featureTypes,
-        string valueReference,
-        string? sortBy,
-        string? bbox,
-        string? filter,
-        string? resourceId,
-        string? srsName,
-        int offset,
-        int count,
+        ValueQueryRequest request,
         CancellationToken cancellationToken)
     {
+        var perTypeCqlFilters = WfsCqlFilterHelper.ResolvePerTypeFilters(
+            request.RequestFilters.CqlFilter, request.Filter, featureTypes.Count);
         var plans = ImmutableArray.CreateBuilder<LayerValuePlan>(featureTypes.Count);
-        var remainingOffset = offset;
-        var remainingCount = count;
+        var remainingOffset = request.Offset;
+        var remainingCount = request.Count;
         long totalMatched = 0;
 
-        foreach (var featureType in featureTypes)
+        for (var index = 0; index < featureTypes.Count; index++)
         {
-            var resolvedValueReference = ResolveValueReference(featureType, valueReference);
+            var featureType = featureTypes[index];
+            var resolvedValueReference = ResolveValueReference(featureType, request.ValueReference);
             var query = await BuildValueQueryAsync(
-                featureType,
-                resolvedValueReference,
-                sortBy,
-                bbox,
-                filter,
-                resourceId,
-                srsName,
-                enforceResourceIdTypeMatch: true,
-                requireResourceIdQualifier: featureTypes.Count > 1,
-                cancellationToken: cancellationToken);
+                new ValueFeatureQueryRequest(featureType, resolvedValueReference, request)
+                {
+                    CqlFilter = perTypeCqlFilters?[index],
+                    RequireResourceIdQualifier = featureTypes.Count > 1
+                },
+                cancellationToken);
 
             var reader = await ResolveQueryReaderAsync(featureType, cancellationToken).ConfigureAwait(false);
             using var definitionFilterScope = LayerDefinitionFilterScope.Push(featureType.Publication);
@@ -293,7 +311,7 @@ internal sealed partial class Wfs20Handler
                 query with { Offset = layerOffset, Limit = layerLimit },
                 layerMatched,
                 resolvedValueReference,
-                srsName,
+                request.SrsName,
                 reader));
 
             remainingCount -= layerLimit;
@@ -303,61 +321,50 @@ internal sealed partial class Wfs20Handler
     }
 
     private async ValueTask<FeatureQuery> BuildValueQueryAsync(
-        WfsFeatureTypeDescriptor descriptor,
-        ValueReferenceResolution valueReference,
-        string? sortBy,
-        string? bbox,
-        string? filter,
-        string? resourceId,
-        string? srsName,
-        bool enforceResourceIdTypeMatch,
-        bool requireResourceIdQualifier,
+        ValueFeatureQueryRequest request,
         CancellationToken cancellationToken)
     {
+        var descriptor = request.Descriptor;
+        var queryRequest = request.Query;
         // A computed value is evaluated from the stored attributes, so its query reads all of them.
-        ImmutableArray<string>? outFields = valueReference switch
+        ImmutableArray<string>? outFields = request.ValueReference switch
         {
             { IsGeometry: true } or { IsFeatureId: true } => ImmutableArray<string>.Empty,
             { IsComputed: true } => null,
-            _ => ImmutableArray.Create(valueReference.CanonicalName)
+            _ => ImmutableArray.Create(request.ValueReference.CanonicalName)
         };
         var fieldAliases = descriptor.Publication.FieldAliases;
-
-        var (normalizedFilter, normalizedResourceId) = NormalizeFilterInputs(filter, resourceId);
-        var sqlFilter = await TranslateFesFilterAsync(descriptor.Resource, new FesFilterInput(normalizedFilter) { FieldAliases = fieldAliases }, cancellationToken).ConfigureAwait(false);
-        var orderBy = ParseSortBy(descriptor.Resource, sortBy, fieldAliases);
-        var spatialFilter = await ParseBboxFilterForResourceAsync(new BboxQuery(bbox, descriptor.Resource, WfsVersion: null), cancellationToken).ConfigureAwait(false);
-        await EnsureServableBboxCrsAsync(spatialFilter, descriptor.Resource, cancellationToken).ConfigureAwait(false);
-        var resourceIds = ParseResourceIds(normalizedResourceId, descriptor, enforceResourceIdTypeMatch, requireResourceIdQualifier);
-        sqlFilter = resourceIds.MatchesNothing
-            ? SqlFragmentHelpers.CombineSqlFilters(sqlFilter, FalseSqlFilter)
-            : sqlFilter;
-        var outputSrid = await ResolveRequestedOutputSridAsync(descriptor.Resource, srsName, cancellationToken).ConfigureAwait(false);
-        var outputAxisOrder = await ResolveOutputAxisOrderAsync(srsName, outputSrid, cancellationToken).ConfigureAwait(false);
-        var queryAdapterResult = await _queryParameterAdapter.ConvertAsync(
-            new Wfs20QueryRequest
+        var (normalizedFilter, normalizedResourceId) = NormalizeFilterInputs(queryRequest.Filter, queryRequest.ResourceId);
+        var filters = queryRequest.RequestFilters with { CqlFilter = request.CqlFilter };
+        var sqlFilter = await BuildSqlFilterAsync(
+            new WfsFeatureQueryRequest
             {
+                Descriptor = descriptor,
+                Filter = normalizedFilter,
+                RequestFilters = filters
+            },
+            normalizedFilter,
+            cancellationToken).ConfigureAwait(false);
+        var spatialFilter = await ParseBboxFilterForResourceAsync(
+            new BboxQuery(queryRequest.Bbox, descriptor.Resource, WfsVersion: null), cancellationToken).ConfigureAwait(false);
+        await EnsureServableBboxCrsAsync(spatialFilter, descriptor.Resource, cancellationToken).ConfigureAwait(false);
+        var resourceIds = ParseResourceIds(normalizedResourceId, descriptor, request.EnforceResourceIdTypeMatch, request.RequireResourceIdQualifier);
+        sqlFilter = resourceIds.MatchesNothing ? SqlFragmentHelpers.CombineSqlFilters(sqlFilter, FalseSqlFilter) : sqlFilter;
+        var built = await ConvertAndBuildFeatureQueryAsync(
+            new ResolvedWfsQueryParts
+            {
+                Resource = descriptor.Resource,
                 SqlFilter = sqlFilter,
                 ObjectIds = resourceIds.ObjectIds,
-                OutFields = outFields,
-                OrderBy = orderBy,
+                SqlOutFields = outFields,
+                ProjectedFields = null,
                 SpatialFilter = spatialFilter,
-                OutputCrs = QueryCrs.Create(outputSrid, outputAxisOrder)
+                OrderBy = ParseSortBy(descriptor.Resource, queryRequest.SortBy, fieldAliases),
+                SrsName = queryRequest.SrsName,
+                SqlQueryParameters = ResolveWfsSqlQueryParameters(descriptor, filters)
             },
             cancellationToken).ConfigureAwait(false);
-        if (!queryAdapterResult.IsSuccess || queryAdapterResult.Query == null)
-        {
-            throw new ArgumentException(queryAdapterResult.ErrorMessage ?? "Invalid WFS query parameters.");
-        }
-
-        var unifiedQuery = _queryProcessor.OptimizeQuery(queryAdapterResult.Query.Value, descriptor.Resource);
-        var validation = _queryProcessor.ValidateQuery(unifiedQuery, descriptor.Resource);
-        if (!validation.IsValid)
-        {
-            throw new ArgumentException(validation.ErrorMessage ?? "Invalid WFS query parameters.");
-        }
-
-        return _queryProcessor.ToFeatureQuery(unifiedQuery, descriptor.Resource);
+        return built.Query;
     }
 
     private async Task<(IResult Result, int ReturnedCount)> BuildValueCollectionResultAsync(
@@ -582,91 +589,66 @@ internal sealed partial class Wfs20Handler
         return Results.Content(xml, MediaTypes.Gml, Encoding.UTF8);
     }
 
-    private static PagingLinks BuildValueCollectionPagingLinks(
-        string wfsUrl,
-        IReadOnlyList<WfsFeatureTypeDescriptor> selectedTypes,
-        string valueReference,
-        string? outputFormat,
-        string? sortBy,
-        string? bbox,
-        string? filter,
-        string? resourceId,
-        string? srsName,
-        int offset,
-        int pageSize,
-        long totalMatched)
+    private sealed record ValuePagingRequest
     {
-        if (pageSize <= 0 || selectedTypes.Count == 0)
+        public required string WfsUrl { get; init; }
+        public required IReadOnlyList<WfsFeatureTypeDescriptor> SelectedTypes { get; init; }
+        public required string ValueReference { get; init; }
+        public string? OutputFormat { get; init; }
+        public string? SortBy { get; init; }
+        public string? Bbox { get; init; }
+        public string? Filter { get; init; }
+        public string? CqlFilter { get; init; }
+        public string? ViewParams { get; init; }
+        public string? ResourceId { get; init; }
+        public string? SrsName { get; init; }
+        public required int Offset { get; init; }
+        public required int PageSize { get; init; }
+        public required long TotalMatched { get; init; }
+    }
+
+    private static PagingLinks BuildValueCollectionPagingLinks(ValuePagingRequest request)
+    {
+        if (request.PageSize <= 0 || request.SelectedTypes.Count == 0)
         {
             return new PagingLinks(null, null);
         }
 
-        var nextOffset = (long)offset + pageSize;
-        var next = nextOffset < totalMatched && nextOffset <= int.MaxValue
-            ? BuildGetPropertyValuePagingLink(
-                wfsUrl,
-                selectedTypes,
-                valueReference,
-                outputFormat,
-                sortBy,
-                bbox,
-                filter,
-                resourceId,
-                srsName,
-                (int)nextOffset,
-                pageSize)
+        var nextOffset = (long)request.Offset + request.PageSize;
+        var next = nextOffset < request.TotalMatched && nextOffset <= int.MaxValue
+            ? BuildGetPropertyValuePagingLink(request, (int)nextOffset)
             : null;
-        var previous = offset > 0
-            ? BuildGetPropertyValuePagingLink(
-                wfsUrl,
-                selectedTypes,
-                valueReference,
-                outputFormat,
-                sortBy,
-                bbox,
-                filter,
-                resourceId,
-                srsName,
-                Math.Max(offset - pageSize, 0),
-                pageSize)
+        var previous = request.Offset > 0
+            ? BuildGetPropertyValuePagingLink(request, Math.Max(request.Offset - request.PageSize, 0))
             : null;
 
         return new PagingLinks(next, previous);
     }
 
-    private static string BuildGetPropertyValuePagingLink(
-        string wfsUrl,
-        IReadOnlyList<WfsFeatureTypeDescriptor> selectedTypes,
-        string valueReference,
-        string? outputFormat,
-        string? sortBy,
-        string? bbox,
-        string? filter,
-        string? resourceId,
-        string? srsName,
-        int offset,
-        int count)
+    private static string BuildGetPropertyValuePagingLink(ValuePagingRequest request, int offset)
     {
-        var typeNames = selectedTypes.Select(descriptor => descriptor.QualifiedName).ToArray();
+        var typeNames = request.SelectedTypes.Select(descriptor => descriptor.QualifiedName).ToArray();
         var queryParts = new List<string>
         {
             $"SERVICE={Uri.EscapeDataString(Wfs20Utilities.ServiceType)}",
             $"VERSION={Uri.EscapeDataString(Wfs20Utilities.Version)}",
             $"REQUEST={Uri.EscapeDataString(Wfs20Utilities.Operations.GetPropertyValue)}",
             $"TYPENAMES={Uri.EscapeDataString(string.Join(',', typeNames))}",
-            $"VALUEREFERENCE={Uri.EscapeDataString(valueReference)}",
-            $"COUNT={count.ToString(CultureInfo.InvariantCulture)}",
+            $"VALUEREFERENCE={Uri.EscapeDataString(request.ValueReference)}",
+            $"COUNT={request.PageSize.ToString(CultureInfo.InvariantCulture)}",
             $"STARTINDEX={offset.ToString(CultureInfo.InvariantCulture)}"
         };
 
-        AppendQueryPart(queryParts, "OUTPUTFORMAT", outputFormat);
-        AppendQueryPart(queryParts, "SORTBY", sortBy);
-        AppendQueryPart(queryParts, "BBOX", bbox);
-        AppendQueryPart(queryParts, "FILTER", filter);
-        AppendQueryPart(queryParts, "RESOURCEID", resourceId);
-        AppendQueryPart(queryParts, "SRSNAME", srsName);
+        AppendQueryPart(queryParts, "OUTPUTFORMAT", request.OutputFormat);
+        AppendQueryPart(queryParts, "SORTBY", request.SortBy);
+        AppendQueryPart(queryParts, "BBOX", request.Bbox);
+        AppendQueryPart(queryParts, "FILTER", request.Filter);
+        AppendQueryPart(queryParts, "CQL_FILTER", request.CqlFilter);
+        AppendQueryPart(queryParts, "VIEWPARAMS", request.ViewParams);
+        AppendQueryPart(queryParts, "RESOURCEID", request.ResourceId);
+        AppendQueryPart(queryParts, "SRSNAME", request.SrsName);
 
-        return $"{wfsUrl}?{string.Join("&", queryParts)}";
+        return AppendWfsQueryString(request.WfsUrl, string.Join("&", queryParts));
     }
 
     private sealed record LayerValuePlan(

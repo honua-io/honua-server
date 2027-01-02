@@ -227,6 +227,116 @@ public sealed class SceneAndTileGrpcHardeningTests
         }
     }
 
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Theory]
+    [Trait("Category", "Unit")]
+    [InlineData("tile in the main tileset", "0-0")]
+    [InlineData("tile that refers to a nested tileset", "0-1")]
+    [InlineData("tile inside a nested tileset", "0-1-ext")]
+    public async Task StreamTiles_TilePositionedByATransform_IsRefusedByName(string position, string nodeId)
+    {
+        const string Moved = "1,0,0,0,0,1,0,0,0,0,1,0,100,0,0,1";
+        var tempRoot = CreateTempDirectory("honua-grpc-transform-");
+        try
+        {
+            await WriteTransformFixtureAsync(tempRoot, id => id == nodeId ? Moved : IdentityTransform);
+            var service = CreateTileService("scene-transform", tempRoot);
+
+            var act = () => StreamAllTilesAsync(service, "scene-transform");
+
+            var ex = await act.Should().ThrowAsync<RpcException>(position);
+            ex.Which.StatusCode.Should().Be(StatusCode.FailedPrecondition);
+            ex.Which.Status.Detail.Should().Contain($"'{nodeId}'").And.Contain("transform");
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [UnitTest]
+    public async Task StreamTiles_IdentityTransforms_StreamsEveryTile()
+    {
+        var tempRoot = CreateTempDirectory("honua-grpc-identity-");
+        try
+        {
+            await WriteTransformFixtureAsync(tempRoot, static _ => IdentityTransform);
+
+            (await StreamAllTilesAsync(CreateTileService("scene-identity", tempRoot), "scene-identity")).Should().HaveCount(2);
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Theory]
+    [Trait("Category", "Unit")]
+    [InlineData("..")]
+    [InlineData("../sub/..")]
+    public async Task StreamTiles_ContentPathNamesNoFile_IsRefusedWithTheTileName(string uri)
+    {
+        var tempRoot = CreateTempDirectory("honua-grpc-no-file-");
+        try
+        {
+            await WriteNestedCacheFixtureAsync(tempRoot);
+            await File.WriteAllTextAsync(Path.Join(tempRoot, "sub", "child.json"), SingleTileTilesetJson(uri));
+
+            var act = () => StreamAllTilesAsync(CreateTileService("scene-no-file", tempRoot), "scene-no-file");
+
+            var ex = await act.Should().ThrowAsync<RpcException>();
+            ex.Which.StatusCode.Should().Be(StatusCode.InvalidArgument);
+            ex.Which.Status.Detail.Should().Contain($"'{uri}'").And.Contain("'0-ext'");
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [UnitTest]
+    public async Task TileRequests_NestedTilesetNamesAFileBesideTheScene_AreNotFoundAndSendNothing()
+    {
+        var parent = CreateTempDirectory("honua-grpc-outside-");
+        try
+        {
+            var sceneRoot = Directory.CreateDirectory(Path.Join(parent, "scene")).FullName;
+            await File.WriteAllBytesAsync(Path.Join(parent, "outside.glb"), [0x0F]);
+            await WriteNestedCacheFixtureAsync(sceneRoot);
+            await File.WriteAllTextAsync(Path.Join(sceneRoot, "sub", "child.json"), SingleTileTilesetJson("../../outside.glb"));
+            var service = CreateTileService("scene-outside", sceneRoot);
+            var writer = new RecordingStreamWriter();
+
+            var stream = () => service.StreamTiles(new Proto.StreamTilesRequest { SceneId = "scene-outside" }, writer, CreateCallContext(CancellationToken.None));
+            var single = () => service.GetTile(new Proto.GetTileRequest { SceneId = "scene-outside", NodeId = "0-ext" }, CreateCallContext(CancellationToken.None));
+
+            (await stream.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.NotFound);
+            (await single.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.NotFound);
+            writer.Messages.Should().BeEmpty();
+        }
+        finally
+        {
+            Directory.Delete(parent, recursive: true);
+        }
+    }
+
+    private const string IdentityTransform = "1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1";
+
+    private static async Task WriteTransformFixtureAsync(string tempRoot, Func<string, string> transformOf)
+    {
+        string Tile(string nodeId, string uri)
+            => $$$"""{"boundingVolume":{"box":[0,0,0,1,0,0,0,1,0,0,0,1]},"geometricError":1,"transform":[{{{transformOf(nodeId)}}}],"content":{"uri":"{{{uri}}}"}}""";
+
+        await File.WriteAllBytesAsync(Path.Join(tempRoot, "tile.glb"), [0x01]);
+        await File.WriteAllTextAsync(
+            Path.Join(tempRoot, "tileset.json"),
+            $$$"""{"asset":{"version":"1.1"},"geometricError":10,"root":{"boundingVolume":{"box":[0,0,0,1,0,0,0,1,0,0,0,1]},"geometricError":5,"children":[{{{Tile("0-0", "tile.glb")}}},{{{Tile("0-1", "child.json")}}}]}}""");
+        await File.WriteAllTextAsync(
+            Path.Join(tempRoot, "child.json"),
+            $$$"""{"asset":{"version":"1.1"},"geometricError":5,"root":{{{Tile("0-1-ext", "tile.glb")}}}}""");
+    }
+
     private static string CreateTempDirectory(string prefix)
     {
         var path = Path.Join(Path.GetTempPath(), prefix + Guid.NewGuid().ToString("N"));

@@ -273,7 +273,8 @@ public sealed partial class OgcTileCacheExportServiceTests
             MaxZoom = 0
         });
 
-        result.Success.Should().BeTrue();
+        result.Success.Should().BeFalse();
+        result.ErrorMessage.Should().NotBeNullOrWhiteSpace();
         result.TilesPersisted.Should().Be(0);
         result.TilesFailed.Should().Be(1);
         var tileSet = result.TileSets.Should().ContainSingle().Subject;

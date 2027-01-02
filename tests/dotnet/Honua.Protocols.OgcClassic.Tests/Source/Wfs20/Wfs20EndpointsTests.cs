@@ -45,7 +45,13 @@ public sealed partial class Wfs20EndpointsTests
         response.StatusCode.Should().Be(HttpStatusCode.OK, content);
         response.Content.Headers.ContentType?.MediaType.Should().Be("application/xml");
         content.Should().Contain("WFS_Capabilities");
-        content.Should().Contain($"updateSequence=\"{Wfs20Utilities.CurrentUpdateSequence}\"");
+        var document = XDocument.Parse(content);
+        long.TryParse(
+            ReadUpdateSequence(content),
+            System.Globalization.NumberStyles.Integer,
+            System.Globalization.CultureInfo.InvariantCulture,
+            out var updateSeq).Should().BeTrue(content);
+        updateSeq.Should().BeGreaterThanOrEqualTo(0);
         content.Should().Contain("xmlns:honua=\"http://honua.io/wfs\"");
         content.Should().Contain("Operation name=\"GetFeature\"");
         content.Should().Contain("Operation name=\"GetPropertyValue\"");
@@ -59,17 +65,10 @@ public sealed partial class Wfs20EndpointsTests
         content.Should().Contain("name=\"KVPEncoding\"");
         content.Should().Contain("name=\"XMLEncoding\"");
         content.Should().Contain("ImplementsSpatialFilter");
-        Regex.IsMatch(
-            content,
-            "name=\"ImplementsTransactionalWFS\"[\\s\\S]*?<[^>]*DefaultValue>TRUE</",
-            RegexOptions.CultureInvariant).Should().BeTrue(content);
-        content.Should().Contain(">TRUE<");
+        AssertTrueConstraintAdvertisesDefault(document, "ImplementsTransactionalWFS");
         content.Should().Contain("SpatialOperator name=\"Intersects\"");
         content.Should().Contain("SpatialOperator name=\"DWithin\"");
-        Regex.IsMatch(
-            content,
-            "name=\"ImplementsResultPaging\"[\\s\\S]*?<[^>]*DefaultValue>TRUE</",
-            RegexOptions.CultureInvariant).Should().BeTrue(content);
+        AssertTrueConstraintAdvertisesDefault(document, "ImplementsResultPaging");
     }
 
     [IntegrationTest]
@@ -814,8 +813,13 @@ public sealed partial class Wfs20EndpointsTests
     [Endpoint("GET /wfs")]
     public async Task Wfs_GetCapabilities_UpdateSequenceCurrent_ReturnsCurrentUpdateSequence()
     {
+        var initialXml = await GetCapabilitiesOkAsync(
+            _fixture,
+            "/wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0");
+        var currentUpdateSequence = ReadUpdateSequence(initialXml);
+
         var response = await _fixture.Client.GetAsync(
-            $"/wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0&UPDATESEQUENCE={Wfs20Utilities.CurrentUpdateSequence}");
+            $"/wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0&UPDATESEQUENCE={currentUpdateSequence}");
 
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, content);

@@ -1,8 +1,10 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.Protocols.GeoServices.FeatureServer.Services;
 using Honua.Infrastructure.Models;
@@ -132,16 +134,19 @@ internal static partial class FeatureServerEndpoints
         public async Task<SharedEditStage> StageAsync(AmbientFeatureEditTransaction ambient, CancellationToken cancellationToken)
         {
             var deletes = call.Request.Deletes!;
+            var preconditions = call.Request.Preconditions;
             var batchSize = DeleteBatchSize(call.EditLimits);
             var results = new List<EditResult>(deletes.Length);
             long? editMoment = null;
             for (var offset = 0; offset < deletes.Length; offset += batchSize)
             {
-                var batch = deletes[offset..Math.Min(offset + batchSize, deletes.Length)];
+                var end = Math.Min(offset + batchSize, deletes.Length);
+                var batch = deletes[offset..end];
+                var batchPreconditions = SlicePreconditions(preconditions, offset, end - offset);
                 var batchResult = await editsHandler.HandleApplyEditsAsync(
                     call.ServiceId,
                     call.LayerId,
-                    BatchRequest(batch),
+                    BatchRequest(batch, batchPreconditions),
                     call.EditLimits,
                     new ApplyEditsIdempotencyChoice(null),
                     ambient,
@@ -164,10 +169,19 @@ internal static partial class FeatureServerEndpoints
             return SharedEditStage.CommitThenReturn(DeleteSucceeded([.. results], editMoment));
         }
 
-        private ApplyEditsRequest BatchRequest(object[] batch)
+        private static ImmutableArray<FeatureEditPrecondition> SlicePreconditions(
+            ImmutableArray<FeatureEditPrecondition> preconditions,
+            int offset,
+            int length)
+            => preconditions.IsDefaultOrEmpty
+                ? default
+                : ImmutableArray.Create(preconditions.AsSpan(offset, length));
+
+        private ApplyEditsRequest BatchRequest(object[] batch, ImmutableArray<FeatureEditPrecondition> preconditions)
             => new()
             {
                 Deletes = batch,
+                Preconditions = preconditions,
                 F = call.Request.F,
                 RollbackOnFailure = call.Request.RollbackOnFailure,
                 RollbackOnFailureExplicitlySet = call.Request.RollbackOnFailureExplicitlySet,

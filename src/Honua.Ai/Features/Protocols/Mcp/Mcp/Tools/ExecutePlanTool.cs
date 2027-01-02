@@ -63,8 +63,8 @@ internal sealed class ExecutePlanTool : IMcpProposingTool
             + "and publish with honua_publish_result.",
         InputSchema = McpToolSchemas.ExecutePlanArgumentSchema,
         OutputSchema = McpToolOutputSchemas.ExecuteOutputSchema,
-        // Write tool: it submits server-side work. Non-idempotent because without the
-        // optional idempotencyKey a repeat files a second proposal/job; non-destructive
+        // Write tool: it submits server-side work. Non-idempotent because without the optional
+        // idempotencyKey a repeat files a second proposal/job once the first has ended; non-destructive
         // because it creates a new job rather than destroying state.
         Annotations = McpToolAnnotationSets.Write("Execute plan", destructive: false, idempotent: false)
     };
@@ -128,6 +128,7 @@ internal sealed class ExecutePlanTool : IMcpProposingTool
         {
             ProposalId = proposal.ProposalId,
             PolicyRef = proposal.PolicyRef,
+            AlreadyFiled = proposal.AlreadyFiled,
             Summary = DescribePlan(plan),
             NextStep = $"Read {McpResourceUris.ProposalUri(proposal.ProposalId)} until status is Succeeded; its "
                 + "executionOperationId is the jobId to poll with honua://jobs/{jobId}. " + McpApprovalProposals.Unresolved,

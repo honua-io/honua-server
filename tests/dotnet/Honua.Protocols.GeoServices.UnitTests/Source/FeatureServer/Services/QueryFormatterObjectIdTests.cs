@@ -116,6 +116,46 @@ public sealed partial class QueryFormatterTests
         }
     }
 
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Fact]
+    public async Task StreamAsGeoServicesJsonAsync_WhenObjectIdMissingFromAttributes_EmitsSingleObjectIdKey()
+    {
+        var feature = Feature.Create(
+            42,
+            geometry: null,
+            new Dictionary<string, object?> { ["name"] = "alpha" }.ToImmutableDictionary());
+
+        var json = await SerializePointLayerStreamingAsync(feature);
+        using var document = JsonDocument.Parse(json);
+        var attributes = document.RootElement.GetProperty("features")[0].GetProperty("attributes");
+        var propertyNames = attributes.EnumerateObject().Select(property => property.Name).ToArray();
+
+        propertyNames.Count(name => name.Equals(FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase))
+            .Should().Be(1);
+        propertyNames.Should().Contain(FieldNames.ObjectId);
+        propertyNames.Should().NotContain("OBJECTID");
+        attributes.GetProperty(FieldNames.ObjectId).GetInt64().Should().Be(42);
+    }
+
+    private static async Task<string> SerializePointLayerStreamingAsync(Feature feature)
+    {
+        using var stream = new MemoryStream();
+        var writer = PipeWriter.Create(stream, new StreamPipeWriterOptions(leaveOpen: true));
+        var formatter = new StreamingQueryFormatter(Options.Create(new LimitsOptions()));
+        await formatter.StreamAsGeoServicesJsonAsync(
+            SingleFeatureAsync(feature), CreatePointLayer(), returnGeometry: false, outputSrid: null,
+            returnZ: false, returnM: false, geometryPrecision: null, maxAllowableOffset: null,
+            outFields: null, hasMoreResults: false, outputStream: writer);
+        await writer.CompleteAsync();
+        return System.Text.Encoding.UTF8.GetString(stream.ToArray());
+
+        static async IAsyncEnumerable<Feature> SingleFeatureAsync(Feature item)
+        {
+            yield return item;
+            await Task.CompletedTask;
+        }
+    }
+
     private static async Task<string> SerializeNullObjectIdMaterializedAsync(NullObjectIdCase testCase, Feature feature)
     {
         var limits = Options.Create(new LimitsOptions());

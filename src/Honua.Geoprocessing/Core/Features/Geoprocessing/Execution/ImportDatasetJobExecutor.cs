@@ -233,6 +233,7 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
             var importRequest = new ImportRequest
             {
                 LocalFilePath = resolvedSourcePath,
+                TenantId = tenantId,
                 FileName = request.FileName,
                 TableName = request.TableName,
                 TargetSchema = request.TargetSchema,

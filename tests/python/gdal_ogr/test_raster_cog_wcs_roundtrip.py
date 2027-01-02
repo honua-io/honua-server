@@ -16,9 +16,12 @@ from pathlib import Path
 import pytest
 
 from .test_wcs_read import (
+    BROWSER_COMPAT_BOUNDS,
     BROWSER_COMPAT_PIXEL,
     SEEDED_RASTER_DIM,
+    TEST_SERVICE_BOUNDS,
     TEST_SERVICE_PIXEL,
+    ExpectedGeoTiff,
     WcsFixtureTarget,
     assert_valid_geotiff_info,
     http_status,
@@ -29,6 +32,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.gdal]
 
 COG_ARTIFACT_PATH = "/api/v1/rasters/cog/cog/0/1.tif"
 SUBSET_DIM = 32
+CENTER_WINDOW_INSET = 0.25
 TIFF_MAGICS = (b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+")
 TIFF_MAGIC_LEN = 4
 
@@ -84,42 +88,81 @@ def _wcs_subset_getcoverage_url(base_url: str, target: WcsFixtureTarget) -> str:
     return f"{base_url}/ogc/wcs/{target.service}?{urllib.parse.urlencode(params)}"
 
 
-def _resolve_imageserver_export(base_url: str) -> tuple[str, float]:
+def _center_window_bounds(
+    full_bounds: tuple[float, float, float, float],
+) -> tuple[float, float, float, float]:
+    min_x, min_y, max_x, max_y = full_bounds
+    dx = (max_x - min_x) * CENTER_WINDOW_INSET
+    dy = (max_y - min_y) * CENTER_WINDOW_INSET
+    return (round(min_x + dx, 6), round(min_y + dy, 6), round(max_x - dx, 6), round(max_y - dy, 6))
+
+
+def _resolve_imageserver_export(
+    base_url: str,
+) -> tuple[str, float, tuple[float, float, float, float]]:
     service = os.getenv("HONUA_GDAL_GEOSERVICES_SERVICE") or os.getenv("HONUA_GDAL_SERVICE_ID", "test_service")
     if not _imageserver_available(base_url, service):
         pytest.fail(f"ImageServer metadata at {base_url}/rest/services/{service}/ImageServer?f=json unavailable.")
 
     if service == "browser_compat":
-        bbox, expected = "-122.45,37.73,-122.38,37.80", BROWSER_COMPAT_PIXEL
+        full_bounds, expected = BROWSER_COMPAT_BOUNDS, BROWSER_COMPAT_PIXEL
     else:
-        bbox, expected = "-122.5,37.7,-122.35,37.84", TEST_SERVICE_PIXEL
+        full_bounds, expected = TEST_SERVICE_BOUNDS, TEST_SERVICE_PIXEL
+    bounds = _center_window_bounds(full_bounds)
+    bbox = ",".join(str(coord) for coord in bounds)
     query = urllib.parse.urlencode({
         "bbox": bbox,
         "bboxSR": "4326",
         "imageSR": "4326",
-        "size": f"{SEEDED_RASTER_DIM},{SEEDED_RASTER_DIM}",
+        "size": f"{SUBSET_DIM},{SUBSET_DIM}",
         "format": "tiff",
         "f": "image",
     })
-    return f"{base_url}/rest/services/{service}/ImageServer/exportImage?{query}", expected
+    return f"{base_url}/rest/services/{service}/ImageServer/exportImage?{query}", expected, bounds
+
+
+def _top_left_window_bounds(
+    full_bounds: tuple[float, float, float, float],
+    window_dim: int,
+    full_dim: int,
+) -> tuple[float, float, float, float]:
+    min_x, min_y, max_x, max_y = full_bounds
+    ratio = window_dim / full_dim
+    return (
+        min_x,
+        max_y - (max_y - min_y) * ratio,
+        min_x + (max_x - min_x) * ratio,
+        max_y,
+    )
 
 
 @pytest.mark.client_seed
 @pytest.mark.gdal_evidence("wcs", "read")
-def test_wcs_subset_and_bilinear_interpolation_geotiff(request, ogr_run, tmp_path: Path) -> None:
-    """WCS 2.0 GetCoverage with SUBSET, SCALESIZE, and INTERPOLATION=bilinear produces valid GeoTIFF."""
+def test_wcs_subset_and_scalesize_geotiff(request, ogr_run, tmp_path: Path) -> None:
+    """WCS 2.0 GetCoverage with SUBSET, SCALESIZE, and INTERPOLATION=bilinear returns a subsetted GeoTIFF.
+
+    The seeded coverage holds a constant pixel value, so this test verifies subset bounds,
+    output dimensions, pixel resolution, and acceptance of INTERPOLATION=bilinear rather than
+    distinguishing bilinear from nearest-neighbor resampling values.
+    """
     base_url = request.getfixturevalue("base_url")
     target = resolve_wcs_target(base_url)
     raw_tif = _download_geotiff(_wcs_subset_getcoverage_url(base_url, target), tmp_path / "wcs-subset-raw.tif")
-    output_tif = tmp_path / "wcs-subset-bilinear.tif"
+    output_tif = tmp_path / "wcs-subset-scalesize.tif"
 
     ogr_run(["gdal_translate", "-of", "GTiff", str(raw_tif), str(output_tif)], timeout=60.0).assert_success(
-        "gdal_translate failed on WCS 2.0 SUBSET + INTERPOLATION=bilinear GeoTIFF"
+        "gdal_translate failed on WCS 2.0 SUBSET + SCALESIZE GeoTIFF"
     )
     info = json.loads(ogr_run(["gdalinfo", "-json", "-mm", str(output_tif)]).assert_success().stdout)
-    assert_valid_geotiff_info(info, [SUBSET_DIM, SUBSET_DIM], target.expected_pixel)
+    expected = ExpectedGeoTiff(
+        size=[SUBSET_DIM, SUBSET_DIM],
+        pixel_value=target.expected_pixel,
+        bounds=target.subset_bounds,
+        bounds_tolerance=target.source_cell_size,
+    )
+    assert_valid_geotiff_info(info, expected)
     request.getfixturevalue("evidence_collector").record(
-        "test_wcs_subset_and_bilinear_interpolation_geotiff", "wcs", "read", "pass"
+        "test_wcs_subset_and_scalesize_geotiff", "wcs", "read", "pass"
     )
 
 
@@ -128,7 +171,7 @@ def test_wcs_subset_and_bilinear_interpolation_geotiff(request, ogr_run, tmp_pat
 def test_imageserver_export_geotiff_via_gdalinfo(request, ogr_run, tmp_path: Path) -> None:
     """gdalinfo reads Honua ImageServer exportImage GeoTIFF with north-up transform and CRS."""
     base_url = request.getfixturevalue("base_url")
-    export_url, expected_pixel = _resolve_imageserver_export(base_url)
+    export_url, expected_pixel, expected_bounds = _resolve_imageserver_export(base_url)
     raw_tif = _download_geotiff(export_url, tmp_path / "imageserver-export-raw.tif")
     output_tif = tmp_path / "imageserver-export.tif"
 
@@ -136,10 +179,38 @@ def test_imageserver_export_geotiff_via_gdalinfo(request, ogr_run, tmp_path: Pat
         "gdal_translate failed on ImageServer exportImage GeoTIFF"
     )
     info = json.loads(ogr_run(["gdalinfo", "-json", "-mm", str(output_tif)]).assert_success().stdout)
-    assert_valid_geotiff_info(info, [SEEDED_RASTER_DIM, SEEDED_RASTER_DIM], expected_pixel)
+    expected = ExpectedGeoTiff(
+        size=[SUBSET_DIM, SUBSET_DIM],
+        pixel_value=expected_pixel,
+        bounds=expected_bounds,
+    )
+    assert_valid_geotiff_info(info, expected)
     request.getfixturevalue("evidence_collector").record(
         "test_imageserver_export_geotiff_via_gdalinfo", "imageserver", "read", "pass"
     )
+
+
+def _assert_cog_window(cog_url: str, ogr_run, tmp_path: Path) -> None:
+    window_tif = tmp_path / "cog-window.tif"
+    ogr_run(
+        [
+            "gdal_translate",
+            "--config", "GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR",
+            "-of", "GTiff",
+            "-srcwin", "0", "0", str(SUBSET_DIM), str(SUBSET_DIM),
+            f"/vsicurl/{cog_url}",
+            str(window_tif),
+        ],
+        timeout=60.0,
+    ).assert_success("Windowed gdal_translate failed on /vsicurl/ COG")
+
+    window_info = json.loads(ogr_run(["gdalinfo", "-json", "-mm", str(window_tif)]).assert_success().stdout)
+    window_expected = ExpectedGeoTiff(
+        size=[SUBSET_DIM, SUBSET_DIM],
+        pixel_value=TEST_SERVICE_PIXEL,
+        bounds=_top_left_window_bounds(TEST_SERVICE_BOUNDS, SUBSET_DIM, SEEDED_RASTER_DIM),
+    )
+    assert_valid_geotiff_info(window_info, window_expected)
 
 
 @pytest.mark.client_seed
@@ -160,25 +231,13 @@ def test_published_cog_vsicurl_roundtrip(request, ogr_run, tmp_path: Path) -> No
         ],
         timeout=60.0,
     ).assert_success("gdalinfo could not open published COG over /vsicurl/")
-    assert_valid_geotiff_info(json.loads(info_res.stdout), [SEEDED_RASTER_DIM, SEEDED_RASTER_DIM], TEST_SERVICE_PIXEL)
-
-    window_tif = tmp_path / "cog-window.tif"
-    ogr_run(
-        [
-            "gdal_translate",
-            "--config", "GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR",
-            "-of", "GTiff",
-            "-srcwin", "0", "0", str(SUBSET_DIM), str(SUBSET_DIM),
-            f"/vsicurl/{cog_url}",
-            str(window_tif),
-        ],
-        timeout=60.0,
-    ).assert_success("Windowed gdal_translate failed on /vsicurl/ COG")
-
-    window_info = json.loads(
-        ogr_run(["gdalinfo", "-json", "-mm", str(window_tif)]).assert_success().stdout
+    full_expected = ExpectedGeoTiff(
+        size=[SEEDED_RASTER_DIM, SEEDED_RASTER_DIM],
+        pixel_value=TEST_SERVICE_PIXEL,
+        bounds=TEST_SERVICE_BOUNDS,
     )
-    assert_valid_geotiff_info(window_info, [SUBSET_DIM, SUBSET_DIM], TEST_SERVICE_PIXEL)
+    assert_valid_geotiff_info(json.loads(info_res.stdout), full_expected)
+    _assert_cog_window(cog_url, ogr_run, tmp_path)
     request.getfixturevalue("evidence_collector").record(
         "test_published_cog_vsicurl_roundtrip", "cog", "read", "pass"
     )

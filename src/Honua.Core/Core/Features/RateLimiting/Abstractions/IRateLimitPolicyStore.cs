@@ -9,6 +9,10 @@ public interface IRateLimitPolicyStore
 {
     Task<IReadOnlyList<RateLimitPolicy>> ListPoliciesAsync(CancellationToken cancellationToken = default);
 
+    // The policies to enforce. Unlike ListPoliciesAsync, a saved policy that cannot be read is left out.
+    Task<IReadOnlyList<RateLimitPolicy>> ListReadablePoliciesAsync(CancellationToken cancellationToken = default)
+        => ListPoliciesAsync(cancellationToken);
+
     Task<RateLimitPolicy?> GetPolicyAsync(Guid policyId, CancellationToken cancellationToken = default);
 
     Task<RateLimitPolicy> CreatePolicyAsync(RateLimitPolicy policy, CancellationToken cancellationToken = default);

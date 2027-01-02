@@ -103,41 +103,9 @@ internal static partial class ExpressionEvaluator
             return null;
         }
 
-        return op switch
-        {
-            "get" => EvaluateGet(array, properties),
-            "has" => EvaluateHas(array, properties),
-            "zoom" => EvaluateZoom(zoom),
-            "!" => EvaluateNot(array, properties, zoom),
-            "case" => EvaluateCase(array, properties, zoom),
-            "match" => EvaluateMatch(array, properties, zoom),
-            "step" => EvaluateStep(array, properties, zoom),
-            "interpolate" => EvaluateInterpolate(array, properties, zoom),
-            "literal" => array.Length > 1 ? EvaluateLiteral(array[1]) : null,
-            "to-string" => EvaluateToString(array, properties, zoom),
-            "to-number" => EvaluateToNumber(array, properties, zoom),
-            "typeof" => EvaluateTypeof(array, properties, zoom),
-            "concat" => EvaluateConcat(array, properties, zoom),
-            "downcase" => EvaluateDowncase(array, properties, zoom),
-            "in" => EvaluateIn(array, properties, zoom),
-            "index-of" => EvaluateIndexOf(array, properties, zoom),
-            "length" => EvaluateLength(array, properties, zoom),
-            "slice" => EvaluateSlice(array, properties, zoom),
-            "==" => EvaluateComparison(array, properties, zoom, CompareEqual),
-            "!=" => EvaluateComparison(array, properties, zoom, CompareNotEqual),
-            "<" => EvaluateComparison(array, properties, zoom, CompareLessThan),
-            ">" => EvaluateComparison(array, properties, zoom, CompareGreaterThan),
-            "<=" => EvaluateComparison(array, properties, zoom, CompareLessThanOrEqual),
-            ">=" => EvaluateComparison(array, properties, zoom, CompareGreaterThanOrEqual),
-            "all" => EvaluateAll(array, properties, zoom),
-            "any" => EvaluateAny(array, properties, zoom),
-            "coalesce" => EvaluateCoalesce(array, properties, zoom),
-            "+" => EvaluateArithmetic(array, properties, zoom, (a, b) => a + b),
-            "-" => EvaluateArithmetic(array, properties, zoom, (a, b) => a - b),
-            "*" => EvaluateArithmetic(array, properties, zoom, (a, b) => a * b),
-            "/" => EvaluateArithmetic(array, properties, zoom, (a, b) => Math.Abs(b) > NumericEpsilon ? a / b : 0),
-            _ => null
-        };
+        return OperatorEvaluators.TryGetValue(op, out var evaluator)
+            ? evaluator(array, properties, zoom)
+            : null;
     }
 
     // A missing zoom throws instead of substituting a level, because a placeholder would collapse every ramp onto one stop.
@@ -712,9 +680,14 @@ internal static partial class ExpressionEvaluator
             return 0.0;
         }
 
-        var left = ConvertToFloat(Evaluate(array[1], properties, zoom), 0f);
-        var right = ConvertToFloat(Evaluate(array[2], properties, zoom), 0f);
-        return op(left, right);
+        var result = ConvertToDouble(Evaluate(array[1], properties, zoom), 0d);
+        for (int i = 2; i < array.Length; i++)
+        {
+            var next = ConvertToDouble(Evaluate(array[i], properties, zoom), 0d);
+            result = op(result, next);
+        }
+
+        return result;
     }
 
     private static bool CompareEqual(object? a, object? b) =>
@@ -752,7 +725,7 @@ internal static partial class ExpressionEvaluator
         null => null,
         bool boolean => boolean ? "true" : "false",
         double number => EcmaScriptNumberFormatter.Format(number),
-        float number => EcmaScriptNumberFormatter.Format(double.Parse(number.ToString("R", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture)),
+        float number => EcmaScriptNumberFormatter.Format(FloatToDecimalDouble(number)),
         decimal number when decimal.IsInteger(number) => decimal.Truncate(number).ToString(CultureInfo.InvariantCulture),
         decimal number => EcmaScriptNumberFormatter.Format((double)number),
         SKColor color => FormatCssColor(color),
@@ -766,30 +739,39 @@ internal static partial class ExpressionEvaluator
 
     private static bool CompareNotEqual(object? a, object? b) => !CompareEqual(a, b);
 
-    private static bool CompareLessThan(object? a, object? b)
+    private static bool CompareLessThan(object? a, object? b) =>
+        ToComparableDouble(a) is { } left && ToComparableDouble(b) is { } right && left < right;
+
+    private static bool CompareGreaterThan(object? a, object? b) =>
+        ToComparableDouble(a) is { } left && ToComparableDouble(b) is { } right && left > right;
+
+    private static bool CompareLessThanOrEqual(object? a, object? b) =>
+        ToComparableDouble(a) is { } left && ToComparableDouble(b) is { } right && left <= right;
+
+    private static bool CompareGreaterThanOrEqual(object? a, object? b) =>
+        ToComparableDouble(a) is { } left && ToComparableDouble(b) is { } right && left >= right;
+
+    private static double? ToComparableDouble(object? value) =>
+        ToDouble(value) is { } number && !double.IsNaN(number) ? number : null;
+
+    private static bool IsTruthy(object? value) => value switch
     {
-        var af = ConvertToFloat(a, 0f);
-        var bf = ConvertToFloat(b, 0f);
-        return af < bf;
-    }
-
-    private static bool CompareGreaterThan(object? a, object? b) => CompareLessThan(b, a);
-
-    private static bool CompareLessThanOrEqual(object? a, object? b) => !CompareGreaterThan(a, b);
-
-    private static bool CompareGreaterThanOrEqual(object? a, object? b) => !CompareLessThan(a, b);
-
-    private static bool IsTruthy(object? value)
-    {
-        return value switch
-        {
-            null => false,
-            bool b => b,
-            double d => Math.Abs(d) > NumericEpsilon,
-            string s => s.Length > 0,
-            _ => true
-        };
-    }
+        null => false,
+        bool b => b,
+        double d => !double.IsNaN(d) && Math.Abs(d) > NumericEpsilon,
+        float f => !float.IsNaN(f) && Math.Abs(f) > NumericEpsilon,
+        int i => i != 0,
+        long l => l != 0,
+        short s => s != 0,
+        byte b => b != 0,
+        sbyte sb => sb != 0,
+        ushort us => us != 0,
+        uint ui => ui != 0,
+        ulong ul => ul != 0,
+        decimal m => m != 0m,
+        string s => s.Length > 0,
+        _ => true
+    };
 
     private static bool TryGetString(MapLibreExpression expression, out string? value)
     {
@@ -823,252 +805,41 @@ internal static partial class ExpressionEvaluator
             return true;
         }
 
-        var str = value?.ToString()?.Trim();
-        if (string.IsNullOrEmpty(str))
+        if (CssColorParser.Parse(value?.ToString()) is not { } parsed)
         {
             return false;
         }
 
-        // Handle hex colors
-        if (str.StartsWith('#'))
-        {
-            var parsed = ParseHexColor(str);
-            color = parsed.GetValueOrDefault();
-            return parsed.HasValue;
-        }
-
-        // Handle rgb(r,g,b) and rgba(r,g,b,a)
-        if (str.StartsWith("rgb", StringComparison.OrdinalIgnoreCase))
-        {
-            return TryParseRgbColor(str, out color);
-        }
-
-        // Handle hsl(h,s,l) and hsla(h,s,l,a)
-        if (str.StartsWith("hsl", StringComparison.OrdinalIgnoreCase))
-        {
-            return TryParseHslColor(str, out color);
-        }
-
-        // Named colors
-        switch (str.ToLowerInvariant())
-        {
-            case "transparent":
-                color = SKColors.Transparent;
-                return true;
-            case "black":
-                color = SKColors.Black;
-                return true;
-            case "white":
-                color = SKColors.White;
-                return true;
-            case "red":
-                color = SKColors.Red;
-                return true;
-            case "green":
-                color = new SKColor(0, 128, 0);
-                return true;
-            case "blue":
-                color = SKColors.Blue;
-                return true;
-            case "yellow":
-                color = SKColors.Yellow;
-                return true;
-            case "orange":
-                color = new SKColor(255, 165, 0);
-                return true;
-            case "purple":
-                color = new SKColor(128, 0, 128);
-                return true;
-            case "gray":
-            case "grey":
-                color = SKColors.Gray;
-                return true;
-            default:
-                return SKColor.TryParse(str, out color);
-        }
-    }
-
-    private static SKColor? ParseHexColor(ReadOnlySpan<char> text)
-    {
-        var hex = text[1..];
-        return hex.Length switch
-        {
-            3 or 4 => ParseShortHexColor(hex),
-            6 or 8 => ParseLongHexColor(hex),
-            _ => null
-        };
-    }
-
-    private static SKColor? ParseShortHexColor(ReadOnlySpan<char> hex) =>
-        ParseHexNibble(hex[0]) is { } r
-        && ParseHexNibble(hex[1]) is { } g
-        && ParseHexNibble(hex[2]) is { } b
-        && (hex.Length == 4 ? ParseHexNibble(hex[3]) : 15) is { } a
-            ? new SKColor((byte)(r * 17), (byte)(g * 17), (byte)(b * 17), (byte)(a * 17))
-            : null;
-
-    private static SKColor? ParseLongHexColor(ReadOnlySpan<char> hex) =>
-        ParseHexByte(hex[0], hex[1]) is { } r
-        && ParseHexByte(hex[2], hex[3]) is { } g
-        && ParseHexByte(hex[4], hex[5]) is { } b
-        && (hex.Length == 8 ? ParseHexByte(hex[6], hex[7]) : (byte)255) is { } a
-            ? new SKColor(r, g, b, a)
-            : null;
-
-    private static byte? ParseHexByte(char high, char low)
-        => ParseHexNibble(high) is { } hi && ParseHexNibble(low) is { } lo
-            ? (byte)((hi << 4) | lo)
-            : null;
-
-    private static int? ParseHexNibble(char c) => c switch
-    {
-        >= '0' and <= '9' => c - '0',
-        >= 'a' and <= 'f' => c - 'a' + 10,
-        >= 'A' and <= 'F' => c - 'A' + 10,
-        _ => null
-    };
-
-    private static bool TryParseRgbColor(string value, out SKColor color)
-    {
-        color = default;
-        var start = value.IndexOf('(');
-        var end = value.LastIndexOf(')');
-        if (start < 0 || end <= start || end != value.Length - 1)
-        {
-            return false;
-        }
-
-        var prefix = value[..start].Trim();
-        if (!prefix.Equals("rgb", StringComparison.OrdinalIgnoreCase) &&
-            !prefix.Equals("rgba", StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        var parts = value[(start + 1)..end].Split(',', StringSplitOptions.TrimEntries);
-        if (parts.Length < 3)
-        {
-            return false;
-        }
-
-        if (!byte.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var r) ||
-            !byte.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var g) ||
-            !byte.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out var b))
-        {
-            return false;
-        }
-
-        byte a = 255;
-        if (parts.Length >= 4 &&
-            float.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out var alpha))
-        {
-            a = (byte)Math.Clamp(alpha * 255f, 0f, 255f);
-        }
-
-        color = new SKColor(r, g, b, a);
+        color = new SKColor(parsed.R, parsed.G, parsed.B, parsed.A);
         return true;
-    }
-
-    private static bool TryParseHslColor(string value, out SKColor color)
-    {
-        color = default;
-        var start = value.IndexOf('(');
-        var end = value.LastIndexOf(')');
-        if (start < 0 || end <= start || end != value.Length - 1)
-        {
-            return false;
-        }
-
-        var prefix = value[..start].Trim();
-        if (!prefix.Equals("hsl", StringComparison.OrdinalIgnoreCase) &&
-            !prefix.Equals("hsla", StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        var parts = value[(start + 1)..end].Split(',', StringSplitOptions.TrimEntries);
-        if (parts.Length < 3)
-        {
-            return false;
-        }
-
-        if (!float.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var h) ||
-            !float.TryParse(parts[1].TrimEnd('%'), NumberStyles.Float, CultureInfo.InvariantCulture, out var s) ||
-            !float.TryParse(parts[2].TrimEnd('%'), NumberStyles.Float, CultureInfo.InvariantCulture, out var l))
-        {
-            return false;
-        }
-
-        byte a = 255;
-        if (parts.Length >= 4 &&
-            float.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out var alpha))
-        {
-            a = (byte)Math.Clamp(alpha * 255f, 0f, 255f);
-        }
-
-        // HSL to RGB conversion
-        s /= 100f;
-        l /= 100f;
-        var (r, g, b) = HslToRgb(h, s, l);
-        color = new SKColor((byte)(r * 255), (byte)(g * 255), (byte)(b * 255), a);
-        return true;
-    }
-
-    private static (float R, float G, float B) HslToRgb(float h, float s, float l)
-    {
-        h /= 360f;
-        if (MathF.Abs(s) <= NumericEpsilon)
-        {
-            return (l, l, l);
-        }
-
-        var q = l < 0.5f ? l * (1f + s) : l + s - l * s;
-        var p = 2f * l - q;
-        return (HueToRgb(p, q, h + 1f / 3f), HueToRgb(p, q, h), HueToRgb(p, q, h - 1f / 3f));
-    }
-
-    private static float HueToRgb(float p, float q, float t)
-    {
-        if (t < 0f)
-        {
-            t += 1f;
-        }
-
-        if (t > 1f)
-        {
-            t -= 1f;
-        }
-
-        if (t < 1f / 6f)
-        {
-            return p + (q - p) * 6f * t;
-        }
-
-        if (t < 1f / 2f)
-        {
-            return q;
-        }
-
-        if (t < 2f / 3f)
-        {
-            return p + (q - p) * (2f / 3f - t) * 6f;
-        }
-
-        return p;
     }
 
     internal static float ConvertToFloat(object? value, float defaultValue) =>
         TryConvertToFloat(value, out var result) ? result : defaultValue;
 
-    private static double ConvertToDouble(object? value, double defaultValue) => value switch
+    private static double ConvertToDouble(object? value, double defaultValue) =>
+        ToDouble(value) ?? defaultValue;
+
+    private static double FloatToDecimalDouble(float number) =>
+        float.IsFinite(number)
+            ? double.Parse(number.ToString("R", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture)
+            : number;
+
+    private static double? ToDouble(object? value) => value switch
     {
         double d => d,
-        float f => f,
+        float f => FloatToDecimalDouble(f),
         int i => i,
         long lng => lng,
+        short s => s,
+        byte b => b,
+        sbyte sb => sb,
+        ushort us => us,
+        uint ui => ui,
+        ulong ul => ul,
         decimal dec => (double)dec,
         string s when double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) => parsed,
-        _ => defaultValue
+        _ => null
     };
 
     private static bool TryConvertToFloat(object? value, out float result)
