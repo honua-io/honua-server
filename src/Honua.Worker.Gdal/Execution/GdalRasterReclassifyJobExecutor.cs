@@ -127,11 +127,6 @@ internal sealed partial class GdalRasterReclassifyJobExecutor(
             args.Add("-A");
             args.Add(inputPath);
             dataType ??= GdalReclassifyDataType.Resolve(probe.RawJson, (remap, parameters));
-            if (ValidateExplicitNoData(explicitNoData, dataType ?? GdalNoData.ReadBandType(probe.RawJson, 1), job.OperationId) is { } effectiveFailure)
-            {
-                return effectiveFailure;
-            }
-
             if (dataType is not null)
             {
                 args.Add("--type");
@@ -316,6 +311,12 @@ internal sealed partial class GdalRasterReclassifyJobExecutor(
         ReclassifyNoDataRequest request,
         CancellationToken cancellationToken)
     {
+        var effectiveType = request.DataType ?? GdalNoData.ReadBandType(request.ProbeJson, 1);
+        if (ValidateExplicitNoData(request.ExplicitNoData, effectiveType, request.OperationId) is { } explicitFailure)
+        {
+            return explicitFailure;
+        }
+
         var sourceNoData = request.ProbeJson is null ? null : GdalNoData.ParseBandNoData(request.ProbeJson);
         var (literal, failure) = await ResolveReclassifyNoDataLiteralAsync(request, sourceNoData, cancellationToken)
             .ConfigureAwait(false);
