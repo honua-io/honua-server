@@ -488,6 +488,20 @@ class StoreProfileWorkflowTests(unittest.TestCase):
         self.assertNotIn('continue-on-error', jobs['build-and-push'])
         self.assertNotIn('continue-on-error', jobs['publish-manifests'])
 
+    def test_deploy_trivy_sarif_filters_fixable_high_critical_and_archives_inventory(self):
+        steps = workflow('deploy.yml')['jobs']['build-and-push']['steps']
+        sarif_step = next(step for step in steps if '--format sarif' in step.get('run', ''))
+        self.assertIn('--severity HIGH,CRITICAL', sarif_step['run'])
+        self.assertIn('--ignore-unfixed', sarif_step['run'])
+        inventory_step = next(step for step in steps if '--format json' in step.get('run', ''))
+        self.assertEqual(inventory_step.get('if'), "always() && steps.scan_prep.outcome == 'success'")
+        self.assertIn('--severity HIGH,CRITICAL', inventory_step['run'])
+        self.assertNotIn('--ignore-unfixed', inventory_step['run'])
+        self.assertNotIn('--ignorefile', inventory_step['run'])
+        upload_step = next(step for step in steps if step.get('name') == 'Upload Trivy unfixed-inclusive inventory')
+        self.assertEqual(upload_step['with']['name'], 'trivy-inventory-${{ matrix.image_key }}-${{ matrix.arch }}')
+        self.assertEqual(upload_step['with']['path'], 'trivy-inventory-${{ matrix.image_key }}-${{ matrix.arch }}.json')
+
     def test_nightly_default_tags_and_customer_package_use_aot(self):
         nightly = workflow('nightly-container-build.yml')['jobs']
         executor = nightly['compose-executor']
@@ -550,7 +564,7 @@ class StoreProfileWorkflowTests(unittest.TestCase):
         jobs = workflow('store-image-size.yml')['jobs']
         self.assertNotIn('measure-arm64', jobs, 'ARM64 measurement must reuse the parameterized measure matrix')
         job = jobs['measure']
-        self.assertEqual(job['continue-on-error'], "${{ matrix.compilation == 'aot' && matrix.arch != 'arm64' }}")
+        self.assertNotIn('continue-on-error', job)
         self.assertIn('matrix.arch', job['env']['IMAGE'])
         arm64_leg = next(
             row for row in job['strategy']['matrix']['include']
@@ -564,6 +578,16 @@ class StoreProfileWorkflowTests(unittest.TestCase):
         self.assertEqual(build['with']['platforms'], '${{ matrix.platform }}')
         smoke = next(step for step in job['steps'] if step.get('name') == 'Smoke import format support and rendering')
         self.assertIn('smoke-serving-formats.sh "$IMAGE"', smoke['run'])
+
+    def test_store_measurement_does_not_mask_amd64_aot_failures(self):
+        job = workflow('store-image-size.yml')['jobs']['measure']
+        amd64_aot_leg = next(
+            row for row in job['strategy']['matrix']['include']
+            if row.get('arch') == 'amd64' and row.get('compilation') == 'aot'
+        )
+        self.assertEqual(amd64_aot_leg['profile'], 'postgis')
+        self.assertEqual(amd64_aot_leg['dockerfile'], 'docker/Dockerfile.aot')
+        self.assertNotIn('continue-on-error', job)
 
     def test_nightly_jit_tag_mapping_uses_existing_architecture_tags(self):
         job = workflow('nightly-container-build.yml')['jobs']['manifest-jit']

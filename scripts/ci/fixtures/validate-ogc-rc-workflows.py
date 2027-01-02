@@ -3,9 +3,13 @@
 from pathlib import Path
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import release_bundle_step_harness as bundle_steps
 
 ROOT = Path(__file__).resolve().parents[3]
 WORKFLOWS = ROOT / ".github/workflows"
@@ -41,37 +45,9 @@ Path(option('--results-directory'), trx).write_text(f'<TestRun>\\n{results}{coun
 """
 
 
-def wfs20_step(name):
-    steps = workflow("cite-wfs20-conformance.yml")["jobs"]["wfs20-cite-conformance"]["steps"]
+def common_step(name):
+    steps = workflow("cite-conformance-common.yml")["jobs"]["cite"]["steps"]
     return next(step for step in steps if step.get("name") == name)
-
-
-PASSING_COUNTS = {"Run": 2, "Passed": 2, "Failed": 0, "Skipped": 0, "Ignored": 0}
-
-
-def wfs20_report(status="COMPLIANT", **counts):
-    totals = PASSING_COUNTS | {name.capitalize(): count for name, count in counts.items()}
-    elements = "".join(f"<tests{name}>{count}</tests{name}>" for name, count in totals.items())
-    return f"<report><status>{status}</status>{elements}</report>"
-
-
-def judge_wfs20_report(report):
-    """Run the workflow's analysis and verdict steps; return the verdict exit code and exported values."""
-    with tempfile.TemporaryDirectory() as directory:
-        root = Path(directory)
-        (root / "scripts").symlink_to(ROOT / "scripts")
-        (root / "cite-wfs20-results").mkdir()
-        if report is not None:
-            (root / "cite-wfs20-results" / "cite-compliance-report.xml").write_text(report)
-        exported = root / "github-env"
-        exported.touch()
-        environment = {"PATH": os.environ["PATH"], "GITHUB_ENV": str(exported)}
-        subprocess.run(["bash", "-e", "-c", wfs20_step("Analyze CITE results")["run"]], cwd=root,
-                       env=environment, capture_output=True, check=False)
-        values = dict(line.split("=", 1) for line in exported.read_text().splitlines())
-        verdict = subprocess.run(["bash", "-e", "-c", wfs20_step("Determine workflow success")["run"]], cwd=root,
-                                 env={**environment, **values, "PROFILE": "basic"}, capture_output=True, check=False)
-        return verdict.returncode, values
 
 
 class OgcReleaseCandidateTests(unittest.TestCase):
@@ -81,7 +57,7 @@ class OgcReleaseCandidateTests(unittest.TestCase):
                       "ogc-maps-conformance.yml", "ogc-api-building-block-conformance.yml"))
         calls = workflow("ogc-rc-conformance.yml")["jobs"]
         targets = {job["uses"].split("/")[-1] for job in calls.values()}
-        self.assertEqual(names, targets)
+        self.assertEqual(names - {"cite-classic-conformance.yml"}, targets)
         for name in names:
             with self.subTest(workflow=name):
                 expected_triggers = (
@@ -194,8 +170,8 @@ class OgcReleaseCandidateTests(unittest.TestCase):
                 self.assertEqual(supplied.get("source_sha"), "${{ inputs.source_sha }}")
                 image = "honua_image" if name == "cite-conformance.yml" else "server_image"
                 self.assertEqual(supplied.get(image), "${{ inputs.server_image }}")
-        self.assertEqual(wfs20_step("Pull and verify exact candidate image")["if"], "inputs.server_image != ''")
-        self.assertEqual(wfs20_step("Build Honua Server image")["if"], "inputs.server_image == ''")
+        self.assertEqual(common_step("Pull and retag the release-candidate image")["if"], "inputs.honua-image != ''")
+        self.assertEqual(common_step("Build Honua Server image")["if"], "inputs.honua-image == ''")
         maps_steps = workflow("ogc-maps-conformance.yml")["jobs"]["ogc-maps-conformance"]["steps"]
         maps_pull = next(step for step in maps_steps if step.get("name") == "Pull and verify exact candidate image")
         self.assertEqual(maps_pull["if"], "inputs.server_image != ''")
@@ -205,40 +181,45 @@ class OgcReleaseCandidateTests(unittest.TestCase):
         self.assertEqual(bb_pull["if"], "inputs.server_image != ''")
         self.assertEqual(bb_build["if"], "inputs.server_image == ''")
 
-    def test_wfs20_verdict_requires_every_test_to_run_and_pass(self):
-        self.assertEqual(judge_wfs20_report(wfs20_report())[0], 0)
-        rejected = {
-            "zero-tests": wfs20_report(run=0, passed=0),
-            "failed": wfs20_report(passed=1, failed=1),
-            "skipped": wfs20_report(passed=1, skipped=1),
-            "ignored": wfs20_report(ignored=1),
-            "passed-below-run": wfs20_report(passed=1),
-            "partial": wfs20_report(status="PARTIAL"),
-            "malformed": "<report>",
-            "missing": None,
-        }
-        for name, report in rejected.items():
-            with self.subTest(report=name):
-                self.assertNotEqual(judge_wfs20_report(report)[0], 0)
+    def test_wfs20_uses_common_workflow_and_rc_invokes_each_suite_once(self):
+        wfs_jobs = workflow("cite-wfs20-conformance.yml")["jobs"]
+        self.assertEqual(list(wfs_jobs), ["cite"])
+        wfs_job = wfs_jobs["cite"]
+        self.assertEqual(wfs_job["uses"], "./.github/workflows/cite-conformance-common.yml")
+        self.assertEqual(wfs_job["with"]["runner-script"], "./scripts/conformance/cite/run-cite-wfs20-tests.sh")
+        self.assertEqual(wfs_job["with"]["suite"], "wfs20")
+        wfs_text = (WORKFLOWS / "cite-wfs20-conformance.yml").read_text(encoding="utf-8")
+        self.assertNotIn("CITE_RUNNER_EXIT_CODE=0", wfs_text)
 
-    def test_wfs20_report_text_cannot_add_workflow_environment_values(self):
-        verdict, values = judge_wfs20_report(wfs20_report(status="COMPLIANT\nINJECTED=true"))
-        self.assertNotEqual(verdict, 0)
-        self.assertLessEqual(set(values), {"CITE_GATE_PASSED", "COMPLIANCE_STATUS", "PASSED_TESTS", "TOTAL_TESTS"})
+        common_text = (WORKFLOWS / "cite-conformance-common.yml").read_text(encoding="utf-8")
+        self.assertNotIn("WFS 2.0 still keeps a standalone workflow", common_text)
+        build_args = common_step("Build Honua Server image")["with"]["build-args"]
+        self.assertIn("HONUA_GIT_SHA=${{ inputs.tested-honua-git-sha || github.sha }}", build_args)
+        enforce_if = common_step("Enforce CITE result policy")["if"]
+        self.assertIn("steps.run-suite.outputs.exit_code != '0'", enforce_if)
 
-    def test_wfs20_profile_is_validated_before_any_other_step_and_never_expanded_into_a_script(self):
-        jobs = workflow("cite-wfs20-conformance.yml")["jobs"]
-        steps = jobs["wfs20-cite-conformance"]["steps"]
+        runners = []
+        def collect(name):
+            for job in workflow(name)["jobs"].values():
+                target = job.get("uses", "")
+                if target == "./.github/workflows/cite-conformance-common.yml":
+                    runners.append(job["with"]["runner-script"])
+                    continue
+                if target.startswith("./.github/workflows/"):
+                    collect(target.split("/")[-1])
+        collect("ogc-rc-conformance.yml")
+        self.assertEqual(len(runners), len(set(runners)), f"Duplicate RC CITE runners: {runners}")
+        self.assertIn("./scripts/conformance/cite/run-cite-wfs20-tests.sh", runners)
+
+    def test_common_cite_profile_is_validated_before_other_steps(self):
+        steps = workflow("cite-conformance-common.yml")["jobs"]["cite"]["steps"]
         self.assertEqual(steps[0]["name"], "Validate CITE profile")
         for profile, accepted in (("basic", True), ("transactional", True), ("full", True),
-                                  ("", False), ("basic; true", False), ("basic\nfull", False)):
+                                  ("basic-async", True), ("", False), ("basic; true", False), ("basic\nfull", False)):
             with self.subTest(profile=profile):
                 result = subprocess.run(["bash", "-e", "-c", steps[0]["run"]], capture_output=True, check=False,
                                         env={"PATH": os.environ["PATH"], "CITE_PROFILE": profile})
                 self.assertEqual(result.returncode == 0, accepted)
-        for job in jobs.values():
-            for step in job["steps"]:
-                self.assertNotRegex(step.get("run", ""), r"\$\{\{\s*(matrix|inputs|env)\.")
 
     def test_wfs20_workflow_dispatch_accepts_candidate_image_inputs(self):
         doc = workflow("cite-wfs20-conformance.yml")
@@ -375,6 +356,53 @@ class OgcReleaseCandidateTests(unittest.TestCase):
             self.assertNotEqual(0, subprocess.run(["bash", "-c", gate["run"]], env={**candidate_env, "CANDIDATE_STATUS_FILE": str(Path(directory) / "missing.tsv")}, capture_output=True).returncode)
             status_file.write_text("maps\t1\n")
             self.assertNotEqual(0, subprocess.run(["bash", "-c", gate["run"]], env=candidate_env, capture_output=True).returncode)
+
+    def test_release_bundle_promote_survives_skipped_conformance_and_waits_for_sdk_publishes(self):
+        promote = workflow("release-bundle.yml")["jobs"]["promote"]
+        promote_if = promote["if"]
+        for expected in ("!cancelled()", "needs.aggregate.result == 'success'", "needs.sdk-cut.result == 'success'",
+                         "needs.release-context.outputs.candidate == 'true' && github.event.inputs.promote == 'true'"):
+            self.assertIn(expected, promote_if)
+        downloads = {s.get("with", {}).get("name") for s in promote["steps"]}
+        self.assertTrue({"sdk-publish-evidence", "sdk-evidence"}.issubset(downloads))
+
+        step = next(s for s in promote["steps"] if s.get("name") == "Publish SDKs (real) and retag the RC image as release")
+        self.assertNotIn("gh workflow run", step["run"])
+        self._assert_promote_execution_guards(step["run"])
+
+    def _assert_promote_execution_guards(self, script: str) -> None:
+        ok = bundle_steps.run_promote_step(script, ROOT, bundle_steps.PromoteScenario(channel="ga"))
+        self.assertEqual(0, ok.returncode, ok.stdout + ok.stderr)
+        self.assertEqual(5, len(ok.dispatches))
+        self.assertTrue(all(d["ref"] == "trunk" and "dry_run=false" in d["inputs"] for d in ok.dispatches))
+        self.assertEqual(1, len(ok.docker_calls))
+        self.assertEqual("docker", ok.events[-1]["kind"])
+        self.assertIn("ghcr.io/honua-io/honua-server:latest-jit", ok.docker_calls[0])
+
+        for label, scenario, expected_dispatches in bundle_steps.PROMOTE_FAILURE_CASES:
+            with self.subTest(case=label):
+                res = bundle_steps.run_promote_step(script, ROOT, scenario)
+                self.assertNotEqual(0, res.returncode)
+                self.assertEqual([], res.docker_calls)
+                self.assertEqual(expected_dispatches, len(res.dispatches))
+
+    def test_release_bundle_integration_never_dispatches_raw_sha_ref(self):
+        steps = workflow("release-bundle.yml")["jobs"]["integration"]["steps"]
+        script = next(s for s in steps if s.get("name") == "Run integration lanes against the RC image")["run"]
+        ok = bundle_steps.run_integration_step(script, ROOT, bundle_steps.IntegrationScenario())
+        self.assertEqual(0, ok.returncode, ok.stdout + ok.stderr)
+        self.assertEqual(["server-cite-conformance", "console-admin-integration"], [d["id"] for d in ok.dispatches])
+        self.assertTrue(all(d["ref"] == "trunk" for d in ok.dispatches))
+        self.assertEqual(2, len(ok.integration_evidence))
+
+        trunk_moved = bundle_steps.run_integration_step(script, ROOT, bundle_steps.IntegrationScenario(trunk_sha=bundle_steps.MOVED_SHA))
+        self.assertNotEqual(0, trunk_moved.returncode)
+        self.assertEqual([], trunk_moved.dispatches)
+
+        sha_drift = bundle_steps.run_integration_step(script, ROOT, bundle_steps.INTEGRATION_SHA_DRIFT_SCENARIO)
+        self.assertNotEqual(0, sha_drift.returncode)
+        self.assertEqual(["trunk"], [d["ref"] for d in sha_drift.dispatches])
+        self.assertEqual([], sha_drift.integration_evidence)
 
 
 if __name__ == "__main__":

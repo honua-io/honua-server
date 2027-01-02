@@ -83,7 +83,7 @@ The services directory (`serve.geoservices-root`) lists each service type the se
 
 A service with no visible resource is omitted, except a layerless GPServer the caller is allowed to query. ImageServer is listed only when a raster probe resolves a layer. SceneServer entries are appended only for active registered scenes, and only on an Enterprise license; other editions omit them with no error. An enabled geocoder is listed as GeocodeServer even when the metadata graph is empty. PrintingTools is added to a directory the caller is allowed to see.
 
-A fresh server therefore can show PrintingTools, a seeded geoprocessing service, or a locator before any layer is published. That is not evidence the layer publish landed. `honua services` and `honua layers` are. Set `Geoprocessing:SeedDefaultService=false` (or `HONUA_GEOPROCESSING_SEED_DEFAULT_SERVICE=false`) to skip the seeded GPServer. Directory behavior: [GeoServices REST](../../reference/protocols/geoservices-rest.md).
+A fresh server therefore can show PrintingTools, a seeded geoprocessing service (seeded only into an uninitialized catalog at revision 0; deleting it is permanent and existing catalogs are not re-seeded on restart), or a locator before any layer is published. That is not evidence the layer publish landed. `honua services` and `honua layers` are. Set `Geoprocessing:SeedDefaultService=false` (or `HONUA_GEOPROCESSING_SEED_DEFAULT_SERVICE=false`) to skip initial GPServer seeding. Directory behavior: [GeoServices REST](../../reference/protocols/geoservices-rest.md).
 
 ### OGC API Features, Maps, Tiles, and Coverages
 

@@ -19,7 +19,8 @@ FROM ${DOTNET_RUNTIME_DEPS_IMAGE} AS chiseled-publisher
 # between publisher rebuilds.
 FROM ${DOTNET_SDK_IMAGE} AS chiseled-rootfs
 WORKDIR /src
-COPY docker/runtime/cut-rootfs*.sh docker/runtime/apt-update-retry.sh docker/runtime/
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+COPY docker/runtime/cut-rootfs*.sh docker/runtime/apt-update-retry.sh docker/runtime/install-managed-db-ca.sh docker/runtime/
 # The security pocket indexes Chisel reads (archive for amd64, ports for arm64) are part of
 # the cut's cache key, so a registry-cached cut is redone when Ubuntu publishes a security update.
 ADD https://archive.ubuntu.com/ubuntu/dists/resolute-security/InRelease /tmp/archive-security.InRelease
@@ -27,6 +28,7 @@ ADD https://ports.ubuntu.com/ubuntu-ports/dists/resolute-security/InRelease /tmp
 # hadolint ignore=DL3008
 RUN sh docker/runtime/apt-update-retry.sh && apt-get install -y --no-install-recommends curl ca-certificates file && \
     sh docker/runtime/cut-rootfs.sh /rootfs runtime-deps-extra && \
+    sh docker/runtime/install-managed-db-ca.sh --append /rootfs/etc/ssl/certs/ca-certificates.crt && \
     rm -rf /var/lib/apt/lists/*
 
 FROM scratch AS chiseled-base

@@ -12,11 +12,14 @@ This page is the single fixed-path answer to "what is the current OGC CITE
 pass rate for each protocol on `trunk`?" It exists so that number has one address.
 
 Every row is backed by a run of the CITE Evidence Report workflow. It runs on a
-nightly schedule, on `v*.*.*` release tags, for release candidates, and on manual
-dispatch, and it fails if any suite regresses. Each run uploads a `cite.json`
-receipt naming the server image digest, the source commit and every suite's
-counts. Whether this page is stale is reported in the receipt and as a warning,
-apart from the verdict; the nightly refresh pull request brings it up to date.
+nightly schedule, on `v*.*.*` release tags, for release candidates (on
+`ubuntu-24.04-arm`), and on manual dispatch, and it fails if any suite
+regresses. Each run uploads a `cite.json` receipt naming the server image
+digest, the tested container architecture (`arm64` required for release
+candidates), the source commit, every suite's counts, and documented thin-slice
+scope limitations (such as WCS 2.0 `core`-only scope). Whether this page is
+stale is reported in the receipt and as a warning, apart from the verdict; the
+nightly refresh pull request brings it up to date.
 
 ## Current Per-Protocol Status
 
@@ -93,8 +96,11 @@ GetFeatureInfo, and `application/vnd.ogc.gml` GML FeatureInfo.
   advertised by the `basic` profile and not in scope.
 - **WFS 2.0 `transactional`** — the dedicated TransactionalWFS
   conformance-class leg. Locking is not advertised by this server.
-- **WCS 2.0 `core`** — official ETS core profile, with preflight on
-  `GetCapabilities`, `DescribeCoverage`, and `GetCoverage`.
+- **WCS 2.0 `core`** — official ETS core profile only, with preflight on
+  `GetCapabilities`, `DescribeCoverage`, and `GetCoverage`. Thin-slice
+  exclusions (XML POST/SOAP bindings, GML coverage output, WCPS/processing,
+  scaling, interpolation, range subsetting, CRS extension beyond native CRS, and
+  EO-WCS) are not exercised and are recorded in `cite.json`.
 - **WPS 2.0 `basic-async`** — official ETS Basic and Asynchronous conformance
   classes against the canonical process/job runtime.
 - **WMS 1.1.1 / 1.3 `default`** — the official ETS default profiles.

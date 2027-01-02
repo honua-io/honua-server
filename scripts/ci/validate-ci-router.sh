@@ -87,6 +87,7 @@ if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture ci-fixture-zarr-plan-explain-tests "${PYTHON_BIN}" scripts/ci/fixtures/validate_zarr_plan_explain.py --test
   run_fixture ci-generate-capability-concepts "${PYTHON_BIN}" scripts/ci/generate-capability-concepts.test.py
   run_fixture ci-gp-kind-lifecycle-matrix "${PYTHON_BIN}" scripts/ci/gp-kind-lifecycle-matrix.test.py
+  run_fixture ci-layer-execution-proof-receipt "${PYTHON_BIN}" scripts/ci/test_layer_execution_proof_receipt.py
   run_fixture ci-review-paths "${PYTHON_BIN}" scripts/ci/review_paths.test.py
   run_fixture ci-multi-project-shard "${PYTHON_BIN}" scripts/ci/test-multi-project-shard.py
   run_fixture ci-shard-projects "${PYTHON_BIN}" scripts/ci/test-shard-projects.py

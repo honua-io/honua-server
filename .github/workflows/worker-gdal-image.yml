@@ -81,7 +81,7 @@ permissions:
 
 concurrency:
   group: worker-gdal-image-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   publication-contract:

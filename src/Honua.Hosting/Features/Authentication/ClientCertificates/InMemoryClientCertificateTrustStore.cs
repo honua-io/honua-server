@@ -6,7 +6,8 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Infrastructure.Authentication.ClientCertificates;
 
-internal sealed class InMemoryClientCertificateTrustStore : IClientCertificateTrustStore
+internal sealed class InMemoryClientCertificateTrustStore
+    : IClientCertificateTrustStore, IClientCertificateTrustSnapshot
 {
     private readonly ConcurrentDictionary<string, ClientCertificateTrustProfile> _profiles =
         new(StringComparer.OrdinalIgnoreCase);
@@ -22,20 +23,20 @@ internal sealed class InMemoryClientCertificateTrustStore : IClientCertificateTr
         }
     }
 
-    public Task<IReadOnlyList<ClientCertificateTrustProfile>> ListProfilesAsync(
-        string? environmentId = null,
-        CancellationToken cancellationToken = default)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        IReadOnlyList<ClientCertificateTrustProfile> profiles = _profiles.Values
+    public IReadOnlyList<ClientCertificateTrustProfile> GetCurrentProfiles(string? environmentId = null)
+        => _profiles.Values
             .Where(profile => string.IsNullOrWhiteSpace(environmentId) ||
                 string.Equals(profile.EnvironmentId, environmentId, StringComparison.OrdinalIgnoreCase))
             .OrderBy(static profile => profile.EnvironmentId, StringComparer.OrdinalIgnoreCase)
             .ThenBy(static profile => profile.ProfileId, StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
-        return Task.FromResult(profiles);
+    public Task<IReadOnlyList<ClientCertificateTrustProfile>> ListProfilesAsync(
+        string? environmentId = null,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(GetCurrentProfiles(environmentId));
     }
 
     public Task<ClientCertificateTrustProfile?> GetProfileAsync(

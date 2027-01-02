@@ -22,7 +22,7 @@ using Microsoft.Extensions.Options;
 namespace Honua.Server.Tests.Infrastructure.Authentication;
 
 [Protocol(TestProtocols.Admin)]
-public sealed class ClientCertificateTlsObservationTests
+public sealed partial class ClientCertificateTlsObservationTests
 {
     [UnitTest]
     public void DefaultValidation_ValidCertificate_RemainsAcceptedWithoutRejectionLog()
@@ -174,12 +174,190 @@ public sealed class ClientCertificateTlsObservationTests
         ((X509ChainStatusFlags)fields["ChainStatus"]!).Should().HaveFlag(X509ChainStatusFlags.NotTimeValid);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.SecurityTesting)]
+    public void ProductionHost_PrivateCaInCustomTrustAnchorCertificates_AcceptsChainOnlyErrorAndProceedsToValidator()
+    {
+        using var caKey = RSA.Create(2048);
+        using var privateCa = CreateCertificateAuthority("CN=Honua Private Test CA", caKey);
+        var issuer = new CertificateIssuer(privateCa, caKey);
+        var now = DateTimeOffset.UtcNow;
+        using var validLeaf = IssueSignedLeaf("CN=Honua Private Leaf", issuer, now.AddDays(5));
+        using var expiredLeaf = IssueSignedLeaf("CN=Honua Expired Leaf", issuer, now.AddDays(-1));
+        using var untrustedLeaf = CreateCertificate(expired: false);
+        var logger = new RecordingLogger();
+
+        using var factory = new TestWebApplicationFactory().WithWebHostBuilder(builder =>
+        {
+            ConfigurePrivateCaMtls(builder, privateCa);
+            builder.ConfigureTestServices(services => services.Replace(
+                ServiceDescriptor.Singleton<ILoggerFactory>(new ObservationLoggerFactory(logger))));
+        });
+        var applied = CaptureProductionHttpsOptions(factory.Services);
+
+        using var osChain = BuildOsChain(validLeaf);
+        applied.ClientCertificateValidation!(validLeaf, osChain, SslPolicyErrors.RemoteCertificateChainErrors)
+            .Should().BeTrue("a valid leaf signed by CustomTrustAnchorCertificates must reach ClientCertificateValidator");
+        logger.Events.Should().BeEmpty();
+
+        using var untrustedChain = BuildOsChain(untrustedLeaf);
+        applied.ClientCertificateValidation(untrustedLeaf, untrustedChain, SslPolicyErrors.RemoteCertificateChainErrors)
+            .Should().BeFalse("a leaf outside CustomTrustAnchorCertificates must still fail the TLS handshake");
+        using var expiredChain = BuildOsChain(expiredLeaf);
+        applied.ClientCertificateValidation(expiredLeaf, expiredChain, SslPolicyErrors.RemoteCertificateChainErrors)
+            .Should().BeFalse("an expired leaf from a custom trust anchor must still fail the TLS handshake");
+    }
+
+    [UnitTest]
+    public void CustomAnchors_WrongEnvironmentOrDisabledProfile_RemainsRejected()
+    {
+        using var caKey = RSA.Create(2048);
+        using var privateCa = CreateCertificateAuthority("CN=Honua Isolated CA", caKey);
+        using var validLeaf = IssueSignedLeaf("CN=Honua Isolated Leaf", new CertificateIssuer(privateCa, caKey),
+            DateTimeOffset.UtcNow.AddDays(5));
+        using var osChain = BuildOsChain(validLeaf);
+        var pem = privateCa.ExportCertificatePem();
+        var options = ConfigureWithCustomProfiles(
+            new ClientCertificateTrustProfileOptions
+            {
+                ProfileId = "staging-only",
+                EnvironmentId = "staging",
+                Enabled = true,
+                CustomTrustAnchorCertificates = [pem],
+            },
+            new ClientCertificateTrustProfileOptions
+            {
+                ProfileId = "disabled-prod",
+                EnvironmentId = "prod",
+                Enabled = false,
+                CustomTrustAnchorCertificates = [pem],
+            });
+
+        options.ClientCertificateValidation!(validLeaf, osChain, SslPolicyErrors.RemoteCertificateChainErrors)
+            .Should().BeFalse();
+    }
+
+    [UnitTest]
+    public void CustomAnchors_NonChainPolicyError_RemainsRejected()
+    {
+        using var caKey = RSA.Create(2048);
+        using var privateCa = CreateCertificateAuthority("CN=Honua Policy Error CA", caKey);
+        using var validLeaf = IssueSignedLeaf("CN=Honua Policy Error Leaf", new CertificateIssuer(privateCa, caKey),
+            DateTimeOffset.UtcNow.AddDays(5));
+        using var osChain = BuildOsChain(validLeaf);
+        var options = ConfigureWithCustomProfiles(new ClientCertificateTrustProfileOptions
+        {
+            ProfileId = "prod-ca",
+            EnvironmentId = "prod",
+            Enabled = true,
+            CustomTrustAnchorCertificates = [privateCa.ExportCertificatePem()],
+        });
+
+        options.ClientCertificateValidation!(validLeaf, osChain, SslPolicyErrors.RemoteCertificateNameMismatch)
+            .Should().BeFalse();
+    }
+
+    private static HttpsConnectionAdapterOptions ConfigureWithCustomProfiles(
+        params ClientCertificateTrustProfileOptions[] profiles)
+    {
+        var monitor = new StaticOptionsMonitor(new ClientCertificateAuthenticationOptions
+        {
+            Mode = ClientCertificateAuthenticationMode.Optional,
+            EnvironmentId = "prod",
+            TrustProfiles = profiles,
+        });
+        var options = new HttpsConnectionAdapterOptions { ClientCertificateMode = ClientCertificateMode.AllowCertificate };
+        ClientCertificateTlsObservation.Configure(options, new RecordingLogger(),
+            new ClientCertificateTlsValidationContext(monitor));
+        return options;
+    }
+
+    private static void ConfigurePrivateCaMtls(IWebHostBuilder builder, X509Certificate2 privateCa)
+    {
+        builder.UseSetting("Authentication:ClientCertificates:Mode", "Optional");
+        builder.UseSetting("Authentication:ClientCertificates:EnvironmentId", "default");
+        builder.UseSetting("Authentication:ClientCertificates:TrustProfiles:0:ProfileId", "private-ca-tls");
+        builder.UseSetting("Authentication:ClientCertificates:TrustProfiles:0:EnvironmentId", "default");
+        builder.UseSetting("Authentication:ClientCertificates:TrustProfiles:0:Enabled", "true");
+        builder.UseSetting("Authentication:ClientCertificates:TrustProfiles:0:RequireChainTrust", "true");
+        builder.UseSetting("Authentication:ClientCertificates:TrustProfiles:0:AcceptedIssuerSubjects:0", privateCa.Subject);
+        builder.UseSetting("Authentication:ClientCertificates:TrustProfiles:0:CustomTrustAnchorCertificates:0",
+            privateCa.ExportCertificatePem());
+        builder.UseSetting("Authentication:ClientCertificates:TrustProfiles:0:AllowedSanTypes:0", "SanUri");
+        builder.UseSetting("Authentication:ClientCertificates:TrustProfiles:0:PrincipalMappings:0:MappingId", "admin-map");
+        builder.UseSetting("Authentication:ClientCertificates:TrustProfiles:0:PrincipalMappings:0:MatchType", "SanUri");
+        builder.UseSetting("Authentication:ClientCertificates:TrustProfiles:0:PrincipalMappings:0:MatchValue",
+            "spiffe://honua/default/admin");
+        builder.UseSetting("Authentication:ClientCertificates:TrustProfiles:0:PrincipalMappings:0:PrincipalId", "private-admin");
+        builder.UseSetting("Authentication:ClientCertificates:TrustProfiles:0:PrincipalMappings:0:Roles:0", "admin");
+    }
+
+    private static HttpsConnectionAdapterOptions CaptureProductionHttpsOptions(IServiceProvider services)
+    {
+        var options = services.GetRequiredService<IOptions<KestrelServerOptions>>().Value;
+        using var serverCertificate = CreateCertificate(expired: false);
+        HttpsConnectionAdapterOptions? applied = null;
+        options.Listen(IPAddress.Loopback, 0, endpoint => endpoint.UseHttps(https =>
+        {
+            applied = https;
+            https.ServerCertificate = serverCertificate;
+        }));
+        applied.Should().NotBeNull();
+        applied!.ClientCertificateValidation.Should().NotBeNull();
+        return applied;
+    }
+
+    private static X509Chain BuildOsChain(X509Certificate2 leaf)
+    {
+        var chain = new X509Chain();
+        chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+        chain.ChainPolicy.DisableCertificateDownloads = true;
+        chain.Build(leaf);
+        return chain;
+    }
+
+    private static X509Certificate2 CreateCertificateAuthority(string subject, RSA caKey)
+    {
+        var request = new CertificateRequest(subject, caKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(
+            X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
+        var now = DateTimeOffset.UtcNow;
+        return request.CreateSelfSigned(now.AddDays(-2), now.AddDays(30));
+    }
+
+    private readonly record struct CertificateIssuer(X509Certificate2 Certificate, RSA Key);
+
+    private static X509Certificate2 IssueSignedLeaf(
+        string subject,
+        CertificateIssuer issuer,
+        DateTimeOffset notAfter)
+    {
+        using var leafKey = RSA.Create(2048);
+        var request = new CertificateRequest(subject, leafKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
+        var notBefore = notAfter.AddDays(-6);
+        var serial = RandomNumberGenerator.GetBytes(16);
+        using var signed = request.Create(issuer.Certificate.SubjectName, X509SignatureGenerator.CreateForRSA(
+            issuer.Key, RSASignaturePadding.Pkcs1), notBefore, notAfter, serial);
+        return signed.CopyWithPrivateKey(leafKey);
+    }
+
     private sealed class ObservationLoggerFactory(RecordingLogger logger) : ILoggerFactory
     {
         public ILogger CreateLogger(string categoryName) => categoryName == "Honua.ClientCertificateTls"
             ? logger : NullLogger.Instance;
         public void AddProvider(ILoggerProvider provider) { }
         public void Dispose() { }
+    }
+
+    private sealed class StaticOptionsMonitor(ClientCertificateAuthenticationOptions currentValue)
+        : IOptionsMonitor<ClientCertificateAuthenticationOptions>
+    {
+        public ClientCertificateAuthenticationOptions CurrentValue { get; } = currentValue;
+        public ClientCertificateAuthenticationOptions Get(string? name) => CurrentValue;
+        public IDisposable? OnChange(Action<ClientCertificateAuthenticationOptions, string?> listener) => null;
     }
 
     private static HttpsConnectionAdapterOptions Configure(ILogger logger)

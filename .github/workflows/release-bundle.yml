@@ -311,14 +311,28 @@ jobs:
               continue
             fi
             # --ref names the branch/tag holding the workflow IN THE TARGET REPO.
-            # Same-repo suites use the candidate SHA; cross-repo suites must use the
-            # target repo's default branch (the candidate is pinned via the image input).
+            # GitHub workflow dispatch requires a branch or tag name (never a raw
+            # commit SHA), so same-repo suites dispatch trunk and verify headSha.
             dispatch_ref="trunk"
-            [ "$repo" = "${CURRENT_REPOSITORY}" ] && dispatch_ref="${CURRENT_SHA}"
+            if [ "$repo" = "${CURRENT_REPOSITORY}" ]; then
+              trunk_sha="$(gh api "repos/${CURRENT_REPOSITORY}/commits/${dispatch_ref}" --jq '.sha')"
+              if [ "$trunk_sha" != "${CURRENT_SHA}" ]; then
+                echo "::error::Cannot dispatch same-repo suite ${id}: ${dispatch_ref} moved to ${trunk_sha} (expected ${CURRENT_SHA})."
+                exit 1
+              fi
+            fi
             args=(--id "$id" --repo "$repo" --workflow "$(basename "$wf")" --ref "$dispatch_ref"
               --expected-image "$image" --image-input "$input")
             [ -n "$input" ] && args+=(--input "${input}=${image}")
-            ./scripts/release/dispatch-and-wait.sh "${args[@]}" >> artifacts/release/integration-evidence.ndjson
+            suite_result="$(./scripts/release/dispatch-and-wait.sh "${args[@]}")"
+            if [ "$repo" = "${CURRENT_REPOSITORY}" ]; then
+              dispatched_sha="$(jq -r '.headSha // ""' <<<"$suite_result")"
+              if [ "$dispatched_sha" != "${CURRENT_SHA}" ]; then
+                echo "::error::Same-repo suite ${id} ran at ${dispatched_sha:-<missing>} instead of candidate ${CURRENT_SHA}."
+                exit 1
+              fi
+            fi
+            printf '%s\n' "$suite_result" >> artifacts/release/integration-evidence.ndjson
           done
           echo "Collected integration evidence:"; cat artifacts/release/integration-evidence.ndjson
       - name: Upload integration evidence
@@ -351,6 +365,7 @@ jobs:
           image="${ref}@${digest}"
           mkdir -p artifacts/release
           : > artifacts/release/sdk-evidence.ndjson
+          : > artifacts/release/sdk-publish-evidence.ndjson
           jq -c '.sdk[]' eng/release/bundle-suites.v1.json | while read -r entry; do
             id="$(jq -r '.id' <<<"$entry")"
             repo="$(jq -r '.owningRepo' <<<"$entry")"
@@ -367,6 +382,11 @@ jobs:
                 echo "::error::SDK dry-run publish ${id} did not succeed: ${pub_result}"
                 exit 1
               }
+              jq -e '(.headSha // "") | test("^[a-f0-9]{40}$")' <<<"$pub_result" >/dev/null || {
+                echo "::error::SDK dry-run publish ${id} missing valid headSha: ${pub_result}"
+                exit 1
+              }
+              printf '%s\n' "$pub_result" >> artifacts/release/sdk-publish-evidence.ndjson
             fi
             # Compat evidence pinned to the RC image, when the suite supports it.
             if [ -n "$compat" ] && [ "$pending" != "true" ]; then
@@ -379,11 +399,18 @@ jobs:
             fi
           done
           echo "Collected SDK evidence:"; cat artifacts/release/sdk-evidence.ndjson
+          echo "Collected SDK publish evidence:"; cat artifacts/release/sdk-publish-evidence.ndjson
       - name: Upload SDK evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sdk-evidence
           path: artifacts/release/sdk-evidence.ndjson
+          if-no-files-found: error
+      - name: Upload SDK publish evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sdk-publish-evidence
+          path: artifacts/release/sdk-publish-evidence.ndjson
           if-no-files-found: error
 
   realtime-preview-qualification:
@@ -457,6 +484,10 @@ jobs:
         if: ${{ needs.sdk-cut.result == 'success' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: sdk-evidence, path: artifacts/release/downloads }
+      - name: Download SDK publish evidence
+        if: ${{ needs.sdk-cut.result == 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: sdk-publish-evidence, path: artifacts/release/downloads }
       - name: Assemble evidence -> manifest -> scoreboard bundle
         id: validate
         env:
@@ -518,14 +549,20 @@ jobs:
 
   promote:
     name: Promote (publish SDKs + retag image)
-    needs: [release-context, rc-image, aggregate]
-    if: ${{ needs.release-context.outputs.candidate == 'true' && github.event.inputs.promote == 'true' && needs.aggregate.outputs.verdict == 'pass' }}
+    needs: [release-context, rc-image, sdk-cut, aggregate]
+    if: ${{ github.event_name == 'workflow_dispatch' && !cancelled() && needs.release-context.result == 'success' && needs.rc-image.result == 'success' && needs.sdk-cut.result == 'success' && needs.aggregate.result == 'success' && needs.release-context.outputs.candidate == 'true' && github.event.inputs.promote == 'true' && needs.aggregate.outputs.verdict == 'pass' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 120
     environment: release-promote
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Download SDK evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: sdk-evidence, path: artifacts/release/downloads }
+      - name: Download SDK publish evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: sdk-publish-evidence, path: artifacts/release/downloads }
       - name: Log in to GHCR (retag needs registry write auth)
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
@@ -543,26 +580,65 @@ jobs:
           set -euo pipefail
           echo "Promoting ${RELEASE_ID} (verdict=pass)."
           # Real SDK publishes (dry_run=false) — gated behind the protected environment.
-          jq -c '.sdk[]' eng/release/bundle-suites.v1.json | while read -r entry; do
+          sdk_entries="$(jq -c '.sdk[]' eng/release/bundle-suites.v1.json)"
+          declare -a publish_queue=()
+          while IFS= read -r entry; do
+            [ -n "$entry" ] || continue
+            id="$(jq -r '.id' <<<"$entry")"
             repo="$(jq -r '.owningRepo' <<<"$entry")"
             pub="$(jq -r '.publishWorkflow // ""' <<<"$entry")"
+            compat="$(jq -r '.compatWorkflow // ""' <<<"$entry")"
+            pending="$(jq -r '.refactorPending // false' <<<"$entry")"
             case "${repo}:${pub}" in
-              honua-io/honua-sdk-dotnet:publish-dotnet-sdk.yml)
-                gh workflow run publish-dotnet-sdk.yml -R honua-io/honua-sdk-dotnet --ref trunk -f dry_run=false ;;
-              honua-io/honua-sdk-js:publish-js-sdk.yml)
-                gh workflow run publish-js-sdk.yml -R honua-io/honua-sdk-js --ref trunk -f dry_run=false ;;
-              honua-io/honua-sdk-python:publish-python-sdk.yml)
-                gh workflow run publish-python-sdk.yml -R honua-io/honua-sdk-python --ref trunk -f dry_run=false ;;
-              honua-io/honua-mobile:publish-dotnet-mobile.yml)
-                gh workflow run publish-dotnet-mobile.yml -R honua-io/honua-mobile --ref trunk -f dry_run=false ;;
+              honua-io/honua-sdk-dotnet:publish-dotnet-sdk.yml|\
+              honua-io/honua-sdk-js:publish-js-sdk.yml|\
+              honua-io/honua-sdk-python:publish-python-sdk.yml|\
+              honua-io/honua-mobile:publish-dotnet-mobile.yml|\
               honua-io/geospatial-grpc:publish-dotnet-protocol.yml)
-                gh workflow run publish-dotnet-protocol.yml -R honua-io/geospatial-grpc --ref trunk -f dry_run=false ;;
-              :)
                 ;;
+              :)
+                continue ;;
               *)
                 echo "::error::Unallowlisted SDK publish workflow ${repo}:${pub}"
                 exit 1 ;;
             esac
+            expected_pub_sha="$(jq -rs --arg id "${id}-publish" 'map(select(.id == $id)) | if length == 1 then .[0].headSha // "" else "" end' artifacts/release/downloads/sdk-publish-evidence.ndjson)"
+            if [[ ! "$expected_pub_sha" =~ ^[a-f0-9]{40}$ ]]; then
+              echo "::error::Missing or ambiguous validated publish headSha for ${id}."
+              exit 1
+            fi
+            if [ -n "$compat" ] && [ "$pending" != "true" ]; then
+              expected_compat_sha="$(jq -rs --arg id "$id" 'map(select(.id == $id)) | if length == 1 then .[0].headSha // "" else "" end' artifacts/release/downloads/sdk-evidence.ndjson)"
+              if [ "$expected_compat_sha" != "$expected_pub_sha" ]; then
+                echo "::error::SDK ${id} compat headSha (${expected_compat_sha:-<missing>}) does not match dry-run publish headSha (${expected_pub_sha})."
+                exit 1
+              fi
+            fi
+            current_trunk_sha="$(gh api "repos/${repo}/commits/trunk" --jq '.sha')"
+            if [ "$current_trunk_sha" != "$expected_pub_sha" ]; then
+              echo "::error::Refusing to publish ${repo}: trunk moved to ${current_trunk_sha} after evidence was collected at ${expected_pub_sha}."
+              exit 1
+            fi
+            publish_queue+=("${id}|${repo}|${pub}|${expected_pub_sha}")
+          done <<< "$sdk_entries"
+          if [ "${#publish_queue[@]}" -eq 0 ]; then
+            echo "::error::No SDK publish entries found in eng/release/bundle-suites.v1.json."
+            exit 1
+          fi
+          for spec in "${publish_queue[@]}"; do
+            IFS='|' read -r id repo pub expected_pub_sha <<< "$spec"
+            pub_result="$(./scripts/release/dispatch-and-wait.sh --id "${id}-promote" --repo "$repo" \
+              --workflow "$pub" --ref trunk --input dry_run=false)"
+            echo "SDK publish ${id}: ${pub_result}"
+            jq -e '.conclusion == "success"' <<<"$pub_result" >/dev/null || {
+              echo "::error::SDK publish ${id} did not succeed: ${pub_result}"
+              exit 1
+            }
+            published_sha="$(jq -r '.headSha // ""' <<<"$pub_result")"
+            if [ "$published_sha" != "$expected_pub_sha" ]; then
+              echo "::error::SDK publish ${id} ran at ${published_sha:-<missing>} instead of validated headSha ${expected_pub_sha}."
+              exit 1
+            fi
           done
           # Promote the verified JIT image to explicit -jit channel tags only;
           # canonical unsuffixed GA tags (:latest, :latest-aot) are promoted

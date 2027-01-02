@@ -42,7 +42,7 @@ permissions:
 
 concurrency:
   group: worker-nvidia-geoai-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   harness-unit-tests:
@@ -80,8 +80,14 @@ jobs:
           grep -Eq '^ARG GEONEMO_GIT_SHA=[0-9a-f]{40}$' docker/worker-nvidia-geoai/Dockerfile
           grep -Eq '^ARG CLAY_SOURCE_SHA=[0-9a-f]{40}$' docker/worker-nvidia-geoai/Dockerfile
           grep -Eq '^ARG HONUA_NVIDIA_PACKS_SHA=[0-9a-f]{40}$' docker/worker-nvidia-geoai/Dockerfile
-          ! grep -Eq 'GEONEMO_GIT_REF=main' docker/worker-nvidia-geoai/Dockerfile
-          ! grep -Eq '">=' docker/worker-nvidia-geoai/Dockerfile
+          if grep -Eq 'GEONEMO_GIT_REF=main' docker/worker-nvidia-geoai/Dockerfile; then
+            echo '::error::docker/worker-nvidia-geoai/Dockerfile must not reference GEONEMO_GIT_REF=main'
+            exit 1
+          fi
+          if grep -Eq '"[^"]*>=' docker/worker-nvidia-geoai/Dockerfile; then
+            echo '::error::docker/worker-nvidia-geoai/Dockerfile must not use unpinned >= package specifiers'
+            exit 1
+          fi
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
@@ -136,6 +142,7 @@ jobs:
           format: sarif
           output: trivy-worker-nvidia-geoai.sarif
           severity: CRITICAL,HIGH
+          limit-severities-for-sarif: true
           ignore-unfixed: true
           exit-code: '0'
 

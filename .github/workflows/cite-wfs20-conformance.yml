@@ -1,7 +1,6 @@
 name: WFS 2.0 CITE Conformance Tests
 
 on:
-  # Manual trigger for on-demand testing
   workflow_dispatch:
     inputs:
       profile:
@@ -10,9 +9,9 @@ on:
         default: 'basic'
         type: choice
         options:
-        - basic
-        - transactional
-        - full
+          - basic
+          - transactional
+          - full
       server_image:
         description: 'Optional immutable GHCR server image digest to test'
         required: false
@@ -24,7 +23,6 @@ on:
         type: string
         default: ''
 
-  # Invoked by the release-candidate qualification workflow.
   workflow_call:
     inputs:
       profile:
@@ -42,324 +40,22 @@ on:
 
 permissions:
   contents: read
-  packages: read
-  actions: read
-  checks: write
-
-env:
-  CITE_PROFILE: ${{ inputs.profile || 'basic' }}
+  packages: write
 
 jobs:
-  wfs20-cite-conformance:
-    name: WFS 2.0 CITE Conformance
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    permissions:
-      contents: read
-      packages: write
-      actions: read
-      checks: write
-
-    strategy:
-      fail-fast: false
-      matrix:
-        profile:
-          - ${{ inputs.profile || 'basic' }}
-
-    steps:
-    - name: Validate CITE profile
-      run: |
-        [[ "$CITE_PROFILE" =~ ^(basic|transactional|full)$ ]] || {
-          echo "::error::profile must be basic, transactional or full"; exit 1;
-        }
-
-    - name: Checkout repository
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        fetch-depth: 0
-
-    - name: Set up Docker Buildx
-      uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-    - name: Log in to GHCR for build cache
-      uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-      with:
-        registry: ghcr.io
-        username: ${{ github.actor }}
-        password: ${{ secrets.GITHUB_TOKEN }}
-
-    - name: Free disk space for CITE Team Engine
-      run: |
-        # Free up space for CITE Team Engine and related containers
-        sudo rm -rf /usr/local/.ghcup
-        sudo rm -rf /opt/pipx
-        sudo rm -rf /usr/share/dotnet
-        sudo rm -rf /opt/ghc
-        sudo rm -rf /usr/local/share/boost
-        sudo rm -rf /usr/local/lib/android
-        sudo rm -rf /usr/share/swift
-        sudo apt-get autoremove -y
-        sudo apt-get clean
-        docker system prune -af
-        df -h
-
-    - name: Install system dependencies
-      run: |
-        # Install xmlstarlet for parsing CITE XML results
-        sudo apt-get update
-        sudo apt-get install -y xmlstarlet curl
-
-    - name: Log system information
-      run: |
-        echo "Runner OS: ${{ runner.os }}"
-        echo "Runner architecture: ${{ runner.arch }}"
-        echo "Available disk space:"
-        df -h
-        echo "Available memory:"
-        free -h
-        echo "Docker version:"
-        docker --version
-        docker-compose --version || docker compose version
-        echo "CITE Profile: ${CITE_PROFILE}"
-
-    - name: Pull and verify exact candidate image
-      if: inputs.server_image != ''
-      env:
-        SERVER_IMAGE: ${{ inputs.server_image }}
-        SOURCE_SHA: ${{ inputs.source_sha }}
-        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      run: scripts/conformance/cite/pull-candidate-image.sh
-
-    - name: Checkout candidate migration manifest
-      if: inputs.server_image != ''
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        ref: ${{ inputs.source_sha }}
-        path: .cite-source
-
-    - name: Select candidate migration manifest
-      if: inputs.server_image != ''
-      run: echo "HONUA_CITE_MIGRATIONS_DIR=$GITHUB_WORKSPACE/.cite-source/src/Honua.Server/Migrations" >> "$GITHUB_ENV"
-
-    - name: Build Honua Server image
-      if: inputs.server_image == ''
-      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-      with:
-        context: .
-        file: ./Dockerfile
-        push: false
-        load: true
-        tags: honua-server:latest
-        secrets: |
-          github_actor=${{ github.actor }}
-          github_token=${{ secrets.GITHUB_TOKEN }}
-        cache-from: type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-jit-amd64
-        cache-to: ${{ github.ref == 'refs/heads/trunk' && 'type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-jit-amd64,mode=max' || '' }}
-        # buildx defaults to attaching provenance/SBOM attestations, which
-        # produce an OCI image index (manifest list). The docker exporter
-        # used by `load: true` cannot export a manifest list, so the build
-        # fails with "docker exporter does not currently support exporting
-        # manifest lists". Disable inline attestations to keep a single-image
-        # output that loads into the local daemon for the CITE run. The SPDX
-        # SBOM is still captured by the anchore/sbom-action step below.
-        provenance: false
-        sbom: false
-
-    # Capture SPDX SBOM alongside CITE WFS 2.0 evidence so conformance
-    # artifacts are reproducible to a known component list.
-    - name: Generate SBOM (SPDX JSON) for honua-server:latest
-      uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
-      with:
-        image: honua-server:latest
-        format: spdx-json
-        output-file: sbom-honua-server-cite-wfs20-${{ matrix.profile }}.spdx.json
-        artifact-name: sbom-honua-server-cite-wfs20-${{ matrix.profile }}.spdx.json
-        upload-artifact: true
-        upload-release-assets: false
-
-    - name: Pre-pull CITE images
-      run: |
-        echo "Pre-pulling OGC CITE Team Engine images..."
-        docker pull ogccite/ets-wfs20:latest
-        docker pull postgis/postgis:15-3.3
-        docker pull curlimages/curl:8.5.0
-
-    - name: Verify CITE infrastructure
-      run: |
-        echo "Verifying CITE testing infrastructure..."
-
-        # Verify Docker Compose file exists
-        if [ ! -f "docker/cite/wfs20/compose.yml" ]; then
-          echo "❌ CITE Docker Compose file missing"
-          exit 1
-        fi
-
-        # Verify CITE scripts exist
-        if [ ! -f "docker/cite/shared/scripts/execute-wfs20-tests.sh" ]; then
-          echo "❌ CITE execution script missing"
-          exit 1
-        fi
-
-        # Verify test data exists
-        if [ ! -f "docker/cite/shared/test-data/01-init-cite-test-data.sql" ]; then
-          echo "❌ CITE test data missing"
-          exit 1
-        fi
-
-        # Make CITE scripts executable
-        chmod +x scripts/conformance/cite/run-cite-wfs20-tests.sh
-        chmod +x docker/cite/shared/scripts/execute-wfs20-tests.sh
-
-        echo "✅ CITE infrastructure verified"
-
-    - name: Execute WFS 2.0 CITE conformance tests
-      env:
-        HONUA_CITE_SKIP_BUILD: 'true'
-        HONUA_CITE_TESTED_GIT_SHA: ${{ inputs.server_image != '' && inputs.source_sha || github.sha }}
-      run: |
-        echo "Executing OGC WFS 2.0 CITE conformance tests..."
-        echo "Profile: ${CITE_PROFILE}"
-        echo "Expected duration: 15-45 minutes"
-
-        # Run CITE tests with verbose output
-        ./scripts/conformance/cite/run-cite-wfs20-tests.sh \
-          --profile "${CITE_PROFILE}" \
-          --verbose \
-          --no-cleanup
-
-    - name: Analyze CITE results
-      if: always()
-      run: |
-        source scripts/conformance/cite/lib/cite-result-gate.sh
-        CITE_RUNNER_EXIT_CODE=0 TOTAL_TESTS=0 PASSED_TESTS=0 FAILED_TESTS=0 SKIPPED_TESTS=0 CANTTELL_TESTS=0
-        cite_parse_legacy_results cite-wfs20-results wfs20
-        cite_print_parsed_summary cite-wfs20-results
-        CITE_GATE_PASSED=false
-        if cite_gate_passed && [[ "$COMPLIANCE_STATUS" == "COMPLIANT" ]]; then
-          CITE_GATE_PASSED=true
-        fi
-        {
-          echo "CITE_GATE_PASSED=${CITE_GATE_PASSED}"
-          echo "COMPLIANCE_STATUS=${COMPLIANCE_STATUS}"
-          echo "PASSED_TESTS=${PASSED_TESTS}"
-          echo "TOTAL_TESTS=${TOTAL_TESTS}"
-        } >> "$GITHUB_ENV"
-
-    - name: Upload CITE test artifacts
-      if: always()
-      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-      with:
-        name: wfs20-cite-results-${{ matrix.profile }}-${{ github.run_number }}
-        path: cite-wfs20-results/
-        retention-days: 30
-        if-no-files-found: warn
-
-    - name: Generate compliance report comment
-      if: always()
-      env:
-        PROFILE: ${{ matrix.profile }}
-        COMPLIANCE_STATUS: ${{ env.COMPLIANCE_STATUS }}
-        PASSED_TESTS: ${{ env.PASSED_TESTS }}
-        TOTAL_TESTS: ${{ env.TOTAL_TESTS }}
-      run: |
-        echo "Generating WFS 2.0 CITE compliance report for PR comments..."
-
-        if [[ "${COMPLIANCE_STATUS}" == "COMPLIANT" ]]; then
-          STATUS_LINE="🎉 **FULL CITE COMPLIANCE ACHIEVED!**"
-        elif [[ "${COMPLIANCE_STATUS}" == "PARTIAL" ]]; then
-          STATUS_LINE="⚠️ **Partial Compliance** - Core functionality works"
-        elif [[ "${COMPLIANCE_STATUS}" == "NON_COMPLIANT" ]]; then
-          STATUS_LINE="❌ **Non-Compliant** - Implementation issues detected"
-        else
-          STATUS_LINE="⚙️ **Status Unknown** - Test execution may have failed"
-        fi
-
-        # Create a summary for PR comments
-        cat > cite-comment-summary.md << EOF
-        ## 🧪 WFS 2.0 CITE Conformance Results
-
-        **Profile:** ${PROFILE}
-        **Status:** ${COMPLIANCE_STATUS}
-        **Tests:** ${PASSED_TESTS}/${TOTAL_TESTS} passed
-
-        ${STATUS_LINE}
-
-        **Test Environment:**
-        - OGC CITE Team Engine: ets-wfs20
-        - Test Data: PostGIS with sample geometries
-        - Profile: ${PROFILE}
-
-        **Artifacts:** Test results and logs available in workflow artifacts.
-
-        ---
-        *Generated by WFS 2.0 CITE Conformance Tests*
-        EOF
-
-    - name: Determine workflow success
-      if: always()
-      env:
-        PROFILE: ${{ matrix.profile }}
-      run: |
-        echo "Profile: ${PROFILE}"
-        echo "Compliance: ${COMPLIANCE_STATUS:-UNKNOWN}"
-        echo "Tests: ${PASSED_TESTS:-0}/${TOTAL_TESTS:-0} passed"
-        if [[ "${CITE_GATE_PASSED:-false}" != "true" ]]; then
-          echo "::error::WFS 2.0 CITE requires a compliant report in which every test ran and passed"
-          exit 1
-        fi
-
-  conformance-summary:
-    name: CITE Conformance Summary
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    needs: wfs20-cite-conformance
-    if: always()
-
-    steps:
-    - name: Download all artifacts
-      if: always()
-      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-      with:
-        path: all-cite-results
-
-    - name: Generate final summary
-      if: always()
-      shell: bash
-      run: |
-        echo "=== WFS 2.0 CITE Conformance Test Summary ==="
-        echo "GitHub Run: ${{ github.run_number }}"
-        echo "Profile: ${CITE_PROFILE}"
-        echo "Workflow Result: ${{ needs.wfs20-cite-conformance.result }}"
-
-        # List all available result artifacts
-        echo ""
-        echo "Available Test Artifacts:"
-        { find all-cite-results -type f -name "*.md" -o -name "*.xml" -o -name "*.log" || true; } | head -20
-
-        case "${{ needs.wfs20-cite-conformance.result }}" in
-          "success")
-            echo ""
-            echo "✅ WFS 2.0 CITE conformance testing completed successfully"
-            echo "The implementation meets OGC WFS 2.0 compliance requirements."
-            ;;
-          "failure")
-            echo ""
-            echo "❌ WFS 2.0 CITE conformance testing failed"
-            echo "Implementation gaps need to be addressed for full compliance."
-            ;;
-          *)
-            echo ""
-            echo "⚠️ WFS 2.0 CITE conformance testing had issues"
-            echo "Manual review of test artifacts may be required."
-            ;;
-        esac
-
-        echo ""
-        echo "📊 **Implementation Progress:**"
-        echo "- WFS 2.0 endpoint structure: ✅ Complete"
-        echo "- Basic operations framework: ✅ Complete"
-        echo "- CITE test integration: ✅ Complete"
-        echo "- Full OGC compliance: $(if [ '${{ needs.wfs20-cite-conformance.result }}' = 'success' ]; then echo '✅ Achieved'; else echo '🚧 In progress'; fi)"
-
-        # The summary step never fails the workflow
-        exit 0
+  cite:
+    uses: ./.github/workflows/cite-conformance-common.yml
+    with:
+      honua-image: ${{ inputs.server_image || '' }}
+      tested-honua-git-sha: ${{ inputs.server_image != '' && inputs.source_sha || github.sha }}
+      suite: wfs20
+      display-name: WFS 2.0
+      runner-script: ./scripts/conformance/cite/run-cite-wfs20-tests.sh
+      results-dir: cite-wfs20-results
+      summary-file: cite-summary.md
+      timeout-seconds: 5400
+      job-timeout-minutes: 100
+      cite-profile: ${{ inputs.profile || 'basic' }}
+      extra-artifact-paths: |
+        docker/cite/wfs20/config/
+        docker/cite/shared/test-data/
