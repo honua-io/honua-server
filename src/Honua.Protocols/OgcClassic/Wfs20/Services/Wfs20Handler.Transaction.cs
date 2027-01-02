@@ -2562,6 +2562,11 @@ internal sealed partial class Wfs20Handler
                 {
                     Wfs20Log.MultiLayerTransactionRollbackFailed(_logger, ex, descriptor.StorageLayerId);
                     await writerTransaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                    if (ExceptionMapper.IsTransientDatabaseFailure(ex))
+                    {
+                        throw;
+                    }
+
                     var statusCode = IsTransactionValidationFailure(ex)
                         ? StatusCodes.Status400BadRequest
                         : StatusCodes.Status500InternalServerError;

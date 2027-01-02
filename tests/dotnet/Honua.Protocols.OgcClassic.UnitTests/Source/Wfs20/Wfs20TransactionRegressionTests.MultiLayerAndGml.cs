@@ -28,6 +28,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.IO;
+using Npgsql;
 using NSubstitute;
 using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
 
@@ -187,6 +188,26 @@ public sealed partial class Wfs20TransactionRegressionTests
         var (status, response) = await ExecuteAsync(TwoLayerUpdateBody, provider, handler);
 
         status.Should().Be(StatusCodes.Status500InternalServerError, response);
+        tx.RollbackCount.Should().Be(1);
+    }
+
+    [UnitTest]
+    public async Task HandleTransactionAsync_DatabaseLostOnSecondLayer_IsRetryable()
+    {
+        var provider = CreateMultiLayerProvider();
+        var reader = CreateFeatureReader(new Dictionary<(int, long), Feature>
+        {
+            [(1, 1)] = Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("name", "old1")),
+            [(2, 2)] = Feature.Create(2, null, ImmutableDictionary<string, object?>.Empty.Add("name", "old2"))
+        });
+        var tx = new RecordingWriterTransaction(layerId => layerId == 1
+            ? FeatureEditResult.Success(0, 1, 0, updateResults: [EditOperationResult.Success(1)])
+            : throw new PostgresException("connection failure", "FATAL", "FATAL", "08006"));
+        var handler = CreateLoggedHandler((provider, new RecordingTransactionalWriter(tx), reader), NullLogger<Wfs20Handler>.Instance);
+
+        var (status, response) = await ExecuteAsync(TwoLayerUpdateBody, provider, handler);
+
+        status.Should().Be(StatusCodes.Status503ServiceUnavailable, response);
         tx.RollbackCount.Should().Be(1);
     }
 
