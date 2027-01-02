@@ -83,6 +83,9 @@ before sending. If the scratch volume fills anyway, GeoParquet queries answer
 | User home and fallback data-protection keys | `/tmp/honua/.aspnet/DataProtection-Keys` | `HOME`; shared production keys are persisted in PostgreSQL |
 | Logs | Standard output/error | An operator-added file sink must use a separately configured writable path |
 
+The image sets every value above. Without `TemporaryFiles__StorageDirectory`, a server uses `honua-temp-<user>` under
+`TMPDIR`, or under `/tmp` if `TMPDIR` is not set, so two accounts on one machine do not share a directory.
+
 When moving the temporary root, set `HOME`, `TMPDIR`, `XDG_CACHE_HOME` and
 `TemporaryFiles__StorageDirectory` together. Explicit geoprocessing overrides must
 point at writable paths too. Local file storage holds uploads and attachments that

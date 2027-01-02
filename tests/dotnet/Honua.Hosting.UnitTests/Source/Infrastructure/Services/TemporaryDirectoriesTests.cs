@@ -34,6 +34,15 @@ public sealed class TemporaryDirectoriesTests : IDisposable
     }
 
     [UnitTest]
+    public void StorageDirectory_ByDefault_IsThisUsersDirectoryUnderTheTempPath()
+    {
+        var directory = new TemporaryFileOptions().StorageDirectory;
+
+        Path.GetDirectoryName(directory).Should().Be(Path.TrimEndingDirectorySeparator(Path.GetTempPath()));
+        Path.GetFileName(directory).Should().Be($"honua-temp-{Environment.UserName}");
+    }
+
+    [UnitTest]
     public void Prepare_StorageDirectoryBelongsToAnotherUser_ReportsThatSetting()
     {
         // The root directory is owned by root; only a non-root process can prove the refusal.
