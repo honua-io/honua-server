@@ -14,7 +14,10 @@ namespace Honua.Protocols.GeoServices.FeatureServer;
 
 internal sealed partial class FeatureServerQueryHandler
 {
-    public readonly record struct RendererClassification(JsonElement Definition, string? Where);
+    public readonly record struct RendererClassification(JsonElement Definition, string? Where)
+    {
+        public string RequiredProtocol { get; init; } = FeatureServerProtocol;
+    }
 
     private sealed record FilteredLayer(QueryLayerContext Context, RendererFilter Filter);
 

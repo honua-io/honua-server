@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Models;
 
 namespace Honua.Core.Features.Edit;
 
@@ -37,6 +38,7 @@ public static partial class FeatureAttributeValidator
         {
             MetadataV2FieldType.DateTime => TryCanonicalizeDateTime(value, profile),
             MetadataV2FieldType.Date => TryCanonicalizeDate(value, profile),
+            MetadataV2FieldType.Time => TryCanonicalizeTime(value),
             _ => null
         };
     }
@@ -158,6 +160,31 @@ public static partial class FeatureAttributeValidator
 
         var residual = value - Math.Truncate(value);
         return BitConverter.DoubleToInt64Bits(residual + 0d) == 0L;
+    }
+
+    private static string? TryCanonicalizeTime(object value)
+    {
+        switch (value)
+        {
+            case TimeOnly timeOnly:
+                return ExactAttributeValues.FormatTime(timeOnly);
+            case TimeSpan timeSpan when timeSpan >= TimeSpan.Zero && timeSpan < TimeSpan.FromDays(1):
+                return ExactAttributeValues.FormatTime(TimeOnly.FromTimeSpan(timeSpan));
+            case string stringValue:
+                if (TimeOnly.TryParse(stringValue, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsedTime))
+                {
+                    return ExactAttributeValues.FormatTime(parsedTime);
+                }
+                if (TimeSpan.TryParse(stringValue, CultureInfo.InvariantCulture, out var parsedSpan) &&
+                    parsedSpan >= TimeSpan.Zero &&
+                    parsedSpan < TimeSpan.FromDays(1))
+                {
+                    return ExactAttributeValues.FormatTime(TimeOnly.FromTimeSpan(parsedSpan));
+                }
+                return null;
+            default:
+                return null;
+        }
     }
 
     private static string? ValidateTimeValue(string fieldName, object value)

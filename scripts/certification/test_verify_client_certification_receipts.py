@@ -315,6 +315,46 @@ class FailClosedTests(unittest.TestCase):
         verdict = self.assert_blocked("ambiguous-cell", receipts)
         self.assertEqual("fail", verdict["result"])
 
+    def test_rejected_receipt_claiming_same_cell_as_admitted_pass_fails_closed(self):
+        base = envelope()["results"][0]
+        cases = (
+            ("stale-observation", envelope(run_date="2026-08-31T23:59:59Z")),
+            ("candidate-digest-mismatch", envelope(image_digest="sha256:" + "e" * 64)),
+            ("provenance-missing", envelope(results=[{**base, "performed_by": "curl"}])),
+            ("status-not-governed", envelope(results=[{**base, "status": "not-applicable"}])),
+            ("malformed-envelope", envelope(results="not-a-list")),
+            ("unresolved-result", envelope(results=[{**base, "test_case_id": "UNKNOWN-CASE-01"}])),
+        )
+        for code, bad in cases:
+            for pair in ([("a.cert.json", envelope()), ("b.cert.json", bad)],
+                         [("b.cert.json", bad), ("a.cert.json", envelope())]):
+                with self.subTest(code=code, first=pair[0][0]):
+                    verdict = only_verdict([requirement()], pair)
+                    self.assertEqual("fail", verdict["result"])
+                    self.assertTrue({code, "ambiguous-cell"}.issubset(blocker_codes(verdict)))
+
+    def test_rejected_receipt_for_other_identity_does_not_block_admitted_pass(self):
+        for identity in ({"client_version": "0.35.0"}, {"deployment_target": "cloud-aws"}):
+            with self.subTest(identity=identity):
+                bad = envelope(**identity, image_digest="sha256:" + "e" * 64)
+                verdict = only_verdict([requirement()], [("a.cert.json", envelope()), ("o.cert.json", bad)])
+                self.assertEqual(("pass", []), (verdict["result"], verdict["blockers"]))
+
+    def test_rejected_receipt_for_sibling_cell_in_same_tuple_does_not_fail_unrelated_pass(self):
+        shared = dict(client_lane="gdal", surface="ogc", client_version="3.8.4")
+        cov = requirement(canonical_client="GDAL", operation="coverage", test_ids=["cert/gdal/cov"], **shared)
+        feat = requirement(canonical_client="GDAL/OGR", operation="features", test_ids=["cert/ogr/feat"], **shared)
+        base = envelope()["results"][0]
+        good = envelope(client_id="GDAL/OGR", runner_lane="gdal", protocol="ogc", client_version="3.8.4",
+                        results=[{**base, "test_case_id": "cert/ogr/feat", "performed_by": "GDAL/OGR"}])
+        bad = envelope(client_id="GDAL", runner_lane="gdal", protocol="ogc", client_version="3.8.4",
+                       image_digest="sha256:" + "e" * 64,
+                       results=[{**base, "test_case_id": "cert/gdal/cov", "performed_by": "GDAL"}])
+        by_op = {v["operation"]: v for v in module.verify_release(
+            requirements_document(cov, feat), [("ogr.cert.json", good), ("cov.cert.json", bad)], candidate())}
+        self.assertEqual(("fail", ["candidate-digest-mismatch"]), (by_op["coverage"]["result"], blocker_codes(by_op["coverage"])))
+        self.assertEqual(("pass", []), (by_op["features"]["result"], by_op["features"]["blockers"]))
+
     def test_a_row_without_test_ids_can_never_be_joined(self):
         row = requirement(test_ids=[])
         row["receiptBinding"]["denominatorJoin"] = {

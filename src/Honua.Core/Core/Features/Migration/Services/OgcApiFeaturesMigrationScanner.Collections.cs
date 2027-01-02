@@ -36,7 +36,7 @@ public sealed partial class OgcApiFeaturesMigrationScanner
             return [];
         }
 
-        var maxCollections = input.Request.MaxCollections <= 0 ? 100 : input.Request.MaxCollections;
+        var maxCollections = input.Request.MaxCollections <= 0 ? OgcApiFeaturesScanRequest.DefaultMaxCollections : input.Request.MaxCollections;
         var sharedCrs = ReadStringArray(document.RootElement, "crs");
         var entries = CollectNamedCollections(collectionsElement);
         var scope = new CollectionScanScope
@@ -121,6 +121,7 @@ public sealed partial class OgcApiFeaturesMigrationScanner
                 throw new OperationCanceledException("OGC API Features scan timed out.", scope.Budget.TimeoutToken);
             }
 
+            scope.Issues.LeftOutCollections = true;
             var remainingCount = entries.Count - gaps.ScannedCount;
             scope.Issues.AddTimeout(
                 "collections:timed-out",
@@ -135,6 +136,7 @@ public sealed partial class OgcApiFeaturesMigrationScanner
 
         if (entries.Count > gaps.MaxCollections)
         {
+            scope.Issues.LeftOutCollections = true;
             var omittedCount = entries.Count - gaps.MaxCollections;
             scope.Issues.Warnings.Add(
                 $"OGC API Features scan reached the collection limit ({gaps.MaxCollections}); {omittedCount} of {entries.Count} collection(s) were not scanned.");
@@ -155,6 +157,7 @@ public sealed partial class OgcApiFeaturesMigrationScanner
     {
         public List<string> Warnings { get; } = [];
         public List<string> MissingArtifacts { get; } = [];
+        public bool LeftOutCollections { get; set; }
 
         public void AddTimeout(string missingArtifact, string warning)
         {
