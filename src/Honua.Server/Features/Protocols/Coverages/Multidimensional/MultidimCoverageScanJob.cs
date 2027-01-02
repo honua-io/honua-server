@@ -493,8 +493,7 @@ internal static class MultidimCoverageScanJob
             return existingAxes;
         }
 
-        var axisName = target.Primary.DimensionNames.FirstOrDefault(name =>
-            !IsSame(name, target.XDim) && !IsSame(name, target.YDim) && !IsSame(name, target.TDim));
+        var axisName = ResolveSourceVerticalAxisName(sourceMetadata, target);
         if (axisName is null
             || existingAxes.Any(axis => IsSame(axis.Name, axisName))
             || target.Primary.Shape[Array.IndexOf(target.Primary.DimensionNames, axisName)] != levels.Length)
@@ -514,6 +513,31 @@ internal static class MultidimCoverageScanJob
                 vertical.Units,
                 Positive: sourceMetadata.Conventions?.Vertical?.Positive),
         ];
+    }
+
+    private static string? ResolveSourceVerticalAxisName(
+        MultidimensionalCoverageMetadata sourceMetadata,
+        DerivedAxisTarget target)
+    {
+        var primary = target.Primary!;
+        var declaredName = sourceMetadata.Vertical?.DimensionName
+            ?? sourceMetadata.Conventions?.Vertical?.CoordinateName
+            ?? sourceMetadata.Variables
+                .SelectMany(static variable => variable.Dimensions)
+                .FirstOrDefault(static dimension => dimension.Axis == MultidimensionalAxisKind.Vertical)
+                ?.Name;
+
+        if (!string.IsNullOrWhiteSpace(declaredName))
+        {
+            return primary.DimensionNames.FirstOrDefault(name =>
+                IsSame(name, declaredName) && !IsSame(name, target.XDim) && !IsSame(name, target.YDim) && !IsSame(name, target.TDim));
+        }
+
+        return primary.DimensionNames.FirstOrDefault(name =>
+            !IsSame(name, target.XDim)
+            && !IsSame(name, target.YDim)
+            && !IsSame(name, target.TDim)
+            && VerticalExtent.IsRecognizedDimensionName(name));
     }
 
     private sealed record DerivedAxisTarget

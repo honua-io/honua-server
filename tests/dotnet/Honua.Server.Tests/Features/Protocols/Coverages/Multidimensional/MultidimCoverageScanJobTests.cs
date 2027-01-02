@@ -349,6 +349,80 @@ public sealed class MultidimCoverageScanJobTests
         error.Should().NotBeNullOrEmpty();
     }
 
+    [UnitTest]
+    public void EnrichDerivedZarrMetadata_EnsembleAndLevelWithEqualLengths_AttachesVerticalAxisOnlyToLevel()
+    {
+        const string gdalInfo =
+            """
+            {
+              "metadata": {
+                "": {
+                  "NETCDF_DIM_EXTRA": "{ensemble,level}",
+                  "NETCDF_DIM_ensemble_VALUES": "{1,2,3}",
+                  "level#units": "hPa",
+                  "NETCDF_DIM_level_VALUES": "{1000,850,500}"
+                }
+              }
+            }
+            """;
+        var envelope = $$"""{"mdiminfo":{{GdalMdimInfoJson}},"info":{{gdalInfo}}}""";
+        var source = MultidimCoverageScanJob.MapArtifact(
+            "data:application/json;base64," + Convert.ToBase64String(Encoding.UTF8.GetBytes(envelope)),
+            MultidimensionalCoverageFormat.NetCdf4,
+            []).Metadata!;
+        var array = new ZarrArrayMetadata(
+            "sst", ZarrFormatVersion.V2, "sst", [3, 3, 4, 5], [1, 1, 4, 5], "<f4", "C", null, double.NaN,
+            ["ensemble", "level", "latitude", "longitude"]);
+        var derived = new ZarrStoreMetadata(
+            ZarrFormatVersion.V2, 4326,
+            new RasterExtent { XMin = 0, YMin = 0, XMax = 5, YMax = 4, Srid = 4326 },
+            [array], "sst", null, null, null);
+
+        var enriched = MultidimCoverageScanJob.EnrichDerivedZarrMetadata(derived, source);
+
+        enriched.Axes.Should().ContainSingle();
+        var levelAxis = enriched.Axes[0];
+        levelAxis.Name.Should().Be("level");
+        levelAxis.Unit.Should().Be("hPa");
+        levelAxis.Coordinates.Should().Equal(1000, 850, 500);
+        ZarrDimensionSliceResolver.TryResolveSliceIndex(enriched, "level", 850, out var index, out var error)
+            .Should().BeTrue(error);
+        index.Should().Be(1);
+    }
+
+    [UnitTest]
+    public void EnrichDerivedZarrMetadata_EnsembleOnly_DoesNotAttachVerticalAxis()
+    {
+        const string gdalInfo =
+            """
+            {
+              "metadata": {
+                "": {
+                  "NETCDF_DIM_EXTRA": "{ensemble}",
+                  "ensemble#units": "1",
+                  "NETCDF_DIM_ensemble_VALUES": "{1,2,3}"
+                }
+              }
+            }
+            """;
+        var envelope = $$"""{"mdiminfo":{{GdalMdimInfoJson}},"info":{{gdalInfo}}}""";
+        var source = MultidimCoverageScanJob.MapArtifact(
+            "data:application/json;base64," + Convert.ToBase64String(Encoding.UTF8.GetBytes(envelope)),
+            MultidimensionalCoverageFormat.NetCdf4,
+            []).Metadata!;
+        var array = new ZarrArrayMetadata(
+            "sst", ZarrFormatVersion.V2, "sst", [3, 4, 5], [1, 4, 5], "<f4", "C", null, double.NaN,
+            ["ensemble", "latitude", "longitude"]);
+        var derived = new ZarrStoreMetadata(
+            ZarrFormatVersion.V2, 4326,
+            new RasterExtent { XMin = 0, YMin = 0, XMax = 5, YMax = 4, Srid = 4326 },
+            [array], "sst", null, null, null);
+
+        var enriched = MultidimCoverageScanJob.EnrichDerivedZarrMetadata(derived, source);
+
+        enriched.Axes.Should().BeEmpty();
+    }
+
     private static ZarrStoreMetadata DeriveAxisStore(string gdalInfo, string extraDimension)
     {
         var envelope = $$"""{"mdiminfo":{{GdalMdimInfoJson}},"info":{{gdalInfo}}}""";

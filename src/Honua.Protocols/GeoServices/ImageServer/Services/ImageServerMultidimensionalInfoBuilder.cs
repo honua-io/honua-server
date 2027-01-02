@@ -30,15 +30,10 @@ internal sealed class ImageServerMultidimensionalInfoBuilder(
     private const string StdTimeDimension = "StdTime";
     private const string StdZDimension = "StdZ";
 
-    // CF coordinate names commonly used for vertical / temporal axes.
+    // CF coordinate names commonly used for temporal axes.
     private static readonly HashSet<string> TimeDimensionNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "time", "t", "stdtime", "valid_time", "forecast_time"
-    };
-
-    private static readonly HashSet<string> VerticalDimensionNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "z", "level", "depth", "altitude", "height", "pressure", "plev", "lev", "stdz"
     };
 
     public async Task<ImageServerMultidimensionalInfo?> BuildAsync(
@@ -147,7 +142,7 @@ internal sealed class ImageServerMultidimensionalInfoBuilder(
         }
 
         var isVertical = dimension.Axis == MultidimensionalAxisKind.Vertical ||
-                         VerticalDimensionNames.Contains(dimension.Name);
+                         VerticalExtent.IsRecognizedDimensionName(dimension.Name);
         if (isVertical && metadata.Vertical is { } vertical)
         {
             var size = dimension.Size > 0 ? dimension.Size : vertical.StepCount;
