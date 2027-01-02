@@ -191,7 +191,10 @@ internal sealed partial class GeoServicesRestClient
 
         var mintRequest = new TokenMintRequest
         {
-            TokenUrl = tokenUrl, CacheKey = cacheKey, TimeoutSeconds = target.TimeoutSeconds, Credentials = credentials
+            TokenUrl = tokenUrl,
+            CacheKey = cacheKey,
+            TimeoutSeconds = target.TimeoutSeconds,
+            Credentials = credentials
         };
         return await MintAndCacheTokenAsync(target, mintRequest, cancellationToken).ConfigureAwait(false);
     }

@@ -298,6 +298,8 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
             .Where(static element => ChildValue(element, "Name") != null)
             .OrderBy(static element => ChildValue(element, "Name"), StringComparer.Ordinal)
             .ToArray();
+        var resolveFeatureTypeId = CreateStableIdResolver(
+            featureTypes.Select(static element => ChildValue(element, "Name")!));
 
         var resources = new List<MigrationInventoryResource>(featureTypes.Length);
         var warnings = new List<string>();
@@ -306,7 +308,7 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         foreach (var featureType in featureTypes)
         {
             var name = ChildValue(featureType, "Name")!;
-            var resourceId = $"feature-type:{ToStableId(name)}";
+            var resourceId = $"feature-type:{resolveFeatureTypeId(name)}";
             var crsValues = ReadWfsCrsValues(featureType);
             var spatialReferences = await BuildSpatialReferencesAsync(crsValues, cancellationToken).ConfigureAwait(false);
             var schema = await TryDescribeFeatureTypeAsync(request, serviceUri, request.Version ?? version, name, request.TimeoutSeconds, cancellationToken)
@@ -407,13 +409,15 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
             .Where(static element => ChildValue(element, "Name") != null)
             .OrderBy(static element => ChildValue(element, "Name"), StringComparer.Ordinal)
             .ToArray();
+        var resolveLayerId = CreateStableIdResolver(
+            layers.Select(static element => ChildValue(element, "Name")!));
 
         var resources = layers.Select(layer =>
         {
             var name = ChildValue(layer, "Name")!;
             return new MigrationInventoryResource
             {
-                Id = $"wms-layer:{ToStableId(name)}",
+                Id = $"wms-layer:{resolveLayerId(name)}",
                 ContainerId = containerId,
                 Kind = "render-layer",
                 Name = name,
@@ -428,7 +432,7 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         }).ToArray();
 
         var styles = layers
-            .SelectMany(layer => BuildWmsStyles(containerId, layer))
+            .SelectMany(layer => BuildWmsStyles(containerId, layer, resolveLayerId))
             .OrderBy(static style => style.Id, StringComparer.Ordinal)
             .ToArray();
         var dependencies = BuildWmsOperationDependencies(
@@ -465,13 +469,19 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
             .Where(static element => ChildValue(element, "Identifier") != null)
             .OrderBy(static element => ChildValue(element, "Identifier"), StringComparer.Ordinal)
             .ToArray();
+        var tileMatrixSets = Descendants(capabilities, "TileMatrixSet")
+            .Where(static element => element.Parent?.Name.LocalName == "Contents")
+            .ToArray();
+        var resolveLayerId = CreateStableIdResolver(
+            layers.Select(static element => ChildValue(element, "Identifier")!));
+        var resolveTileMatrixSetId = CreateWmtsTileMatrixSetIdResolver(tileMatrixSets, layers);
 
         var resources = layers.Select(layer =>
         {
             var identifier = ChildValue(layer, "Identifier")!;
             return new MigrationInventoryResource
             {
-                Id = $"wmts-layer:{ToStableId(identifier)}",
+                Id = $"wmts-layer:{resolveLayerId(identifier)}",
                 ContainerId = containerId,
                 Kind = "tile-layer",
                 Name = identifier,
@@ -481,7 +491,7 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
                 ExternalDependencyIds = Descendants(layer, "TileMatrixSet")
                     .Select(static element => element.Value.Trim())
                     .Where(static value => value.Length > 0)
-                    .Select(static value => $"tile-matrix-set:{ToStableId(value)}")
+                    .Select(value => $"tile-matrix-set:{resolveTileMatrixSetId(value)}")
                     .Distinct(StringComparer.Ordinal)
                     .OrderBy(static value => value, StringComparer.Ordinal)
                     .ToArray(),
@@ -493,17 +503,16 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         }).ToArray();
 
         var styles = layers
-            .SelectMany(layer => BuildWmtsStyles(containerId, layer))
+            .SelectMany(layer => BuildWmtsStyles(containerId, layer, resolveLayerId))
             .OrderBy(static style => style.Id, StringComparer.Ordinal)
             .ToArray();
-        var dependencies = Descendants(capabilities, "TileMatrixSet")
-            .Where(static element => element.Parent?.Name.LocalName == "Contents")
+        var dependencies = tileMatrixSets
             .Select(element =>
             {
                 var identifier = ChildValue(element, "Identifier") ?? "unknown";
                 return new MigrationExternalDependency
                 {
-                    Id = $"tile-matrix-set:{ToStableId(identifier)}",
+                    Id = $"tile-matrix-set:{resolveTileMatrixSetId(identifier)}",
                     ContainerId = containerId,
                     Kind = "tile-matrix-set",
                     Name = identifier,
@@ -524,7 +533,7 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
             .Concat(BuildWmtsResourceUrlDependencies(
                 containerId,
                 layers,
-                ImportCompatibilityCodes.OgcWmtsTileOnlySource))
+                resolveLayerId))
             .OrderBy(static dependency => dependency.Id, StringComparer.Ordinal)
             .ToArray();
 
@@ -952,7 +961,10 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         => string.Equals(element.Parent?.Name.LocalName, "schema", StringComparison.Ordinal) &&
            string.Equals(element.Attribute("name")?.Value, featureTypeLocalName, StringComparison.Ordinal);
 
-    private static MigrationInventoryStyle[] BuildWmsStyles(string containerId, XElement layer)
+    private static MigrationInventoryStyle[] BuildWmsStyles(
+        string containerId,
+        XElement layer,
+        Func<string, string> resolveLayerId)
     {
         var layerName = ChildValue(layer, "Name");
         if (string.IsNullOrWhiteSpace(layerName))
@@ -960,14 +972,18 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
             return [];
         }
 
-        var resourceId = $"wms-layer:{ToStableId(layerName)}";
-        return Elements(layer, "Style")
+        var stableLayerId = resolveLayerId(layerName);
+        var resourceId = $"wms-layer:{stableLayerId}";
+        var styleElements = Elements(layer, "Style").ToArray();
+        var resolveStyleId = CreateStableIdResolver(
+            styleElements.Select(static style => ChildValue(style, "Name") ?? "default"));
+        return styleElements
             .Select(style =>
             {
                 var styleName = ChildValue(style, "Name") ?? "default";
                 return new MigrationInventoryStyle
                 {
-                    Id = $"style:{ToStableId(layerName)}:{ToStableId(styleName)}",
+                    Id = $"style:{stableLayerId}:{resolveStyleId(styleName)}",
                     ContainerId = containerId,
                     Kind = "wms-style",
                     Name = styleName,
@@ -984,7 +1000,10 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
             .ToArray();
     }
 
-    private static MigrationInventoryStyle[] BuildWmtsStyles(string containerId, XElement layer)
+    private static MigrationInventoryStyle[] BuildWmtsStyles(
+        string containerId,
+        XElement layer,
+        Func<string, string> resolveLayerId)
     {
         var layerId = ChildValue(layer, "Identifier");
         if (string.IsNullOrWhiteSpace(layerId))
@@ -992,14 +1011,18 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
             return [];
         }
 
-        var resourceId = $"wmts-layer:{ToStableId(layerId)}";
-        return Elements(layer, "Style")
+        var stableLayerId = resolveLayerId(layerId);
+        var resourceId = $"wmts-layer:{stableLayerId}";
+        var styleElements = Elements(layer, "Style").ToArray();
+        var resolveStyleId = CreateStableIdResolver(
+            styleElements.Select(static style => ChildValue(style, "Identifier") ?? "default"));
+        return styleElements
             .Select(style =>
             {
                 var styleName = ChildValue(style, "Identifier") ?? "default";
                 return new MigrationInventoryStyle
                 {
-                    Id = $"style:{ToStableId(layerId)}:{ToStableId(styleName)}",
+                    Id = $"style:{stableLayerId}:{resolveStyleId(styleName)}",
                     ContainerId = containerId,
                     Kind = "wmts-style",
                     Name = styleName,
@@ -1149,7 +1172,7 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
     private static MigrationExternalDependency[] BuildWmtsResourceUrlDependencies(
         string containerId,
         IReadOnlyList<XElement> layers,
-        string compatibilityCode)
+        Func<string, string> resolveLayerId)
     {
         return layers
             .SelectMany(layer =>
@@ -1160,7 +1183,8 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
                     return [];
                 }
 
-                var resourceId = $"wmts-layer:{ToStableId(layerId)}";
+                var stableLayerId = resolveLayerId(layerId);
+                var resourceId = $"wmts-layer:{stableLayerId}";
                 return Elements(layer, "ResourceURL")
                     .Select(resourceUrl =>
                     {
@@ -1169,7 +1193,7 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
                         var template = AttributeValue(resourceUrl, "template");
                         return new MigrationExternalDependency
                         {
-                            Id = $"endpoint:wmts:{ToStableId(resourceType)}:{ToStableId(layerId)}:{ToStableId(format ?? "default")}",
+                            Id = $"endpoint:wmts:{ToStableId(resourceType)}:{stableLayerId}:{ToStableId(format ?? "default")}",
                             ContainerId = containerId,
                             ResourceId = resourceId,
                             Kind = "ogc-endpoint",
@@ -1185,7 +1209,7 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
                                 "WMTS ResourceURL template was captured for manual tile-service migration planning.",
                                 [],
                                 ["Review tile template compatibility with Honua cache and tile matrix configuration."],
-                                compatibilityCode)
+                                ImportCompatibilityCodes.OgcWmtsTileOnlySource)
                         };
                     });
             })
@@ -1861,34 +1885,6 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         => Elements(element, localName)
             .Select(static child => child.Value.Trim())
             .FirstOrDefault(static value => value.Length > 0);
-
-    private static string ToStableId(string value)
-    {
-        var buffer = new char[value.Length];
-        var length = 0;
-        var lastWasSeparator = false;
-
-        foreach (var ch in value.Trim())
-        {
-            if (char.IsAsciiLetterOrDigit(ch))
-            {
-                buffer[length++] = char.ToLowerInvariant(ch);
-                lastWasSeparator = false;
-            }
-            else if (!lastWasSeparator && length > 0)
-            {
-                buffer[length++] = '-';
-                lastWasSeparator = true;
-            }
-        }
-
-        while (length > 0 && buffer[length - 1] == '-')
-        {
-            length--;
-        }
-
-        return length == 0 ? "unnamed" : new string(buffer, 0, length);
-    }
 
     private static string LocalName(string value)
     {
