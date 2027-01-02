@@ -124,6 +124,46 @@ internal sealed partial class Wfs20Handler
         return null;
     }
 
+    internal static string? FindFirstMissingPlaceholderParameter(
+        string template,
+        IReadOnlyList<StoredQueryParameter> parameters,
+        IReadOnlyDictionary<string, string> values)
+    {
+        if (parameters.Count == 0 || string.IsNullOrEmpty(template))
+        {
+            return null;
+        }
+
+        var declared = parameters.Select(static p => p.Name).ToHashSet(StringComparer.Ordinal);
+        var position = 0;
+        while ((position = template.IndexOf("${", position, StringComparison.Ordinal)) >= 0)
+        {
+            var end = template.IndexOf('}', position + 2);
+            if (end < 0)
+            {
+                break;
+            }
+
+            var tokenSpan = template.AsSpan(position + 2, end - (position + 2));
+            var nestedOpen = tokenSpan.IndexOf("${", StringComparison.Ordinal);
+            if (nestedOpen >= 0)
+            {
+                position += 2 + nestedOpen;
+                continue;
+            }
+
+            var name = tokenSpan.ToString();
+            if (declared.Contains(name) && !values.ContainsKey(name))
+            {
+                return name;
+            }
+
+            position = end + 1;
+        }
+
+        return null;
+    }
+
     internal static string? TryReplacePlaceholdersSinglePass(string template, Dictionary<string, string> values)
     {
         var builder = new StringBuilder(Math.Min(template.Length, MaxExpandedStoredQueryFilterLength));

@@ -62,9 +62,10 @@ internal sealed partial class Wfs20Handler
 
         var snapshot = await _metadataV2GraphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var metadata = PublishedMetadataProjection.ForCapabilities(snapshot.Graph, service: null);
+        var legacyMetadata = new LegacyCapabilitiesMetadata(metadata, Wfs20Utilities.FormatUpdateSequence(snapshot.Revision));
         var capabilities = IsWfs10(version)
-            ? BuildWfs10Capabilities(wfsUrl, featureTypes, metadata)
-            : BuildWfs11Capabilities(wfsUrl, featureTypes, metadata);
+            ? BuildWfs10Capabilities(wfsUrl, featureTypes, legacyMetadata)
+            : BuildWfs11Capabilities(wfsUrl, featureTypes, legacyMetadata);
         return DeclareFeatureNamespaces(capabilities, descriptors);
     }
 
@@ -284,14 +285,20 @@ internal sealed partial class Wfs20Handler
         return new LegacyXmlResult(xml, "application/xml", statusCode);
     }
 
-    internal string BuildWfs11Capabilities(string wfsUrl, IReadOnlyList<FeatureType> featureTypes, MetadataV2ObjectMetadata metadata)
+    private readonly record struct LegacyCapabilitiesMetadata(MetadataV2ObjectMetadata Metadata, string UpdateSequence);
+
+    internal string BuildWfs11Capabilities(string wfsUrl, IReadOnlyList<FeatureType> featureTypes, MetadataV2ObjectMetadata metadata) =>
+        BuildWfs11Capabilities(wfsUrl, featureTypes, new LegacyCapabilitiesMetadata(metadata, Wfs20Utilities.FormatUpdateSequence(0)));
+
+    private string BuildWfs11Capabilities(string wfsUrl, IReadOnlyList<FeatureType> featureTypes, LegacyCapabilitiesMetadata input)
     {
+        var metadata = input.Metadata;
         var edits = _featureReader is IFeatureDataProvider provider
             ? provider.Capabilities.Edits
             : FeatureProviderEditCapabilities.ReadOnly;
         var sb = new StringBuilder(8192);
         sb.AppendLine("""<?xml version="1.0" encoding="UTF-8"?>""");
-        sb.AppendLine($"""<wfs:WFS_Capabilities xmlns:wfs="{LegacyWfsNamespace}" xmlns:ows="{Ows10Namespace}" xmlns:ogc="{OgcFilterNamespace}" xmlns:gml="{GmlLegacyNamespace}" xmlns:{FeatureNamespacePrefix}="{FeatureNamespaceUri}" xmlns:xlink="{Wfs20Utilities.XLinkNamespace}" xmlns:xsi="{Wfs20Utilities.XsiNamespace}" version="1.1.0" updateSequence="{Wfs20Utilities.CurrentUpdateSequence}" xsi:schemaLocation="{LegacyWfsNamespace} http://schemas.opengis.net/wfs/1.1.0/wfs.xsd">""");
+        sb.AppendLine($"""<wfs:WFS_Capabilities xmlns:wfs="{LegacyWfsNamespace}" xmlns:ows="{Ows10Namespace}" xmlns:ogc="{OgcFilterNamespace}" xmlns:gml="{GmlLegacyNamespace}" xmlns:{FeatureNamespacePrefix}="{FeatureNamespaceUri}" xmlns:xlink="{Wfs20Utilities.XLinkNamespace}" xmlns:xsi="{Wfs20Utilities.XsiNamespace}" version="1.1.0" updateSequence="{input.UpdateSequence}" xsi:schemaLocation="{LegacyWfsNamespace} http://schemas.opengis.net/wfs/1.1.0/wfs.xsd">""");
         sb.AppendLine("  <ows:ServiceIdentification>");
         sb.Append("    <ows:Title>").Append(XmlEscape(metadata.Title ?? "Honua WFS 1.1.0")).AppendLine("</ows:Title>");
         sb.Append("    <ows:Abstract>").Append(XmlEscape(metadata.Description ?? string.Empty)).AppendLine("</ows:Abstract>");
@@ -310,14 +317,15 @@ internal sealed partial class Wfs20Handler
         return sb.ToString();
     }
 
-    private string BuildWfs10Capabilities(string wfsUrl, IReadOnlyList<FeatureType> featureTypes, MetadataV2ObjectMetadata metadata)
+    private string BuildWfs10Capabilities(string wfsUrl, IReadOnlyList<FeatureType> featureTypes, LegacyCapabilitiesMetadata input)
     {
+        var metadata = input.Metadata;
         var edits = _featureReader is IFeatureDataProvider provider
             ? provider.Capabilities.Edits
             : FeatureProviderEditCapabilities.ReadOnly;
         var sb = new StringBuilder(8192);
         sb.AppendLine("""<?xml version="1.0" encoding="UTF-8"?>""");
-        sb.AppendLine($"""<WFS_Capabilities xmlns="{LegacyWfsNamespace}" xmlns:ogc="{OgcFilterNamespace}" xmlns:gml="{GmlLegacyNamespace}" xmlns:{FeatureNamespacePrefix}="{FeatureNamespaceUri}" xmlns:xlink="{Wfs20Utilities.XLinkNamespace}" xmlns:xsi="{Wfs20Utilities.XsiNamespace}" version="1.0.0" updateSequence="{Wfs20Utilities.CurrentUpdateSequence}" xsi:schemaLocation="{LegacyWfsNamespace} http://schemas.opengis.net/wfs/1.0.0/WFS-capabilities.xsd">""");
+        sb.AppendLine($"""<WFS_Capabilities xmlns="{LegacyWfsNamespace}" xmlns:ogc="{OgcFilterNamespace}" xmlns:gml="{GmlLegacyNamespace}" xmlns:{FeatureNamespacePrefix}="{FeatureNamespaceUri}" xmlns:xlink="{Wfs20Utilities.XLinkNamespace}" xmlns:xsi="{Wfs20Utilities.XsiNamespace}" version="1.0.0" updateSequence="{input.UpdateSequence}" xsi:schemaLocation="{LegacyWfsNamespace} http://schemas.opengis.net/wfs/1.0.0/WFS-capabilities.xsd">""");
         sb.AppendLine("  <Service>");
         sb.AppendLine("    <Name>Honua WFS</Name>");
         sb.Append("    <Title>").Append(XmlEscape(metadata.Title ?? "Honua WFS 1.0.0")).AppendLine("</Title>");

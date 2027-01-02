@@ -1,12 +1,15 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text;
 using System.Xml.Linq;
 using FluentAssertions;
 using Honua.Protocols.Ogc.Classic.Wfs20;
 using Honua.Protocols.Ogc.Classic.Wfs20.Services;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20;
 
@@ -88,5 +91,105 @@ public sealed class Wfs20RequestCostBoundsTests
         var result = Wfs20Handler.TryReplacePlaceholdersSinglePass(template, values);
 
         result.Should().Be(template);
+    }
+
+    [UnitTest]
+    [Operation(Operations.ErrorHandling)]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    [Endpoint("GET /wfs")]
+    public async Task HandleWfsRequest_KvpTypeNameBindingExceedsBounds_ReturnsBadRequestInvalidParameterValue()
+    {
+        var longNamespace = Uri.EscapeDataString($"xmlns(p,{WfsTypeNameBinding.ServiceNamespaceUriPrefix}{new string('a', 300)})");
+        var (prefixStatus, prefixBody) = await DispatchGetAsync(
+            $"?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&NAMESPACES={longNamespace}&TYPENAMES=p:cities");
+
+        prefixStatus.Should().Be(StatusCodes.Status400BadRequest, prefixBody);
+        prefixBody.Should().Contain("exceptionCode=\"InvalidParameterValue\"");
+
+        var manyTokens = Uri.EscapeDataString(string.Join(",", Enumerable.Repeat("p:cities", 257)));
+        var (countStatus, countBody) = await DispatchGetAsync(
+            $"?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&NAMESPACES={Uri.EscapeDataString("xmlns(p,http://honua.io/wfs/default)")}&TYPENAMES={manyTokens}");
+
+        countStatus.Should().Be(StatusCodes.Status400BadRequest, countBody);
+        countBody.Should().Contain("exceptionCode=\"InvalidParameterValue\"");
+    }
+
+    [UnitTest]
+    [Operation(Operations.ErrorHandling)]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    [Endpoint("GET /wfs")]
+    public async Task HandleWfsRequest_LegacyKvpTypeNameBindingExceedsBounds_ReturnsLegacyBadRequest()
+    {
+        var longNamespace = Uri.EscapeDataString($"xmlns(p={WfsTypeNameBinding.ServiceNamespaceUriPrefix}{new string('a', 300)})");
+        var (status, body) = await DispatchGetAsync(
+            $"?SERVICE=WFS&VERSION=1.1.0&REQUEST=GetFeature&NAMESPACE={longNamespace}&TYPENAME=p:cities");
+
+        status.Should().Be(StatusCodes.Status400BadRequest, body);
+        body.Should().Contain("http://www.opengis.net/ows");
+        body.Should().Contain("exceptionCode=\"InvalidParameterValue\"");
+    }
+
+    [UnitTest]
+    [Operation(Operations.ErrorHandling)]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    [Endpoint("POST /wfs")]
+    public async Task HandleWfsRequest_XmlQueryTypeNamesExceedsTokenCap_ReturnsBadRequestInvalidParameterValue()
+    {
+        var manyTokens = string.Join(' ', Enumerable.Repeat("p:cities", 257));
+        var xml = $"""
+            <wfs:GetFeature service="WFS" version="2.0.0"
+                xmlns:wfs="http://www.opengis.net/wfs/2.0"
+                xmlns:p="http://honua.io/wfs/default">
+              <wfs:Query typeNames="{manyTokens}" />
+            </wfs:GetFeature>
+            """;
+
+        var (status, body) = await DispatchPostXmlAsync(xml);
+
+        status.Should().Be(StatusCodes.Status400BadRequest, body);
+        body.Should().Contain("exceptionCode=\"InvalidParameterValue\"");
+    }
+
+    private static async Task<(int Status, string Body)> DispatchGetAsync(string queryString)
+    {
+        await using var services = Wfs20StoredQuerySubstitutionTests.CreateServices(new InMemoryWfsStoredQueryStore());
+        var handler = Wfs20StoredQuerySubstitutionTests.CreateHandler(_ => { });
+        var context = new DefaultHttpContext { RequestServices = services };
+        context.Request.Method = HttpMethods.Get;
+        context.Request.Scheme = "https";
+        context.Request.Host = new HostString("example.test");
+        context.Request.Path = "/wfs";
+        context.Request.QueryString = new QueryString(queryString);
+        context.Response.Body = new MemoryStream();
+        return await ExecuteRequestAsync(context, handler);
+    }
+
+    private static async Task<(int Status, string Body)> DispatchPostXmlAsync(string xml)
+    {
+        await using var services = Wfs20StoredQuerySubstitutionTests.CreateServices(new InMemoryWfsStoredQueryStore());
+        var handler = Wfs20StoredQuerySubstitutionTests.CreateHandler(_ => { });
+        var bytes = Encoding.UTF8.GetBytes(xml);
+        var context = new DefaultHttpContext { RequestServices = services };
+        context.Request.Method = HttpMethods.Post;
+        context.Request.Scheme = "https";
+        context.Request.Host = new HostString("example.test");
+        context.Request.Path = "/wfs";
+        context.Request.ContentType = "application/xml";
+        context.Request.Body = new MemoryStream(bytes);
+        context.Request.ContentLength = bytes.Length;
+        context.Response.Body = new MemoryStream();
+        return await ExecuteRequestAsync(context, handler);
+    }
+
+    private static async Task<(int Status, string Body)> ExecuteRequestAsync(DefaultHttpContext context, Wfs20Handler handler)
+    {
+        var result = await Wfs20DispatcherEndpoint.HandleWfsRequest(
+            context,
+            handler,
+            NullLogger<Wfs20Endpoints.Wfs20EndpointsLog>.Instance);
+        await result.ExecuteAsync(context);
+        context.Response.Body.Position = 0;
+        using var reader = new StreamReader(context.Response.Body, Encoding.UTF8);
+        return (context.Response.StatusCode, await reader.ReadToEndAsync());
     }
 }
