@@ -39,6 +39,16 @@ internal sealed record ODataSearchRequest(
     public HttpContext? Context { get; init; }
 }
 
+internal sealed record ODataExpandRequest(
+    string Expand,
+    MetadataV2Object Resource,
+    int SourceStorageLayerId,
+    long[] ObjectIds)
+{
+    public string? Format { get; init; }
+    public HttpContext? Context { get; init; }
+}
+
 internal sealed record ODataApplyRequest(
     int LayerId, string Expression, string? Filter, string BaseUrl, HttpContext? Context)
 {
@@ -209,9 +219,12 @@ internal sealed partial class ODataSearchService
         if (!string.IsNullOrWhiteSpace(expand))
         {
             var objectIds = result.Items.Select(feature => feature.Id).ToArray();
-            var expanded = await ProcessExpandWithFormatAsync(
-                (expand, resource, resolvedLayer.StorageLayerId),
-                (objectIds, context, request.Format),
+            var expanded = await ProcessExpandAsync(
+                new ODataExpandRequest(expand, resource, resolvedLayer.StorageLayerId, objectIds)
+                {
+                    Format = request.Format,
+                    Context = context
+                },
                 cancellationToken).ConfigureAwait(false);
 
             foreach (var featureData in featuresData)
@@ -359,11 +372,6 @@ internal sealed partial class ODataSearchService
         List<List<(string term, bool isNegated, bool isPhrase)>> terms,
         MetadataV2Object resource)
     {
-        if (terms.Count == 0)
-        {
-            return new SqlFragment("1=1", Array.Empty<object?>()); // No search terms, match all
-        }
-
         // Get visible text-searchable fields from the canonical resource schema.
         var textFields = resource.VisibleSchemaFields()
             .Where(f => f.Type == MetadataV2FieldType.String)
@@ -629,30 +637,11 @@ internal sealed partial class ODataSearchService
 
     [RequiresPublishedLayerScope]
     public async Task<Dictionary<long, Dictionary<string, object?[]>>> ProcessExpandAsync(
-        string expand,
-        MetadataV2Object resource,
-        int sourceStorageLayerId,
-        long[] objectIds,
-        CancellationToken cancellationToken)
-        => await ProcessExpandAsync(
-            expand,
-            resource,
-            sourceStorageLayerId,
-            objectIds,
-            context: null,
-            cancellationToken)
-            .ConfigureAwait(false);
-
-    [RequiresPublishedLayerScope]
-    public async Task<Dictionary<long, Dictionary<string, object?[]>>> ProcessExpandAsync(
-        string expand,
-        MetadataV2Object resource,
-        int sourceStorageLayerId,
-        long[] objectIds,
-        HttpContext? context,
+        ODataExpandRequest request,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(resource);
+        var (expand, resource, sourceStorageLayerId, objectIds) = request;
+        var context = request.Context;
         var visibleResource = context is not null
             ? await CallerVisibleSchema.HideMaskedFieldsAsync(context, resource, cancellationToken).ConfigureAwait(false)
             : resource;
@@ -672,14 +661,11 @@ internal sealed partial class ODataSearchService
         var snapshot = await _graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
 
         // Find matching relationships
-        foreach (var relationship in visibleResource.Relationships)
+        foreach (var navigation in ODataNavigationNames.For(visibleResource))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var sanitizedName = ODataUtilityService.SanitizeIdentifier(relationship.Name);
-            var metadataName = ODataUtilityService.BuildRelationshipMetadataNameForV2(
-                relationship.Name,
-                relationship.Id);
-            if (FindExpandRelationshipOptions(relationshipOptions, (relationship.Name, sanitizedName, metadataName)) is not { } expandOptions)
+            var relationship = navigation.Relationship;
+            if (FindExpandRelationshipOptions(relationshipOptions, navigation) is not { } expandOptions)
             {
                 continue;
             }
@@ -747,7 +733,7 @@ internal sealed partial class ODataSearchService
                     RequestedIds = requestedIds,
                     AxisOrder = relatedAxisOrder,
                     HiddenFields = relatedHiddenFields,
-                    PropertyTypes = context is null || ODataUtilityService.ShouldIncludeContext(context.Request, ResolveExpandFormat(context))
+                    PropertyTypes = context is null || ODataUtilityService.ShouldIncludeContext(context.Request, request.Format)
                         ? ODataDynamicPropertyTypes.From(related.Resource)
                         : ODataDynamicPropertyTypes.WithoutAnnotations(related.Resource)
                 },
@@ -784,12 +770,7 @@ internal sealed partial class ODataSearchService
         MetadataV2Object resource)
     {
         var known = resource.Relationships
-            .SelectMany(relationship => new[]
-            {
-                relationship.Name,
-                ODataUtilityService.SanitizeIdentifier(relationship.Name),
-                ODataUtilityService.BuildRelationshipMetadataNameForV2(relationship.Name, relationship.Id),
-            })
+            .SelectMany(ODataNavigationNames.AcceptedNames)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var unknown = optionsByName.Keys.FirstOrDefault(name => name != "*" && !known.Contains(name));
         if (unknown != null)
@@ -881,25 +862,18 @@ internal sealed partial class ODataSearchService
 
     private static ExpandRelationshipOptions? FindExpandRelationshipOptions(
         Dictionary<string, ExpandRelationshipOptions> optionsByName,
-        (string RelationshipName, string SanitizedName, string MetadataName) names)
+        ODataNavigation navigation)
     {
-        if (optionsByName.TryGetValue(names.RelationshipName, out var relationshipOptions))
+        foreach (var name in ODataNavigationNames.AcceptedNames(navigation.Relationship))
         {
-            return relationshipOptions;
-        }
-
-        if (optionsByName.TryGetValue(names.SanitizedName, out var sanitizedOptions))
-        {
-            return sanitizedOptions;
-        }
-
-        if (optionsByName.TryGetValue(names.MetadataName, out var metadataOptions))
-        {
-            return metadataOptions;
+            if (optionsByName.TryGetValue(name, out var options))
+            {
+                return options;
+            }
         }
 
         return optionsByName.TryGetValue("*", out var wildcardOptions)
-            ? wildcardOptions with { Name = names.RelationshipName }
+            ? wildcardOptions with { Name = navigation.Name }
             : null;
     }
 }

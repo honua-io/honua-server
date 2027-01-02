@@ -696,11 +696,12 @@ internal sealed partial class ODataQueryHandler(
             if (!string.IsNullOrWhiteSpace(expand))
             {
                 expandedRelations = await _querySearchService.ProcessExpandAsync(
-                    expand,
-                    resource,
-                    storageLayerId.Value,
-                    queryResult.Items.Select(f => f.Id).ToArray(),
-                    context,
+                    new ODataExpandRequest(
+                        expand, resource, storageLayerId.Value, queryResult.Items.Select(f => f.Id).ToArray())
+                    {
+                        Format = format,
+                        Context = context
+                    },
                     effectiveToken);
             }
 

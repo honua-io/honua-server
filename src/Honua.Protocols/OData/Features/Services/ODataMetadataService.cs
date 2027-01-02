@@ -285,35 +285,11 @@ internal sealed partial class ODataMetadataService
     }
 
     private static string[] CollectRelationshipNamesV2(MetadataV2Object[] resources)
-    {
-        var relationships = resources
-            .SelectMany(r => r.Relationships)
-            .Select(relationship => new
-            {
-                RelationshipId = relationship.Id,
-                SanitizedName = ODataUtilityService.SanitizeIdentifier(relationship.Name)
-            })
-            .Where(entry => !string.IsNullOrWhiteSpace(entry.SanitizedName))
-            .ToArray();
-
-        var duplicateNames = relationships
-            .GroupBy(entry => entry.SanitizedName, StringComparer.OrdinalIgnoreCase)
-            .Where(group => group.Count() > 1)
-            .Select(group => group.Key)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        var names = relationships
-            .Select(relationship =>
-                duplicateNames.Contains(relationship.SanitizedName)
-                    ? ODataUtilityService.BuildRelationshipMetadataNameForV2(
-                        relationship.SanitizedName,
-                        relationship.RelationshipId)
-                    : relationship.SanitizedName)
-            .Where(name => !string.IsNullOrWhiteSpace(name))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        return names.OrderBy(name => name, StringComparer.OrdinalIgnoreCase).ToArray();
-    }
+        => [.. resources
+            .SelectMany(ODataNavigationNames.For)
+            .Select(static navigation => navigation.Name)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Order(StringComparer.OrdinalIgnoreCase)];
 
     private static partial class Log
     {

@@ -63,7 +63,7 @@ public sealed partial class OData401Wave3RegressionTests
         row.GetProperty(property).GetInt32().Should().Be(expected);
     }
 
-    private static ServiceProvider CreateIeee754ServiceProvider()
+    private static ServiceProvider CreateIeee754ServiceProvider(params MetadataV2Relationship[] relationships)
     {
         var feature = Feature.Create(
             9007199254740993L,
@@ -77,6 +77,7 @@ public sealed partial class OData401Wave3RegressionTests
                 .Add("name", "alpha"));
         var graphProvider = new TestMetadataV2GraphBuilder()
             .AddResource("res-1", "items", MetadataV2ObjectType.FeatureDataset, fields: [.. NumericResource().SchemaFields.Select(static field => field with { Nullable = true })])
+            .WithRelationships("res-1", relationships)
             .AddStorageBinding("bind-1", "res-1", "honua.features", storageLayerId: 1)
             .AddService("svc-1", "test", protocols: [ServiceProtocols.OData], accessPolicy: new AccessPolicy { AllowAnonymous = true })
             .AddPublication("pub-1", "svc-1", "res-1", layerIndex: 1, storageBindingId: "bind-1", isPrimary: true)
@@ -99,12 +100,6 @@ public sealed partial class OData401Wave3RegressionTests
         services.AddSingleton(streamingStore);
         services.AddOData();
         return services.BuildServiceProvider();
-    }
-
-    private static async IAsyncEnumerable<Feature> ToAsyncEnumerable(Feature feature)
-    {
-        yield return feature;
-        await Task.CompletedTask;
     }
 
     private static void RegisterIeee754Dependencies(
@@ -131,7 +126,7 @@ public sealed partial class OData401Wave3RegressionTests
         services.AddSingleton(reader);
         services.AddSingleton(writer);
         services.AddSingleton(new FeatureMutationEventService(Substitute.For<IFeatureChangeEventPublisher>()));
-        services.AddSingleton(Substitute.For<IRelationshipStore>());
+        services.AddSingleton(CreateRelationshipStore());
         services.AddSingleton(Substitute.For<IResponseCache>());
         services.AddSingleton(Options.Create(new CacheOptions()));
         services.AddSingleton(Substitute.For<IFilterExpressionTranslator>());
@@ -145,6 +140,19 @@ public sealed partial class OData401Wave3RegressionTests
         services.AddSingleton(Options.Create(new RbacOptions { DataEditorRoles = ["editor"] }));
         services.AddSingleton(Options.Create(new LimitsOptions()));
         services.AddSingleton(Options.Create(new ODataOptions()));
+    }
+
+    private static IRelationshipStore CreateRelationshipStore()
+    {
+        var store = Substitute.For<IRelationshipStore>();
+        store.QueryRelatedAsync(default, default, default).ReturnsForAnyArgs(call =>
+        {
+            var query = call.ArgAt<RelatedQuery>(1);
+            return QueryResult<Feature>.Create(1, [Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty
+                .Add("name", query.DestinationForeignKeyField)
+                .Add(RelatedQuery.OriginObjectIdsAttribute, query.ObjectIds))]);
+        });
+        return store;
     }
 
     private static DefaultHttpContext CreateIeee754HttpContext(IServiceProvider provider, string path)

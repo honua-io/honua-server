@@ -228,18 +228,19 @@ internal sealed partial class ODataAdvancedQueryHandler(
             var baseUrl = ODataUtilityService.GetBaseUrl(context.Request);
 
             var result = await _querySearchService.HandleSearchAsync(
-                layerId,
-                search,
-                baseUrl,
-                topValue,
-                pagination.Offset,
-                countValue,
-                filter,
-                orderby,
-                select,
-                expand,
-                context,
-                cancellationToken: effectiveToken);
+                new ODataSearchRequest(layerId, search, baseUrl)
+                {
+                    Top = topValue,
+                    Skip = pagination.Offset,
+                    Count = countValue,
+                    Filter = filter,
+                    OrderBy = orderby,
+                    Select = select,
+                    Expand = expand,
+                    Format = format,
+                    Context = context
+                },
+                effectiveToken);
             if (!ODataUtilityService.ShouldIncludeContext(context.Request, format))
             {
                 result = new ODataSearchResult

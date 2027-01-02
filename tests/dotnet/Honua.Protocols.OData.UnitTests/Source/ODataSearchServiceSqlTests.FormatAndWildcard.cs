@@ -36,6 +36,8 @@ namespace Honua.Server.Tests.Features.Protocols.OData;
 
 public sealed partial class ODataSearchServiceSqlTests
 {
+    private const string MetadataNoneFormat = "application/json;odata.metadata=none";
+
     [Theory]
     [InlineData("\"\"")]
     [InlineData("\"   \"")]
@@ -64,7 +66,7 @@ public sealed partial class ODataSearchServiceSqlTests
             .Add("name", "child-1");
         var service = CreateExpandService(parent, child, Feature.Create(81, null, attributes));
 
-        var expanded = await service.ProcessExpandAsync("*", parent, 13, [901], CancellationToken.None);
+        var expanded = await service.ProcessExpandAsync(new ODataExpandRequest("*", parent, 13, [901]));
 
         expanded.Should().ContainKey(901);
         expanded[901].Should().ContainKey("Children");
@@ -72,36 +74,58 @@ public sealed partial class ODataSearchServiceSqlTests
     }
 
     [Fact]
-    public async Task HandleSearchAsync_WithMetadataNoneFormat_OmitsTypeAnnotationsAndPreservesFormatInNextLink()
+    public async Task HandleGetFeaturesAsync_SearchWithMetadataNoneFormat_KeepsTheFormatOnEveryPage()
     {
-        var (handler, services) = CreateSearchFormatHandler();
+        var (deps, services) = CreateSearchFormatDependencies();
+        var handler = new ODataStreamingQueryHandler(
+            deps, Substitute.For<IStreamingFeatureStore>(), NullLogger<ODataStreamingQueryHandler>.Instance);
+        var context = CreateSearchFormatContext(services, "/odata/Features(1)");
+
+        var result = await handler.HandleGetFeaturesAsync(
+            context, layerId: 1, top: "2", search: "Alpha", format: MetadataNoneFormat);
+
+        await AssertMetadataNoneSearchPageAsync(context, result);
+    }
+
+    [Fact]
+    public async Task HandleSearchAsync_SearchPathWithMetadataNoneFormat_KeepsTheFormatOnEveryPage()
+    {
+        var (deps, services) = CreateSearchFormatDependencies();
+        var handler = new ODataAdvancedQueryHandler(
+            deps.QuerySearchService, deps.ValidationService, NullLogger<ODataAdvancedQueryHandler>.Instance);
+        var context = CreateSearchFormatContext(services, "/odata/Features(1)/$search");
+
+        var result = await handler.HandleSearchAsync(
+            context, layerId: 1, search: "Alpha", top: "2", format: MetadataNoneFormat);
+
+        await AssertMetadataNoneSearchPageAsync(context, result);
+    }
+
+    private static DefaultHttpContext CreateSearchFormatContext(IServiceProvider services, string path)
+    {
         var context = new DefaultHttpContext { RequestServices = services };
         context.Request.Scheme = "https";
         context.Request.Host = new HostString("example.test");
-        context.Request.Path = "/odata/Features(1)";
+        context.Request.Path = path;
         context.Request.QueryString = new QueryString(
-            "?$search=Alpha&$top=2&$format=application%2Fjson%3Bodata.metadata%3Dnone");
+            $"?$search=Alpha&$top=2&$format={Uri.EscapeDataString(MetadataNoneFormat)}");
         context.Response.Body = new MemoryStream();
-
-        var result = await handler.HandleGetFeaturesAsync(
-            context,
-            layerId: 1,
-            top: "2",
-            search: "Alpha",
-            format: "application/json;odata.metadata=none",
-            cancellationToken: CancellationToken.None);
-        await result.ExecuteAsync(context);
-
-        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
-        context.Response.Body.Position = 0;
-        using var doc = await JsonDocument.ParseAsync(context.Response.Body);
-        var row = doc.RootElement.GetProperty("value")[0];
-        row.TryGetProperty("opened@odata.type", out _).Should().BeFalse();
-        doc.RootElement.GetProperty("@odata.nextLink").GetString().Should().Contain("odata.metadata");
-        doc.RootElement.GetProperty("@odata.nextLink").GetString().Should().Contain("none");
+        return context;
     }
 
-    private static (ODataStreamingQueryHandler Handler, IServiceProvider Services) CreateSearchFormatHandler()
+    private static async Task AssertMetadataNoneSearchPageAsync(HttpContext context, IResult result)
+    {
+        await result.ExecuteAsync(context);
+        context.Response.Body.Position = 0;
+        var body = await new StreamReader(context.Response.Body).ReadToEndAsync();
+        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK, body);
+        using var doc = JsonDocument.Parse(body);
+        doc.RootElement.GetProperty("value")[0].TryGetProperty("opened@odata.type", out _).Should().BeFalse();
+        Uri.UnescapeDataString(doc.RootElement.GetProperty("@odata.nextLink").GetString()!)
+            .Should().Contain($"$format={MetadataNoneFormat}");
+    }
+
+    private static (ODataQueryDependencies Dependencies, IServiceProvider Services) CreateSearchFormatDependencies()
     {
         var reader = Substitute.For<IFeatureReader>();
         var items = ImmutableArray.Create(
@@ -134,8 +158,6 @@ public sealed partial class ODataSearchServiceSqlTests
 
         var deps = BuildSearchQueryDependencies(reader, graphProvider);
         var queryHandler = new ODataQueryHandler(deps, NullLogger<ODataQueryHandler>.Instance);
-        var streamingHandler = new ODataStreamingQueryHandler(
-            deps, Substitute.For<IStreamingFeatureStore>(), NullLogger<ODataStreamingQueryHandler>.Instance);
 
         var services = new ServiceCollection();
         services.AddLogging();
@@ -146,7 +168,7 @@ public sealed partial class ODataSearchServiceSqlTests
         services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
         services.AddSingleton(CreatePostgisResolver(reader));
         services.AddSingleton(queryHandler);
-        return (streamingHandler, services.BuildServiceProvider());
+        return (deps, services.BuildServiceProvider());
     }
 
     private static ODataFeatureProviderResolver CreatePostgisResolver(IFeatureReader reader)

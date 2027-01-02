@@ -78,83 +78,15 @@ internal sealed class ODataQuerySearchService
     }
 
     [RequiresPublishedLayerScope]
-    public async Task<Dictionary<long, Dictionary<string, object?[]>>> ProcessExpandAsync(
-        string expand,
-        MetadataV2Object resource,
-        int sourceStorageLayerId,
-        long[] objectIds,
-        HttpContext? context,
+    public Task<Dictionary<long, Dictionary<string, object?[]>>> ProcessExpandAsync(
+        ODataExpandRequest request,
         CancellationToken cancellationToken = default)
-    {
-        return await _searchService.ProcessExpandAsync(
-            expand,
-            resource,
-            sourceStorageLayerId,
-            objectIds,
-            context,
-            cancellationToken);
-    }
-
-    public async Task<ODataSearchResult> HandleSearchAsync(
-        int layerId,
-        string searchExpression,
-        string baseUrl,
-        int? top = null,
-        int? skip = null,
-        bool? count = null,
-        string? filter = null,
-        string? orderby = null,
-        string? select = null,
-        string? expand = null,
-        CancellationToken cancellationToken = default)
-        => await HandleSearchAsync(
-            layerId,
-            searchExpression,
-            baseUrl,
-            top,
-            skip,
-            count,
-            filter,
-            orderby,
-            select,
-            expand,
-            context: null,
-            cancellationToken)
-            .ConfigureAwait(false);
+        => _searchService.ProcessExpandAsync(request, cancellationToken);
 
     public Task<ODataSearchResult> HandleSearchAsync(
         ODataSearchRequest request,
         CancellationToken cancellationToken = default)
         => _searchService.HandleSearchAsync(request, cancellationToken);
-
-    public async Task<ODataSearchResult> HandleSearchAsync(
-        int layerId,
-        string searchExpression,
-        string baseUrl,
-        int? top = null,
-        int? skip = null,
-        bool? count = null,
-        string? filter = null,
-        string? orderby = null,
-        string? select = null,
-        string? expand = null,
-        HttpContext? context = null,
-        CancellationToken cancellationToken = default)
-    {
-        return await _searchService.HandleSearchAsync(
-            new ODataSearchRequest(layerId, searchExpression, baseUrl)
-            {
-                Top = top,
-                Skip = skip,
-                Count = count,
-                Filter = filter,
-                OrderBy = orderby,
-                Select = select,
-                Expand = expand,
-                Context = context
-            },
-            cancellationToken);
-    }
 
     public async Task<ODataAggregationResult> HandleApplyAsync(
         ODataApplyRequest request,
