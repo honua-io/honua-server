@@ -97,7 +97,7 @@ public sealed partial class AgentProposalReplayIntegrationTests
         var exportId = NewExportId();
         var token = await ExchangeForPortalTokenAsync(await CreateKeyAsync(["admin:*"]));
         using var agent = _fixture.CreateClient(
-            client => client.DefaultRequestHeaders.Add("X-Esri-Authorization", $"Bearer {token}"));
+            client => client.DefaultRequestHeaders.Add(PortalTokenAuthenticationHandler.GeoServicesAuthorizationHeader, $"Bearer {token}"));
 
         var answer = await CallMcpAsync(agent, ExportArguments(exportId));
 

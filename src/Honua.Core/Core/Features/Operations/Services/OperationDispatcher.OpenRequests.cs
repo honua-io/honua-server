@@ -22,9 +22,14 @@ public sealed partial class OperationDispatcher
 
         var requests = new OpenAgentRequests(_instanceStore, _approvalBridge!);
         var requestHash = HashRequest(submission.Request, submission.Context);
-        await using var turn = await SameRequestTurn.TakeAsync(_instanceStore, requestHash, _clock, cancellationToken).ConfigureAwait(false);
-        var identity = new AgentRequestIdentity(
-            submission.Request.OperationId, submission.Context.TenantId, submission.Context.PrincipalId, requestHash);
+        await using var turn = await new SameRequestTurns(_instanceStore, _clock).TakeAsync(requestHash, cancellationToken).ConfigureAwait(false);
+        var identity = new AgentRequestIdentity
+        {
+            OperationId = submission.Request.OperationId,
+            TenantId = submission.Context.TenantId,
+            SubmittedBy = submission.Context.PrincipalId,
+            RequestHash = requestHash,
+        };
         var open = await requests.FindAsync(identity, cancellationToken).ConfigureAwait(false);
         if (open is not null)
         {
@@ -68,10 +73,10 @@ public sealed partial class OperationDispatcher
             Status = OperationHandleStatus.Failed,
             CreatedAt = now,
             UpdatedAt = now,
-            Reason = SameRequestTurn.TakenReason,
+            Reason = SameRequestTurns.TakenReason,
             Result = new OperationResultSummary
             {
-                Summary = SameRequestTurn.TakenReason,
+                Summary = SameRequestTurns.TakenReason,
                 Details = new Dictionary<string, string>(StringComparer.Ordinal)
                 {
                     ["statusCode"] = "409",

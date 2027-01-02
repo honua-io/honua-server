@@ -24,10 +24,7 @@ internal static class ExportProposalAuthorization
     internal static async Task<string?> RefusalAsync(
         OperationGatewayRequest request, HttpContext? context, CancellationToken cancellationToken)
     {
-        if (context?.User.Identity?.IsAuthenticated != true
-            || context.User.IsInRole(AdminApiKeyPermission.ApprovedOperationRole)
-            || CanonicalSecurityActor.Resolve(context.User) is not { IsDurablyRevalidatable: true } actor
-            || actor.ActorId != request.RequestedBy)
+        if (context is null || SignedInRequester(request, context) is not { } actor)
         {
             return AuthenticatedRequesterRequired;
         }
@@ -62,6 +59,14 @@ internal static class ExportProposalAuthorization
             ? null
             : RequesterRefused;
     }
+
+    private static CanonicalSecurityActorIdentity? SignedInRequester(OperationGatewayRequest request, HttpContext context)
+        => context.User.Identity?.IsAuthenticated == true
+            && !context.User.IsInRole(AdminApiKeyPermission.ApprovedOperationRole)
+            && CanonicalSecurityActor.Resolve(context.User) is { IsDurablyRevalidatable: true } actor
+            && actor.ActorId == request.RequestedBy
+            ? actor
+            : null;
 
     internal static bool MatchesPlan(EndpointFilterInvocationContext invocation, OperationProposalPlan plan)
         => ReadRequest(plan.ExecutionPayload) is { } approved

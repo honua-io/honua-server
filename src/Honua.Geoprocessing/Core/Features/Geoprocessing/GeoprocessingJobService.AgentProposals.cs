@@ -16,7 +16,10 @@ internal sealed record GeoprocessingJobProposalRequest
     public IReadOnlyDictionary<string, string>? ProtocolMetadata { get; init; }
 }
 
-internal sealed record GeoprocessingJobProposal(string ProposalId, string PolicyRef, bool AlreadyFiled = false);
+internal sealed record GeoprocessingJobProposal(string ProposalId, string PolicyRef)
+{
+    public bool AlreadyFiled { get; init; }
+}
 
 internal sealed partial class GeoprocessingJobService
 {
@@ -49,7 +52,7 @@ internal sealed partial class GeoprocessingJobService
         }
         catch (GeoprocessingApprovalRequiredException approval) when (!string.IsNullOrWhiteSpace(approval.ProposalId))
         {
-            return new GeoprocessingJobProposal(approval.ProposalId!, approval.PolicyRef, approval.AlreadyFiled);
+            return new GeoprocessingJobProposal(approval.ProposalId!, approval.PolicyRef) { AlreadyFiled = approval.AlreadyFiled };
         }
 
         throw new InvalidOperationException("An agent plan reached execution without a human approval.");

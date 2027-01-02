@@ -20,8 +20,8 @@ internal sealed class OpenAgentPlans(IOperationProposalStore proposals, IOperati
             GeoprocessingJobService.CreateRequestFingerprint(payload.Plan),
             payload.RequestedBy,
             payload.SubmitterSecurityContext?.TenantId)!;
-        return await SameRequestTurn.TakeAsync(instances, turnKey, clock, cancellationToken).ConfigureAwait(false)
-            ?? throw new GeoprocessingPreconditionFailedException(SameRequestTurn.TakenReason);
+        return await new SameRequestTurns(instances, clock).TakeAsync(turnKey, cancellationToken).ConfigureAwait(false)
+            ?? throw new GeoprocessingPreconditionFailedException(SameRequestTurns.TakenReason);
     }
 
     internal async Task<string?> FindAsync(GeoprocessExecutionPayload payload, CancellationToken cancellationToken)
