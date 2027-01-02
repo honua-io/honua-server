@@ -98,7 +98,7 @@ internal sealed class StartProcessTool : IMcpProposingTool
             + "and promote verified outputs with honua_publish_result.",
         InputSchema = InputSchemaDoc,
         OutputSchema = McpToolOutputSchemas.StartProcessOutputSchema,
-        // Non-idempotent because without the optional idempotencyKey a repeat files a second proposal/job.
+        // Non-idempotent because without the optional idempotencyKey a repeat files a second proposal/job once the first has ended.
         Annotations = McpToolAnnotationSets.Write("Start catalog process", destructive: false, idempotent: false)
     };
 

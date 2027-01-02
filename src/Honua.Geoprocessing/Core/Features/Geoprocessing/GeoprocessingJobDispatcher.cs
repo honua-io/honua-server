@@ -184,7 +184,9 @@ internal sealed class GeoprocessingJobDispatcher
         };
         payload = payload with { SubmitterSecurityContextSeal = SealProposalSubmitter(payload) };
 
-        var openAgentPlans = policyRef == GeoprocessingJobService.AgentPlanExecutionPolicyRef && payload.IdempotencyKey is null
+        var openAgentPlans = policyRef == GeoprocessingJobService.AgentPlanExecutionPolicyRef
+            && payload.IdempotencyKey is null
+            && !string.IsNullOrWhiteSpace(requestedBy)
             ? _openAgentPlans
             : null;
         await using var turn = openAgentPlans is null

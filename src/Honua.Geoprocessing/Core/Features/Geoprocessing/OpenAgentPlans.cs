@@ -32,16 +32,20 @@ internal sealed class OpenAgentPlans(IOperationProposalStore proposals, IOperati
             string.Equals(candidate.RequestedBy, payload.RequestedBy, StringComparison.Ordinal)
             && candidate.Audit.IdempotencyKey is null
             && string.Equals(candidate.IdempotencyRequestFingerprint, fingerprint, StringComparison.Ordinal)
-            && !HasLapsed(candidate)
+            && IsOpen(candidate)
             && GeoprocessExecutionPayload.Parse(candidate.Plan.ExecutionPayload) is { } filed
             && string.Equals(filed.SubmitterSecurityContext?.TenantId, payload.SubmitterSecurityContext?.TenantId, StringComparison.Ordinal)
             && SameMetadata(filed.Metadata, payload.Metadata))?.ProposalId;
     }
 
-    private bool HasLapsed(OperationProposal proposal)
-        => OperationProposalStatuses.HasEnded(proposal.Status)
-            || (proposal.Status == OperationProposalStatus.AwaitingApproval
-                && OperationProposalApprovalWindow.IsElapsed(proposal, clock.GetUtcNow()));
+    // A Planned proposal never reached a person, so it does not stand for the request.
+    private bool IsOpen(OperationProposal proposal)
+        => proposal.Status switch
+        {
+            OperationProposalStatus.Planned => false,
+            OperationProposalStatus.AwaitingApproval => !OperationProposalApprovalWindow.IsElapsed(proposal, clock.GetUtcNow()),
+            _ => !OperationProposalStatuses.HasEnded(proposal.Status),
+        };
 
     private static bool SameMetadata(Dictionary<string, string>? filed, Dictionary<string, string>? requested)
         => (filed?.Count ?? 0) == (requested?.Count ?? 0)

@@ -109,7 +109,9 @@ public sealed class RepeatedAgentRequestTests : IAsyncLifetime
 
         var keyed = await FileAsync(tool, arguments.Insert(1, "\"idempotencyKey\":\"on-purpose\","));
         var otherDistance = await FileAsync(tool, arguments.Replace("\"500\"", "\"250\"", StringComparison.Ordinal));
-        new[] { proposalId, ProposalId(keyed), ProposalId(otherDistance) }.Should().OnlyHaveUniqueItems();
+        using var otherAgent = await HumanApprovedOperation.CreateProposerClientAsync(_host.Fixture);
+        var fromOtherKey = await new McpJsonRpcClient(otherAgent).CallToolAsync(tool, JsonElement.Parse(arguments));
+        new[] { proposalId, ProposalId(keyed), ProposalId(otherDistance), ProposalId(fromOtherKey) }.Should().OnlyHaveUniqueItems();
 
         await _host.ApproveAsync(proposalId);
         (await _mcp.WaitForJobAsync(await _mcp.ReadApprovedJobIdAsync(proposalId))).Should().Be("Succeeded");
