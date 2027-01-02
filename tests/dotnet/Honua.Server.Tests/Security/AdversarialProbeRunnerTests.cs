@@ -71,23 +71,20 @@ public sealed class AdversarialProbeRunnerTests
 
     [UnitTest]
     public void RunProbe_ExceptionOnTheSecondCallOnly_IsReported()
-    {
-        var calls = 0;
-        Probe(() => ThrowFrom(ref calls, firstThrowingCall: 2)).Should().ContainSingle().Which.Should().Contain("second call only");
-    }
+        => Probe(ThrowingFromCall(2)).Should().ContainSingle().Which.Should().Contain("second call only");
 
     [UnitTest]
     public async Task RunAsyncProbe_ExceptionOnTheSecondCallOnly_IsReported()
     {
         var findings = new List<string>();
-        var calls = 0;
+        var act = ThrowingFromCall(2);
         await RunAsyncProbe(new AsyncProbeCase
         {
             Label = "Probe",
             Input = "input",
             Act = () =>
             {
-                ThrowFrom(ref calls, firstThrowingCall: 2);
+                act();
                 return Task.CompletedTask;
             },
             IsExpected = static ex => ex is FormatException
@@ -98,17 +95,18 @@ public sealed class AdversarialProbeRunnerTests
 
     [UnitTest]
     public void RunProbe_SameExceptionOnBothCalls_IsReportedOnce()
+        => Probe(ThrowingFromCall(1)).Should().ContainSingle().Which.Should().Contain("Unexpected FormatException");
+
+    private static Action ThrowingFromCall(int firstThrowingCall)
     {
         var calls = 0;
-        Probe(() => ThrowFrom(ref calls, firstThrowingCall: 1)).Should().ContainSingle().Which.Should().Contain("Unexpected FormatException");
-    }
-
-    private static void ThrowFrom(ref int calls, int firstThrowingCall)
-    {
-        if (++calls >= firstThrowingCall)
+        return () =>
         {
-            throw new FormatException("refused");
-        }
+            if (++calls >= firstThrowingCall)
+            {
+                throw new FormatException("refused");
+            }
+        };
     }
 
     private static List<string> Probe(Action act)

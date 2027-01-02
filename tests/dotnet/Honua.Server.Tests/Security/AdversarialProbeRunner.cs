@@ -42,7 +42,11 @@ internal static class AdversarialProbeRunner
     {
         var judge = new ProbeJudge(probe.Label, Clip(probe.Input), findings);
         var first = Catch(probe.Act);
-        judge.Outcome(first, probe.IsExpected, probe.RequireThrow);
+        judge.Outcome(first, probe.IsExpected);
+        if (probe.RequireThrow)
+        {
+            judge.Refusal(first);
+        }
 
         var (repeated, cpuTime) = Measure(probe.Act);
         judge.Repeat(first, repeated);
@@ -53,7 +57,11 @@ internal static class AdversarialProbeRunner
     {
         var judge = new ProbeJudge(probe.Label, Clip(probe.Input), findings);
         var first = await CatchAsync(probe.Act);
-        judge.Outcome(first, probe.IsExpected, probe.RequireThrow);
+        judge.Outcome(first, probe.IsExpected);
+        if (probe.RequireThrow)
+        {
+            judge.Refusal(first);
+        }
 
         var work = Task.CompletedTask;
         var (thrown, cpuTime) = Measure(() => work = probe.Act());
@@ -70,15 +78,19 @@ internal static class AdversarialProbeRunner
     {
         internal void Report(string finding) => Findings.Add($"[{Label}] {finding} | input={ShownInput}");
 
-        internal void Outcome(Exception? thrown, Func<Exception, bool> isExpected, bool requireThrow)
+        internal void Outcome(Exception? thrown, Func<Exception, bool> isExpected)
         {
-            if (thrown is null && requireThrow)
-            {
-                Report("ACCEPTED invalid input without throwing");
-            }
-            else if (thrown is not null && !isExpected(thrown))
+            if (thrown is not null && !isExpected(thrown))
             {
                 Report($"Unexpected {thrown.GetType().Name}: {thrown.Message}");
+            }
+        }
+
+        internal void Refusal(Exception? thrown)
+        {
+            if (thrown is null)
+            {
+                Report("ACCEPTED invalid input without throwing");
             }
         }
 
