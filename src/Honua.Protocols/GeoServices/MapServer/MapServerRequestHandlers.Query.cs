@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Frozen;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Protocols.GeoServices;
@@ -56,47 +57,21 @@ internal static partial class MapServerEndpoints
         }
 
         var queryValidator = context.RequestServices.GetRequiredService<ICommonQueryValidator>();
-        if (!GeoServicesRequestValueHelpers.TryValidateAllowedParameters(
-                context.Request.Query,
-                queryValidator,
-                GeoServicesRequestValueHelpers.LayerQueryAllowedParameters,
-                out var error))
+        var (values, errorResult) = await TryReadValidatedQueryPostValuesAsync(
+            context,
+            queryValidator,
+            GeoServicesRequestValueHelpers.LayerQueryAllowedParameters);
+        if (errorResult is not null)
         {
-            return StandardErrorHelpers.CreateBadRequest(context,
-                "Invalid query parameters",
-                [error ?? "Invalid query parameter."]);
-        }
-
-        var cancellationToken = GeoServicesRequestValueHelpers.GetTimeoutAwareCancellationToken(context);
-        var (values, readError) = await TryReadMapServerRequestValuesAsync(context);
-        if (values == null)
-        {
-            if (GeoServicesRequestValueHelpers.TryGetUnsupportedMediaType(readError, out var receivedContentType))
-            {
-                return GeoServicesRequestValueHelpers.CreateUnsupportedRequestContentTypeResult(context, receivedContentType);
-            }
-
-            return StandardErrorHelpers.CreateBadRequest(context,
-                "Invalid query parameters",
-                [readError ?? "Invalid request body."]);
-        }
-
-        if (!GeoServicesRequestValueHelpers.TryValidateAllowedParameters(
-                values,
-                queryValidator,
-                GeoServicesRequestValueHelpers.LayerQueryAllowedParameters,
-                out error))
-        {
-            return StandardErrorHelpers.CreateBadRequest(context,
-                "Invalid query parameters",
-                [error ?? "Invalid query parameter."]);
+            return errorResult;
         }
 
         var queryHandler = context.RequestServices.GetRequiredService<IFeatureQueryDispatcher>();
+        var cancellationToken = GeoServicesRequestValueHelpers.GetTimeoutAwareCancellationToken(context);
         return await queryHandler.HandleQueryFeaturesAsync(
             serviceId,
             layerId,
-            values,
+            values!,
             context,
             queryValidator,
             ServiceProtocols.MapServer,
@@ -160,50 +135,23 @@ internal static partial class MapServerEndpoints
         }
 
         var queryValidator = context.RequestServices.GetRequiredService<ICommonQueryValidator>();
-        if (!GeoServicesRequestValueHelpers.TryValidateAllowedParameters(
-                context.Request.Query,
-                queryValidator,
-                GeoServicesRequestValueHelpers.ServiceQueryAllowedParameters,
-                out var error))
+        var (values, errorResult) = await TryReadValidatedQueryPostValuesAsync(
+            context,
+            queryValidator,
+            GeoServicesRequestValueHelpers.ServiceQueryAllowedParameters);
+        if (errorResult is not null)
         {
-            return StandardErrorHelpers.CreateBadRequest(context,
-                "Invalid query parameters",
-                [error ?? "Invalid query parameter."]);
+            return errorResult;
         }
 
-        var cancellationToken = GeoServicesRequestValueHelpers.GetTimeoutAwareCancellationToken(context);
-        var (values, readError) = await TryReadMapServerRequestValuesAsync(context);
-        if (values == null)
-        {
-            if (GeoServicesRequestValueHelpers.TryGetUnsupportedMediaType(readError, out var receivedContentType))
-            {
-                return GeoServicesRequestValueHelpers.CreateUnsupportedRequestContentTypeResult(context, receivedContentType);
-            }
-
-            return StandardErrorHelpers.CreateBadRequest(context,
-                "Invalid query parameters",
-                [readError ?? "Invalid request body."]);
-        }
-
-        if (!GeoServicesRequestValueHelpers.TryValidateAllowedParameters(
-                values,
-                queryValidator,
-                GeoServicesRequestValueHelpers.ServiceQueryAllowedParameters,
-                out error))
-        {
-            return StandardErrorHelpers.CreateBadRequest(context,
-                "Invalid query parameters",
-                [error ?? "Invalid query parameter."]);
-        }
-
-        if (!TryResolveServiceLayerId(values, out var layerId, out var layerError))
+        if (!TryResolveServiceLayerId(values!, out var layerId, out var layerError))
         {
             return StandardErrorHelpers.CreateBadRequest(context,
                 "Invalid query parameters",
                 [layerError ?? "layerId parameter is required."]);
         }
 
-        if (!TryApplyServiceLayerDefinition(values, layerId, queryValidator, out var layerDefsError))
+        if (!TryApplyServiceLayerDefinition(values!, layerId, queryValidator, out var layerDefsError))
         {
             return StandardErrorHelpers.CreateBadRequest(context,
                 "Invalid query parameters",
@@ -211,14 +159,56 @@ internal static partial class MapServerEndpoints
         }
 
         var queryHandler = context.RequestServices.GetRequiredService<IFeatureQueryDispatcher>();
+        var cancellationToken = GeoServicesRequestValueHelpers.GetTimeoutAwareCancellationToken(context);
         return await queryHandler.HandleQueryFeaturesAsync(
             serviceId,
             layerId,
-            values,
+            values!,
             context,
             queryValidator,
             ServiceProtocols.MapServer,
             cancellationToken);
+    }
+
+    private static async Task<(Dictionary<string, StringValues>? Values, IResult? ErrorResult)> TryReadValidatedQueryPostValuesAsync(
+        HttpContext context,
+        ICommonQueryValidator queryValidator,
+        FrozenSet<string> allowedParameters)
+    {
+        if (!GeoServicesRequestValueHelpers.TryValidateAllowedParameters(
+                context.Request.Query,
+                queryValidator,
+                allowedParameters,
+                out var error))
+        {
+            return (null, StandardErrorHelpers.CreateBadRequest(context,
+                "Invalid query parameters",
+                [error ?? "Invalid query parameter."]));
+        }
+
+        var (values, readError) = await TryReadMapServerRequestValuesAsync(context);
+        if (values == null)
+        {
+            var errorResult = GeoServicesRequestValueHelpers.TryGetUnsupportedMediaType(readError, out var receivedContentType)
+                ? GeoServicesRequestValueHelpers.CreateUnsupportedRequestContentTypeResult(context, receivedContentType)
+                : StandardErrorHelpers.CreateBadRequest(context,
+                    "Invalid query parameters",
+                    [readError ?? "Invalid request body."]);
+            return (null, errorResult);
+        }
+
+        if (!GeoServicesRequestValueHelpers.TryValidateAllowedParameters(
+                values,
+                queryValidator,
+                allowedParameters,
+                out error))
+        {
+            return (null, StandardErrorHelpers.CreateBadRequest(context,
+                "Invalid query parameters",
+                [error ?? "Invalid query parameter."]));
+        }
+
+        return (values, null);
     }
 
     private static bool TryResolveServiceLayerId(
