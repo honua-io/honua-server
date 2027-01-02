@@ -626,6 +626,8 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
 
         public string? ConfiguredFeatureStoreMetadataAdoptionMigration { get; init; }
 
+        public string? ConfiguredFeatureStoreGlobalIdSyncAdoptionMigration { get; init; }
+
         public ILogger Logger { get; init; } = NullLogger.Instance;
     }
 
@@ -678,6 +680,7 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
             RegistrySchema = context.RegistrySchema,
             ConfiguredFeatureStoreAdoptionMigration = _migrations.ConfiguredFeatureStoreAdoptionMigration,
             ConfiguredFeatureStoreMetadataAdoptionMigration = _migrations.ConfiguredFeatureStoreMetadataAdoptionMigration,
+            ConfiguredFeatureStoreGlobalIdSyncAdoptionMigration = _migrations.ConfiguredFeatureStoreGlobalIdSyncAdoptionMigration,
             Logger = _logger,
         });
 
@@ -757,7 +760,8 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
                  (!string.Equals(name, spec.ConfiguredSchemaAdoptionMigration, StringComparison.Ordinal) &&
                   !string.Equals(name, spec.ConfiguredRegistryAdoptionMigration, StringComparison.Ordinal) &&
                   !string.Equals(name, spec.ConfiguredFeatureStoreAdoptionMigration, StringComparison.Ordinal) &&
-                  !string.Equals(name, spec.ConfiguredFeatureStoreMetadataAdoptionMigration, StringComparison.Ordinal))));
+                  !string.Equals(name, spec.ConfiguredFeatureStoreMetadataAdoptionMigration, StringComparison.Ordinal) &&
+                  !string.Equals(name, spec.ConfiguredFeatureStoreGlobalIdSyncAdoptionMigration, StringComparison.Ordinal))));
         IScriptProvider featureStoreBoundProvider = new FeatureStoreSchemaScriptProvider(provider);
         IScriptProvider schemaBoundProvider = bindsResidentTablesToHonua && spec.ResidentTableBindings is { Count: > 0 }
             ? new HonuaResidentTableScriptProvider(featureStoreBoundProvider, spec.ResidentTableBindings)

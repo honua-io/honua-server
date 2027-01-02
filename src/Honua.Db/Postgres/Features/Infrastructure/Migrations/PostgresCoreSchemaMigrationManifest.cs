@@ -73,6 +73,8 @@ internal sealed record PostgresCoreSchemaMigrationManifest
 
     public string? ConfiguredFeatureStoreMetadataAdoptionMigration { get; init; }
 
+    public string? ConfiguredFeatureStoreGlobalIdSyncAdoptionMigration { get; init; }
+
     public string GovernedLineageMigration { get; }
 
     public string? InitialSchemaMigration { get; }

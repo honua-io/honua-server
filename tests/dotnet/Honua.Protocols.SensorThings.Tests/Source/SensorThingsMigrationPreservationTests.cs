@@ -114,6 +114,36 @@ public sealed class SensorThingsMigrationPreservationTests : IAsyncLifetime
 
     [IntegrationTest]
     [Operation(Operations.TestInfrastructure)]
+    public async Task OutOfRangeResults_FunctionResidesInHonua_ReplacesItWithoutCopyingToConfiguredSchema()
+    {
+        const string configuredSchema = "sensing_configured";
+        var connectionString = await _postgres.CreateIsolatedDatabaseAsync(nameof(SensorThingsMigrationPreservationTests));
+        var dataSource = NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(connectionString) { SearchPath = "honua,public" }.ToString());
+        try
+        {
+            await ExecuteAsync(dataSource, $"CREATE SCHEMA IF NOT EXISTS honua; CREATE SCHEMA {configuredSchema}");
+            foreach (var script in new[] { "059_CreateSensorThings.sql", "116_AddSensorThingsIdSequences.sql", "127_CompleteSensorThingsSensing.sql" })
+                await ApplyAsync(dataSource, "honua", script);
+
+            await ApplyAsync(dataSource, configuredSchema, "312_PreserveOutOfRangeObservationResults.sql");
+
+            await using var functionSchemas = dataSource.CreateCommand(
+                "SELECT string_agg(pronamespace::regnamespace::text, ',') FROM pg_proc WHERE proname = 'sta_synchronize_result'");
+            (await functionSchemas.ExecuteScalarAsync()).Should().Be("honua");
+            await ExecuteAsync(dataSource, "INSERT INTO sta_observation(id,datastream_id,phenomenon_time,result_json) VALUES (9001,1,now(),'1e400'),(9002,1,now(),'12.5')");
+            await using var projections = dataSource.CreateCommand(
+                "SELECT string_agg(coalesce(result::text, 'null'), ',' ORDER BY id) FROM sta_observation WHERE id > 9000");
+            (await projections.ExecuteScalarAsync()).Should().Be("null,12.5");
+        }
+        finally
+        {
+            await dataSource.DisposeAsync();
+            await _postgres.DropDatabaseAsync(new NpgsqlConnectionStringBuilder(connectionString).Database!);
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
     public async Task DemoSeedRemoval_FreshInstall_LeavesNoSensorThingsData()
     {
         await WithSeededSchemaAsync("sta_demo_", null, async connection =>
