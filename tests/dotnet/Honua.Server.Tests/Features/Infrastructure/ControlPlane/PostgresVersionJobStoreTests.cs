@@ -189,6 +189,32 @@ public sealed class PostgresVersionJobStoreTests(DatabaseFixtureAdapter database
         (await store.GetAsync(kept.JobId)).Should().Be(kept);
     }
 
+    [IntegrationTheory]
+    [InlineData(VersionJobStatus.Pending)]
+    [InlineData(VersionJobStatus.Running)]
+    public async Task GetAsync_ExpiredLeaseActiveJob_TransitionsToFailedWithUnknownOutcome(VersionJobStatus activeStatus)
+    {
+        await using var harness = await CreateHarnessAsync();
+        var store = harness.CreateVersionJobStore();
+        var job = Job() with
+        {
+            Status = activeStatus,
+            StartedAt = activeStatus == VersionJobStatus.Running ? DateTimeOffset.UtcNow.AddMinutes(-10) : null
+        };
+        await store.SaveAsync(job);
+        await harness.ExecuteAsync(
+            $"UPDATE {harness.Table("version_jobs")} SET record = (record::jsonb || '{{\"LeaseExpiresAt\":\"2026-01-01T00:00:00+00:00\"}}'::jsonb)::json WHERE job_id = @id",
+            new NpgsqlParameter("id", job.JobId));
+
+        var loaded = await harness.CreateVersionJobStore().GetAsync(job.JobId);
+
+        loaded.Should().NotBeNull();
+        loaded!.Status.Should().Be(VersionJobStatus.Failed);
+        loaded.CompletedAt.Should().NotBeNull();
+        loaded.ErrorMessage.Should().NotBeNullOrWhiteSpace();
+        loaded.ErrorMessage.Should().ContainEquivalentOf("unknown");
+    }
+
     private Task<ControlPlaneStateHarness> CreateHarnessAsync()
         => ControlPlaneStateHarness.CreateAsync(database, nameof(PostgresVersionJobStoreTests));
 
