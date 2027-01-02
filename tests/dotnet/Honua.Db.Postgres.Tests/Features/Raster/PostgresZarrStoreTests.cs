@@ -41,7 +41,7 @@ public sealed class PostgresZarrStoreTests(PostgresFixture fixture)
             var created = await firstStore.RegisterAsync(CreateRequest());
             var metadata = CreateMetadataWithAllFillValueKinds();
 
-            await firstStore.UpdateMetadataAsync(created.Id, metadata);
+            (await firstStore.UpdateMetadataAsync(new ZarrMetadataUpdate(created.Id, metadata))).Should().BeTrue();
 
             // Simulate process restart with a brand-new store instance over the same PostgreSQL schema.
             var restartedStore = CreateStore(schema);
@@ -135,7 +135,7 @@ public sealed class PostgresZarrStoreTests(PostgresFixture fixture)
             ((long)(await command.ExecuteScalarAsync())!).Should().Be(1);
             var store = CreateStore(schema);
             var created = await store.RegisterAsync(CreateRequest());
-            (await store.InvalidateMetadataIfRootVersionChangedAsync(created.Id, "etag-v1")).Should().BeTrue();
+            (await store.InvalidateMetadataIfRootVersionChangedAsync(new ZarrRootVersionChange(created.Id, null, "etag-v1"))).Should().BeTrue();
             (await store.GetAsync(created.Id))!.RootVersion.Should().Be("etag-v1");
         }
         finally
@@ -181,8 +181,8 @@ public sealed class PostgresZarrStoreTests(PostgresFixture fixture)
             Func<Task> duplicate = () => store.RegisterAsync(CreateRequest());
             await duplicate.Should().ThrowAsync<InvalidOperationException>();
 
-            Func<Task> updateMissing = () => store.UpdateMetadataAsync(created.Id + 999, CreateMetadataWithAllFillValueKinds());
-            await updateMissing.Should().ThrowAsync<InvalidOperationException>();
+            (await store.UpdateMetadataAsync(new ZarrMetadataUpdate(created.Id + 999, CreateMetadataWithAllFillValueKinds())))
+                .Should().BeFalse();
 
             (await store.UnregisterAsync(created.Id)).Should().BeTrue();
             (await store.UnregisterAsync(created.Id)).Should().BeFalse();
@@ -205,21 +205,96 @@ public sealed class PostgresZarrStoreTests(PostgresFixture fixture)
             await ApplyZarrMigrationAsync(schema);
             var store = CreateStore(schema);
             var created = await store.RegisterAsync(CreateRequest());
-            await store.UpdateMetadataAsync(created.Id, CreateMetadataWithAllFillValueKinds());
+            (await store.UpdateMetadataAsync(new ZarrMetadataUpdate(created.Id, CreateMetadataWithAllFillValueKinds()))).Should().BeTrue();
 
-            (await store.InvalidateMetadataIfRootVersionChangedAsync(created.Id, "etag-v1")).Should().BeTrue();
+            (await store.InvalidateMetadataIfRootVersionChangedAsync(new ZarrRootVersionChange(created.Id, null, "etag-v1"))).Should().BeTrue();
             var afterFirstVersion = await store.GetAsync(created.Id);
             afterFirstVersion!.Metadata.Should().BeNull();
             afterFirstVersion.MetadataScannedAt.Should().BeNull();
 
-            await store.UpdateMetadataAsync(created.Id, CreateMetadataWithAllFillValueKinds());
-            (await store.InvalidateMetadataIfRootVersionChangedAsync(created.Id, "etag-v1")).Should().BeFalse();
+            (await store.UpdateMetadataAsync(new ZarrMetadataUpdate(created.Id, CreateMetadataWithAllFillValueKinds(), "etag-v1"))).Should().BeTrue();
+            (await store.InvalidateMetadataIfRootVersionChangedAsync(new ZarrRootVersionChange(created.Id, "etag-v1", "etag-v1"))).Should().BeFalse();
             (await store.GetAsync(created.Id))!.Metadata.Should().NotBeNull();
 
-            (await store.InvalidateMetadataIfRootVersionChangedAsync(created.Id, "etag-v2")).Should().BeTrue();
+            (await store.InvalidateMetadataIfRootVersionChangedAsync(new ZarrRootVersionChange(created.Id, "etag-v1", "etag-v2"))).Should().BeTrue();
             var invalidated = await store.GetAsync(created.Id);
             invalidated!.Metadata.Should().BeNull();
             invalidated.MetadataScannedAt.Should().BeNull();
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(TestOperations.Query)]
+    public async Task UpdateMetadataAsync_WithStaleRootVersion_ReturnsFalseAndPreservesNewerMetadata()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresZarrStoreTests));
+        try
+        {
+            await CreateBaseLayerSchemaAsync(schema);
+            await ApplyZarrMigrationAsync(schema);
+            var store = CreateStore(schema);
+            var created = await store.RegisterAsync(CreateRequest());
+            var staleMetadata = CreateMetadataWithAllFillValueKinds() with { PrimaryVariable = "stale-v1" };
+            var newerMetadata = CreateMetadataWithAllFillValueKinds() with { PrimaryVariable = "current-v2" };
+
+            await store.InvalidateMetadataIfRootVersionChangedAsync(new ZarrRootVersionChange(created.Id, null, "etag-v1"));
+            await store.InvalidateMetadataIfRootVersionChangedAsync(new ZarrRootVersionChange(created.Id, "etag-v1", "etag-v2"));
+            (await store.UpdateMetadataAsync(new ZarrMetadataUpdate(created.Id, newerMetadata, "etag-v2"))).Should().BeTrue();
+
+            var staleApplied = await store.UpdateMetadataAsync(new ZarrMetadataUpdate(created.Id, staleMetadata, "etag-v1"));
+
+            staleApplied.Should().BeFalse();
+            (await store.InvalidateMetadataIfRootVersionChangedAsync(new ZarrRootVersionChange(created.Id, null, "etag-v1"))).Should().BeFalse();
+            var loaded = await store.GetAsync(created.Id);
+            loaded!.RootVersion.Should().Be("etag-v2");
+            loaded.Metadata!.PrimaryVariable.Should().Be("current-v2");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(TestOperations.Query)]
+    public async Task InvalidateMetadataIfRootVersionChangedAsync_RetainsPriorMetadataAcrossFailedRefreshUntilNextUpdate()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresZarrStoreTests));
+        try
+        {
+            await CreateBaseLayerSchemaAsync(schema);
+            await ApplyZarrMigrationAsync(schema);
+            var store = CreateStore(schema);
+            var created = await store.RegisterAsync(CreateRequest());
+            var derivedMetadata = CreateMetadataWithAllFillValueKinds() with
+            {
+                Axes = [new ZarrAxis("level", 3, [100d, 500d, 1000d], 100d, 1000d, "hPa")],
+                EnrichedFromSource = true,
+            };
+
+            await store.InvalidateMetadataIfRootVersionChangedAsync(new ZarrRootVersionChange(created.Id, null, "etag-v1"));
+            await store.UpdateMetadataAsync(new ZarrMetadataUpdate(created.Id, derivedMetadata, "etag-v1"));
+
+            (await store.InvalidateMetadataIfRootVersionChangedAsync(new ZarrRootVersionChange(created.Id, "etag-v1", "etag-v2"))).Should().BeTrue();
+            var invalidated = await store.GetAsync(created.Id);
+            invalidated!.Metadata.Should().BeNull();
+            invalidated.RetainedMetadata.Should().NotBeNull();
+            invalidated.RetainedMetadata!.Axes.Should().ContainSingle().Which.Name.Should().Be("level");
+            invalidated.RetainedMetadata.EnrichedFromSource.Should().BeTrue();
+
+            (await store.InvalidateMetadataIfRootVersionChangedAsync(new ZarrRootVersionChange(created.Id, "etag-v2", "etag-v3"))).Should().BeTrue();
+            var invalidatedAgain = await store.GetAsync(created.Id);
+            invalidatedAgain!.Metadata.Should().BeNull();
+            invalidatedAgain.RetainedMetadata!.Axes.Should().ContainSingle().Which.Name.Should().Be("level");
+
+            (await store.UpdateMetadataAsync(new ZarrMetadataUpdate(created.Id, derivedMetadata, "etag-v3"))).Should().BeTrue();
+            var recovered = await store.GetAsync(created.Id);
+            recovered!.Metadata.Should().NotBeNull();
+            recovered.RetainedMetadata.Should().BeNull();
         }
         finally
         {

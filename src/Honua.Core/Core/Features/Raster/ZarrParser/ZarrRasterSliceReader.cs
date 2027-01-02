@@ -542,6 +542,7 @@ public sealed class ZarrRasterSliceReader : IZarrRasterSliceReader
             MaxOutputBytes = MaxSubsetBytes,
             TargetPixelWidth = targetPixelWidth,
             TargetPixelHeight = targetPixelHeight,
+            CellMargin = ZarrTileSlicePlanner.CellMarginFor(request.Resampling),
         });
     }
 

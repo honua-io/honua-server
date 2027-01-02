@@ -121,6 +121,25 @@ public sealed class ZarrCfGeoreferencingTests
 
         metadata.Srid.Should().Be(0);
         metadata.PrimaryVariable.Should().Be("sea_surface_temperature");
+        metadata.TemporalDimension.Should().Be("time");
+        metadata.Temporal.Should().NotBeNull();
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(37.81, 0)]
+    [InlineData(37.80, 4326)]
+    public async Task ReadMetadataAsync_UndecodableTimeAxis_KeepsTheDataVariableAndTheGrid(double thirdLatitude, int expectedSrid)
+    {
+        var objects = Store(latitudes: [37.70, 37.75, thirdLatitude, 37.85]);
+        Edit(objects, "time/.zarray", array => array["compressor"] = new JsonObject { ["id"] = "blosc" });
+
+        var metadata = await ReadAsync(objects);
+
+        metadata.PrimaryVariable.Should().Be("sea_surface_temperature");
+        metadata.Srid.Should().Be(expectedSrid);
+        metadata.TemporalDimension.Should().Be("time");
+        metadata.Temporal.Should().BeNull();
     }
 
     [Trait("Tier", "Fast")]

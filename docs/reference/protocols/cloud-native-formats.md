@@ -200,8 +200,16 @@ With PostgreSQL configured, Zarr registrations (including derived Zarr stores) p
 object and the Zarr catalog holds only the derived Zarr root, so
 `/api/v1/admin/multidim-coverages` and `/api/v1/admin/zarr-stores` never list the same root.
 `POST /api/v1/admin/zarr-stores/{id}/refresh` records the provider version of the root metadata
-object (`zarr.json`, else `.zmetadata`, else `.zgroup`); when it changes, the cached metadata is
-dropped before the rescan, so a rewritten root is never served from the previous scan.
+(`zarr.json` for v3, `.zmetadata` for consolidated v2, or a combined digest of `.zgroup`, root
+`.zattrs`, and each discovered array's `.zarray` and `.zattrs` for unconsolidated v2); when it
+changes, the cached metadata is dropped before the rescan so a rewritten root is never served
+from the previous scan. Vertical axes that the refreshed files omit are retained while the array
+dimensions still match, including on a retry after a failed scan. Source georeferencing and time
+are retained the same way, but only for a derived Zarr whose metadata was enriched from its
+HDF5/NetCDF/GRIB source; any other store always follows its own files. A time axis that the files
+declare or list as a coordinate array is never replaced by an earlier time extent, even when readers
+cannot index it (irregular, descending, non-Gregorian, or not decoded, as in a v3 store). Derived stores scanned before this rule was added are recognized after the
+next `/api/v1/admin/multidim-coverages/{id}/refresh`.
 
 ### Public multidimensional scan document and derived serving links
 
@@ -237,7 +245,7 @@ The Zarr reader (`ZarrMetadataExtractor`/`ZarrSubsetReader`) reads both **Zarr v
 
 CF packing is applied on read: an array with `scale_factor` and/or `add_offset` is served as `float64` physical values (`stored * scale_factor + add_offset`) by every read path, its stored fill value becomes NaN, and its schema, pixel type and statistics describe the physical values. A factor that is not a finite number, or a zero `scale_factor`, rejects the store.
 
-For a store without Honua root attributes, the scan reads the axes from the CF coordinate variables. A time axis is usable only when its steps are even and ascending and its `calendar` is `standard`, `gregorian` or `proleptic_gregorian`. The scan gives any other time axis, such as one with a step per month, no time extent, and requests for a time on it are refused. Refresh a store that was registered before to apply this rule. Point reads accept longitudes from -180 to 180 and from 0 to 360, whichever range the store uses.
+For a store without Honua root attributes, the scan reads the axes from the CF coordinate variables. A time axis is usable only when its steps are even and ascending and its `calendar` is `standard`, `gregorian` or `proleptic_gregorian`. The scan gives any other time axis, such as one with a step per month, no time extent, and requests for a time on it are refused. Derived Zarr stores apply the same rule when copying source temporal metadata. ImageServer `multidimensionalInfo` and `slices` advertise the stored time instants captured during the scan without synthesizing evenly spaced values; refresh a coverage scanned before stored instants were recorded to populate its time slices. Refresh a store that was registered before to apply this rule. Point reads accept longitudes from -180 to 180 and from 0 to 360, whichever range the store uses.
 
 ### Zarr metadata, chunk integrity, and compatibility
 
@@ -250,7 +258,7 @@ Missing chunks preserve boolean, signed/unsigned integer, and floating-point fil
 
 Resource limits remain 4,096 requested chunks, 256 MiB of output and per decoded chunk, 257 MiB per compressed chunk, and eight concurrent chunk reads. Gzip decoding additionally permits at most 4,096 members per chunk, with cancellation checked during bounded decoding/checksum/fill work. These are serving resource limits. Binary subsets retain source dtype precision; point sampling and rendering still use doubles, and numeric schema metadata omits fill sentinels that cannot be represented exactly as finite doubles.
 
-Registered Zarr coverages can also be rendered as PNG map tiles via `GET /api/v1/datacubes/{layerId}/tiles/{tileMatrixSetId}/{z}/{x}/{y}` (optional `variable`, `datetime`, and `elevation` grid-index query parameters). This is a read-only serving surface that does not advertise an OGC tiles conformance class. The tile bbox is mapped to a half-open grid-index window, the time and vertical axes are resolved through the shared CF axis indexers, the bounded slice is read through the Zarr subset pipeline, and the dtype buffer is colour-mapped and encoded by the managed AOT-safe PNG encoder. Temporal parsing uses the neutral Core-level `Iso8601TemporalIntervalParser` so the datacube tile path takes no dependency on any OGC protocol family. The tile gridset CRS must match the coverage storage CRS today; cross-CRS reprojection of the tile window is a follow-up.
+Registered Zarr coverages can also be rendered as PNG map tiles via `GET /api/v1/datacubes/{layerId}/tiles/{tileMatrixSetId}/{z}/{x}/{y}` (optional `variable`, `datetime`, and `elevation` grid-index query parameters). This is a read-only serving surface that does not advertise an OGC tiles conformance class. The tile bbox is mapped to a half-open grid-index window of at most 4 MiB of decoded samples. Tiles with `resampling=bilinear` also read one extra cell on each side, so that neighbouring tiles meet without a visible edge. The extra cells do not count toward the 4 MiB. They are left out, and the tile is rendered from its own cells only, when the whole read would exceed 8 MiB, 4,096 chunks, or the synchronous raster budgets under `Limits:Raster` (by default 256 chunks and 128 MiB of chunk data). The time and vertical axes are resolved through the shared CF axis indexers, the bounded slice is read through the Zarr subset pipeline, and the dtype buffer is colour-mapped and encoded by the managed AOT-safe PNG encoder. Temporal parsing uses the neutral Core-level `Iso8601TemporalIntervalParser` so the datacube tile path takes no dependency on any OGC protocol family. The tile gridset CRS must match the coverage storage CRS today; cross-CRS reprojection of the tile window is a follow-up.
 
 ## Related
 

@@ -55,6 +55,7 @@ internal sealed class ZarrStoreMetadataRecord
     public required ZarrAxis[] Axes { get; init; }
     public bool YAxisAscending { get; init; }
     public GeoZarrConventionsMetadata? GeoZarr { get; init; }
+    public bool EnrichedFromSource { get; init; }
 }
 
 [JsonSourceGenerationOptions(
@@ -80,6 +81,7 @@ internal sealed partial class ZarrStoreCatalogJsonContext : JsonSerializerContex
             Axes = metadata.Axes,
             YAxisAscending = metadata.YAxisAscending,
             GeoZarr = metadata.GeoZarr,
+            EnrichedFromSource = metadata.EnrichedFromSource,
         };
         return JsonSerializer.Serialize(record, Default.ZarrStoreMetadataRecord);
     }
@@ -102,6 +104,7 @@ internal sealed partial class ZarrStoreCatalogJsonContext : JsonSerializerContex
             record.YAxisAscending)
         {
             GeoZarr = record.GeoZarr,
+            EnrichedFromSource = record.EnrichedFromSource,
         };
     }
 

@@ -345,7 +345,8 @@ internal static class MultidimCoverageScanJob
         if (rootVersion is not null)
         {
             await input.ZarrStore
-                .InvalidateMetadataIfRootVersionChangedAsync(zarr.Id, rootVersion, cancellationToken)
+                .InvalidateMetadataIfRootVersionChangedAsync(
+                    new ZarrRootVersionChange(zarr.Id, zarr.RootVersion, rootVersion), cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -357,8 +358,25 @@ internal static class MultidimCoverageScanJob
             metadata = EnrichDerivedZarrMetadata(metadata, sourceMetadata);
         }
 
-        await input.ZarrStore.UpdateMetadataAsync(zarr.Id, metadata, cancellationToken).ConfigureAwait(false);
-        return (metadata, rootVersion);
+        var expectedRootVersion = rootVersion ?? zarr.RootVersion;
+        var applied = await input.ZarrStore
+            .UpdateMetadataAsync(new ZarrMetadataUpdate(zarr.Id, metadata, expectedRootVersion), cancellationToken)
+            .ConfigureAwait(false);
+        return applied
+            ? (metadata, rootVersion)
+            : await ReadSupersedingMetadataAsync(input.ZarrStore, zarr.Id, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<(ZarrStoreMetadata Metadata, string? RootVersion)> ReadSupersedingMetadataAsync(
+        IZarrStore store,
+        long registrationId,
+        CancellationToken cancellationToken)
+    {
+        var current = await store.GetAsync(registrationId, cancellationToken).ConfigureAwait(false)
+            ?? throw new InvalidOperationException($"Zarr registration {registrationId} does not exist.");
+        return current.Metadata is { } metadata
+            ? (metadata, current.RootVersion)
+            : throw new InvalidOperationException($"Zarr registration {registrationId} metadata refresh was superseded.");
     }
 
     internal static MultidimensionalCoverageProblem BuildDerivedZarrExceptionProblem(Exception ex)
@@ -433,10 +451,8 @@ internal static class MultidimCoverageScanJob
         var yDim = zarrMetadata.SpatialYDimension ?? FindDimension(primary, IsYDimension);
         var tDim = zarrMetadata.TemporalDimension ?? FindDimension(primary, IsTimeDimension);
 
-        var axes = AppendSourceVerticalAxis(
-            zarrMetadata.Axes,
-            sourceMetadata,
-            new VerticalAxisTarget { Primary = primary, XDim = xDim, YDim = yDim, TDim = tDim });
+        var target = new DerivedAxisTarget { Primary = primary, XDim = xDim, YDim = yDim, TDim = tDim };
+        var axes = AppendSourceVerticalAxis(zarrMetadata.Axes, sourceMetadata, target);
         var hasSourceGrid = sourceMetadata.Extent is not null ||
             sourceMetadata.Resolution is { X: not 0, Y: not 0 };
 
@@ -447,25 +463,62 @@ internal static class MultidimCoverageScanJob
             SpatialXDimension = xDim,
             SpatialYDimension = yDim,
             TemporalDimension = tDim,
-            Temporal = sourceMetadata.Temporal ?? zarrMetadata.Temporal,
+            Temporal = ResolveDerivedTemporal(zarrMetadata, sourceMetadata, target),
             Axes = axes,
             YAxisAscending = sourceMetadata.HasYAxisOrientation || hasSourceGrid
                 ? sourceMetadata.YAxisAscending : zarrMetadata.YAxisAscending,
+            EnrichedFromSource = true,
         };
     }
+
+    // Zarr temporal indexers interpolate evenly between Start and End, so only regular ascending
+    // source time axes matching the stored dimension length can be carried onto the derived store.
+    private static TemporalExtent? ResolveDerivedTemporal(
+        ZarrStoreMetadata zarrMetadata,
+        MultidimensionalCoverageMetadata sourceMetadata,
+        DerivedAxisTarget target)
+    {
+        if (sourceMetadata.Temporal is not { } sourceTemporal)
+        {
+            return zarrMetadata.Temporal;
+        }
+
+        if (CoversStoredTimeSteps(sourceTemporal, target) && HasIndexableInstants(sourceTemporal))
+        {
+            return sourceTemporal;
+        }
+
+        return zarrMetadata.Temporal is { } readerTemporal && CoversStoredTimeSteps(readerTemporal, target)
+            ? readerTemporal
+            : null;
+    }
+
+    private static bool CoversStoredTimeSteps(TemporalExtent temporal, DerivedAxisTarget target)
+    {
+        if (target.Primary is not { } primary || target.TDim is not { } timeDimension)
+        {
+            return true;
+        }
+
+        var dimensionIndex = Array.IndexOf(primary.DimensionNames, timeDimension);
+        return dimensionIndex < 0 || primary.Shape[dimensionIndex] == temporal.StepCount;
+    }
+
+    private static bool HasIndexableInstants(TemporalExtent temporal)
+        => temporal.StoredInstants is not { } instants
+            || (instants.Length == temporal.StepCount && TemporalExtent.IsEvenlySpacedAscending(instants));
 
     private static ZarrAxis[] AppendSourceVerticalAxis(
         ZarrAxis[] existingAxes,
         MultidimensionalCoverageMetadata sourceMetadata,
-        VerticalAxisTarget target)
+        DerivedAxisTarget target)
     {
         if (sourceMetadata.Vertical is not { StoredLevels: { Length: > 0 } levels } vertical || target.Primary is null)
         {
             return existingAxes;
         }
 
-        var axisName = target.Primary.DimensionNames.FirstOrDefault(name =>
-            !IsSame(name, target.XDim) && !IsSame(name, target.YDim) && !IsSame(name, target.TDim));
+        var axisName = ResolveSourceVerticalAxisName(sourceMetadata, target);
         if (axisName is null
             || existingAxes.Any(axis => IsSame(axis.Name, axisName))
             || target.Primary.Shape[Array.IndexOf(target.Primary.DimensionNames, axisName)] != levels.Length)
@@ -487,7 +540,32 @@ internal static class MultidimCoverageScanJob
         ];
     }
 
-    private sealed record VerticalAxisTarget
+    private static string? ResolveSourceVerticalAxisName(
+        MultidimensionalCoverageMetadata sourceMetadata,
+        DerivedAxisTarget target)
+    {
+        var primary = target.Primary!;
+        var declaredName = sourceMetadata.Vertical?.DimensionName
+            ?? sourceMetadata.Conventions?.Vertical?.CoordinateName
+            ?? sourceMetadata.Variables
+                .SelectMany(static variable => variable.Dimensions)
+                .FirstOrDefault(static dimension => dimension.Axis == MultidimensionalAxisKind.Vertical)
+                ?.Name;
+
+        if (!string.IsNullOrWhiteSpace(declaredName))
+        {
+            return primary.DimensionNames.FirstOrDefault(name =>
+                IsSame(name, declaredName) && !IsSame(name, target.XDim) && !IsSame(name, target.YDim) && !IsSame(name, target.TDim));
+        }
+
+        return primary.DimensionNames.FirstOrDefault(name =>
+            !IsSame(name, target.XDim)
+            && !IsSame(name, target.YDim)
+            && !IsSame(name, target.TDim)
+            && VerticalExtent.IsRecognizedDimensionName(name));
+    }
+
+    private sealed record DerivedAxisTarget
     {
         public ZarrArrayMetadata? Primary { get; init; }
         public string? XDim { get; init; }

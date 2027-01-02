@@ -41,7 +41,9 @@ internal static class GeoZarrLevelGeometryBuilder
         var initialTransform = childSpatial?.AffineTransform
             ?? input.Level.SpatialTransform
             ?? DeriveLevelTransform(input, actualShape);
-        var initialBbox = childSpatial?.Bbox ?? input.Level.SpatialBbox ?? input.RootSpatial.SpatialBbox;
+        var explicitBbox = childSpatial?.Bbox ?? input.Level.SpatialBbox;
+        var initialBbox = explicitBbox
+            ?? (input.ParentLevel is null || initialTransform is null ? input.RootSpatial.SpatialBbox : null);
         var (transform, bbox) = ResolveAndValidateGeometry(initialTransform, initialBbox, (actualShape, input.RootSpatial.Registration));
 
         var hydrated = input.Level with

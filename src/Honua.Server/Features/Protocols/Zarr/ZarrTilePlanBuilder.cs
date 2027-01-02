@@ -23,6 +23,8 @@ internal sealed record ZarrPlanSliceInput
     public required int RequestedSrid { get; init; }
     public required long MaxOutputBytes { get; init; }
     public ZarrSubsetReadLimits? SubsetLimits { get; init; }
+    public int CellMargin { get; init; }
+    public Func<ZarrCoverageSubsetPlan, bool>? AdmitsMarginRead { get; init; }
 }
 
 internal sealed record ZarrPlanRefusalInput
@@ -135,6 +137,8 @@ internal static class ZarrTilePlanBuilder
             MaxOutputBytes = input.MaxOutputBytes,
             TargetPixelWidth = isTileRequest ? ZarrTileRenderer.DefaultTileSize : null,
             TargetPixelHeight = isTileRequest ? ZarrTileRenderer.DefaultTileSize : null,
+            CellMargin = input.CellMargin,
+            AdmitsMarginRead = input.AdmitsMarginRead,
         };
     }
 

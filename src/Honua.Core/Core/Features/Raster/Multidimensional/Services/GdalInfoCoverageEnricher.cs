@@ -41,10 +41,12 @@ public static partial class GdalInfoCoverageEnricher
 
             var resolution = ReadResolution(root) ?? baseMetadata.Resolution;
             var extent = ReadExtent(root, baseMetadata.Srid) ?? baseMetadata.Extent;
-            var (temporal, vertical) = ReadAxes(root);
-            var fromBands = ReadBandAxes(root);
-            var yAxisAscending = ReadYAxisAscending(root);
+            var verticalMatcher = VerticalAxisMatcher.FromMetadata(baseMetadata);
             var conventions = EnrichConventions(baseMetadata.Conventions, root);
+            var fallbackCalendar = conventions?.Temporal?.Calendar;
+            var (temporal, vertical) = ReadAxes(root, verticalMatcher, fallbackCalendar);
+            var fromBands = ReadBandAxes(root, verticalMatcher, fallbackCalendar);
+            var yAxisAscending = ReadYAxisAscending(root);
 
             return baseMetadata with
             {
@@ -183,10 +185,12 @@ public static partial class GdalInfoCoverageEnricher
         };
     }
 
-    private static (TemporalExtent? Temporal, VerticalExtent? Vertical) ReadAxes(JsonElement root)
+    private static (TemporalExtent? Temporal, VerticalExtent? Vertical) ReadAxes(
+        JsonElement root,
+        VerticalAxisMatcher verticalMatcher,
+        string? fallbackCalendar)
     {
-        if (!root.TryGetProperty("metadata", out var metadata) || metadata.ValueKind != JsonValueKind.Object ||
-            !metadata.TryGetProperty("", out var defaultDomain) || defaultDomain.ValueKind != JsonValueKind.Object)
+        if (ReadDefaultDomain(root) is not { } defaultDomain)
         {
             return (null, null);
         }
@@ -198,7 +202,7 @@ public static partial class GdalInfoCoverageEnricher
         }
 
         TemporalExtent? temporal = null;
-        VerticalExtent? vertical = null;
+        VerticalCandidate? bestVertical = null;
 
         foreach (var dim in extraDims)
         {
@@ -209,23 +213,65 @@ public static partial class GdalInfoCoverageEnricher
                 continue;
             }
 
-            if (units is not null && units.Contains(" since ", StringComparison.OrdinalIgnoreCase))
+            if (IsCfTimeUnits(units))
             {
-                if (temporal is null && TryDecodeCfTime(units, values.Min(), values.Max(), out var start, out var end))
-                {
-                    temporal = new TemporalExtent(start, end, values.Count);
-                }
+                var calendar = GetString(defaultDomain, $"{dim}#calendar") ?? fallbackCalendar;
+                temporal ??= TryDecodeGregorianTemporal(units!, calendar, values);
+                continue;
             }
-            else if (vertical is null)
+
+            var priority = verticalMatcher.MatchPriority(dim, units, defaultDomain);
+            if (priority > (bestVertical?.Priority ?? 0))
             {
-                vertical = VerticalExtent.FromStoredLevels([.. values], units ?? string.Empty);
+                bestVertical = new VerticalCandidate(priority, VerticalExtent.FromStoredLevels([.. values], units ?? string.Empty, dim));
             }
         }
 
-        return (temporal, vertical);
+        return (temporal, bestVertical?.Extent);
     }
 
-    private static (TemporalExtent? Temporal, VerticalExtent? Vertical) ReadBandAxes(JsonElement root)
+    private static (TemporalExtent? Temporal, VerticalExtent? Vertical) ReadBandAxes(
+        JsonElement root,
+        VerticalAxisMatcher verticalMatcher,
+        string? fallbackCalendar)
+    {
+        var axes = CollectBandAxes(root);
+        TemporalExtent? temporal = null;
+        VerticalCandidate? bestVertical = null;
+        var defaultDomain = ReadDefaultDomain(root);
+        foreach (var (axisName, samples) in axes)
+        {
+            if (IsCfTimeUnits(samples.Unit))
+            {
+                var calendar = samples.Calendar
+                    ?? (defaultDomain is { } domain ? GetString(domain, $"{axisName}#calendar") : null)
+                    ?? fallbackCalendar;
+                temporal ??= TryDecodeGregorianTemporal(samples.Unit!, calendar, samples.Numeric);
+                continue;
+            }
+
+            if (samples.Dates.Count > 0)
+            {
+                temporal ??= TemporalExtent.FromStoredInstants([.. samples.Dates]);
+                continue;
+            }
+
+            if (samples.Numeric.Count == 0)
+            {
+                continue;
+            }
+
+            var priority = verticalMatcher.MatchPriority(axisName, samples.Unit, defaultDomain);
+            if (priority > (bestVertical?.Priority ?? 0))
+            {
+                bestVertical = new VerticalCandidate(priority, VerticalExtent.FromStoredLevels([.. samples.Numeric], samples.Unit ?? string.Empty, axisName));
+            }
+        }
+
+        return (temporal, bestVertical?.Extent);
+    }
+
+    private static Dictionary<string, AxisSamples> CollectBandAxes(JsonElement root)
     {
         var axes = new Dictionary<string, AxisSamples>(StringComparer.Ordinal);
         CollectDimensionMetadata(root, axes);
@@ -237,68 +283,43 @@ public static partial class GdalInfoCoverageEnricher
             }
         }
 
-        TemporalExtent? temporal = null;
-        VerticalExtent? vertical = null;
-        foreach (var samples in axes.Select(static axis => axis.Value))
-        {
-            if (samples.Unit is not null && samples.Unit.Contains(" since ", StringComparison.OrdinalIgnoreCase))
-            {
-                if (temporal is null &&
-                    samples.Numeric.Count > 0 &&
-                    TryDecodeCfTime(samples.Unit, samples.Numeric.Min(), samples.Numeric.Max(), out var start, out var end))
-                {
-                    temporal = new TemporalExtent(start, end, samples.Numeric.Count);
-                }
-
-                continue;
-            }
-
-            if (samples.Dates.Count > 0 && temporal is null)
-            {
-                var ordered = samples.Dates.Order().ToArray();
-                temporal = new TemporalExtent(ordered[0], ordered[^1], ordered.Length);
-                continue;
-            }
-
-            if (vertical is null &&
-                samples.Numeric.Count > 0 &&
-                !IsGeographicUnit(samples.Unit))
-            {
-                vertical = VerticalExtent.FromStoredLevels([.. samples.Numeric], samples.Unit ?? string.Empty);
-            }
-        }
-
-        return (temporal, vertical);
+        return axes;
     }
+
+    private static JsonElement? ReadDefaultDomain(JsonElement owner)
+        => owner.ValueKind == JsonValueKind.Object &&
+            owner.TryGetProperty("metadata", out var metadata) &&
+            metadata.ValueKind == JsonValueKind.Object &&
+            metadata.TryGetProperty("", out var domain) &&
+            domain.ValueKind == JsonValueKind.Object
+            ? domain
+            : null;
+
+    private static bool IsCfTimeUnits(string? units)
+        => units is not null && units.Contains(" since ", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsGregorianCalendar(string? calendar)
+        => string.IsNullOrWhiteSpace(calendar) ||
+            calendar.Trim().ToLowerInvariant() is "standard" or "gregorian" or "proleptic_gregorian";
+
+    private static TemporalExtent? TryDecodeGregorianTemporal(
+        string units,
+        string? calendar,
+        List<double> values)
+        => IsGregorianCalendar(calendar) && DecodeCfTimeValues(units, values) is { } instants
+            ? TemporalExtent.FromStoredInstants(instants)
+            : null;
 
     private static void CollectDimensionMetadata(JsonElement owner, Dictionary<string, AxisSamples> axes)
     {
-        if (owner.ValueKind != JsonValueKind.Object ||
-            !owner.TryGetProperty("metadata", out var metadata) ||
-            metadata.ValueKind != JsonValueKind.Object ||
-            !metadata.TryGetProperty("", out var domain) ||
-            domain.ValueKind != JsonValueKind.Object)
+        if (ReadDefaultDomain(owner) is not { } domain)
         {
             return;
         }
 
         foreach (var property in domain.EnumerateObject())
         {
-            if (!property.Name.StartsWith("DIM_", StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            var isValue = property.Name.EndsWith("_VALUE", StringComparison.Ordinal);
-            var isUnit = property.Name.EndsWith("_UNIT", StringComparison.Ordinal);
-            if (!isValue && !isUnit)
-            {
-                continue;
-            }
-
-            var suffixLength = isValue ? "_VALUE".Length : "_UNIT".Length;
-            var axisName = property.Name["DIM_".Length..^suffixLength];
-            if (axisName.Length == 0)
+            if (ParseDimensionProperty(property.Name) is not var (axisName, kind))
             {
                 continue;
             }
@@ -309,26 +330,65 @@ public static partial class GdalInfoCoverageEnricher
                 axes[axisName] = samples;
             }
 
-            if (isUnit)
-            {
-                samples.Unit ??= property.Value.ValueKind == JsonValueKind.String ? property.Value.GetString() : null;
-                continue;
-            }
-
-            if (TryReadDouble(property.Value, out var number))
-            {
-                samples.AddNumeric(number);
-            }
-            else if (property.Value.ValueKind == JsonValueKind.String &&
-                     DateTimeOffset.TryParse(
-                         property.Value.GetString(),
-                         CultureInfo.InvariantCulture,
-                         DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
-                         out var instant))
-            {
-                samples.Dates.Add(instant);
-            }
+            ApplyDimensionProperty(samples, kind, property.Value);
         }
+    }
+
+    private static (string AxisName, DimensionPropertyKind Kind)? ParseDimensionProperty(string name)
+    {
+        if (!name.StartsWith("DIM_", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        (string Suffix, DimensionPropertyKind Kind)? matched =
+            name.EndsWith("_VALUE", StringComparison.Ordinal) ? ("_VALUE", DimensionPropertyKind.Value)
+            : name.EndsWith("_UNIT", StringComparison.Ordinal) ? ("_UNIT", DimensionPropertyKind.Unit)
+            : name.EndsWith("_CALENDAR", StringComparison.Ordinal) ? ("_CALENDAR", DimensionPropertyKind.Calendar)
+            : null;
+        if (matched is not var (suffix, kind))
+        {
+            return null;
+        }
+
+        var axisName = name["DIM_".Length..^suffix.Length];
+        return axisName.Length > 0 ? (axisName, kind) : null;
+    }
+
+    private static void ApplyDimensionProperty(AxisSamples samples, DimensionPropertyKind kind, JsonElement value)
+    {
+        if (kind == DimensionPropertyKind.Unit)
+        {
+            samples.Unit ??= value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+            return;
+        }
+
+        if (kind == DimensionPropertyKind.Calendar)
+        {
+            samples.Calendar ??= value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+            return;
+        }
+
+        if (TryReadDouble(value, out var number))
+        {
+            samples.AddNumeric(number);
+        }
+        else if (value.ValueKind == JsonValueKind.String &&
+                 DateTimeOffset.TryParse(
+                     value.GetString(),
+                     CultureInfo.InvariantCulture,
+                     DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                     out var instant))
+        {
+            samples.AddDate(instant);
+        }
+    }
+
+    private enum DimensionPropertyKind
+    {
+        Value,
+        Unit,
+        Calendar,
     }
 
     private static CoverageSampleStatistics? ReadStatistics(JsonElement root)
@@ -428,25 +488,116 @@ public static partial class GdalInfoCoverageEnricher
         return false;
     }
 
+    private static readonly HashSet<string> VerticalUnits = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "pa", "hpa", "kpa", "mb", "mbar", "bar", "millibar", "millibars",
+        "pascal", "pascals", "hectopascal", "hectopascals", "dbar", "decibar", "decibars",
+        "m", "meter", "meters", "metre", "metres", "km", "kilometer", "kilometers",
+        "kilometre", "kilometres", "cm", "mm", "ft", "foot", "feet", "sigma_level",
+    };
+
     private static bool IsGeographicUnit(string? unit)
         => unit is not null && unit.Trim().ToLowerInvariant() is "degrees_east" or "degrees_north" or "degree" or "degrees";
+
+    private static bool IsVerticalUnit(string? unit)
+        => !string.IsNullOrWhiteSpace(unit) && VerticalUnits.Contains(unit.Trim());
+
+    private static bool HasCfVerticalAttributes(JsonElement domain, string dimensionName)
+    {
+        var axis = GetString(domain, $"{dimensionName}#axis");
+        if (string.Equals(axis, "Z", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var positive = GetString(domain, $"{dimensionName}#positive");
+        return string.Equals(positive, "up", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(positive, "down", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private readonly record struct VerticalCandidate(int Priority, VerticalExtent Extent);
+
+    private sealed class VerticalAxisMatcher(
+        HashSet<string> classifiedVertical,
+        HashSet<string> classifiedNonVertical)
+    {
+        public static VerticalAxisMatcher FromMetadata(MultidimensionalCoverageMetadata metadata)
+        {
+            var vertical = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var nonVertical = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var dimension in metadata.Variables.SelectMany(static variable => variable.Dimensions))
+            {
+                if (string.IsNullOrWhiteSpace(dimension.Name))
+                {
+                    continue;
+                }
+
+                if (dimension.Axis == MultidimensionalAxisKind.Vertical)
+                {
+                    vertical.Add(dimension.Name);
+                }
+                else if (dimension.Axis != MultidimensionalAxisKind.Unknown)
+                {
+                    nonVertical.Add(dimension.Name);
+                }
+            }
+
+            return new VerticalAxisMatcher(vertical, nonVertical);
+        }
+
+        public int MatchPriority(string dimensionName, string? units, JsonElement? netCdfDomain = null)
+        {
+            if (classifiedVertical.Count > 0)
+            {
+                return classifiedVertical.Contains(dimensionName) ? 4 : 0;
+            }
+
+            if (classifiedNonVertical.Contains(dimensionName) || IsGeographicUnit(units))
+            {
+                return 0;
+            }
+
+            if (netCdfDomain is { } domain && HasCfVerticalAttributes(domain, dimensionName))
+            {
+                return 3;
+            }
+
+            if (VerticalExtent.IsRecognizedDimensionName(dimensionName))
+            {
+                return 2;
+            }
+
+            return IsVerticalUnit(units) ? 1 : 0;
+        }
+    }
 
     private sealed class AxisSamples
     {
         private readonly HashSet<double> _seenNumeric = [];
+        private readonly HashSet<DateTimeOffset> _seenDates = [];
 
         // Bands follow storage order, so first occurrences keep the axis order.
         public List<double> Numeric { get; } = [];
 
-        public HashSet<DateTimeOffset> Dates { get; } = [];
+        public List<DateTimeOffset> Dates { get; } = [];
 
         public string? Unit { get; set; }
+
+        public string? Calendar { get; set; }
 
         public void AddNumeric(double value)
         {
             if (_seenNumeric.Add(value))
             {
                 Numeric.Add(value);
+            }
+        }
+
+        public void AddDate(DateTimeOffset value)
+        {
+            if (_seenDates.Add(value))
+            {
+                Dates.Add(value);
             }
         }
     }
@@ -456,21 +607,8 @@ public static partial class GdalInfoCoverageEnricher
         start = default;
         end = default;
 
-        var sinceIndex = units.IndexOf(" since ", StringComparison.OrdinalIgnoreCase);
-        if (sinceIndex < 0)
-        {
-            return false;
-        }
-
-        var unit = units[..sinceIndex].Trim();
-        var epochText = units[(sinceIndex + " since ".Length)..].Trim();
-
-        if (!TryParseEpoch(epochText, out var epoch) || !TryUnitToSeconds(unit, out var secondsPerUnit))
-        {
-            return false;
-        }
-
-        if (TryAddCfSeconds(epoch, min * secondsPerUnit) is not { } decodedStart
+        if (ParseCfTimeScale(units) is not var (epoch, secondsPerUnit)
+            || TryAddCfSeconds(epoch, min * secondsPerUnit) is not { } decodedStart
             || TryAddCfSeconds(epoch, max * secondsPerUnit) is not { } decodedEnd)
         {
             return false;
@@ -479,6 +617,42 @@ public static partial class GdalInfoCoverageEnricher
         start = decodedStart;
         end = decodedEnd;
         return true;
+    }
+
+    private static DateTimeOffset[]? DecodeCfTimeValues(string units, List<double> values)
+    {
+        if (values.Count == 0 || ParseCfTimeScale(units) is not var (epoch, secondsPerUnit))
+        {
+            return null;
+        }
+
+        var decoded = new DateTimeOffset[values.Count];
+        for (var i = 0; i < values.Count; i++)
+        {
+            if (TryAddCfSeconds(epoch, values[i] * secondsPerUnit) is not { } instant)
+            {
+                return null;
+            }
+
+            decoded[i] = instant;
+        }
+
+        return decoded;
+    }
+
+    private static (DateTimeOffset Epoch, double SecondsPerUnit)? ParseCfTimeScale(string units)
+    {
+        var sinceIndex = units.IndexOf(" since ", StringComparison.OrdinalIgnoreCase);
+        if (sinceIndex < 0)
+        {
+            return null;
+        }
+
+        var unit = units[..sinceIndex].Trim();
+        var epochText = units[(sinceIndex + " since ".Length)..].Trim();
+        return TryParseEpoch(epochText, out var epoch) && TryUnitToSeconds(unit, out var secondsPerUnit)
+            ? (epoch, secondsPerUnit)
+            : null;
     }
 
     private static DateTimeOffset? TryAddCfSeconds(DateTimeOffset epoch, double offsetSeconds)

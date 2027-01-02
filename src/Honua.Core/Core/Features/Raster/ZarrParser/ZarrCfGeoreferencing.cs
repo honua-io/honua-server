@@ -31,8 +31,8 @@ internal static partial class ZarrCfGeoreferencing
     private const int GeographicSrid = 4326;
     private const double RegularGridTolerance = 1e-6;
 
-    // Best effort: a coordinate array the subset reader cannot decode (blosc, big-endian, too many
-    // chunks) leaves the store as it registered before, ungeoreferenced, rather than failing refresh.
+    // Best effort: a horizontal coordinate array the subset reader cannot decode (blosc, big-endian, too
+    // many chunks) leaves the store as it registered before, ungeoreferenced, rather than failing refresh.
     public static async Task<ZarrStoreMetadata> ApplyAsync(ZarrCfScan location, ZarrStoreMetadata metadata, CancellationToken cancellationToken)
     {
         var scan = location with { Metadata = metadata };
@@ -40,12 +40,15 @@ internal static partial class ZarrCfGeoreferencing
         {
             return await GeoreferenceAsync(scan, cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or ArgumentException
-            or OverflowException or NotSupportedException)
+        catch (Exception ex) when (IsUndecodableArray(ex))
         {
             return metadata;
         }
     }
+
+    private static bool IsUndecodableArray(Exception exception)
+        => exception is InvalidOperationException or InvalidDataException or ArgumentException
+            or OverflowException or NotSupportedException;
 
     private static async Task<ZarrStoreMetadata> GeoreferenceAsync(ZarrCfScan scan, CancellationToken cancellationToken)
     {
@@ -68,7 +71,8 @@ internal static partial class ZarrCfGeoreferencing
         ZarrCfScan scan, CfAxes axes, CancellationToken cancellationToken)
     {
         var (primary, x, y) = (axes.Primary, axes.X!, axes.Y!);
-        var described = scan.Metadata with { PrimaryVariable = primary.Name };
+        var described = await WithTimeAxisAsync(
+            scan with { Metadata = scan.Metadata with { PrimaryVariable = primary.Name } }, axes.T, cancellationToken).ConfigureAwait(false);
         var xValues = await ReadValuesAsync(scan, x.Array, cancellationToken).ConfigureAwait(false);
         var yValues = await ReadValuesAsync(scan, y.Array, cancellationToken).ConfigureAwait(false);
         var srid = ResolveSrid(
@@ -83,11 +87,6 @@ internal static partial class ZarrCfGeoreferencing
             return described;
         }
 
-        var cfTemporal = axes.T is { } t
-            ? await ResolveTemporalAsync(scan, t, cancellationToken).ConfigureAwait(false)
-            : null;
-        var (temporalDimension, temporal) = ResolveEffectiveTemporal(described, axes.T, cfTemporal);
-
         return described with
         {
             Srid = srid,
@@ -95,9 +94,32 @@ internal static partial class ZarrCfGeoreferencing
             SpatialXDimension = x.Array.Name,
             SpatialYDimension = y.Array.Name,
             YAxisAscending = yEdges.Ascending,
-            TemporalDimension = temporalDimension,
-            Temporal = temporal,
         };
+    }
+
+    // The time axis is described even when the horizontal axes cannot be georeferenced, and one that
+    // cannot be decoded is named without an extent, so it does not hide the data variable or the grid.
+    private static async Task<ZarrStoreMetadata> WithTimeAxisAsync(
+        ZarrCfScan scan, CfCoordinate? time, CancellationToken cancellationToken)
+    {
+        var cfTemporal = time is null
+            ? null
+            : await ReadTemporalOrNullAsync(scan, time, cancellationToken).ConfigureAwait(false);
+        var (temporalDimension, temporal) = ResolveEffectiveTemporal(scan.Metadata, time, cfTemporal);
+        return scan.Metadata with { TemporalDimension = temporalDimension, Temporal = temporal };
+    }
+
+    private static async Task<TemporalExtent?> ReadTemporalOrNullAsync(
+        ZarrCfScan scan, CfCoordinate time, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await ResolveTemporalAsync(scan, time, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (IsUndecodableArray(ex))
+        {
+            return null;
+        }
     }
 
     private static (string? Dimension, TemporalExtent? Extent) ResolveEffectiveTemporal(

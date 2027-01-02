@@ -138,10 +138,11 @@ public sealed class ImageServerMultidimensionalSoapProjectionTests
                     {
                         Format = MultidimensionalCoverageFormat.NetCdf4,
                         Srid = 4326,
-                        Temporal = new TemporalExtent(
+                        Temporal = TemporalExtent.FromStoredInstants(
+                        [
                             new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero),
                             new DateTimeOffset(2024, 1, 2, 0, 0, 0, TimeSpan.Zero),
-                            StepCount: 2),
+                        ]),
                         Variables =
                         [
                             new MultidimensionalCoverageVariable(

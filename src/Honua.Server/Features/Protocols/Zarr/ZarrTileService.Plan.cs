@@ -92,7 +92,12 @@ internal sealed partial class ZarrTileService
             ? planInput.Request
             : planInput.Request with { RenderSpecHash = renderSpec.CanonicalHash };
 
-        var plan = ZarrTilePlanBuilder.BuildPlan(sliceInput with { Request = requestWithRender });
+        var plan = ZarrTilePlanBuilder.BuildPlan(sliceInput with
+        {
+            Request = requestWithRender,
+            CellMargin = ZarrTileSlicePlanner.CellMarginFor(renderSpec.Resampling),
+            AdmitsMarginRead = ResolveMarginReadBudget(context),
+        });
         if (plan.Decision.Outcome == "allow"
             && plan.Reads.Length > 0
             && ValidateSliceRenderSpec(renderSpec, plan.Reads[0].Dtype) is { } ruleError)

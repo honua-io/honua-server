@@ -61,7 +61,7 @@ internal sealed partial class ZarrTileService : IZarrTileService
     private const long MaxTileSliceBytes = 4L * 1024L * 1024L;
     private static readonly TileLimits DefaultTileLimits = new();
     internal static readonly ZarrSubsetReadLimits TileSubsetLimits = new(
-        MaxOutputBytes: MaxTileSliceBytes,
+        MaxOutputBytes: ZarrTileSlicePlanner.MaxReadBytesWithMargin(MaxTileSliceBytes),
         MaxChunkBytes: 16L * 1024L * 1024L,
         MaxWorkingSetBytes: 32L * 1024L * 1024L);
 
@@ -174,14 +174,15 @@ internal sealed partial class ZarrTileService : IZarrTileService
         }
 
         var tileBounds = new ZarrTileBounds(bounds.XMin, bounds.YMin, bounds.XMax, bounds.YMax);
-        if (!ZarrTileSlicePlanner.TryPlan(metadata, variable, tileBounds, filters.Datetime, filters.VerticalIndex, MaxTileSliceBytes, out var slice, out var planError))
+        var planned = PlanTileSlice(context, metadata, (variable, tileBounds, filters, renderSpec));
+        if (planned.Plan is not { } slice)
         {
-            if (planError is { } message && message.Contains("does not intersect", StringComparison.Ordinal))
+            if (planned.Error is { } message && message.Contains("does not intersect", StringComparison.Ordinal))
             {
                 return Results.NoContent();
             }
 
-            return StandardErrorHelpers.CreateBadRequest(context, planError ?? "The tile could not be resolved against the coverage.");
+            return StandardErrorHelpers.CreateBadRequest(context, planned.Error ?? "The tile could not be resolved against the coverage.");
         }
 
         if (ValidateSliceRenderSpec(renderSpec, slice!.Plan.Array.DataType) is { } ruleError)
@@ -277,7 +278,15 @@ internal sealed partial class ZarrTileService : IZarrTileService
     private static (RasterAdmissionDecision? Lease, IResult? Error) TryAdmitSlice(HttpContext context, ZarrTileSlicePlan slice)
         => RasterAdmissionHttpResults.TryAdmit(
             context,
-            RasterWorkEstimators.ForZarrSubset(slice.Plan, RasterSurface.Zarr, "datacube-tile"));
+            EstimateTileRead(slice.Plan));
+
+    private static Func<ZarrCoverageSubsetPlan, bool>? ResolveMarginReadBudget(HttpContext context)
+        => context.RequestServices?.GetService(typeof(IRasterAdmissionPolicy)) is IRasterAdmissionPolicy policy
+            ? plan => policy.Estimate(EstimateTileRead(plan)).IsAdmitted
+            : null;
+
+    private static RasterWorkEstimate EstimateTileRead(ZarrCoverageSubsetPlan plan)
+        => RasterWorkEstimators.ForZarrSubset(plan, RasterSurface.Zarr, "datacube-tile");
 
     private (int MinZoom, int MaxZoom) ResolveSupportedZoomRange(HttpContext context)
     {
@@ -288,6 +297,24 @@ internal sealed partial class ZarrTileService : IZarrTileService
         var minZoom = Math.Clamp(tileLimits.MinTileZoom, 0, maxZoom);
         return (minZoom, maxZoom);
     }
+
+    private static ZarrTileSlicePlanResult PlanTileSlice(
+        HttpContext context,
+        ZarrStoreMetadata metadata,
+        (string? Variable, ZarrTileBounds Bounds, ParsedAxisFilters Filters, RasterRenderSpec RenderSpec) request)
+        => ZarrTileSlicePlanner.Plan(new ZarrTileSliceRequest
+        {
+            Metadata = metadata,
+            Variable = request.Variable,
+            Bounds = request.Bounds,
+            Datetime = request.Filters.Datetime,
+            VerticalIndex = request.Filters.VerticalIndex,
+            MaxOutputBytes = MaxTileSliceBytes,
+            TargetPixelWidth = ZarrTileRenderer.DefaultTileSize,
+            TargetPixelHeight = ZarrTileRenderer.DefaultTileSize,
+            CellMargin = ZarrTileSlicePlanner.CellMarginFor(request.RenderSpec.Resampling),
+            AdmitsMarginRead = ResolveMarginReadBudget(context),
+        });
 
     private static string? GetQueryValue(HttpContext context, string key)
     {

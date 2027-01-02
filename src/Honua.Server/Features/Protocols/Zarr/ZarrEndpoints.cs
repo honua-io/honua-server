@@ -8,6 +8,8 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Raster.Multidimensional.Domain;
+using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Operations;
@@ -322,43 +324,159 @@ internal static class ZarrEndpoints
 
     // Cached metadata from an older root version is dropped before scanning, so a failed rescan of a
     // rewritten root leaves the store unservable rather than serving the previous root's layout.
-    private static async Task<ZarrRegistration> RescanAsync(ZarrRefreshScan scan, CancellationToken cancellationToken)
+    internal static async Task<ZarrRegistration> RescanAsync(ZarrRefreshScan scan, CancellationToken cancellationToken)
     {
         var (registration, reader, store, extractor) = (scan.Registration, scan.Reader, scan.Store, scan.Extractor);
         var rootVersion = await ZarrRootVersion
             .ResolveAsync(reader, new ZarrStoreRoot(registration.Bucket, registration.RootPath), cancellationToken)
             .ConfigureAwait(false);
-        await store.InvalidateMetadataIfRootVersionChangedAsync(registration.Id, rootVersion, cancellationToken)
+        await store
+            .InvalidateMetadataIfRootVersionChangedAsync(
+                new ZarrRootVersionChange(registration.Id, registration.RootVersion, rootVersion), cancellationToken)
             .ConfigureAwait(false);
 
         var metadata = await extractor
             .ReadMetadataAsync(reader, registration.Bucket, registration.RootPath, cancellationToken)
             .ConfigureAwait(false);
-        metadata = PreserveDerivedAxes(registration.Metadata, metadata);
-        await store.UpdateMetadataAsync(registration.Id, metadata, cancellationToken).ConfigureAwait(false);
-        ZarrLog.MetadataScanCompleted(scan.Logger, registration.Id, metadata.Arrays.Length, metadata.Srid);
+        metadata = PreserveDerivedAxes(registration.Metadata ?? registration.RetainedMetadata, metadata);
+        var applied = await store
+            .UpdateMetadataAsync(new ZarrMetadataUpdate(registration.Id, metadata, rootVersion), cancellationToken)
+            .ConfigureAwait(false);
+        if (applied)
+        {
+            ZarrLog.MetadataScanCompleted(scan.Logger, registration.Id, metadata.Arrays.Length, metadata.Srid);
+        }
+        else
+        {
+            ZarrLog.MetadataScanSuperseded(scan.Logger, registration.Id);
+        }
 
         return await store.GetAsync(registration.Id, cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidOperationException($"Zarr registration {registration.Id} was removed during refresh.");
     }
 
-    // Derived Zarr stores carry their level/vertical axis only in registered metadata, so refresh preserves matching axes.
+    // Vertical axes are retained whenever the refreshed files omit them. Georeferencing and time are
+    // retained only for stores enriched from a multidimensional source; other stores follow their files.
     internal static ZarrStoreMetadata PreserveDerivedAxes(ZarrStoreMetadata? previous, ZarrStoreMetadata refreshed)
     {
-        if (previous?.Axes is not { Length: > 0 } priorAxes)
+        if (previous is null || FindPrimaryArray(refreshed) is not { } primary)
         {
             return refreshed;
         }
 
-        var primary = refreshed.Arrays.FirstOrDefault(array =>
-            string.Equals(array.Name, refreshed.PrimaryVariable, StringComparison.Ordinal))
-            ?? refreshed.Arrays.FirstOrDefault();
-        if (primary is null)
+        var withAxes = refreshed with { Axes = MergeMatchingDerivedAxes(previous.Axes, refreshed.Axes, primary) };
+        return previous.EnrichedFromSource ? RetainSourceEnrichment(previous, withAxes, primary) : withAxes;
+    }
+
+    private static ZarrStoreMetadata RetainSourceEnrichment(
+        ZarrStoreMetadata previous,
+        ZarrStoreMetadata refreshed,
+        ZarrArrayMetadata primary)
+    {
+        var spatialXDim = refreshed.SpatialXDimension ?? MatchExistingDimension(primary, previous.SpatialXDimension);
+        var spatialYDim = refreshed.SpatialYDimension ?? MatchExistingDimension(primary, previous.SpatialYDimension);
+        var temporalDim = refreshed.TemporalDimension ?? MatchExistingDimension(primary, previous.TemporalDimension);
+        var preserveGeoreferencing = ShouldPreserveGeoreferencing(previous, refreshed, (primary, spatialXDim, spatialYDim));
+
+        // Files that hold a time axis the reader did not resolve may hold other times than the source had.
+        var retainedTemporal = refreshed.TemporalDimension is null && !HasCoordinateArray(refreshed, temporalDim)
+            ? MatchTemporalExtent(previous.Temporal, primary, temporalDim)
+            : null;
+
+        return refreshed with
         {
-            return refreshed;
+            Srid = preserveGeoreferencing ? previous.Srid : refreshed.Srid,
+            Extent = preserveGeoreferencing ? previous.Extent : refreshed.Extent,
+            SpatialXDimension = spatialXDim,
+            SpatialYDimension = spatialYDim,
+            TemporalDimension = temporalDim,
+            Temporal = refreshed.Temporal ?? retainedTemporal,
+            YAxisAscending = preserveGeoreferencing ? previous.YAxisAscending : refreshed.YAxisAscending,
+            EnrichedFromSource = preserveGeoreferencing || retainedTemporal is not null,
+        };
+    }
+
+    private static ZarrArrayMetadata? FindPrimaryArray(ZarrStoreMetadata metadata)
+        => metadata.Arrays.FirstOrDefault(array =>
+            string.Equals(array.Name, metadata.PrimaryVariable, StringComparison.Ordinal))
+            ?? metadata.Arrays.FirstOrDefault();
+
+    private static bool ShouldPreserveGeoreferencing(
+        ZarrStoreMetadata previous,
+        ZarrStoreMetadata refreshed,
+        (ZarrArrayMetadata Primary, string? XDim, string? YDim) target)
+    {
+        if (refreshed.Srid > 0 || previous.Srid <= 0 || !IsUnsetOrPixelFallbackExtent(refreshed))
+        {
+            return false;
         }
 
-        var merged = new List<ZarrAxis>(refreshed.Axes);
+        var previousPrimary = FindPrimaryArray(previous);
+        if (previousPrimary is null)
+        {
+            return false;
+        }
+
+        var previousSize = TryResolveSpatialSize(previousPrimary, previous.SpatialXDimension, previous.SpatialYDimension);
+        var currentSize = TryResolveSpatialSize(target.Primary, target.XDim, target.YDim);
+        return previousSize is { } prev && currentSize is { } curr && prev == curr;
+    }
+
+    // The reader sizes its fallback extent from the first array, which need not be the primary one.
+    private static bool IsUnsetOrPixelFallbackExtent(ZarrStoreMetadata refreshed)
+    {
+        var (extent, sizingArray) = (refreshed.Extent, refreshed.Arrays[0]);
+        if (extent.Srid is > 0)
+        {
+            return false;
+        }
+
+        if (extent.XMax <= extent.XMin || extent.YMax <= extent.YMin)
+        {
+            return true;
+        }
+
+        var fallbackWidth = sizingArray.Shape.Length >= 1 ? sizingArray.Shape[^1] : 0;
+        var fallbackHeight = sizingArray.Shape.Length >= 2 ? sizingArray.Shape[^2] : 0;
+        return NumericTolerance.NearlyEqual(extent.XMin, 0d)
+            && NumericTolerance.NearlyEqual(extent.YMin, 0d)
+            && NumericTolerance.NearlyEqual(extent.XMax, fallbackWidth)
+            && NumericTolerance.NearlyEqual(extent.YMax, fallbackHeight);
+    }
+
+    private static (int Width, int Height)? TryResolveSpatialSize(
+        ZarrArrayMetadata primary,
+        string? xDimName,
+        string? yDimName)
+    {
+        var xIndex = FindDimensionIndex(primary, xDimName);
+        var yIndex = FindDimensionIndex(primary, yDimName);
+        if (xIndex < 0 && primary.Shape.Length >= 1)
+        {
+            xIndex = primary.Shape.Length - 1;
+        }
+
+        if (yIndex < 0 && primary.Shape.Length >= 2)
+        {
+            yIndex = primary.Shape.Length - 2;
+        }
+
+        return xIndex >= 0 && yIndex >= 0 && xIndex < primary.Shape.Length && yIndex < primary.Shape.Length
+            ? (primary.Shape[xIndex], primary.Shape[yIndex])
+            : null;
+    }
+
+    private static ZarrAxis[] MergeMatchingDerivedAxes(
+        ZarrAxis[] priorAxes,
+        ZarrAxis[] refreshedAxes,
+        ZarrArrayMetadata primary)
+    {
+        if (priorAxes.Length == 0)
+        {
+            return refreshedAxes;
+        }
+
+        var merged = new List<ZarrAxis>(refreshedAxes);
         foreach (var axis in priorAxes)
         {
             if (merged.Any(existing => string.Equals(existing.Name, axis.Name, StringComparison.OrdinalIgnoreCase)))
@@ -366,18 +484,51 @@ internal static class ZarrEndpoints
                 continue;
             }
 
-            var dimIndex = Array.FindIndex(primary.DimensionNames, name =>
-                string.Equals(name, axis.Name, StringComparison.OrdinalIgnoreCase));
+            var dimIndex = FindDimensionIndex(primary, axis.Name);
             if (dimIndex >= 0 && dimIndex < primary.Shape.Length && primary.Shape[dimIndex] == axis.Count)
             {
                 merged.Add(axis);
             }
         }
 
-        return merged.Count == refreshed.Axes.Length ? refreshed : refreshed with { Axes = [.. merged] };
+        return merged.Count == refreshedAxes.Length ? refreshedAxes : [.. merged];
     }
 
-    private sealed record ZarrRefreshScan
+    private static bool HasCoordinateArray(ZarrStoreMetadata metadata, string? dimensionName)
+        => dimensionName is not null && metadata.Arrays.Any(array =>
+            array.Shape.Length == 1
+            && string.Equals(array.Name[(array.Name.LastIndexOf('/') + 1)..], dimensionName, StringComparison.OrdinalIgnoreCase));
+
+    private static string? MatchExistingDimension(ZarrArrayMetadata primary, string? dimensionName)
+        => FindDimensionIndex(primary, dimensionName) >= 0 ? dimensionName : null;
+
+    private static TemporalExtent? MatchTemporalExtent(
+        TemporalExtent? previous,
+        ZarrArrayMetadata primary,
+        string? temporalDimension)
+    {
+        if (previous is null)
+        {
+            return null;
+        }
+
+        var dimIndex = FindDimensionIndex(primary, temporalDimension);
+        if (dimIndex < 0 || dimIndex >= primary.Shape.Length)
+        {
+            return null;
+        }
+
+        return previous.StepCount > 0 && primary.Shape[dimIndex] != previous.StepCount
+            ? null
+            : previous;
+    }
+
+    private static int FindDimensionIndex(ZarrArrayMetadata primary, string? dimensionName)
+        => string.IsNullOrWhiteSpace(dimensionName)
+            ? -1
+            : Array.FindIndex(primary.DimensionNames, name => string.Equals(name, dimensionName, StringComparison.OrdinalIgnoreCase));
+
+    internal sealed record ZarrRefreshScan
     {
         public required ZarrRegistration Registration { get; init; }
         public required ICloudRangeReader Reader { get; init; }

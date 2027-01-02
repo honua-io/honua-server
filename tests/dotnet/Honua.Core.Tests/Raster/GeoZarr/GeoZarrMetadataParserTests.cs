@@ -250,6 +250,79 @@ public sealed class GeoZarrMetadataParserTests
 
     [Trait("Tier", "Fast")]
     [Fact]
+    public async Task ReadMetadataAsync_OddBaseWidthPyramidWithoutLevelBbox_DerivesOverviewBboxWithoutSpatialMismatch()
+    {
+        var objects = BuildOddWidthPyramidObjects(overviewExplicitBboxJson: null);
+
+        var metadata = await new ZarrMetadataExtractor().ReadMetadataAsync(
+            new InMemoryZarrRangeReader(objects),
+            "bucket",
+            "odd");
+
+        metadata.Extent.XMin.Should().Be(0.0);
+        metadata.Extent.YMin.Should().Be(0.0);
+        metadata.Extent.XMax.Should().Be(10010.0);
+        metadata.Extent.YMax.Should().Be(1000.0);
+        metadata.GeoZarr.Should().NotBeNull();
+        var layout = metadata.GeoZarr!.Multiscales!.Layout;
+        layout.Should().HaveCount(2);
+        layout[0].SpatialShape.Should().Equal(100, 1001);
+        layout[0].SpatialBbox.Should().Equal(0.0, 0.0, 10010.0, 1000.0);
+        layout[1].SpatialShape.Should().Equal(50, 501);
+        layout[1].ResolutionX.Should().Be(20.0);
+        layout[1].ResolutionY.Should().Be(20.0);
+        layout[1].SpatialBbox.Should().Equal(0.0, 0.0, 10020.0, 1000.0);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadMetadataAsync_OverviewWithMismatchedExplicitLevelBbox_FailsClosedWithSpatialMismatch()
+    {
+        var objects = BuildOddWidthPyramidObjects(overviewExplicitBboxJson: "[0.0, 0.0, 5000.0, 1000.0]");
+
+        var act = () => new ZarrMetadataExtractor().ReadMetadataAsync(
+            new InMemoryZarrRangeReader(objects),
+            "bucket",
+            "odd");
+
+        var ex = await act.Should().ThrowAsync<System.IO.InvalidDataException>();
+        ex.Which.Data[ZarrSupportMatrix.ReasonCodeKey].Should().Be(GeoZarrReasonCodes.SpatialMismatch);
+    }
+
+    private static Dictionary<string, byte[]> BuildOddWidthPyramidObjects(string? overviewExplicitBboxJson)
+    {
+        var overviewAttrs = overviewExplicitBboxJson is null ? "{}" : $$"""{"spatial:bbox":{{overviewExplicitBboxJson}}}""";
+        return new Dictionary<string, byte[]>(StringComparer.Ordinal)
+        {
+            ["odd/zarr.json"] = Encoding.UTF8.GetBytes("""
+                {
+                  "zarr_format": 3, "node_type": "group",
+                  "attributes": {
+                    "proj:code": "EPSG:3857", "spatial:dimensions": ["y", "x"],
+                    "spatial:transform": [10.0, 0.0, 0.0, 0.0, -10.0, 1000.0],
+                    "spatial:bbox": [0.0, 0.0, 10010.0, 1000.0],
+                    "multiscales": { "layout": [{ "asset": "0" }, { "asset": "1", "derived_from": "0", "transform": { "scale": [2.0, 2.0] } }] }
+                  }
+                }
+                """),
+            ["odd/0/zarr.json"] = BuildSimpleV3ArrayJson(100, 1001, "{}"),
+            ["odd/1/zarr.json"] = BuildSimpleV3ArrayJson(50, 501, overviewAttrs),
+        };
+    }
+
+    private static byte[] BuildSimpleV3ArrayJson(int rows, int cols, string attributesJson)
+        => Encoding.UTF8.GetBytes($$"""
+            {
+              "zarr_format": 3, "node_type": "array", "shape": [{{rows}}, {{cols}}], "data_type": "float32",
+              "chunk_grid": { "name": "regular", "configuration": { "chunk_shape": [{{rows}}, {{cols}}] } },
+              "chunk_key_encoding": { "name": "default", "configuration": { "separator": "/" } },
+              "fill_value": 0, "codecs": [{ "name": "bytes", "configuration": { "endian": "little" } }],
+              "dimension_names": ["y", "x"], "attributes": {{attributesJson}}
+            }
+            """);
+
+    [Trait("Tier", "Fast")]
+    [Fact]
     public async Task ReadMetadataAsync_V2ConsolidatedWithSortedCoordinateArrays_Skips1DCoordinatesAndPicksTemperature()
     {
         var extractor = new ZarrMetadataExtractor();
