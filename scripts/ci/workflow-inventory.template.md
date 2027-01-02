@@ -1019,9 +1019,11 @@ off. A light job waits for its pool once queued, as heavy shards do.
 A full trunk run can instead use runners reserved for it. With the repository
 variable `HONUA_TRUNK_FULL_RUNNER` set (runner group and label as JSON; unset by
 default), `advisory-runner-select.yml` reads the pool's idle count beside its
-heavy-pool check and, when at least ten of its runners are idle, Build, the
-`server-tests` matrix and the AOT build run there. A light share still goes to
-`honua-light`. Anything else keeps the runners described above: no variable or
+heavy-pool check and, when at least ten of its runners are idle, Build and the
+`server-tests` matrix run there. A light share still goes to `honua-light`. The
+native AOT compiles (`aot-build`, and both AOT images of `store-image-size.yml`)
+always run on GitHub-hosted runners: they use one thread, so they slow with every
+job that shares the build host. Anything else keeps the runners described above: no variable or
 credential, a stale or replaced host, too few idle runners. Each job repeats the
 event and ref guard, so only `schedule` and `workflow_dispatch` on trunk can name
 the pool (`scripts/ci/fixtures/validate-trunk-full-run-pool.py`); affected,
