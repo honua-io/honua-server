@@ -4,6 +4,7 @@
 using System.Buffers;
 using System.Text;
 using System.Text.Json;
+using Honua.Infrastructure.RateLimiting;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Honua.Infrastructure.Security;
@@ -22,10 +23,11 @@ public static class CspViolationReportEndpoint
             .WithDescription("Receives and logs Content Security Policy violation reports from browsers")
             .WithTags("Security")
             .ExcludeFromDescription() // Don't include in OpenAPI docs for security
+            .WithMetadata(new RateLimitAttribute(EndpointThrottle.CspViolationReport))
             .AllowAnonymous(); // CSP reports come from browsers without authentication
     }
 
-    private static async Task<IResult> HandleCspViolationReport(
+    internal static async Task<IResult> HandleCspViolationReport(
         HttpRequest request,
         [FromServices] ILogger<CspViolationReport> logger,
         HttpContext context)
@@ -99,6 +101,10 @@ public static class CspViolationReportEndpoint
         catch (JsonException ex)
         {
             CspViolationReportLog.ViolationReportParsingError(logger, ex.Message, clientInfo);
+        }
+        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+        {
+            return Results.NoContent();
         }
         // Intentional broad catch: this is a best-effort CSP violation report ingestion endpoint (after
         // the more specific JsonException case above); any failure while processing the browser-supplied
@@ -273,7 +279,7 @@ internal static partial class CspViolationReportLog
 
     [LoggerMessage(
         EventId = 4301,
-        Level = LogLevel.Error,
+        Level = LogLevel.Information,
         Message = "Suspicious CSP violation detected - Blocked URI: {BlockedUri}, Source: {SourceFile}, Client IP: {ClientIp}, User Agent: {UserAgent}")]
     public static partial void SuspiciousCspViolation(
         ILogger logger,
@@ -296,7 +302,7 @@ internal static partial class CspViolationReportLog
 
     [LoggerMessage(
         EventId = 4304,
-        Level = LogLevel.Error,
+        Level = LogLevel.Debug,
         Message = "Failed to parse CSP violation report JSON - Error: {ErrorMessage}, Client: {ClientInfo}")]
     public static partial void ViolationReportParsingError(ILogger logger, string errorMessage, (string IpAddress, string UserAgent) clientInfo);
 
