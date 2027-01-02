@@ -31,7 +31,9 @@ public sealed class ExecutionJobReconcilerIdlePacingTests
         await service.StartAsync(CancellationToken.None);
         try
         {
-            await WakeAfterEachPollAsync().WaitAsync(belowThreeIdleIntervals);
+            var fivePolls = WakeAfterEachPollAsync;
+
+            await fivePolls.Should().CompleteWithinAsync(belowThreeIdleIntervals);
         }
         finally
         {
