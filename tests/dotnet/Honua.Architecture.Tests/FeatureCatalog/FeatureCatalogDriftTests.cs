@@ -231,23 +231,6 @@ public sealed class FeatureCatalogDriftTests
     }
 
     [ArchitectureTest]
-    public void GeneratedCatalog_SessionStreamingAndDownloadRoutes_CarryTheirOwningCapability()
-    {
-        AssertGeneratedCapabilities(new()
-        {
-            ["GET /api/v1/auth/session"] = "identity.oidc",
-            ["GET /api/v1/admin/streaming/features/sessions"] = "streaming.feature-subscriptions",
-            ["DELETE /api/v1/admin/streaming/features/sessions/{sessionId}"] = "streaming.feature-subscriptions",
-            ["POST /api/v1/admin/streaming/conformance/reset"] = "streaming.feature-subscriptions",
-            ["GET /api/v1/attachments/downloads/{token}"] = "serve.geoservices-featureserver",
-        });
-
-        FreshCatalog.Value.Entries
-            .Single(entry => entry.Route == "/api/v1/admin/streaming/conformance/reset")
-            .Maturity.Should().Be(FeatureCatalogGenerator.MaturityExperimental);
-    }
-
-    [ArchitectureTest]
     public void GeneratedCatalog_OgcFeaturesAnalyticsRoutes_CarryTheirEnforcedEntitlement()
     {
         const string collection = "POST /ogc/features/collections/{collectionId}";

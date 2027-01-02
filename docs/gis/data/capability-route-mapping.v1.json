@@ -5,7 +5,7 @@
   "description": "Ordered route (family/routePrefix|routeContains/method) to capability-key mapping rules consumed by FeatureCatalogGenerator to stamp the capability field on every feature-catalog.json entry. Rules are evaluated top-down; the first rule whose family matches (and whose optional routePrefix/routeContains/method filters all match) wins. The final rule for a family with no route filter is the catch-all default for that family.",
   "rules": [
     {
-      "family": "HTTP",
+      "family": "uncategorized",
       "routePrefix": "/api/v1/auth/session",
       "method": "GET",
       "capability": "identity.oidc"
@@ -358,11 +358,6 @@
     },
     {
       "family": "Admin API",
-      "routePrefix": "/api/v1/admin/streaming/",
-      "capability": "streaming.feature-subscriptions"
-    },
-    {
-      "family": "Admin API",
       "capability": "admin.control-plane"
     },
     {
@@ -469,11 +464,6 @@
       "family": "HTTP",
       "routePrefix": "/csp-violation-report",
       "capability": "ops.observability"
-    },
-    {
-      "family": "HTTP",
-      "routePrefix": "/api/v1/attachments/downloads",
-      "capability": "serve.geoservices-featureserver"
     },
     {
       "family": "HTTP",
