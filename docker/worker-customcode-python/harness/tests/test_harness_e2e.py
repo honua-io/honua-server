@@ -354,3 +354,148 @@ def test_e2e_sys_exit_zero_fails_job_and_skips_upload(tmp_path) -> None:
     events = [json.loads(line) for line in (tmp_path / "out" / "honua-events.v1.jsonl").read_text(encoding="utf-8").splitlines()]
     assert events[-2]["kind"] == "failure" and events[-2]["error"]["type"] == "SystemExit"
     assert events[-1]["kind"] == "terminal" and events[-1]["status"] == "failed" and events[-1]["phase"] == "execute"
+
+
+def test_e2e_cancellation_during_clone_skips_restore_and_execute(tmp_path) -> None:
+    import signal
+
+    from honua_customcode_harness.harness import EXIT_CANCELLED
+
+    FakeUploader.instances.clear()
+    called: list[str] = []
+
+    def clone_fn(_repo_url, _git_ref, dest):
+        dest.mkdir(parents=True, exist_ok=True)
+        (dest / "tool.py").write_text(
+            "def execute(context):\n"
+            "    (context.workdir / 'ran').write_text('yes')\n",
+            encoding="utf-8",
+        )
+        signal.raise_signal(signal.SIGTERM)
+        return dest
+
+    def restore_fn(_root, _manifest):
+        called.append("restore")
+        return None
+
+    rc = run(
+        env=_env(tmp_path),
+        source_root=tmp_path / "src",
+        workdir=tmp_path / "out",
+        client_factory=lambda b, t: FakeClient(),
+        uploader_factory=FakeUploader,
+        clone_fn=clone_fn,
+        restore_fn=restore_fn,
+        strip_env=False,
+    )
+
+    assert rc == EXIT_CANCELLED
+    assert called == []
+    assert not (tmp_path / "out" / "ran").exists()
+    events = [json.loads(line) for line in (tmp_path / "out" / "honua-events.v1.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert events[-1]["kind"] == "terminal" and events[-1]["status"] == "cancelled" and events[-1]["exitCode"] == EXIT_CANCELLED
+    assert events[-1]["phase"] == "source"
+
+
+def test_e2e_cancellation_before_execute_never_calls_tool(tmp_path) -> None:
+    import signal
+
+    from honua_customcode_harness.harness import EXIT_CANCELLED
+
+    FakeUploader.instances.clear()
+    client = FakeClient()
+
+    def restore_fn(_root, _manifest):
+        signal.raise_signal(signal.SIGTERM)
+        return None
+
+    tool = (
+        "def execute(context):\n"
+        "    (context.workdir / 'ran').write_text('yes')\n"
+    )
+    rc = run(
+        env=_env(tmp_path),
+        source_root=tmp_path / "src",
+        workdir=tmp_path / "out",
+        client_factory=lambda b, t: client,
+        uploader_factory=FakeUploader,
+        clone_fn=_make_clone_fn(tool),
+        restore_fn=restore_fn,
+        strip_env=False,
+    )
+
+    assert rc == EXIT_CANCELLED
+    assert not (tmp_path / "out" / "ran").exists()
+    events = [json.loads(line) for line in (tmp_path / "out" / "honua-events.v1.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert events[-1]["kind"] == "terminal" and events[-1]["status"] == "cancelled" and events[-1]["exitCode"] == EXIT_CANCELLED
+
+
+def test_e2e_cancellation_during_weights_never_calls_tool(tmp_path) -> None:
+    import signal
+
+    from honua_customcode_harness.harness import EXIT_CANCELLED
+
+    FakeUploader.instances.clear()
+
+    def weights_fn(**_kwargs):
+        signal.raise_signal(signal.SIGTERM)
+        return tmp_path / "weights.bin"
+
+    env = {
+        **_env(tmp_path),
+        "HONUA_MODEL_WEIGHTS_ARTIFACT": "model.pt",
+        "HONUA_MODEL_WEIGHTS_SHA256": "sha256:" + "0" * 64,
+    }
+    tool = (
+        "def execute(context):\n"
+        "    (context.workdir / 'ran').write_text('yes')\n"
+    )
+    rc = run(
+        env=env,
+        source_root=tmp_path / "src",
+        workdir=tmp_path / "out",
+        client_factory=lambda b, t: FakeClient(),
+        uploader_factory=FakeUploader,
+        weights_fn=weights_fn,
+        clone_fn=_make_clone_fn(tool),
+        restore_fn=lambda root, manifest: None,
+        strip_env=False,
+    )
+
+    assert rc == EXIT_CANCELLED
+    assert not (tmp_path / "out" / "ran").exists()
+    events = [json.loads(line) for line in (tmp_path / "out" / "honua-events.v1.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert events[-1]["kind"] == "terminal" and events[-1]["status"] == "cancelled" and events[-1]["exitCode"] == EXIT_CANCELLED
+    assert events[-1]["phase"] == "models"
+
+
+def test_e2e_cancellation_during_load_never_calls_tool_and_closes_client(tmp_path) -> None:
+    import signal
+
+    from honua_customcode_harness.harness import EXIT_CANCELLED
+
+    FakeUploader.instances.clear()
+    client = FakeClient()
+    tool = (
+        "import os, signal\n"
+        "signal.raise_signal(signal.SIGTERM)\n"
+        "def execute(context):\n"
+        "    (context.workdir / 'ran').write_text('yes')\n"
+    )
+    rc = run(
+        env=_env(tmp_path),
+        source_root=tmp_path / "src",
+        workdir=tmp_path / "out",
+        client_factory=lambda b, t: client,
+        uploader_factory=FakeUploader,
+        clone_fn=_make_clone_fn(tool),
+        restore_fn=lambda root, manifest: None,
+        strip_env=False,
+    )
+
+    assert rc == EXIT_CANCELLED
+    assert client.closed is True
+    assert not (tmp_path / "out" / "ran").exists()
+    events = [json.loads(line) for line in (tmp_path / "out" / "honua-events.v1.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert events[-1]["kind"] == "terminal" and events[-1]["status"] == "cancelled" and events[-1]["exitCode"] == EXIT_CANCELLED
+    assert events[-1]["phase"] == "execute"

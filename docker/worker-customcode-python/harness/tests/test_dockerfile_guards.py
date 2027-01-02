@@ -12,6 +12,7 @@ trips a red test instead of silently landing.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -63,18 +64,118 @@ def test_dockerfile_declares_non_root_user(dockerfile: Path) -> None:
     )
 
 
+_ALLOWED_ENTRYPOINTS = (
+    ["honua-customcode-harness"],
+    ["dotnet", "/opt/harness/Honua.CustomCode.Harness.dll"],
+)
+
+
+def _iter_dockerfile_instructions(text: str) -> list[str]:
+    instructions: list[str] = []
+    parts: list[str] = []
+    for raw_line in text.splitlines():
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.endswith("\\"):
+            parts.append(stripped[:-1].rstrip())
+            continue
+        parts.append(stripped)
+        instructions.append(" ".join(part for part in parts if part))
+        parts = []
+    if parts:
+        instructions.append(" ".join(part for part in parts if part))
+    return instructions
+
+
+def _final_stage_entrypoint(text: str) -> str | None:
+    entrypoint: str | None = None
+    for instruction in _iter_dockerfile_instructions(text):
+        parts = instruction.split(None, 1)
+        keyword = parts[0].upper()
+        arg = parts[1].strip() if len(parts) > 1 else ""
+        if keyword == "FROM":
+            entrypoint = None
+        elif keyword == "ENTRYPOINT":
+            entrypoint = arg
+    return entrypoint
+
+
+def _assert_entrypoint_is_harness(text: str, label: str) -> None:
+    raw = _final_stage_entrypoint(text)
+    assert raw is not None, (
+        f"{label} declares no ENTRYPOINT in its final stage; the custom-code "
+        "worker must invoke the credential-scrubbing harness."
+    )
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise AssertionError(
+            f"{label} ENTRYPOINT must be JSON exec form invoking the harness, got {raw!r}."
+        ) from exc
+    assert isinstance(parsed, list) and parsed in _ALLOWED_ENTRYPOINTS, (
+        f"{label} ENTRYPOINT is {parsed!r}, expected one of {_ALLOWED_ENTRYPOINTS!r}."
+    )
+
+
 @pytest.mark.parametrize("dockerfile", _ALL_DOCKERFILES, ids=lambda p: p.parent.name)
 def test_dockerfile_entrypoint_is_the_harness(dockerfile: Path) -> None:
     text = dockerfile.read_text(encoding="utf-8")
-    assert "ENTRYPOINT" in text, f"{dockerfile.parent.name}/Dockerfile declares no ENTRYPOINT."
-    # The sanctioned entrypoint is the credential-scrubbing harness, not a raw shell
-    # or the user's own code.
-    assert (
-        "honua-customcode-harness" in text or "Honua.CustomCode.Harness" in text
-    ), (
-        f"{dockerfile.parent.name}/Dockerfile ENTRYPOINT is not the custom-code harness; "
-        "the harness is what scrubs HONUA_JOB_TOKEN + ambient credentials before user code."
+    _assert_entrypoint_is_harness(text, f"{dockerfile.parent.name}/Dockerfile")
+
+
+@pytest.mark.parametrize(
+    "bad_dockerfile",
+    [
+        # No ENTRYPOINT; harness name appears only in comments and COPY.
+        (
+            "FROM python:3.12 AS runtime\n"
+            "# ENTRYPOINT [\"honua-customcode-harness\"]\n"
+            "COPY harness /opt/honua-customcode-harness\n"
+        ),
+        # ENTRYPOINT replaced with a shell while harness name remains elsewhere.
+        (
+            "FROM python:3.12 AS runtime\n"
+            "COPY harness /opt/honua-customcode-harness\n"
+            "ENTRYPOINT [\"/bin/sh\"]\n"
+        ),
+        # Final ENTRYPOINT overrides earlier harness ENTRYPOINT.
+        (
+            "FROM python:3.12 AS runtime\n"
+            "ENTRYPOINT [\"honua-customcode-harness\"]\n"
+            "ENTRYPOINT [\"/bin/sh\"]\n"
+        ),
+        # ENTRYPOINT set only in an earlier build stage.
+        (
+            "FROM python:3.12 AS build\n"
+            "ENTRYPOINT [\"honua-customcode-harness\"]\n"
+            "FROM python:3.12 AS runtime\n"
+            "COPY --from=build /opt/harness /opt/honua-customcode-harness\n"
+        ),
+        # Shell-form ENTRYPOINT runs through /bin/sh -c.
+        (
+            "FROM python:3.12 AS runtime\n"
+            "ENTRYPOINT honua-customcode-harness\n"
+        ),
+    ],
+    ids=["deleted", "replaced-shell", "overridden", "earlier-stage", "shell-form"],
+)
+def test_entrypoint_guard_rejects_non_harness_entrypoints(bad_dockerfile: str) -> None:
+    with pytest.raises(AssertionError):
+        _assert_entrypoint_is_harness(bad_dockerfile, "synthetic/Dockerfile")
+
+
+def test_entrypoint_guard_accepts_line_continued_exec_form() -> None:
+    dockerfile = (
+        "FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build\n"
+        "FROM ghcr.io/osgeo/gdal:ubuntu-full-3.13.3 AS runtime\n"
+        "ENTRYPOINT [ \\\n"
+        "  # invoke the harness\n"
+        "  \"dotnet\", \\\n"
+        "  \"/opt/harness/Honua.CustomCode.Harness.dll\" \\\n"
+        "]\n"
     )
+    _assert_entrypoint_is_harness(dockerfile, "continued/Dockerfile")
 
 
 def test_dotnet_dockerfile_keeps_opt_nuget_read_only() -> None:
