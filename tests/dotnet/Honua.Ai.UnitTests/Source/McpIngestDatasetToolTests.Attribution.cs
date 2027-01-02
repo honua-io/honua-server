@@ -9,6 +9,7 @@ using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Import.Reports;
+using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Ai.Protocols.Mcp.Tools;
 using Honua.Infrastructure.Security;
@@ -74,6 +75,38 @@ public sealed partial class McpIngestDatasetToolTests
         audit.Actor.Should().Be(CanonicalSecurityActor.Resolve(context.User)!.ActorId);
         audit.Actor.Should().NotBe(AuditEvent.AnonymousActor);
         JsonNode.Parse(audit.Details)![ImportAuditRecord.ApprovedByDetail].Should().BeNull();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /mcp tools/call honua_ingest_dataset")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task ToolsCall_CallerOfATenant_ImportsForThatTenant()
+    {
+        var importService = Substitute.For<IFileImportService>();
+        ImportRequest? captured = null;
+        importService.ImportFileAsync(Arg.Do<ImportRequest>(r => captured = r), Arg.Any<CancellationToken>())
+            .Returns(new ImportResult { Success = true, TableName = "landmarks", Format = SupportedFileFormat.GeoJson, FeatureCount = 1 });
+        var context = McpTestFactory.AuthenticatedHttpContext("operator");
+        await using var services = BuildServices(importService);
+        context.RequestServices = WithTenant(services, "tenant-a");
+
+        await DispatchAsync(
+            context,
+            $$"""{"format":"geojson","data":{{JsonSerializer.Serialize(GeoJsonData)}},"datasetName":"landmarks"}""",
+            CancellationToken.None);
+
+        captured!.TenantId.Should().Be("tenant-a", "the import report belongs to the caller's tenant");
+    }
+
+    private static IServiceProvider WithTenant(ServiceProvider services, string tenantId)
+    {
+        var tenant = Substitute.For<ITenantContext>();
+        tenant.TenantId.Returns(tenantId);
+        var provider = Substitute.For<IServiceProvider>();
+        provider.GetService(Arg.Any<Type>())
+            .Returns(call => call.Arg<Type>() == typeof(ITenantContext) ? tenant : services.GetService(call.Arg<Type>()));
+        return provider;
     }
 
     private static ImportReport FinishedReport() => new()
