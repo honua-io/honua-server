@@ -13,7 +13,7 @@ echo -e "${BLUE}🔧 Setting up git hooks for pre-PR validation...${NC}"
 echo
 
 # Check if we're in a git repository
-if [ ! -d ".git" ]; then
+if ! git rev-parse --git-dir >/dev/null 2>&1; then
     echo "❌ ERROR: Not in a git repository. Please run from project root."
     exit 1
 fi
@@ -36,13 +36,14 @@ if [[ ! $REPLY =~ ^[Yy]$ ]]; then
     exit 0
 fi
 
-# Create hooks directory if it doesn't exist
-mkdir -p .git/hooks
+# Resolve hooks directory (respects linked worktrees and core.hooksPath)
+HOOKS_DIR="$(git rev-parse --git-path hooks)"
+mkdir -p "$HOOKS_DIR"
 
 # Install pre-push hook
 echo -e "${YELLOW}📦 Installing pre-push hook...${NC}"
-cp scripts/hooks/pre-push .git/hooks/pre-push
-chmod +x .git/hooks/pre-push
+cp scripts/hooks/pre-push "$HOOKS_DIR/pre-push"
+chmod +x "$HOOKS_DIR/pre-push"
 
 # Make the pre-PR script executable
 echo -e "${YELLOW}🔧 Making pre-PR script executable...${NC}"
@@ -50,7 +51,7 @@ chmod +x scripts/ci/pre-pr-check.sh
 
 # Test if the hook works
 echo -e "${YELLOW}🧪 Testing hook installation...${NC}"
-if [ -f ".git/hooks/pre-push" ] && [ -x ".git/hooks/pre-push" ]; then
+if [ -f "$HOOKS_DIR/pre-push" ] && [ -x "$HOOKS_DIR/pre-push" ]; then
     echo -e "${GREEN}✅ Pre-push hook installed successfully!${NC}"
 else
     echo "❌ Hook installation failed!"
