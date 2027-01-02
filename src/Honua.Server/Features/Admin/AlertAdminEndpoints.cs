@@ -36,9 +36,9 @@ internal static class AlertAdminEndpoints
 
     public static void MapAlertAdminEndpoints(this IEndpointRouteBuilder endpoints)
     {
+        // Customer alerting is Preview in 2026.1 and gated off by default
+        // (404 with the stable experimental-disabled reason until explicitly opted in).
         var group = endpoints.MapGroup("/api/v{version:apiVersion}/admin/alerts")
-            // Customer alerting is Preview in 2026.1 and gated off by default
-            // (404 with the stable experimental-disabled reason until explicitly opted in).
             .WithCapabilityGate("alerts.geofence")
             .WithMetadata(TenantIndependentControlPlaneMetadata.Instance)
             .AddEndpointFilter<AlertAdminIsolationFilter>()
@@ -80,12 +80,12 @@ internal static class AlertAdminEndpoints
             .WithDisplayName("Create Alert Rule")
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Post }));
 
+        // On-demand rule evaluation is the Pro alerts.evaluation surface; the
+        // background evaluation pipeline enforces per-rule entitlements through
+        // IAlertEditionPolicy instead of a boot-time gate.
         group.MapPost("/rules/test", HandleTestRule)
             .WithDisplayName("Test Alert Rule")
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Post }))
-            // On-demand rule evaluation is the Pro alerts.evaluation surface; the
-            // background evaluation pipeline enforces per-rule entitlements through
-            // IAlertEditionPolicy instead of a boot-time gate.
             .AddEndpointFilter((invocationContext, next) =>
             {
                 var context = invocationContext.HttpContext;
@@ -164,9 +164,10 @@ internal static class AlertAdminEndpoints
         HttpContext context,
         CancellationToken cancellationToken)
     {
-        if (!TryCreateZoneDefinition(0, request, geometryService, out var zone, out var error))
+        var (zone, error, _) = AlertZoneGeometryParser.TryParseZoneDefinition(0, request, geometryService);
+        if (zone is null)
         {
-            return BadRequest(error);
+            return BadRequest(error!);
         }
 
         var created = await store.CreateZoneAsync(zone, cancellationToken).ConfigureAwait(false);
@@ -184,9 +185,17 @@ internal static class AlertAdminEndpoints
         HttpContext context,
         CancellationToken cancellationToken)
     {
-        if (!TryCreateZoneDefinition(zoneId, request, geometryService, out var zone, out var error))
+        var (zone, error, notFound) = await AlertZoneGeometryParser
+            .ResolveZoneForUpdateAsync((zoneId, request), (store, geometryService), cancellationToken)
+            .ConfigureAwait(false);
+        if (notFound)
         {
-            return BadRequest(error);
+            return NotFound($"Zone '{zoneId}' not found.");
+        }
+
+        if (zone is null)
+        {
+            return BadRequest(error!);
         }
 
         var updated = await store.UpdateZoneAsync(zone, cancellationToken).ConfigureAwait(false);
@@ -263,29 +272,14 @@ internal static class AlertAdminEndpoints
         HttpContext context,
         CancellationToken cancellationToken)
     {
-        if (!TryCreateRuleDefinition(0, request, out var rule, out var error))
+        var (rule, errorResult) = await PrepareValidatedRuleAsync(
+            (0L, request), (store, editionPolicy, context), cancellationToken).ConfigureAwait(false);
+        if (errorResult is not null)
         {
-            return BadRequest(error);
+            return errorResult;
         }
 
-        if (RequireRuleEntitlements(context, rule, editionPolicy) is { } entitlementBlock)
-        {
-            return entitlementBlock;
-        }
-
-        var validation = await ValidateRuleDraftAsync(
-            rule,
-            draftZone: null,
-            store,
-            geometryService: null,
-            editionPolicy,
-            cancellationToken).ConfigureAwait(false);
-        if (!validation.IsValid)
-        {
-            return BadRequest(validation.Errors[0]);
-        }
-
-        var created = await store.CreateRuleAsync(rule, cancellationToken).ConfigureAwait(false);
+        var created = await store.CreateRuleAsync(rule!, cancellationToken).ConfigureAwait(false);
         await RecordRuleAuditAsync(auditLog, context, created, "alert_rule.create", created.IsActive, cancellationToken).ConfigureAwait(false);
 
         return Results.Json(ApiResponse<AlertRuleResponse>.CreateSuccess(MapRuleResponse(created)), AlertAdminJsonContext.Default.ApiResponseAlertRuleResponse);
@@ -296,8 +290,9 @@ internal static class AlertAdminEndpoints
         [FromServices] IAlertAdminStore store,
         [FromServices] IGeometryService geometryService,
         [FromServices] IAlertEditionPolicy editionPolicy,
-        CancellationToken cancellationToken)
+        HttpContext context)
     {
+        var cancellationToken = context.RequestAborted;
         if (!TryCreateRuleDefinition(0, request.Rule, out var rule, out var error))
         {
             var failed = new AlertRuleTestResponse
@@ -308,27 +303,21 @@ internal static class AlertAdminEndpoints
                 DeliveryChannels = [],
                 EvaluatedAt = DateTimeOffset.UtcNow
             };
-
             return Results.Json(ApiResponse<AlertRuleTestResponse>.CreateSuccess(failed), AlertAdminJsonContext.Default.ApiResponseAlertRuleTestResponse);
         }
 
+        var (canonicalServiceId, unknownServiceWarning) = await AlertZoneGeometryParser
+            .ResolveRuleServiceIdAsync(context, rule.ServiceId, cancellationToken).ConfigureAwait(false);
         var validation = await ValidateRuleDraftAsync(
-            rule,
-            request.Zone,
-            store,
-            geometryService,
-            editionPolicy,
-            cancellationToken).ConfigureAwait(false);
-
+            rule with { ServiceId = canonicalServiceId }, request.Zone, store, geometryService, editionPolicy, cancellationToken).ConfigureAwait(false);
         var response = new AlertRuleTestResponse
         {
             IsValid = validation.IsValid,
             Errors = validation.Errors,
-            Warnings = validation.Warnings,
+            Warnings = unknownServiceWarning is null ? validation.Warnings : [.. validation.Warnings, unknownServiceWarning],
             DeliveryChannels = validation.DeliveryChannels,
             EvaluatedAt = DateTimeOffset.UtcNow
         };
-
         return Results.Json(ApiResponse<AlertRuleTestResponse>.CreateSuccess(response), AlertAdminJsonContext.Default.ApiResponseAlertRuleTestResponse);
     }
 
@@ -341,29 +330,14 @@ internal static class AlertAdminEndpoints
         HttpContext context,
         CancellationToken cancellationToken)
     {
-        if (!TryCreateRuleDefinition(ruleId, request, out var rule, out var error))
+        var (rule, errorResult) = await PrepareValidatedRuleAsync(
+            (ruleId, request), (store, editionPolicy, context), cancellationToken).ConfigureAwait(false);
+        if (errorResult is not null)
         {
-            return BadRequest(error);
+            return errorResult;
         }
 
-        if (RequireRuleEntitlements(context, rule, editionPolicy) is { } entitlementBlock)
-        {
-            return entitlementBlock;
-        }
-
-        var validation = await ValidateRuleDraftAsync(
-            rule,
-            draftZone: null,
-            store,
-            geometryService: null,
-            editionPolicy,
-            cancellationToken).ConfigureAwait(false);
-        if (!validation.IsValid)
-        {
-            return BadRequest(validation.Errors[0]);
-        }
-
-        var updated = await store.UpdateRuleAsync(rule, cancellationToken).ConfigureAwait(false);
+        var updated = await store.UpdateRuleAsync(rule!, cancellationToken).ConfigureAwait(false);
         if (updated is null)
         {
             return NotFound($"Rule '{ruleId}' not found.");
@@ -372,6 +346,31 @@ internal static class AlertAdminEndpoints
         await RecordRuleAuditAsync(auditLog, context, updated, "alert_rule.update", updated.IsActive, cancellationToken).ConfigureAwait(false);
 
         return Results.Json(ApiResponse<AlertRuleResponse>.CreateSuccess(MapRuleResponse(updated)), AlertAdminJsonContext.Default.ApiResponseAlertRuleResponse);
+    }
+
+    private static async Task<(AlertRuleDefinition? Rule, IResult? ErrorResult)> PrepareValidatedRuleAsync(
+        (long RuleId, AlertRuleRequest Request) input,
+        (IAlertAdminStore Store, IAlertEditionPolicy EditionPolicy, HttpContext Context) services,
+        CancellationToken cancellationToken)
+    {
+        if (!TryCreateRuleDefinition(input.RuleId, input.Request, out var rule, out var error))
+        {
+            return (null, BadRequest(error));
+        }
+
+        var (canonicalServiceId, _) = await AlertZoneGeometryParser
+            .ResolveRuleServiceIdAsync(services.Context, rule.ServiceId, cancellationToken).ConfigureAwait(false);
+        rule = rule with { ServiceId = canonicalServiceId };
+
+        if (RequireRuleEntitlements(services.Context, rule, services.EditionPolicy) is { } entitlementBlock)
+        {
+            return (null, entitlementBlock);
+        }
+
+        var validation = await ValidateRuleDraftAsync(
+            rule, draftZone: null, services.Store, geometryService: null, services.EditionPolicy, cancellationToken)
+            .ConfigureAwait(false);
+        return validation.IsValid ? (rule, null) : (null, BadRequest(validation.Errors[0]));
     }
 
     private static async Task<IResult> HandleSetRuleEnabled(
@@ -520,47 +519,6 @@ internal static class AlertAdminEndpoints
         await RecordRuleAuditAsync(auditLog, context, existing, "alert_rule.delete", existing.IsActive, cancellationToken).ConfigureAwait(false);
 
         return Results.Json(ApiResponse<object>.SuccessWithMessage("Rule deleted."), AlertAdminJsonContext.Default.ApiResponseObject);
-    }
-
-    private static bool TryCreateZoneDefinition(
-        long zoneId,
-        AlertZoneRequest request,
-        IGeometryService geometryService,
-        out AlertZoneDefinition zone,
-        out string error)
-    {
-        zone = default!;
-
-        if (string.IsNullOrWhiteSpace(request.ServiceId))
-        {
-            error = "ServiceId is required.";
-            return false;
-        }
-
-        if (string.IsNullOrWhiteSpace(request.ZoneName))
-        {
-            error = "ZoneName is required.";
-            return false;
-        }
-
-        if (!TryParseWkt(request.Wkt, request.Srid ?? 4326, geometryService, out var geometry, out error))
-        {
-            return false;
-        }
-
-        zone = new AlertZoneDefinition
-        {
-            ZoneId = zoneId,
-            ServiceId = request.ServiceId.Trim(),
-            ZoneName = request.ZoneName.Trim(),
-            Geometry = geometry,
-            GeometrySrid = request.Srid ?? 4326,
-            Metadata = (request.Metadata ?? new Dictionary<string, string?>()).ToImmutableDictionary(StringComparer.OrdinalIgnoreCase),
-            IsActive = request.IsActive
-        };
-
-        error = string.Empty;
-        return true;
     }
 
     private static bool TryCreateRuleDefinition(long ruleId, AlertRuleRequest request, out AlertRuleDefinition rule, out string error)
@@ -842,17 +800,19 @@ internal static class AlertAdminEndpoints
                 return;
             }
 
-            if (!TryCreateZoneDefinition(0, draftZone, geometryService, out var zone, out var error))
+            var (zone, error, _) = AlertZoneGeometryParser.TryParseZoneDefinition(0, draftZone, geometryService);
+            if (zone is null)
             {
-                errors.Add(error);
+                errors.Add(error!);
                 return;
             }
 
-            if (!string.Equals(zone.ServiceId, rule.ServiceId, StringComparison.Ordinal))
+            if (!string.Equals(zone.ServiceId, rule.ServiceId, StringComparison.OrdinalIgnoreCase))
             {
                 errors.Add("Draft zone ServiceId must match the alert rule ServiceId.");
             }
 
+            AlertZoneGeometryParser.ValidateZoneHasGeometry(zone, "Draft zone must define a valid geometry.", errors);
             if (!zone.IsActive)
             {
                 warnings.Add("Draft zone is inactive; the rule will not evaluate spatial transitions until the zone is active.");
@@ -879,11 +839,13 @@ internal static class AlertAdminEndpoints
             return;
         }
 
-        if (!string.Equals(existingZone.ServiceId, rule.ServiceId, StringComparison.Ordinal))
+        if (!string.Equals(existingZone.ServiceId, rule.ServiceId, StringComparison.OrdinalIgnoreCase))
         {
             errors.Add("Zone ServiceId must match the alert rule ServiceId.");
         }
 
+        AlertZoneGeometryParser.ValidateZoneHasGeometry(
+            existingZone, "The referenced zone has no geometry; enter, exit, and dwell rules require a zone geometry.", errors);
         if (!existingZone.IsActive)
         {
             warnings.Add("The referenced zone is inactive; the rule will not evaluate spatial transitions until the zone is active.");
@@ -1202,14 +1164,6 @@ internal static class AlertAdminEndpoints
 
         return ChannelStatusConfigured;
     }
-
-    private static bool TryParseWkt(
-        string? wkt,
-        int srid,
-        IGeometryService geometryService,
-        out byte[]? wkb,
-        out string error)
-        => AlertZoneGeometryParser.TryParseWkt(wkt, srid, geometryService, out wkb, out error);
 
     private static string? ToWkt(byte[]? wkb)
     {

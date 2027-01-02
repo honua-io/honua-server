@@ -22,7 +22,7 @@ internal sealed class PostgresAlertRuleRepository : IAlertRuleRepository
               FROM honua.alert_rules
               WHERE is_active = TRUE
                 AND layer_id = ANY(@layer_ids)
-                AND service_id = ANY(@service_ids)
+                AND lower(service_id) = ANY(@service_ids)
               ORDER BY layer_id, rule_id
               LIMIT @max_rows_plus_one
               """;
@@ -100,7 +100,7 @@ internal sealed class PostgresAlertRuleRepository : IAlertRuleRepository
         // to avoid fetching rows for unrelated services.
         var allKeysHaveServiceId = normalizedKeys.All(static k => k.ServiceId is not null);
         var serviceIds = allKeysHaveServiceId
-            ? normalizedKeys.Select(static k => k.ServiceId!).Distinct().ToArray()
+            ? normalizedKeys.Select(static k => k.ServiceId!.ToLowerInvariant()).Distinct().ToArray()
             : null;
 
         var sql = allKeysHaveServiceId ? ActiveRulesByServiceSql : ActiveRulesByLayerSql;
@@ -146,7 +146,7 @@ internal sealed class PostgresAlertRuleRepository : IAlertRuleRepository
             results[lookupKey] = lookupKey.ServiceId == null
                 ? layerRules
                 : layerRules
-                    .Where(rule => string.Equals(rule.ServiceId, lookupKey.ServiceId, StringComparison.Ordinal))
+                    .Where(rule => string.Equals(rule.ServiceId, lookupKey.ServiceId, StringComparison.OrdinalIgnoreCase))
                     .ToArray();
         }
 

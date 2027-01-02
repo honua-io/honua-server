@@ -234,6 +234,40 @@ public sealed class PostgresAlertEventQueryTests(PostgresFixture fixture)
     }
 
     [IntegrationTest]
+    public async Task ListAndGetAsync_ExpiredSuppressionWindow_ProjectsAndFiltersAsOpen()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresAlertEventQueryTests));
+        try
+        {
+            await EnsureSchemaAsync(schema);
+            var now = DateTimeOffset.UtcNow;
+            var (expiredEventId, _) = await InsertEventAsync(schema, ruleId: 1, severity: "warning", occurredAt: now.AddMinutes(-20));
+            var (activeEventId, _) = await InsertEventAsync(schema, ruleId: 1, severity: "warning", occurredAt: now.AddMinutes(-10));
+            var provider = new TestConnectionProvider(fixture.DataSource, schema);
+            var lifecycle = new PostgresAlertLifecycleStore(provider, schema);
+            var query = new PostgresAlertEventQuery(provider, schema);
+
+            (await lifecycle.SuppressAsync(expiredEventId, "user-1", now.AddMinutes(-5), "expired window", now.AddMinutes(-15))).Should().NotBeNull();
+            (await lifecycle.SuppressAsync(activeEventId, "user-1", now.AddHours(1), "still suppressed", now.AddMinutes(-5))).Should().NotBeNull();
+
+            (await query.GetAsync(expiredEventId))!.LifecycleStatus.Should().Be(AlertLifecycleStatus.Open);
+            (await query.GetAsync(activeEventId))!.LifecycleStatus.Should().Be(AlertLifecycleStatus.Suppressed);
+
+            var openPage = await query.ListAsync(new AlertEventFilter { LifecycleStatuses = [AlertLifecycleStatus.Open], PageSize = 10 });
+            openPage.Items.Should().ContainSingle(item => item.EventId == expiredEventId)
+                .Which.LifecycleStatus.Should().Be(AlertLifecycleStatus.Open);
+
+            var suppressedPage = await query.ListAsync(new AlertEventFilter { LifecycleStatuses = [AlertLifecycleStatus.Suppressed], PageSize = 10 });
+            suppressedPage.Items.Should().ContainSingle(item => item.EventId == activeEventId)
+                .Which.LifecycleStatus.Should().Be(AlertLifecycleStatus.Suppressed);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [IntegrationTest]
     public async Task ResolveThenAcknowledge_ClearsResolvedState()
     {
         var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresAlertEventQueryTests));

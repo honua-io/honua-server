@@ -30439,7 +30439,7 @@
           "wkt": {
             "type": "string",
             "nullable": true,
-            "description": "Optional Polygon or MultiPolygon WKT. Polygon inputs are normalized to MultiPolygon WKT in responses."
+            "description": "Polygon or MultiPolygon WKT. Required when creating a zone; optional on update to preserve existing geometry. Polygon inputs are normalized to MultiPolygon WKT in responses."
           },
           "srid": {
             "type": "integer",

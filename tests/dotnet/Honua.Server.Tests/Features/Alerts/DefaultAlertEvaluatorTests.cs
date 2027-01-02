@@ -139,6 +139,46 @@ public sealed partial class DefaultAlertEvaluatorTests
         result.UpdatedState!.Inside.Should().BeTrue();
     }
 
+    [UnitTest]
+    public async Task EvaluateAsync_DwellRule_SecondVisitAfterExit_EmitsStartedThenOngoing()
+    {
+        var evaluator = new DefaultAlertEvaluator();
+        var t0 = new DateTimeOffset(2026, 6, 1, 10, 0, 0, TimeSpan.Zero);
+        var rule = CreateRule(AlertTriggerType.Dwell, conditionsJson: """{"dwellSeconds":60}""", cooldownSeconds: 10);
+        var zone = CreateZone();
+        var inside = CreateFeature(100);
+        var outside = CreateFeatureOutsideZone(100);
+
+        var enter1 = await evaluator.EvaluateAsync(CreateChange(rule, 100, t0, generation: 1), inside, rule, zone, null, t0);
+        enter1.Events.Should().BeEmpty();
+
+        var dwell1 = await evaluator.EvaluateAsync(
+            CreateChange(rule, 100, t0.AddSeconds(70), generation: 2), inside, rule, zone, enter1.UpdatedState, t0.AddSeconds(70));
+        dwell1.Events.Should().ContainSingle().Which.IncidentStatus.Should().Be(AlertIncidentStatus.Started);
+
+        var repeat1 = await evaluator.EvaluateAsync(
+            CreateChange(rule, 100, t0.AddSeconds(90), generation: 3), inside, rule, zone, dwell1.UpdatedState, t0.AddSeconds(90));
+        repeat1.Events.Should().ContainSingle().Which.IncidentStatus.Should().Be(AlertIncidentStatus.Ongoing);
+
+        var exit1 = await evaluator.EvaluateAsync(
+            CreateChange(rule, 100, t0.AddSeconds(120), generation: 4), outside, rule, zone, repeat1.UpdatedState, t0.AddSeconds(120));
+        exit1.Events.Should().BeEmpty();
+        exit1.UpdatedState!.EnteredAt.Should().BeNull();
+        exit1.UpdatedState.LastAlertAt.Should().NotBeNull();
+
+        var enter2 = await evaluator.EvaluateAsync(
+            CreateChange(rule, 100, t0.AddSeconds(180), generation: 5), inside, rule, zone, exit1.UpdatedState, t0.AddSeconds(180));
+        enter2.Events.Should().BeEmpty();
+
+        var dwell2 = await evaluator.EvaluateAsync(
+            CreateChange(rule, 100, t0.AddSeconds(250), generation: 6), inside, rule, zone, enter2.UpdatedState, t0.AddSeconds(250));
+        dwell2.Events.Should().ContainSingle().Which.IncidentStatus.Should().Be(AlertIncidentStatus.Started);
+
+        var repeat2 = await evaluator.EvaluateAsync(
+            CreateChange(rule, 100, t0.AddSeconds(270), generation: 7), inside, rule, zone, dwell2.UpdatedState, t0.AddSeconds(270));
+        repeat2.Events.Should().ContainSingle().Which.IncidentStatus.Should().Be(AlertIncidentStatus.Ongoing);
+    }
+
     // ---- Threshold trigger: fires only on the below->above (Started) and
     // above->below (Ended/"threshold_resolved") transition edges; re-evaluating
     // while already breached must NOT re-fire.
